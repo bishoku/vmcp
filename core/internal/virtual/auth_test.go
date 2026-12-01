@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -51,6 +52,9 @@ func authSetup(t *testing.T, trusted ...netip.Prefix) *httptest.Server {
 			string(store.HashKey("vmcp_lan")):      key("lan", []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil, "locked"),
 		},
 	}
+	discovery := key("discovery", nil, nil, "locked")
+	discovery.DiscoveryOnly = true
+	snap.AgentKeys[string(store.AgentKeyDigest("vmcp_d.test"))] = discovery
 	mux := http.NewServeMux()
 	(&Handler{Snap: staticSnap{snap}, Sessions: NewManager(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), TrustedProxies: trusted, Audit: lastCapture}).Register(mux)
 	srv := httptest.NewServer(mux)
@@ -154,5 +158,59 @@ func TestDeniedRequestsAreAudited(t *testing.T) {
 	}
 	if strings.Contains(lastCapture.ev[0].Reason, "vmcp_nope") {
 		t.Fatal("presented key leaked into audit reason")
+	}
+}
+
+func TestDiscoveryOnlyKey(t *testing.T) {
+	t.Setenv("VMCP_MCP_20260728", "1")
+	srv := authSetup(t)
+	base := srv.URL + "/mcp/v1/virtual/"
+	headers := map[string]string{"Authorization": "Bearer vmcp_d.test"}
+	check := func(slug, body string, status int, contains string) *http.Response {
+		t.Helper()
+		resp, result := post(t, base+slug, body, headers)
+		if resp.StatusCode != status || !strings.Contains(result, contains) {
+			t.Fatalf("status=%d body=%s want %d containing %q", resp.StatusCode, result, status, contains)
+		}
+		return resp
+	}
+	check("open", initBody, 403, "not allowed")
+	resp := check("locked", initBody, 200, "capabilities")
+	headers["Mcp-Session-Id"] = resp.Header.Get("Mcp-Session-Id")
+	headers["Mcp-Protocol-Version"] = "2025-06-18"
+	check("locked", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, "")
+	rpc := func(method string) string { return fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"id":2}`, method) }
+	check("locked", rpc("tools/list"), 200, `"tools"`)
+	for _, method := range []string{"tools/call", "resources/list", "resources/read", "prompts/get", "logging/setLevel"} {
+		check("locked", rpc(method), 403, "discovery key")
+	}
+	for _, verb := range []string{http.MethodGet, http.MethodDelete} {
+		req, err := http.NewRequest(verb, base+"locked", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if verb == http.MethodGet && response.StatusCode != 403 || verb == http.MethodDelete && response.StatusCode != 204 {
+			t.Fatalf("%s: %d", verb, response.StatusCode)
+		}
+	}
+	delete(headers, "Mcp-Session-Id")
+	headers["Mcp-Protocol-Version"] = "2026-07-28"
+	for _, method := range []string{"server/discover", "tools/list", "tools/call"} {
+		headers["Mcp-Method"] = method
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"id":3,"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`, method)
+		if method == "tools/call" {
+			check("locked", body, 403, "discovery key")
+		} else {
+			check("locked", body, 200, `"result"`)
+		}
 	}
 }

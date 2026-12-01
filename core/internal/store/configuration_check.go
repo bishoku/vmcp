@@ -572,6 +572,10 @@ func (t *Tx) checkConfigurationCredential(ctx context.Context, c configurationPo
 		p := ""
 		switch k {
 		case "slug", "description":
+		case "discoveryonly":
+			if op.Family != "agent_keys" || verb != "create" {
+				return apierror.Forbidden("discoveryOnly is set at agent key creation")
+			}
 		case "virtualservers":
 			p = "access.update"
 		case "conditions":

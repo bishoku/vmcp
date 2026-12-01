@@ -61,6 +61,7 @@ interface Draft {
   auditCorrelation: AuditCorrelation
   version?: number
   slug: string
+  discoveryOnly: boolean
   isNew: boolean
   description: string
   virtualServers: string[]
@@ -167,6 +168,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
             auditCorrelation: k.auditCorrelation ?? {},
             version: k.version,
             slug: k.slug,
+            discoveryOnly: !!k.discoveryOnly,
             isNew: false,
             description: k.description,
             virtualServers: k.virtualServers,
@@ -179,6 +181,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
         : {
             auditCorrelation: {},
             slug: '',
+            discoveryOnly: false,
             isNew: true,
             description: '',
             virtualServers: [],
@@ -221,6 +224,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
         if (draft.isNew) {
           const created = await api.createAgentKey({
             slug: draft.slug,
+            ...(draft.discoveryOnly ? { discoveryOnly: true } : {}),
             ...configurationCreate(
               body,
               {
@@ -428,6 +432,9 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
                       {k.slug}
                     </button>
                     <p className="mt-1 text-[11px] font-mono text-ink-muted">{k.keyPrefix}…</p>
+                    {k.discoveryOnly && (
+                      <p className="text-xs text-ink-muted">Tool catalog discovery only</p>
+                    )}
                     {k.description && (
                       <p className="mt-1 break-words text-xs text-ink-muted">{k.description}</p>
                     )}
@@ -766,6 +773,18 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
                         description="Grant only the endpoints this agent needs"
                         icon={Layers3}
                       >
+                        {draft.isNew && (
+                          <label className="mb-3 flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={draft.discoveryOnly}
+                              onChange={(e) =>
+                                setDraft({ ...draft, discoveryOnly: e.target.checked })
+                              }
+                            />
+                            Tool catalog discovery only
+                          </label>
+                        )}
                         <FormGroup name="virtualServers" label="Virtual server grants">
                           <fieldset
                             className="m-0 min-w-0 border-0 p-0"

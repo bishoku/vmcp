@@ -46,14 +46,18 @@ func subjectFrom(ctx context.Context) string {
 // returns the verified owner, or writes the failure response and returns ok=false.
 // It runs on every request against a freshness-checked snapshot; expiry is checked locally.
 func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot) (Owner, bool) {
-	if !vs.AuthRequired {
+	if !vs.AuthRequired && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+store.DiscoveryKeyPrefix) {
 		return Owner{Mode: "anonymous"}, true
 	}
-	return h.authenticateRuntime(w, r, vs, snap, true)
+	return h.authenticateCredential(w, r, vs, snap, true, true)
 }
 
 // authenticateRuntime validates credentials and IP restrictions even for public Omni targets.
 func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment bool) (Owner, bool) {
+	return h.authenticateCredential(w, r, vs, snap, requireAssignment, false)
+}
+
+func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment, allowDiscovery bool) (Owner, bool) {
 	deny := func(status int, msg, subject string, invalidToken bool) (Owner, bool) {
 		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
 		if status == http.StatusUnauthorized {
@@ -101,7 +105,7 @@ func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs
 		}
 		return deny(http.StatusForbidden, "client address not allowed", id.Subject, false)
 	}
-	key, ok := snap.AgentKeys[string(store.HashKey(tok))]
+	key, ok := snap.AgentKeys[string(store.AgentKeyDigest(tok))]
 	if !ok || (key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) {
 		return deny(http.StatusUnauthorized, "invalid agent key", "", false)
 	}
@@ -114,7 +118,14 @@ func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs
 			return deny(http.StatusForbidden, "client address not allowed", "", false)
 		}
 	}
-	return Owner{Mode: "agent-key", Principal: key.Slug, CredentialID: key.ID}, true
+	mode := "agent-key"
+	if key.DiscoveryOnly {
+		if !allowDiscovery || r.Method == http.MethodGet {
+			return deny(http.StatusForbidden, "discovery key permits tool catalog access only", "", false)
+		}
+		mode = discoveryOwnerMode
+	}
+	return Owner{Mode: mode, Principal: key.Slug, CredentialID: key.ID}, true
 }
 
 // publicBase is the externally visible base URL of the data plane, for resource metadata.
