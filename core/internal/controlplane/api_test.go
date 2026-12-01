@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/controlplane"
 	"github.com/bishoku/vmcp/core/internal/fixture"
 	"github.com/bishoku/vmcp/core/internal/mcp"
@@ -571,4 +572,43 @@ func TestLongCapabilityDescriptionOverrides(t *testing.T) {
 	}
 	a.expect(200, "PATCH", "/api/v1/virtual-servers/long", map[string]any{"tools": tools, "catalog": catalog})
 	assertDescriptions("")
+}
+
+func TestDiscoveryKeyLifecycle(t *testing.T) {
+	a := setup(t)
+	const path = "/api/v1/agent-keys/catalog"
+	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "catalog-target", "name": "Catalog target"})
+	_, created := a.expect(201, "POST", "/api/v1/agent-keys", map[string]any{"slug": "catalog", "discoveryOnly": true, "virtualServers": []string{"catalog-target"}})
+	_, rotated := a.expect(200, "POST", path+"/rotate", nil)
+	if created["discoveryOnly"] != true || rotated["discoveryOnly"] != true || created["key"] == rotated["key"] {
+		t.Fatal("key type or rotation mismatch")
+	}
+	load := func() map[string]config.AgentKey {
+		t.Helper()
+		snap, err := store.LoadSnapshot(context.Background(), a.pool, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.AgentKeys
+	}
+	keys := load()
+	digest := string(store.AgentKeyDigest(rotated["key"].(string)))
+	key := keys[digest]
+	if !key.DiscoveryOnly || !key.Servers["catalog-target"] || len(key.Servers) != 1 {
+		t.Fatal("unexpected runtime grants")
+	}
+	if _, ok := keys[string(store.HashKey(rotated["key"].(string)))]; ok {
+		t.Fatal("discovery credential matched legacy runtime lookup")
+	}
+	if _, ok := keys[string(store.AgentKeyDigest(created["key"].(string)))]; ok {
+		t.Fatal("old credential survived rotation")
+	}
+	a.expect(200, "PATCH", path, map[string]any{"virtualServers": []string{}})
+	if len(load()[digest].Servers) != 0 {
+		t.Fatal("empty grant list retained access")
+	}
+	a.expect(200, "POST", path+"/revoke", nil)
+	if _, ok := load()[digest]; ok {
+		t.Fatal("revoked credential survived")
+	}
 }

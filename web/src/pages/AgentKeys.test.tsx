@@ -120,3 +120,23 @@ test('optional Antigravity audit correlation can be saved without a turn path', 
     rootConversationId: '/antigravity.google~1root_conversation_id',
   })
 })
+
+test('new key can be restricted to tool discovery without granting any server implicitly', async () => {
+  const create = vi.spyOn(api, 'createAgentKey').mockResolvedValue({ ...key, key: 'example' })
+  render(<AgentKeys />)
+  fireEvent.click(await screen.findByRole('button', { name: 'New key' }))
+  const option = screen.getByRole('checkbox', { name: 'Tool catalog discovery only' })
+  expect((option as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(option)
+  fireEvent.change(screen.getByPlaceholderText('support-agent'), { target: { value: 'catalog' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slug: 'catalog',
+        discoveryOnly: true,
+        virtualServers: [],
+      }),
+    ),
+  )
+})

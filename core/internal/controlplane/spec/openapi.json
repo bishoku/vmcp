@@ -8698,6 +8698,11 @@
           "updatedAt"
         ],
         "properties": {
+          "discoveryOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation."
+          },
           "auditCorrelation": {
             "$ref": "#/components/schemas/AuditCorrelation"
           },
@@ -8776,6 +8781,11 @@
       "AgentKeyWithSecret": {
         "type": "object",
         "properties": {
+          "discoveryOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation."
+          },
           "slug": {
             "$ref": "#/components/schemas/Slug"
           },
@@ -8871,6 +8881,11 @@
         ],
         "additionalProperties": false,
         "properties": {
+          "discoveryOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation."
+          },
           "auditCorrelation": {
             "$ref": "#/components/schemas/AuditCorrelation"
           },

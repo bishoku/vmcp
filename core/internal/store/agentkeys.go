@@ -10,6 +10,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/correlation"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,7 @@ const keyPrefixLen = 12
 // AgentKey is the API read model. The secret itself is never stored or returned
 // again after creation or rotation.
 type AgentKey struct {
+	DiscoveryOnly    bool               `json:"discoveryOnly"`
 	AuditCorrelation correlation.Config `json:"auditCorrelation"`
 	Slug             string             `json:"slug"`
 	Description      string             `json:"description"`
@@ -39,6 +41,7 @@ type AgentKey struct {
 
 // AgentKeyInput is the writable part of an agent key.
 type AgentKeyInput struct {
+	DiscoveryOnly    bool
 	AuditCorrelation correlation.Config
 	Description      string
 	VirtualServers   []string
@@ -63,6 +66,30 @@ type AgentKeyPatch struct {
 func HashKey(secret string) []byte {
 	h := sha256.Sum256([]byte(secret))
 	return h[:]
+}
+
+// Discovery credentials use a distinct digest width so older data planes cannot
+// match their SHA-256 lookup against a discovery row during rolling upgrades.
+const DiscoveryKeyPrefix = "vmcp_d."
+
+func AgentKeyDigest(token string) []byte {
+	digest := HashKey(token)
+	if strings.HasPrefix(token, DiscoveryKeyPrefix) {
+		return append(digest, 1)
+	}
+	return digest
+}
+
+func newAgentSecret(discoveryOnly bool) (secret, prefix string, digest []byte, err error) {
+	label := "vmcp_"
+	if discoveryOnly {
+		label = DiscoveryKeyPrefix
+	}
+	secret, prefix, err = newSecret(label)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return secret, prefix, AgentKeyDigest(secret), nil
 }
 
 func newSecret(label string) (secret, prefix string, err error) {
@@ -99,7 +126,7 @@ type keyRow struct {
 
 const keySelect = `
 	SELECT k.id::text, k.slug, k.description, k.key_prefix, k.ip_allowlist, k.expires_at, k.revoked_at, k.rate_limit_per_minute,
-	       k.version, k.created_at, k.updated_at, k.audit_correlation
+	       k.version, k.created_at, k.updated_at, k.audit_correlation, k.discovery_only
 	FROM agent_keys k WHERE k.tenant_id = ` + tenantSQL
 
 func statusOf(k *AgentKey, now time.Time) string {
@@ -115,7 +142,7 @@ func statusOf(k *AgentKey, now time.Time) string {
 func scanKey(row scanner) (*keyRow, error) {
 	var r keyRow
 	if err := row.Scan(&r.id, &r.Slug, &r.Description, &r.KeyPrefix, &r.IPAllowlist, &r.ExpiresAt, &r.RevokedAt, &r.RateLimit,
-		&r.Version, &r.CreatedAt, &r.UpdatedAt, &r.AuditCorrelation); err != nil {
+		&r.Version, &r.CreatedAt, &r.UpdatedAt, &r.AuditCorrelation, &r.DiscoveryOnly); err != nil {
 		return nil, err
 	}
 	if r.IPAllowlist == nil {
@@ -316,15 +343,15 @@ func (t *Tx) CreateAgentKey(ctx context.Context, slug string, in AgentKeyInput) 
 	if errs = append(errs, srvErrs...); len(errs) > 0 {
 		return nil, "", apierror.Validation(errs)
 	}
-	secret, prefix, err := newSecret("vmcp_")
+	secret, prefix, digest, err := newAgentSecret(in.DiscoveryOnly)
 	if err != nil {
 		return nil, "", err
 	}
 	var id string
 	if err := t.q.QueryRow(ctx, `
-		INSERT INTO agent_keys (tenant_id, slug, description, key_hash, key_prefix, ip_allowlist, expires_at, rate_limit_per_minute, audit_correlation)
-		VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::text`,
-		slug, in.Description, HashKey(secret), prefix, in.IPAllowlist, in.ExpiresAt, in.RateLimit, in.AuditCorrelation).Scan(&id); err != nil {
+		INSERT INTO agent_keys (tenant_id, slug, description, key_hash, key_prefix, ip_allowlist, expires_at, rate_limit_per_minute, audit_correlation, discovery_only)
+		VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id::text`,
+		slug, in.Description, digest, prefix, in.IPAllowlist, in.ExpiresAt, in.RateLimit, in.AuditCorrelation, in.DiscoveryOnly).Scan(&id); err != nil {
 		return nil, "", mapWriteErr(err, "agent key", slug)
 	}
 	if ferrs, err := t.writeKeyServers(ctx, id, in.VirtualServers); err != nil {
@@ -403,12 +430,12 @@ func (t *Tx) RotateAgentKey(ctx context.Context, slug string, matches ...*int64)
 		return nil, "", apierror.PreconditionFailed()
 	}
 
-	secret, prefix, err := newSecret("vmcp_")
+	secret, prefix, digest, err := newAgentSecret(cur.DiscoveryOnly)
 	if err != nil {
 		return nil, "", err
 	}
 	if _, err := t.q.Exec(ctx, `UPDATE agent_keys SET key_hash=$2, key_prefix=$3, revoked_at=NULL, version = version + 1, updated_at = now() WHERE id = $1::uuid`,
-		cur.id, HashKey(secret), prefix); err != nil {
+		cur.id, digest, prefix); err != nil {
 		return nil, "", err
 	}
 	k, err := t.GetAgentKey(ctx, slug)

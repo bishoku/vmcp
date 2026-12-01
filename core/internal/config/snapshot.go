@@ -36,6 +36,7 @@ type Snapshot struct {
 
 // AgentKey authorizes an agent to use some virtual servers. Revoked keys are not loaded.
 type AgentKey struct {
+	DiscoveryOnly    bool
 	AuditCorrelation correlation.Config
 	ID               string
 	Slug             string
