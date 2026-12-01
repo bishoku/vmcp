@@ -334,6 +334,29 @@ router behavior. vMCP expects `Authorization: Bearer vmcp_...`. vMCP audits the
 service key; user identity remains at the gateway. Correlation metadata can link
 records but is not authenticated end-user identity. See [agent keys](Agent-Keys-and-Authentication.md).
 
+### Tool discovery with one gateway credential
+
+In **Agent keys → New agent key**, select **Tool catalog discovery only** and
+grant the virtual servers this gateway should register. Additional servers require
+an explicit grant. Rotation preserves the key type. Store the secret as the broker
+credential and reference the same Secret from registrations in its namespace:
+
+```yaml
+spec:
+  credentialRef:
+    name: vmcp-catalog
+    key: token
+```
+
+Use the gateway's standard cached discovery mode for a shared catalog.
+With `userSpecificList: Enabled`, per-user fetches use the user's headers.
+The discovery credential can initialize and close its own stateful session,
+ping, and list tools. Stateless clients can use `server/discover` and
+`tools/list`. Tool calls and other catalog methods are denied. Configure
+the gateway to forward each user's JWT for invocation and establish a separate
+runtime session for that identity. Verify an allowed call and a denied call
+through the gateway. Existing runtime credentials retain their grants.
+
 ## Token forwarding, discovery and sessions
 
 For A/B, Red Hat documents a backend-route policy preserving the Authorization

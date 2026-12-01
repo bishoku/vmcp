@@ -300,6 +300,7 @@ export interface AuditConversation {
   conversations: number
 }
 export interface AgentKey {
+  discoveryOnly?: boolean
   auditCorrelation?: AuditCorrelation
   version: number
   slug: string
@@ -1080,7 +1081,7 @@ export const api = {
     request<void>('DELETE', `/virtual-servers/${encodeURIComponent(slug)}`, undefined, version),
 
   listAgentKeys: async (signal?: AbortSignal) => listAll<AgentKey>('/agent-keys', signal),
-  createAgentKey: (i: AgentKeyInput) =>
+  createAgentKey: (i: AgentKeyInput & { discoveryOnly?: boolean }) =>
     request<AgentKey & { key: string }>('POST', '/agent-keys', i),
   patchAgentKey: (slug: string, i: AgentKeyInput, version?: number) =>
     request<AgentKey>('PATCH', `/agent-keys/${encodeURIComponent(slug)}`, i, version),

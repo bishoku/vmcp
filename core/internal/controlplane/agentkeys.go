@@ -12,6 +12,7 @@ import (
 )
 
 type agentKeyWire struct {
+	DiscoveryOnly    bool               `json:"discoveryOnly"`
 	AuditCorrelation correlation.Config `json:"auditCorrelation"`
 	Slug             string             `json:"slug"`
 	Description      *string            `json:"description"`
@@ -103,7 +104,7 @@ func (s *Server) createAgentKey(w http.ResponseWriter, r *http.Request) error {
 	if body.Slug == "" {
 		return apierror.Validation([]apierror.FieldError{required("/slug")})
 	}
-	in := store.AgentKeyInput{AuditCorrelation: body.AuditCorrelation, VirtualServers: body.VirtualServers, IPAllowlist: body.IPAllowlist, ExpiresAt: body.ExpiresAt, RateLimit: body.RateLimit}
+	in := store.AgentKeyInput{DiscoveryOnly: body.DiscoveryOnly, AuditCorrelation: body.AuditCorrelation, VirtualServers: body.VirtualServers, IPAllowlist: body.IPAllowlist, ExpiresAt: body.ExpiresAt, RateLimit: body.RateLimit}
 	if body.Description != nil {
 		in.Description = *body.Description
 	}

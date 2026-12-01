@@ -5007,6 +5007,7 @@ components:
         - createdAt
         - updatedAt
       properties:
+        discoveryOnly: { type: boolean, default: false, description: Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation. }
         auditCorrelation: { $ref: "#/components/schemas/AuditCorrelation" }
         slug:
           $ref: "#/components/schemas/Slug"
@@ -5063,6 +5064,7 @@ components:
     AgentKeyWithSecret:
       type: object
       properties:
+        discoveryOnly: { type: boolean, default: false, description: Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation. }
         slug:
           $ref: "#/components/schemas/Slug"
         description:
@@ -5134,6 +5136,7 @@ components:
       required: [ slug ]
       additionalProperties: false
       properties:
+        discoveryOnly: { type: boolean, default: false, description: Restrict this key to tool catalog discovery on its explicitly granted virtual servers. Fixed at creation. }
         auditCorrelation: { $ref: "#/components/schemas/AuditCorrelation" }
         slug: { $ref: "#/components/schemas/Slug" }
         description: { type: string, maxLength: 1000 }

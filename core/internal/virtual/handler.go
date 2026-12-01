@@ -236,6 +236,11 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
+	if owner.Mode == discoveryOwnerMode && !discoveryMethodAllowed(msg) {
+		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
+		http.Error(w, "discovery key permits tool catalog access only", http.StatusForbidden)
+		return
+	}
 	if mcp.ModernRequest(r.Header, msg) {
 		if invalid := mcp.ValidateModern(r.Header, msg); invalid != nil {
 			writeMessage(w, 400, invalid)
@@ -383,6 +388,18 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const discoveryOwnerMode = "discovery-key"
+
+func discoveryMethodAllowed(msg *mcp.Message) bool {
+	switch msg.Method {
+	case mcp.MethodDiscover, mcp.MethodInitialize, mcp.MethodToolsList, mcp.MethodPing:
+		return msg.IsRequest()
+	case mcp.MethodInitialized:
+		return msg.IsNotification()
+	}
+	return false
+}
+
 func (h *Handler) initialize(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, vs config.VirtualServer, owner Owner) {
 	p, err := mcp.ValidateInitializeParams(msg.Params)
 	if err != nil {
@@ -417,6 +434,9 @@ func (h *Handler) initialize(ctx context.Context, w http.ResponseWriter, msg *mc
 	}
 	if caps.Prompts != nil {
 		caps.Prompts.ListChanged = h.Delivery != nil
+	}
+	if owner.Mode == discoveryOwnerMode {
+		caps = mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}}
 	}
 	h.reply(w, msg.ID, mcp.InitializeResult{
 		Instructions:    vs.Instructions,
