@@ -29,3 +29,13 @@ class ReadinessTest(unittest.TestCase):
         with patch.object(lab.ssl,'create_default_context'), patch.object(lab.urllib.request,'urlopen',side_effect=TimeoutError), patch.object(lab.time,'sleep'):
             with self.assertRaisesRegex(RuntimeError,'did not become ready'):
                 lab.wait_for_demo('/tmp/demo-ca.pem',attempts=2)
+
+    def test_busy_data_plane_is_rechecked_before_setup_finishes(self):
+        url = 'http://127.0.0.1:8840/readyz'
+        ready = MagicMock()
+        ready.__enter__.return_value.status = 200
+        unavailable = urllib.error.HTTPError(url, 503, 'unavailable', {}, None)
+        with patch.object(lab.urllib.request, 'urlopen', side_effect=[unavailable, ready]) as request, patch.object(lab.time, 'sleep') as sleep:
+            lab.wait_for_endpoint(url, 'Data plane', attempts=2)
+            self.assertEqual(request.call_count, 2)
+            sleep.assert_called_once_with(2)

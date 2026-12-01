@@ -15,6 +15,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/store"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 )
 
 type capture struct {
@@ -57,7 +58,7 @@ func authSetup(t *testing.T, trusted ...netip.Prefix) *httptest.Server {
 	snap.AgentKeys[string(store.AgentKeyDigest("vmcp_d.test"))] = discovery
 	mux := http.NewServeMux()
 	(&Handler{Snap: staticSnap{snap}, Sessions: NewManager(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), TrustedProxies: trusted, Audit: lastCapture}).Register(mux)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(telemetry.New().Handler(mux))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -161,6 +162,23 @@ func TestDeniedRequestsAreAudited(t *testing.T) {
 	}
 }
 
+func TestPreBodyDenialCorrelation(t *testing.T) {
+	srv := authSetup(t)
+	for _, hint := range []string{"tools/list", "private-content"} {
+		resp, _ := post(t, srv.URL+"/mcp/v1/virtual/locked", "unparsed-body", map[string]string{"Mcp-Method": hint, "X-Request-Id": "from-client"})
+		id := resp.Header.Get("X-Request-Id")
+		lastCapture.mu.Lock()
+		event := lastCapture.ev[len(lastCapture.ev)-1]
+		lastCapture.mu.Unlock()
+		if resp.StatusCode != 401 || !audit.ValidID(id) || event.RequestID != id || event.Method != "POST" {
+			t.Fatal("early denial lost server-issued request ID")
+		}
+		if hint == "tools/list" && event.Action != "client-reported tools/list" || hint == "private-content" && event.Action != "" {
+			t.Fatal("unsafe or ambiguous method hint")
+		}
+	}
+}
+
 func TestDiscoveryOnlyKey(t *testing.T) {
 	t.Setenv("VMCP_MCP_20260728", "1")
 	srv := authSetup(t)
@@ -182,7 +200,13 @@ func TestDiscoveryOnlyKey(t *testing.T) {
 	rpc := func(method string) string { return fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"id":2}`, method) }
 	check("locked", rpc("tools/list"), 200, `"tools"`)
 	for _, method := range []string{"tools/call", "resources/list", "resources/read", "prompts/get", "logging/setLevel"} {
-		check("locked", rpc(method), 403, "discovery key")
+		response := check("locked", rpc(method), 403, "discovery key")
+		lastCapture.mu.Lock()
+		event := lastCapture.ev[len(lastCapture.ev)-1]
+		lastCapture.mu.Unlock()
+		if id := response.Header.Get("X-Request-Id"); !audit.ValidID(id) || event.RequestID != id || event.Method != method {
+			t.Fatal("discovery denial missing request correlation")
+		}
 	}
 	for _, verb := range []string{http.MethodGet, http.MethodDelete} {
 		req, err := http.NewRequest(verb, base+"locked", nil)

@@ -4,6 +4,9 @@ import (
 	"container/heap"
 	"context"
 	"errors"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"math"
 	"sort"
 	"strings"
@@ -105,13 +108,13 @@ func (i *Index) Refresh(ctx context.Context, b *Backend) {
 	defer func() { i.mu.Lock(); i.status.Refreshing = false; i.status.Error = errText; i.mu.Unlock() }()
 	var catalog Catalog
 	if err := b.Request(ctx, "GET", "/internal/omni/catalog", "", "", "", nil, &catalog); err != nil {
-		i.catalogLog.report("catalog_refresh", err)
+		i.catalogLog.report(ctx, "catalog_refresh", err)
 		errText = "Published catalog unavailable"
 		return
 	}
-	i.catalogLog.report("catalog_refresh", nil)
+	i.catalogLog.report(ctx, "catalog_refresh", nil)
 	if len(catalog.Documents) > 100000 {
-		i.refreshLog.report("index_refresh", &embeddingError{reason: "catalog_limit_exceeded"}, "documents", len(catalog.Documents))
+		i.refreshLog.report(ctx, "index_refresh", &embeddingError{reason: "catalog_limit_exceeded"}, "documents", len(catalog.Documents))
 		errText = "Catalog exceeds 100000 documents"
 		return
 	}
@@ -154,7 +157,7 @@ func (i *Index) Refresh(ctx context.Context, b *Backend) {
 			}
 		}
 		if err != nil {
-			i.refreshLog.report("index_refresh", err, "batch_offset", start, "batch_size", len(texts), "pending_documents", len(pending), "documents", len(next), "elapsed_ms", time.Since(started).Milliseconds(), "fallback", "keyword")
+			i.refreshLog.report(ctx, "index_refresh", err, "batch_offset", start, "batch_size", len(texts), "pending_documents", len(pending), "documents", len(next), "elapsed_ms", time.Since(started).Milliseconds(), "fallback", "keyword")
 			errText = "Embedding refresh failed; keyword search remains available"
 			break
 		}
@@ -163,7 +166,7 @@ func (i *Index) Refresh(ctx context.Context, b *Backend) {
 		}
 	}
 	if errText == "" {
-		i.refreshLog.report("index_refresh", nil, "documents", len(next))
+		i.refreshLog.report(ctx, "index_refresh", nil, "documents", len(next))
 	}
 	mode := "keyword"
 	if i.Embedder != nil {
@@ -212,7 +215,15 @@ func cosine(a, b []float32) float64 {
 }
 
 // Search filters by fresh authorization before scoring and limiting. It never caches credentials.
-func (i *Index) Search(ctx context.Context, access Access, query, server, project string, limit int) ([]Hit, string, error) {
+func (i *Index) Search(ctx context.Context, access Access, query, server, project string, limit int) (result []Hit, resultMode string, searchErr error) {
+	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "omni search")
+	defer func() {
+		span.SetAttributes(attribute.Int("vmcp.result_count", len(result)), attribute.String("vmcp.search.mode", resultMode))
+		if searchErr != nil {
+			span.SetStatus(codes.Error, "search failed")
+		}
+		span.End()
+	}()
 	i.mu.RLock()
 	entries, ready, dimension, profile := i.entries, i.status.Ready, i.status.Dimensions, i.status.EmbeddingProfile
 	i.mu.RUnlock()
@@ -272,12 +283,12 @@ func (i *Index) Search(ctx context.Context, access Access, query, server, projec
 				trace.add(TraceStage{Name: "query_embedding", Count: len(v), DurationMS: time.Since(started).Milliseconds(), Status: status, Details: map[string]any{"dimensions": dimension, "profile": profile}})
 			}
 			if err == nil {
-				i.searchLog.report("search_embedding", nil)
+				i.searchLog.report(ctx, "search_embedding", nil)
 				vector = v[0]
 				mode = "hybrid"
 			} else {
 				if !errors.Is(ctx.Err(), context.Canceled) {
-					i.searchLog.report("search_embedding", err, "elapsed_ms", time.Since(started).Milliseconds(), "fallback", "keyword")
+					i.searchLog.report(ctx, "search_embedding", err, "elapsed_ms", time.Since(started).Milliseconds(), "fallback", "keyword")
 				}
 				mode = "keyword-fallback"
 			}

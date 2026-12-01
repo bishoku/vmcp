@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -176,7 +179,7 @@ func (s *Syncer) refresh(ctx context.Context) {
 			s.current.Store(&copy)
 		}
 		if ctx.Err() == nil {
-			s.Log.Warn("snapshot refresh failed; confirmation not renewed", "err", err)
+			s.Log.WarnContext(ctx, "snapshot refresh failed; confirmation not renewed", "err", err)
 		}
 	}
 	if err != nil {
@@ -207,12 +210,17 @@ func (s *Syncer) refresh(ctx context.Context) {
 			return store.LoadSnapshotWithPrevious(ctx, s.Pool, s.Box, previous)
 		}
 	}
+	ctx, span := otel.Tracer("vmcp/snapshot").Start(ctx, "load configuration snapshot")
+	defer span.End()
+	span.SetAttributes(attribute.Int64("vmcp.observed_revision", rev))
 	snap, err := load(ctx)
 	if err != nil {
+		span.SetStatus(codes.Error, "snapshot load failed")
 		fail(rev, err)
 		return
 	}
 	if snap.Revision < rev {
+		span.SetStatus(codes.Error, "stale snapshot")
 		fail(rev, errors.New("loaded snapshot precedes observed revision"))
 		return
 	}
@@ -220,7 +228,7 @@ func (s *Syncer) refresh(ctx context.Context) {
 	if s.OnChange != nil {
 		s.OnChange(snap)
 	}
-	s.Log.Info("snapshot updated", "revision", snap.Revision, "upstreams", len(snap.Upstreams), "virtual_servers", len(snap.VirtualServers))
+	s.Log.InfoContext(ctx, "snapshot updated", "revision", snap.Revision, "upstreams", len(snap.Upstreams), "virtual_servers", len(snap.VirtualServers))
 }
 
 // listen wakes the refresh loop on NOTIFY, reconnecting on failure.

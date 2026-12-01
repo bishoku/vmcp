@@ -5,6 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"net"
 	"net/http"
 	"net/netip"
@@ -17,10 +22,11 @@ import (
 )
 
 type Policy struct {
-	prefixes []netip.Prefix
-	hosts    map[string]bool
-	lookup   func(context.Context, string, string) ([]netip.Addr, error)
-	dial     func(context.Context, string, string) (net.Conn, error)
+	traceOrigins map[string]bool
+	prefixes     []netip.Prefix
+	hosts        map[string]bool
+	lookup       func(context.Context, string, string) ([]netip.Addr, error)
+	dial         func(context.Context, string, string) (net.Conn, error)
 }
 
 // FromEnv captures an immutable policy. Public unicast destinations are allowed
@@ -29,6 +35,14 @@ func FromEnv() (*Policy, error) {
 	p := &Policy{hosts: map[string]bool{}, lookup: net.DefaultResolver.LookupNetIP}
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	p.dial = d.DialContext
+	p.traceOrigins = make(map[string]bool)
+	for _, origin := range split(os.Getenv("VMCP_TRACE_TRUSTED_ORIGINS")) {
+		u, err := url.Parse(origin)
+		if err != nil || ValidateURL(origin) != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery {
+			return nil, fmt.Errorf("%w: expected exact HTTP origin in VMCP_TRACE_TRUSTED_ORIGINS", ErrInvalidPolicy)
+		}
+		p.traceOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+	}
 	for _, entry := range split(os.Getenv("VMCP_EGRESS_ALLOW_CIDRS")) {
 		prefix, err := netip.ParsePrefix(entry)
 		if err != nil || prefix.Addr().Is4In6() {
@@ -162,7 +176,29 @@ func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := g.policy.checkHost(r.URL.Hostname()); err != nil {
 		return nil, err
 	}
-	return g.base.RoundTrip(r)
+	ctx, span := otel.Tracer("vmcp/http").Start(r.Context(), "outbound HTTP", trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+	req := r.Clone(ctx)
+	req.Header.Del("Traceparent")
+	req.Header.Del("Tracestate")
+	req.Header.Del("Baggage")
+	if g.policy.traceOrigins[strings.ToLower(req.URL.Scheme+"://"+req.URL.Host)] {
+		propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
+	}
+	switch req.Method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		span.SetAttributes(attribute.String("http.request.method", req.Method))
+	}
+	res, err := g.base.RoundTrip(req)
+	if err != nil {
+		span.SetStatus(codes.Error, "transport failure")
+	} else {
+		span.SetAttributes(attribute.Int("http.response.status_code", res.StatusCode))
+		if res.StatusCode >= 400 {
+			span.SetStatus(codes.Error, "HTTP error")
+		}
+	}
+	return res, err
 }
 
 func (g *guarded) CloseIdleConnections() { g.base.CloseIdleConnections() }
@@ -211,7 +247,7 @@ func guardClient(base *http.Client, shared bool) *http.Client {
 		client.Transport = guardTransport(tr, p)
 		return &client
 	}
-	key := os.Getenv("VMCP_EGRESS_ALLOW_CIDRS") + "\x00" + os.Getenv("VMCP_EGRESS_ALLOW_HOSTS")
+	key := os.Getenv("VMCP_EGRESS_ALLOW_CIDRS") + "\x00" + os.Getenv("VMCP_EGRESS_ALLOW_HOSTS") + "\x00" + os.Getenv("VMCP_TRACE_TRUSTED_ORIGINS")
 	cache.Lock()
 	byBase := cache.transports[key]
 	if byBase == nil {

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/bishoku/vmcp/core/internal/admission"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"io"
 	"log/slog"
 	"math"
@@ -237,7 +240,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if owner.Mode == discoveryOwnerMode && !discoveryMethodAllowed(msg) {
-		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
+		h.record(audit.Event{RequestID: telemetry.RequestID(ctx), TraceID: audit.TraceFrom(ctx), Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
 		http.Error(w, "discovery key permits tool catalog access only", http.StatusForbidden)
 		return
 	}
@@ -460,8 +463,11 @@ func (h *Handler) ipString(r *http.Request) string {
 }
 
 func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, vs config.VirtualServer, sess *Session, snap *config.Snapshot, ip string, incoming http.Header) {
+	ctx, span := otel.Tracer("vmcp/virtual").Start(ctx, "tools/call")
+	defer span.End()
+	span.SetAttributes(attribute.String("vmcp.virtual_server", vs.Slug), attribute.Int64("vmcp.config_revision", snap.Revision))
 	start := time.Now()
-	ev := audit.Event{Access: snap.ConsumerAudit(vs), Time: start, VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method,
+	ev := audit.Event{RequestID: telemetry.RequestID(ctx), Access: snap.ConsumerAudit(vs), Time: start, VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method,
 		ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: "tools/call", Target: vs.Slug, TraceID: audit.TraceFrom(ctx)}
 	if via, _ := ctx.Value(omniContextKey{}).(bool); via {
 		ev.Action = "omni/tools/call"
@@ -487,6 +493,10 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 	var responsePayload json.RawMessage
 	finish := func(status, reason string) bool {
+		span.SetAttributes(attribute.String("vmcp.outcome", status))
+		if status == "error" || status == "tool_error" {
+			span.SetStatus(codes.Error, "tool call failed")
+		}
 		ev.Status, ev.Reason, ev.DurationMS = status, reason, int(time.Since(start).Milliseconds())
 		if status == "error" || status == "denied" {
 			ev.RawPayload, _ = json.Marshal(map[string]string{"error": reason})
@@ -535,6 +545,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 	ev.Tool = vt.Tool.Name
+	span.SetAttributes(attribute.String("vmcp.tool", vt.Tool.Name))
 	done := h.Metrics.BeginOperation(telemetry.Operation{Family: "virtual_tool_calls", VirtualServer: vs.Slug, Tool: vt.Tool.Name})
 	defer func() { done(ev.Status) }()
 	if retry, limited := h.rateLimited(ctx, vs, snap, sess.keySlug); limited {
@@ -558,6 +569,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 
+	span.SetAttributes(attribute.String("vmcp.upstream", up.Slug))
 	selectedMeta, dynamicHeaders, contextErr := up.CallerContext.Prepare(p.Meta, up.Kind)
 	if contextErr != nil {
 		if !finish("error", contextErr.Error()) {

@@ -51,13 +51,16 @@ def generate(directory):
 def wait_for_demo(cert, attempts=120):
     # Discovery must not start while Keycloak/verifier initialization is pending.
     context=ssl.create_default_context(cafile=str(cert))
+    wait_for_endpoint('https://localhost:8844/config', 'Demo identity and approval service', context, attempts)
+
+def wait_for_endpoint(url, service, context=None, attempts=120):
     for _ in range(attempts):
         try:
-            with urllib.request.urlopen('https://localhost:8844/config',context=context,timeout=2) as response:
+            with urllib.request.urlopen(url,context=context,timeout=2) as response:
                 if response.status==200:return
         except (OSError,ValueError):pass
         time.sleep(2)
-    raise RuntimeError('Demo identity and approval service did not become ready')
+    raise RuntimeError(f'{service} did not become ready')
 
 def seed(secret,ca,directory):
     tools=['echo','step_up','delete_records','export_records','execution_counts']
@@ -122,5 +125,6 @@ def main():
             if e.code not in (502,503):raise
             time.sleep(2)
     else:raise RuntimeError('Demo upstream did not become ready')
+    wait_for_endpoint('http://127.0.0.1:8840/readyz', 'Data plane')
     print('Open https://localhost:8844 and trust the generated local certificate.\nUsers: alice / bob; password: demo-password.\nOTP enrollment is requested at the first step-up. This stack uses development credentials only.')
 if __name__=='__main__':main()

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -207,5 +210,48 @@ func TestBodySchemaAndNoContent(t *testing.T) {
 	out, err := compiled.Execute(context.Background(), srv.URL, "write", json.RawMessage(`{"id":9007199254740993}`), nil, tlsconf.Settings{}, Identity{}, nil)
 	if err != nil || strings.Contains(string(out), "isError") || !strings.Contains(string(out), `"result":null`) {
 		t.Fatalf("%s %v", out, err)
+	}
+}
+
+func TestRESTTracePropagationAndPrivacy(t *testing.T) {
+	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8")
+	captured := make(chan http.Header, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured <- r.Header.Clone()
+		_, _ = w.Write([]byte(`{"id":1}`))
+	}))
+	defer server.Close()
+	compiled := compile(t, server.URL, baseConfig())
+	recorder := tracetest.NewSpanRecorder()
+	old := otel.GetTracerProvider()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(provider)
+	defer otel.SetTracerProvider(old)
+	ctx, parent := provider.Tracer("test").Start(context.Background(), "incoming")
+	defer parent.End()
+	for _, origin := range []string{"", server.URL} {
+		t.Setenv("VMCP_TRACE_TRUSTED_ORIGINS", origin)
+		_, err := compiled.Execute(ctx, server.URL, "lookup", json.RawMessage(`{"id":1,"q":"sensitive"}`), map[string]string{"Baggage": "secret=value"}, tlsconf.Settings{}, Identity{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdr := <-captured
+		spans := recorder.Ended()
+		span := spans[len(spans)-1]
+		if span.Parent().SpanID() != parent.SpanContext().SpanID() || span.Name() != "outbound HTTP" {
+			t.Fatal("missing client child span")
+		}
+		want := ""
+		if origin != "" {
+			want = "00-" + span.SpanContext().TraceID().String() + "-" + span.SpanContext().SpanID().String() + "-01"
+		}
+		if hdr.Get("traceparent") != want || hdr.Get("baggage") != "" {
+			t.Fatal("unexpected outbound trace headers")
+		}
+		for _, a := range span.Attributes() {
+			if strings.Contains(a.Value.Emit(), "sensitive") || strings.Contains(a.Value.Emit(), "/items") {
+				t.Fatal("request data in span")
+			}
+		}
 	}
 }

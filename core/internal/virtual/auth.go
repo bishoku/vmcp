@@ -3,6 +3,7 @@ package virtual
 import (
 	"context"
 	"encoding/json"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"net"
 	"net/http"
 	"net/netip"
@@ -59,7 +60,15 @@ func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs
 
 func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment, allowDiscovery bool) (Owner, bool) {
 	deny := func(status int, msg, subject string, invalidToken bool) (Owner, bool) {
-		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
+		action := ""
+		switch hint := r.Header.Get("Mcp-Method"); hint {
+		case "initialize", "ping", "server/discover", "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get":
+			action = "client-reported " + hint
+		}
+		if h.Audit != nil && h.Log != nil {
+			h.Log.InfoContext(r.Context(), "virtual server access denied", "virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action)
+		}
+		h.record(audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
 		if status == http.StatusUnauthorized {
 			ch := `Bearer realm="vmcp"`
 			if h.JWT != nil {

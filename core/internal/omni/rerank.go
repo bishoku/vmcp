@@ -178,13 +178,13 @@ func (i *Index) refine(ctx context.Context, query string, hits []Hit, limit int,
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
-		i.rerankLog.report("search_rerank", err, "candidates", len(hits), "elapsed_ms", time.Since(started).Milliseconds(), "failure_policy", i.RerankFailurePolicy)
+		i.rerankLog.report(ctx, "search_rerank", err, "candidates", len(hits), "elapsed_ms", time.Since(started).Milliseconds(), "failure_policy", i.RerankFailurePolicy)
 		if i.RerankFailurePolicy == "closed" {
 			return nil, "", &HTTPError{503}
 		}
 		return finalizeHits(hits, limit), mode + "-rerank-fallback", nil
 	}
-	i.rerankLog.report("search_rerank", nil)
+	i.rerankLog.report(ctx, "search_rerank", nil)
 	bestScore := 0.0
 	for _, score := range scores {
 		bestScore = math.Max(bestScore, score)
