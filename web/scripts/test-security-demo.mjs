@@ -81,8 +81,19 @@ async function login(page, user = 'alice') {
 }
 async function init(page) {
   await page.locator('#clear').click()
-  await page.locator('#connect').click()
   try {
+    const [initialized] = await Promise.all([
+      page.waitForResponse((response) => {
+        const request = response.request()
+        return (
+          request.method() === 'POST' &&
+          new URL(response.url()).pathname.includes('/mcp/v1/') &&
+          request.postDataJSON()?.method === 'notifications/initialized'
+        )
+      }),
+      page.locator('#connect').click(),
+    ])
+    assert([202, 204].includes(initialized.status()), 'MCP initialized notification was rejected')
     await page.waitForFunction(() =>
       document.querySelector('#log').textContent.includes('serverInfo'),
     )
