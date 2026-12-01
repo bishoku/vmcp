@@ -30,9 +30,20 @@ func (h levelHandler) WithGroup(n string) slog.Handler {
 
 func (h traceHandler) Handle(ctx context.Context, record slog.Record) error {
 	safe := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
-	record.Attrs(func(attr slog.Attr) bool { safe.AddAttrs(safeLogAttr(attr)); return true })
+	span := trace.SpanContextFromContext(ctx)
+	id := RequestID(ctx)
+	record.Attrs(func(attr slog.Attr) bool {
+		if (attr.Key == "request_id" && id != "") || (span.IsValid() && (attr.Key == "trace_id" || attr.Key == "span_id")) {
+			return true
+		}
+		safe.AddAttrs(safeLogAttr(attr))
+		return true
+	})
 	record = safe
-	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
+	if id != "" {
+		record.AddAttrs(slog.String("request_id", id))
+	}
+	if span.IsValid() {
 		record.AddAttrs(slog.String("trace_id", span.TraceID().String()), slog.String("span_id", span.SpanID().String()))
 	}
 	return h.Handler.Handle(ctx, record)

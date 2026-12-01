@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"sync"
 
 	"time"
@@ -46,7 +47,11 @@ func UUID() string {
 func (s *Store) Begin(ctx context.Context, session, request, server string, principal []byte) (Operation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	op := Operation{ID: UUID(), Fence: UUID(), Stream: UUID(), Session: session}
+	id := telemetry.RequestID(ctx)
+	if id == "" {
+		id = UUID()
+	}
+	op := Operation{ID: id, Fence: UUID(), Stream: UUID(), Session: session}
 	if len(request) > 1024 {
 		return op, ErrCapacity
 	}

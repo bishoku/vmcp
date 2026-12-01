@@ -5,6 +5,9 @@ import (
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/testdb"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"testing"
 	"time"
 )
@@ -94,5 +97,39 @@ func TestViewKeepsExportReadsOnOneSnapshot(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDatabaseSpansForRequest(t *testing.T) {
+	pool, err := Connect(context.Background(), testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	recorder := tracetest.NewSpanRecorder()
+	old := otel.GetTracerProvider()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(provider)
+	defer otel.SetTracerProvider(old)
+	ctx, parent := provider.Tracer("test").Start(context.Background(), "request")
+	defer parent.End()
+	var result string
+	if err := pool.QueryRow(ctx, "select $1::text", "private-value").Scan(&result); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, span := range recorder.Ended() {
+		if span.Parent().SpanID() != parent.SpanContext().SpanID() {
+			continue
+		}
+		seen[span.Name()] = true
+		for _, a := range span.Attributes() {
+			if a.Key != "db.system.name" {
+				t.Fatalf("unexpected database attribute %s", a.Key)
+			}
+		}
+	}
+	if !seen["postgresql query"] || !seen["postgresql pool acquire"] {
+		t.Fatalf("missing spans: %v", seen)
 	}
 }

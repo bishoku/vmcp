@@ -77,12 +77,12 @@ type failureLog struct {
 	failed     bool
 }
 
-func (l *failureLog) report(operation string, err error, attrs ...any) {
+func (l *failureLog) report(ctx context.Context, operation string, err error, attrs ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err == nil {
 		if l.failed {
-			slog.Info("omni dependency recovered", append([]any{"operation", operation, "suppressed_failures", l.suppressed}, attrs...)...)
+			slog.InfoContext(ctx, "omni dependency recovered", append([]any{"operation", operation, "suppressed_failures", l.suppressed}, attrs...)...)
 		}
 		l.failed = false
 		l.suppressed = 0
@@ -106,7 +106,7 @@ func (l *failureLog) report(operation string, err error, attrs ...any) {
 		l.suppressed++
 		return
 	}
-	slog.Warn("omni dependency failed", append([]any{"operation", operation, "error", safe, "suppressed_failures", l.suppressed}, attrs...)...)
+	slog.WarnContext(ctx, "omni dependency failed", append([]any{"operation", operation, "error", safe, "suppressed_failures", l.suppressed}, attrs...)...)
 	l.failed = true
 	l.reason = reason
 	l.last = time.Now()

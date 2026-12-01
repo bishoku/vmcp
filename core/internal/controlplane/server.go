@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 			reason = "oidc callback rejected"
 		}
 		s.auditRecorder().Record(audit.Event{
+			RequestID: telemetry.RequestID(r.Context()),
 			TraceID:   audit.TraceID(r.Header.Get("traceparent")),
 			ActorType: "oidc",
 			Issuer:    s.OIDC.Issuer(),
@@ -115,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			s.auditRecorder().Record(audit.Event{
+				RequestID: telemetry.RequestID(r.Context()),
 				TraceID:   audit.TraceID(r.Header.Get("traceparent")),
 				ActorType: "oidc",
 				ActorID:   sub,
@@ -428,6 +430,9 @@ func parseIfMatch(r *http.Request) (*int64, error) {
 
 func (s *Server) setRevision(w http.ResponseWriter, r *http.Request) {
 	if rev, err := store.Revision(r.Context(), s.Store.Pool); err == nil {
+		if s.Log != nil {
+			s.Log.InfoContext(r.Context(), "configuration revision observed", "route", r.Pattern, "revision", rev)
+		}
 		w.Header().Set("X-VMCP-Config-Revision", strconv.FormatInt(rev, 10))
 	}
 }

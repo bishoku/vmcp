@@ -66,11 +66,35 @@ and stdout output. Sampling defaults to the local trace-ID ratio of 0.1.
 `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` select an SDK sampler
 and take precedence over the legacy `VMCP_OTEL_SAMPLE_RATIO`.
 
-HTTP spans report route class and response status. Trusted Omni gateway calls
-propagate W3C TraceContext and create a client span. Request-scoped logs carry
-trace and span IDs. Request bodies, credentials, baggage and raw errors stay
-outside the instrumentation. Enable `VMCP_LOG_LEVEL=DEBUG` to see HTTP completion
-logs. Bounded asynchronous log and trace batches can drop telemetry during
+Each application request passing through HTTP telemetry receives a server-issued
+`X-Request-Id`. Find its completion in pod stdout by `request_id`. Completion
+logs include route class, status and duration at INFO, server errors at ERROR
+and normal probes at DEBUG. Request-scoped logs also carry `trace_id` and
+`span_id` when available. Early virtual-server authentication denials carry
+the HTTP request ID in audit even without a trace exporter. A recognized
+`Mcp-Method` header is explicitly identified as client-reported. Authentication
+can reject the request before the JSON-RPC body is read.
+
+The shared guarded HTTP transport creates a client span per outbound attempt
+through receipt of the response headers. To continue a REST/MCP trace inside a
+trusted downstream service, set `VMCP_TRACE_TRUSTED_ORIGINS` on the calling
+plane to comma-separated exact origins, for example
+`https://crm.example.internal,https://catalog.example.internal:8443`.
+Match the actual scheme and authority, including an explicit port when used.
+The setting controls W3C trace-context propagation and grants no network access.
+An empty setting keeps client spans local. The destination needs server-side
+tracing to report its part of the trace. The trusted Omni bridge propagates
+trace context separately. The guarded transport excludes baggage and records
+neither request URLs nor payloads.
+
+For traced operations, PostgreSQL pool acquisition and query execution have
+separate spans. They carry no SQL text, values, DSN or database error text.
+Compare these timings with pool saturation metrics. A virtual tool-call span
+records the MCP outcome even if HTTP returns 200. Omni search spans record
+the search mode and result count. Discovery workers record their outcome and
+phase on the discovery span.
+
+Bounded asynchronous log and trace batches can drop telemetry during
 outages. Collector availability is independent of readiness and durable audit.
 Each process allows up to three seconds for telemetry shutdown.
 

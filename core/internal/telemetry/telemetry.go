@@ -2,6 +2,9 @@
 package telemetry
 
 import (
+	"context"
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -69,6 +72,14 @@ func (w *writer) Write(b []byte) (int, error) {
 	}
 	return w.ResponseWriter.Write(b)
 }
+
+type requestIDKey struct{}
+
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 func (r *Registry) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/metrics" {
@@ -82,6 +93,10 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		ctx := propagation.TraceContext{}.Extract(req.Context(), propagation.HeaderCarrier(req.Header))
 		ctx, span := otel.Tracer("vmcp/http").Start(ctx, class, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attribute.String("vmcp.route_class", class)))
 		defer span.End()
+		id := uuid.NewString()
+		ctx = context.WithValue(ctx, requestIDKey{}, id)
+		w.Header().Set("X-Request-Id", id)
+		span.SetAttributes(attribute.String("vmcp.request_id", id))
 		rw := &writer{ResponseWriter: w}
 		defer func() {
 			elapsed := time.Since(start).Seconds()
@@ -97,7 +112,15 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 			}
 			r.httpErrors.Add(ctx, failed, attrs)
 			r.httpDuration.Record(ctx, elapsed, attrs)
-			slog.DebugContext(ctx, "HTTP request completed", "route", class, "status", code)
+			level := slog.LevelInfo
+			if class == "probe" {
+				level = slog.LevelDebug
+			}
+			if code >= 500 {
+				level = slog.LevelError
+				span.SetStatus(codes.Error, "server error")
+			}
+			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", time.Since(start).Milliseconds())
 		}()
 		traced := req.WithContext(ctx)
 		traced.Header = req.Header.Clone()

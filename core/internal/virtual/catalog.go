@@ -269,7 +269,7 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 	ctx = invocationGuard(ctx, w, msg, rule)
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	ev := audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method, ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: msg.Method, Target: vs.Slug, Upstream: up.Slug, TraceID: audit.TraceFrom(ctx)}
+	ev := audit.Event{RequestID: telemetry.RequestID(ctx), Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method, ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: msg.Method, Target: vs.Slug, Upstream: up.Slug, TraceID: audit.TraceFrom(ctx)}
 	if id, ok := ctx.Value(deliveryRequestKey{}).(string); ok {
 		ev.RequestID = id
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"sync"
 	"time"
 
@@ -61,6 +63,8 @@ func (s *Server) discoverOne(parent context.Context) {
 	if errors.Is(err, pgx.ErrNoRows) || err != nil {
 		return
 	}
+	ctx, span := otel.Tracer("vmcp/control").Start(ctx, "upstream catalog discovery")
+	defer span.End()
 	revision, err := store.Revision(ctx, s.Store.Pool)
 	if err != nil {
 		return
@@ -73,7 +77,10 @@ func (s *Server) discoverOne(parent context.Context) {
 	// Routine network probes are operational work, not audit lifecycles.
 	// Only a committed catalog change is recorded below.
 	outcome, phase := "error", "probe"
-	defer func() { s.Metrics.Background("discovery", outcome) }()
+	defer func() {
+		span.SetAttributes(attribute.String("vmcp.outcome", outcome), attribute.String("vmcp.phase", phase))
+		s.Metrics.Background("discovery", outcome)
+	}()
 	var changes store.DiscoveryChanges
 	err = connErr
 	if err == nil {
@@ -94,14 +101,14 @@ func (s *Server) discoverOne(parent context.Context) {
 			outcome = "changed"
 		}
 		if s.Log != nil {
-			s.Log.Debug("background discovery completed", "upstream", slug, "outcome", outcome)
+			s.Log.DebugContext(ctx, "background discovery completed", "upstream", slug, "outcome", outcome)
 		}
 	} else {
 		if ctx.Err() != nil {
 			outcome = "cancelled"
 		}
 		if s.Log != nil {
-			s.Log.Warn("background discovery failed", "upstream", slug, "outcome", outcome, "phase", phase)
+			s.Log.WarnContext(ctx, "background discovery failed", "upstream", slug, "outcome", outcome, "phase", phase)
 		}
 	}
 	if err == nil {

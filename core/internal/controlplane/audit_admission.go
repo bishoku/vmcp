@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"net"
 	"net/http"
 	"net/netip"
@@ -126,13 +127,14 @@ func (s *Server) recordDenial(r *http.Request, p *principal, err error) {
 		action = r.Method + " " + r.URL.Path
 	}
 	ev := audit.Event{
-		TraceID:  audit.TraceID(r.Header.Get("traceparent")),
-		ClientIP: s.clientIPString(r),
-		Method:   r.Method,
-		Action:   action,
-		Target:   target,
-		Status:   "denied",
-		Reason:   prob.Detail,
+		RequestID: telemetry.RequestID(r.Context()),
+		TraceID:   audit.TraceID(r.Header.Get("traceparent")),
+		ClientIP:  s.clientIPString(r),
+		Method:    r.Method,
+		Action:    action,
+		Target:    target,
+		Status:    "denied",
+		Reason:    prob.Detail,
 	}
 	if p != nil {
 		ev.ActorType = p.Via
@@ -169,7 +171,11 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	if !sensitive {
 		return h(w, r)
 	}
-	id, err := audit.NewID()
+	id := telemetry.RequestID(r.Context())
+	var err error
+	if id == "" {
+		id, err = audit.NewID()
+	}
 	if err != nil {
 		return auditUnavailable()
 	}
