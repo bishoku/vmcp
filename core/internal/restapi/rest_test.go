@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"net/http"
@@ -227,7 +228,11 @@ func TestRESTTracePropagationAndPrivacy(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	otel.SetTracerProvider(provider)
 	defer otel.SetTracerProvider(old)
-	ctx, parent := provider.Tracer("test").Start(context.Background(), "incoming")
+	incoming := propagation.TraceContext{}.Extract(t.Context(), propagation.MapCarrier{
+		"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+		"tracestate":  "vendor=private",
+	})
+	ctx, parent := provider.Tracer("test").Start(incoming, "incoming")
 	defer parent.End()
 	for _, mode := range []string{"", "enabled", "disabled"} {
 		t.Setenv("VMCP_TRACE_PROPAGATION", mode)

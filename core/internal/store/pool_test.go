@@ -162,6 +162,12 @@ func TestBoundOwnershipSQLAndBatchTelemetry(t *testing.T) {
 	defer pool.Close()
 	ctx, parent := tp.Tracer("test").Start(ctx, "request")
 	defer parent.End()
+	success := &pgx.Batch{}
+	const readSQL = "SELECT $1::text"
+	success.Queue(readSQL, "private-value")
+	if err := pool.SendBatch(ctx, success).Close(); err != nil {
+		t.Fatal(err)
+	}
 	const sql = "SELECT $1::int"
 	batch := &pgx.Batch{}
 	batch.Queue(sql, "private-value")
@@ -169,23 +175,35 @@ func TestBoundOwnershipSQLAndBatchTelemetry(t *testing.T) {
 	if err := results.Close(); err == nil {
 		t.Fatal("expected SQLSTATE 22P02")
 	}
+	sawTemplate, sawError := false, false
 	for _, s := range recorder.Ended() {
 		if s.Name() != "postgresql batch" {
 			continue
 		}
 		attrs := attribute.NewSet(s.Attributes()...)
 		code, _ := attrs.Value("db.response.status_code")
-		if code.AsString() != "22P02" || s.Status().Code != codes.Error || s.Parent().SpanID() != parent.SpanContext().SpanID() {
+		if s.Status().Code == codes.Error {
+			if code.AsString() != "22P02" {
+				t.Fatalf("unexpected SQLSTATE %v", code)
+			}
+			sawError = true
+		}
+		if s.Parent().SpanID() != parent.SpanContext().SpanID() {
 			t.Fatal("missing batch error or parent")
 		}
 		for _, event := range s.Events() {
 			for _, a := range event.Attributes {
-				if a.Key == "db.query.text" && a.Value.AsString() != sql {
+				if a.Key == "db.query.text" && a.Value.AsString() == readSQL {
+					sawTemplate = true
+					continue
+				}
+				if a.Key != "db.query.text" || a.Value.AsString() != sql {
 					t.Fatal("batch did not retain the parameterized statement")
 				}
 			}
 		}
-		return
 	}
-	t.Fatal("no batch span")
+	if !sawTemplate || !sawError {
+		t.Fatalf("batch template=%v, SQLSTATE=%v", sawTemplate, sawError)
+	}
 }
