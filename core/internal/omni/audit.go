@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"io"
 	"net/http"
 	"time"
@@ -27,8 +28,9 @@ type AuditOperation struct {
 	Options AuditOptions `json:"options"`
 }
 type AuditStart struct {
-	Tool    string          `json:"tool"`
-	Payload json.RawMessage `json:"payload"`
+	RequestID string          `json:"requestId,omitempty"`
+	Tool      string          `json:"tool"`
+	Payload   json.RawMessage `json:"payload"`
 }
 type AuditFinish struct {
 	Ticket        string          `json:"ticket"`
@@ -85,7 +87,7 @@ func (s *Server) beginAudit(ctx context.Context, token, ip, trace string, msg *M
 		return ctx, nil, nil
 	}
 	start := time.Now()
-	op, err := s.Auditor.Begin(ctx, token, ip, trace, AuditStart{Tool: msg.Tool, Payload: msg.Payload})
+	op, err := s.Auditor.Begin(ctx, token, ip, trace, AuditStart{RequestID: telemetry.RequestID(ctx), Tool: msg.Tool, Payload: msg.Payload})
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -145,7 +147,9 @@ func (s *Server) beginAudit(ctx context.Context, token, ip, trace string, msg *M
 		for k, v := range out.header {
 			w.Header()[k] = v
 		}
-		w.Header().Set("X-Request-Id", op.ID)
+		if telemetry.RequestID(ctx) == "" {
+			w.Header().Set("X-Request-Id", op.ID)
+		}
 		if out.code == 0 {
 			out.code = 200
 		}

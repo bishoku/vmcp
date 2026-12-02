@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	metrics := s.Metrics
 	if metrics == nil {
 		metrics = telemetry.New()
+		s.Metrics = metrics
 	}
 	metrics.SetGauges(func() map[string]float64 {
 		status := s.Index.Status()
@@ -221,6 +222,9 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON-RPC", 400)
 		return
 	}
+	dispatchCtx, span := s.Metrics.MCPRequest(r.Context(), msg.Method)
+	defer span.End()
+	r = r.WithContext(dispatchCtx)
 	modern := mcp.ModernRequest(r.Header, msg)
 	if modern {
 		if invalid := mcp.ValidateModern(r.Header, msg); invalid != nil {

@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/testdb"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -124,12 +129,63 @@ func TestDatabaseSpansForRequest(t *testing.T) {
 		}
 		seen[span.Name()] = true
 		for _, a := range span.Attributes() {
+			if a.Key == "db.query.text" && a.Value.AsString() == "select $1::text" {
+				seen["sql"] = true
+				continue
+			}
 			if a.Key != "db.system.name" {
 				t.Fatalf("unexpected database attribute %s", a.Key)
 			}
 		}
 	}
-	if !seen["postgresql query"] || !seen["postgresql pool acquire"] {
+	if !seen["sql"] || !seen["postgresql query"] || !seen["postgresql pool acquire"] {
 		t.Fatalf("missing spans: %v", seen)
 	}
+}
+
+func TestBoundOwnershipSQLAndBatchTelemetry(t *testing.T) {
+	ctx := WithAccess(t.Context(), Access{Role: "team", Issuer: "issuer's id", Groups: []string{"private-group", "second"}})
+	args := queryArgs{"cursor"}
+	predicate := args.ownerPredicate(ctx, "p.owner_team_id")
+	if strings.Contains(predicate, "private-group") || strings.Contains(predicate, "issuer's id") || !strings.Contains(predicate, "issuer=$2") || !strings.Contains(predicate, "ANY($3::text[])") || len(args) != 3 || args[1] != "issuer's id" || !reflect.DeepEqual(args[2], []string{"private-group", "second"}) {
+		t.Fatalf("unexpected parameter binding: %s", predicate)
+	}
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	old := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	defer otel.SetTracerProvider(old)
+	pool, err := Connect(ctx, testdb.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx, parent := tp.Tracer("test").Start(ctx, "request")
+	defer parent.End()
+	const sql = "SELECT $1::int"
+	batch := &pgx.Batch{}
+	batch.Queue(sql, "private-value")
+	results := pool.SendBatch(ctx, batch)
+	if err := results.Close(); err == nil {
+		t.Fatal("expected SQLSTATE 22P02")
+	}
+	for _, s := range recorder.Ended() {
+		if s.Name() != "postgresql batch" {
+			continue
+		}
+		attrs := attribute.NewSet(s.Attributes()...)
+		code, _ := attrs.Value("db.response.status_code")
+		if code.AsString() != "22P02" || s.Status().Code != codes.Error || s.Parent().SpanID() != parent.SpanContext().SpanID() {
+			t.Fatal("missing batch error or parent")
+		}
+		for _, event := range s.Events() {
+			for _, a := range event.Attributes {
+				if a.Key == "db.query.text" && a.Value.AsString() != sql {
+					t.Fatal("batch did not retain the parameterized statement")
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("no batch span")
 }

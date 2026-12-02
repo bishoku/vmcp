@@ -222,7 +222,9 @@ func (t *Tx) GetAgentKey(ctx context.Context, slug string) (*AgentKey, error) {
 
 // ListAgentKeys pages through keys ordered by slug.
 func (t *Tx) ListAgentKeys(ctx context.Context, after string, limit int) ([]AgentKey, bool, error) {
-	rows, err := t.q.Query(ctx, keySelect+` AND `+credentialPredicate(ctx, "key", "k")+` AND k.slug > $1 ORDER BY k.slug LIMIT $2`, after, limit+1)
+	args := queryArgs{after, limit + 1}
+	q := keySelect + ` AND ` + args.credentialPredicate(ctx, "key", "k") + ` AND k.slug > $1 ORDER BY k.slug LIMIT $2`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
 	}

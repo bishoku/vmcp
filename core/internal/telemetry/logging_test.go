@@ -21,7 +21,7 @@ func TestLoggingLevelAndTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	h := traceHandler{slog.NewJSONHandler(&out, nil)}
+	h := traceHandler{Handler: slog.NewJSONHandler(&out, nil)}
 	id, _ := trace.TraceIDFromHex("12345678901234567890123456789012")
 	span, _ := trace.SpanIDFromHex("1234567890123456")
 	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: id, SpanID: span}))
@@ -33,7 +33,7 @@ func TestLoggingLevelAndTrace(t *testing.T) {
 
 func TestLogErrorRedactsCredential(t *testing.T) {
 	var out bytes.Buffer
-	log := slog.New(traceHandler{slog.NewJSONHandler(&out, nil)}).With("err", errors.New("DSN SECRET"))
+	log := slog.New(traceHandler{Handler: slog.NewJSONHandler(&out, nil)}).With("err", errors.New("DSN SECRET"))
 	log.Error("failed", "nested", slog.GroupValue(slog.Any("error", errors.New("PAYLOAD SECRET"))))
 	if strings.Contains(out.String(), "SECRET") || !strings.Contains(out.String(), "errorString") {
 		t.Fatal(out.String())

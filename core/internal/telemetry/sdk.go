@@ -24,7 +24,9 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -81,12 +83,13 @@ func Start(ctx context.Context, service, version string) (sdk *SDK, err error) {
 		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { local.Warn("OpenTelemetry SDK error", "error_type", fmt.Sprintf("%T", err)) }))
 	}
 	var extra slog.Handler
+	var lp *sdklog.LoggerProvider
 	if protocol, ok := protocols["LOGS"]; ok {
 		exp, e := protocol.logExporter(ctx)
 		if e != nil {
 			return nil, e
 		}
-		lp := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)))
+		lp = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)))
 		s.shutdown = append(s.shutdown, lp.Shutdown)
 		extra = otelslog.NewHandler("vmcp/slog", otelslog.WithLoggerProvider(lp))
 	}
@@ -117,6 +120,11 @@ func Start(ctx context.Context, service, version string) (sdk *SDK, err error) {
 		s.shutdown = append(s.shutdown, tp.Shutdown)
 		otel.SetTracerProvider(tp)
 	}
+	if lp != nil {
+		global.SetLoggerProvider(lp)
+	}
+	otel.SetMeterProvider(mp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
 	return s, nil
 }
 
@@ -196,7 +204,7 @@ func signals() (map[string]transport, error) {
 func startTracing(ctx context.Context, res *resource.Resource, protocol transport) (*sdktrace.TracerProvider, error) {
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
 	if os.Getenv("OTEL_TRACES_SAMPLER") == "" {
-		ratio := 0.1
+		ratio := 1.0
 		if raw := os.Getenv("VMCP_OTEL_SAMPLE_RATIO"); raw != "" {
 			n, err := strconv.ParseFloat(raw, 64)
 			if err != nil || math.IsNaN(n) || n < 0 || n > 1 {
@@ -204,7 +212,8 @@ func startTracing(ctx context.Context, res *resource.Resource, protocol transpor
 			}
 			ratio = n
 		}
-		opts = append(opts, sdktrace.WithSampler(sdktrace.TraceIDRatioBased(ratio)))
+		root := sdktrace.TraceIDRatioBased(ratio)
+		opts = append(opts, sdktrace.WithSampler(sdktrace.ParentBased(root, sdktrace.WithRemoteParentSampled(root), sdktrace.WithRemoteParentNotSampled(root))))
 	}
 	exp, err := protocol.traceExporter(ctx)
 	if err != nil {
@@ -249,6 +258,10 @@ func (r *Registry) initMetrics(res *resource.Resource, opts ...sdkmetric.Option)
 	opts = append(opts, sdkmetric.WithResource(res), sdkmetric.WithReader(reader))
 	mp := sdkmetric.NewMeterProvider(opts...)
 	m := mp.Meter("vmcp/metrics")
+	r.mcpRequests, err = m.Int64Counter("vmcp_mcp_requests_total")
+	if err != nil {
+		return nil, err
+	}
 	r.httpActive, err = m.Int64UpDownCounter("vmcp_http_active")
 	if err != nil {
 		return nil, err

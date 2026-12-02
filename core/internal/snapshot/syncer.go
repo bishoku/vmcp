@@ -236,7 +236,7 @@ func (s *Syncer) listen(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := s.listenOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			s.reconnects.Add(1)
-			s.Log.Warn("config listener lost; falling back to polling", "err", err)
+			s.Log.WarnContext(ctx, "config listener lost; falling back to polling", "err", err)
 		}
 		select {
 		case <-ctx.Done():

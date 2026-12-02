@@ -142,7 +142,7 @@ func (s *Server) recordDenial(r *http.Request, p *principal, err error) {
 		ev.Subject = p.Subject
 		ev.Issuer = p.Issuer
 	}
-	s.auditRecorder().Record(ev)
+	s.auditRecorder().RecordContext(r.Context(), ev)
 }
 
 func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, p *principal) error {

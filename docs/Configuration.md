@@ -121,7 +121,8 @@ idempotency. Caller cancellation and IdP failures do not trip upstream breakers.
 | `OTEL_EXPORTER_OTLP_{METRICS,LOGS,TRACES}_PROTOCOL` | common protocol | Override the transport for one signal |
 | `OTEL_EXPORTER_OTLP_{METRICS,LOGS,TRACES}_ENDPOINT` | unset | Full endpoint URL for the selected signal |
 | `VMCP_OTEL_ENABLED` | unset | Legacy trace enable flag. Explicit false disables remote telemetry |
-| `VMCP_OTEL_SAMPLE_RATIO` | `0.1` | Local trace sampling ratio, 0–1 |
+| `VMCP_TRACE_PROPAGATION` | `enabled` | Send W3C traceparent to guarded upstreams (`enabled` or `disabled`) |
+| `VMCP_OTEL_SAMPLE_RATIO` | `1.0` | Local trace sampling ratio, 0–1 |
 | `VMCP_KEY_ID` | `primary` | Primary encryption key ID |
 | `VMCP_DECRYPT_KEYS` | unset | JSON recovery-key map for reader-first rotation |
 | `VMCP_CIPHERTEXT_WRITE_VERSION` | `v1` | `v1` bound envelope, or transitional `legacy` during reader-first rollout |

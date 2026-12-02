@@ -6,6 +6,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"net"
 	"net/url"
@@ -111,4 +114,14 @@ func (l *failureLog) report(ctx context.Context, operation string, err error, at
 	l.reason = reason
 	l.last = time.Now()
 	l.suppressed = 0
+}
+
+func endProviderSpan(span trace.Span, err error) {
+	if err != nil {
+		span.SetStatus(codes.Error, "provider request failed")
+		if failure, ok := err.(*embeddingError); ok {
+			span.SetAttributes(attribute.String("error.type", failure.reason))
+		}
+	}
+	span.End()
 }

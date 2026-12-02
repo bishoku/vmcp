@@ -118,7 +118,7 @@ func (r *Runtime) Admit(ctx context.Context, e Event) (Event, error) {
 		return e, r.failure(e, err)
 	}
 	if prepared.Mode == "relax" {
-		r.Relax.Record(prepared)
+		r.Relax.RecordContext(ctx, prepared)
 		return prepared, nil
 	}
 	admitted, err := r.Strict.Admit(ctx, prepared)
@@ -138,7 +138,7 @@ func (r *Runtime) Complete(ctx context.Context, e Event) error {
 		return r.failure(e, err)
 	}
 	if p.Mode == "relax" {
-		r.Relax.Record(p)
+		r.Relax.RecordContext(ctx, p)
 		return nil
 	}
 	if err := r.Strict.Complete(ctx, p); err != nil {
@@ -147,6 +147,9 @@ func (r *Runtime) Complete(ctx context.Context, e Event) error {
 	return nil
 }
 func (r *Runtime) Record(e Event) {
+	r.RecordContext(context.Background(), e)
+}
+func (r *Runtime) RecordContext(ctx context.Context, e Event) {
 	e = r.Pin(e)
 	p, err := r.prepare(e)
 	if err != nil {
@@ -154,9 +157,9 @@ func (r *Runtime) Record(e Event) {
 		return
 	}
 	if p.Mode == "relax" {
-		r.Relax.Record(p)
+		r.Relax.RecordContext(ctx, p)
 	} else {
-		r.Strict.Record(p)
+		r.Strict.RecordContext(ctx, p)
 	}
 }
 func (r *Runtime) failure(e Event, err error) error {
@@ -201,7 +204,7 @@ func (r *Runtime) Mutation(ctx context.Context, e Event, tx Sink) error {
 		return r.failure(e, err)
 	}
 	if p.Mode == "relax" {
-		r.Relax.Record(p)
+		r.Relax.RecordContext(ctx, p)
 		return nil
 	}
 	return Insert(ctx, tx, p)
@@ -315,7 +318,7 @@ func (r *Runtime) Write(ctx context.Context, e Event) error {
 		return r.failure(e, err)
 	}
 	if p.Mode == "relax" {
-		r.Relax.Record(p)
+		r.Relax.RecordContext(ctx, p)
 		return nil
 	}
 	if err := Persist(ctx, r.Strict.Pool, p); err != nil {

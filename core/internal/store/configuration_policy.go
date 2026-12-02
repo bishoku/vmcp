@@ -52,7 +52,7 @@ func configurationPermission(op ConfigurationOperation) string {
 func configurationInternal(ctx context.Context) context.Context {
 	return context.WithValue(ctx, configurationInternalKey{}, true)
 }
-func configurationSQL(ctx context.Context, kind, alias string) string {
+func (args *queryArgs) configurationSQL(ctx context.Context, kind, alias string) string {
 	v, ok := configurationFrom(ctx)
 	if !ok {
 		return "TRUE"
@@ -63,9 +63,9 @@ func configurationSQL(ctx context.Context, kind, alias string) string {
 	if internal, _ := ctx.Value(configurationInternalKey{}).(bool); internal {
 		return "TRUE"
 	}
-	return configurationPermissionSQL(v.Policy, v.Who, configurationPermission(v.Operation), kind, alias)
+	return args.configurationPermissionSQL(v.Policy, v.Who, configurationPermission(v.Operation), kind, alias)
 }
-func configurationPermissionSQL(p authz.Policy, who authz.Principal, permission, kind, alias string) string {
+func (args *queryArgs) configurationPermissionSQL(p authz.Policy, who authz.Principal, permission, kind, alias string) string {
 	if p.Validate() != nil {
 		return "FALSE"
 	}
@@ -73,7 +73,7 @@ func configurationPermissionSQL(p authz.Policy, who authz.Principal, permission,
 	if !ok {
 		return "FALSE"
 	}
-	// All column names are selected by code; only policy values use SQL quoting.
+	// All column names are selected by code; only policy values use bind parameters.
 	id, owner, project, epoch := "''", "NULL", "NULL", "''"
 	switch kind {
 	case "upstream":
@@ -127,24 +127,24 @@ func configurationPermissionSQL(p authz.Policy, who authz.Principal, permission,
 		case "tenant":
 			match = "TRUE"
 		case "team":
-			match = owner + "::text=" + literal(a.Scope.ID)
+			match = owner + "::text=" + args.bind(a.Scope.ID)
 		case "project":
-			match = project + "::text=" + literal(a.Scope.ID)
+			match = project + "::text=" + args.bind(a.Scope.ID)
 		case "unmanaged":
 			if kind == "upstream" || kind == "virtual_server" {
 				match = owner + " IS NULL"
 			}
 		case kind:
-			match = id + "=" + literal(a.Scope.ID)
+			match = id + "=" + args.bind(a.Scope.ID)
 		}
 		if a.Scope.Epoch != "" {
-			match = "(" + match + ") AND " + epoch + "=" + literal(a.Scope.Epoch)
+			match = "(" + match + ") AND " + epoch + "=" + args.bind(a.Scope.Epoch)
 		}
 		parts = append(parts, "COALESCE(("+match+"),FALSE)")
 	}
-	return "(vmcp_tenant_id()=" + literal(p.Tenant) + " AND (" + strings.Join(parts, " OR ") + "))"
+	return "(vmcp_tenant_id()=" + args.bind(p.Tenant) + " AND (" + strings.Join(parts, " OR ") + "))"
 }
-func configurationCredentialSQL(ctx context.Context, kind, alias string) string {
+func (args *queryArgs) configurationCredentialSQL(ctx context.Context, kind, alias string) string {
 	v, ok := configurationFrom(ctx)
 	if !ok {
 		return "TRUE"
@@ -160,13 +160,13 @@ func configurationCredentialSQL(ctx context.Context, kind, alias string) string 
 		table, col = "identity_binding_servers", "binding_id"
 	}
 	base := "SELECT 1 FROM " + table + " g JOIN virtual_servers v ON v.id=g.virtual_server_id WHERE g." + col + "=" + alias + ".id"
-	predicate := configurationPermissionSQL(v.Policy, v.Who, configurationPermission(v.Operation), "virtual_server", "v")
+	predicate := args.configurationPermissionSQL(v.Policy, v.Who, configurationPermission(v.Operation), "virtual_server", "v")
 	tenant := v.Policy.Decide(authz.Request{Principal: v.Who, Permission: configurationPermission(v.Operation), Resource: authz.Resource{Tenant: v.Policy.Tenant, Kind: "tenant"}}).Allowed
 	empty := "FALSE"
 	if tenant {
 		empty = "TRUE"
 	}
-	return "(vmcp_tenant_id()=" + literal(v.Policy.Tenant) + " AND NOT EXISTS (" + base + " AND NOT " + predicate + ") AND (EXISTS (" + base + ") OR " + empty + "))"
+	return "(vmcp_tenant_id()=" + args.bind(v.Policy.Tenant) + " AND NOT EXISTS (" + base + " AND NOT " + predicate + ") AND (EXISTS (" + base + ") OR " + empty + "))"
 }
 func (t *Tx) configurationResource(ctx context.Context, kind, slug string) (authz.Resource, bool, error) {
 	var r authz.Resource
@@ -263,24 +263,24 @@ func (s *Store) ConfigurationRead(ctx context.Context, fn func(context.Context) 
 	return tx.Commit(ctx)
 }
 
-func upstreamConfigurationPredicate(ctx context.Context) string {
+func (args *queryArgs) upstreamConfigurationPredicate(ctx context.Context) string {
 	if HasConfigurationPolicy(ctx) {
-		return configurationSQL(ctx, "upstream", "u")
+		return args.configurationSQL(ctx, "upstream", "u")
 	}
-	return ownerPredicate(ctx, "u.owner_team_id")
+	return args.ownerPredicate(ctx, "u.owner_team_id")
 }
-func projectConfigurationPredicate(ctx context.Context) string {
+func (args *queryArgs) projectConfigurationPredicate(ctx context.Context) string {
 	if HasConfigurationPolicy(ctx) {
-		return configurationSQL(ctx, "project", "p")
+		return args.configurationSQL(ctx, "project", "p")
 	}
-	return ownerPredicate(ctx, "p.owner_team_id")
+	return args.ownerPredicate(ctx, "p.owner_team_id")
 }
 
-func configurationGrantDecisionSQL(ctx context.Context) string {
+func (args *queryArgs) configurationGrantDecisionSQL(ctx context.Context) string {
 	if c, ok := configurationFrom(ctx); ok {
-		return "(" + configurationPermissionSQL(c.Policy, c.Who, "tool_grants.approve", "upstream", "u") + " OR " + configurationPermissionSQL(c.Policy, c.Who, "tool_grants.reject", "upstream", "u") + " OR " + configurationPermissionSQL(c.Policy, c.Who, "tool_grants.revoke", "upstream", "u") + ")"
+		return "(" + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.approve", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.reject", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.revoke", "upstream", "u") + ")"
 	}
-	return ownerPredicate(ctx, "u.owner_team_id")
+	return args.ownerPredicate(ctx, "u.owner_team_id")
 }
 func ConfigurationAllowsTenant(ctx context.Context, permission string) bool {
 	c, ok := configurationFrom(ctx)

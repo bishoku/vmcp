@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go.opentelemetry.io/otel"
 	"io"
 	"log/slog"
 	"math"
@@ -45,7 +46,9 @@ func (e *HTTPReranker) failure(reason string, attrs ...slog.Attr) error {
 	attrs = append(attrs, slog.Bool("tls_skip_verify", e.TLSInsecure))
 	return &embeddingError{reason: reason, attrs: attrs}
 }
-func (e *HTTPReranker) Rerank(ctx context.Context, query string, documents []Document) ([]float64, error) {
+func (e *HTTPReranker) Rerank(ctx context.Context, query string, documents []Document) (result []float64, providerErr error) {
+	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "omni rerank")
+	defer func() { endProviderSpan(span, providerErr) }()
 	if len(documents) == 0 || len(documents) > 100 {
 		return nil, e.failure("invalid_candidate_count", slog.Int("candidates", len(documents)))
 	}

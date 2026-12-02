@@ -140,7 +140,7 @@ func (f *FailOpen) Allow(ctx context.Context, key string, limit int) (bool, time
 	f.mu.Lock()
 	if f.Log != nil && time.Since(f.logged) > time.Minute {
 		f.logged = time.Now()
-		f.Log.Warn("shared rate limiter unavailable, limiting per node", "err", err)
+		f.Log.WarnContext(ctx, "shared rate limiter unavailable, limiting per node", "err", err)
 	}
 	f.mu.Unlock()
 	return f.Fallback.Allow(ctx, key, limit)

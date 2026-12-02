@@ -57,15 +57,18 @@ func TestConfigurationSQLMatchesCentralDecisions(t *testing.T) {
 			}
 			expected := p.Decide(authz.Request{Principal: who, Permission: permission, Resource: r}).Allowed
 			var actual bool
-			sql := configurationPermissionSQL(p, who, permission, kind, alias)
-			if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` `+alias+` WHERE `+sql+`)`).Scan(&actual); err != nil {
+			var args queryArgs
+			sql := args.configurationPermissionSQL(p, who, permission, kind, alias)
+			if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` `+alias+` WHERE `+sql+`)`, args...).Scan(&actual); err != nil {
 				t.Fatal(scope, sql, err)
 			}
 			if actual != expected {
 				t.Fatalf("%s %+v: SQL=%t core=%t", kind, scope, actual, expected)
 			}
 			p.Tenant = "other-deployment"
-			if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` `+alias+` WHERE `+configurationPermissionSQL(p, who, permission, kind, alias)+`)`).Scan(&actual); err != nil || actual {
+			args = nil
+			sql = args.configurationPermissionSQL(p, who, permission, kind, alias)
+			if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` `+alias+` WHERE `+sql+`)`, args...).Scan(&actual); err != nil || actual {
 				t.Fatal("cross-tenant predicate", actual, err)
 			}
 		}

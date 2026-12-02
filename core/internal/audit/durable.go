@@ -18,6 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const WriteTimeout = 5 * time.Second
@@ -236,6 +239,7 @@ type Counters struct {
 	OldestPendingAgeSeconds float64 `json:"oldestPendingAgeSeconds"`
 }
 type persistReq struct {
+	parent   trace.SpanContext
 	event    Event
 	reserved int64
 	done     chan error
@@ -268,7 +272,7 @@ func (d *Durable) groupPersist(ctx context.Context, e Event) error {
 	}
 	e.RawPayload = nil
 	e.Policy = nil
-	req := &persistReq{event: e, done: make(chan error, 1), reserved: size}
+	req := &persistReq{parent: trace.SpanContextFromContext(ctx), event: e, done: make(chan error, 1), reserved: size}
 	d.batchMu.Lock()
 	d.pendingBatch = append(d.pendingBatch, req)
 	if d.flushing {
@@ -311,7 +315,7 @@ func (d *Durable) flushPendingBatches() {
 		d.batchMu.Unlock()
 
 		if len(batch) == 1 {
-			bctx, cancel := context.WithTimeout(context.Background(), WriteTimeout)
+			bctx, cancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), batch[0].parent), WriteTimeout)
 			err := Persist(bctx, d.Pool, batch[0].event)
 			cancel()
 			d.queuedBytes.Add(-batch[0].reserved)
@@ -320,7 +324,23 @@ func (d *Durable) flushPendingBatches() {
 		}
 
 		bctx, cancel := context.WithTimeout(context.Background(), WriteTimeout)
+		var links []trace.Link
+		for _, req := range batch {
+			if req.parent.IsSampled() {
+				links = append(links, trace.Link{SpanContext: req.parent})
+			}
+		}
+		var span trace.Span
+		if len(links) > 0 {
+			bctx, span = otel.Tracer("vmcp/audit").Start(bctx, "audit batch write", trace.WithLinks(links...))
+		}
 		err := persistBatch(bctx, d.Pool, batch)
+		if span != nil {
+			if err != nil {
+				span.SetStatus(codes.Error, "database operation failed")
+			}
+			span.End()
+		}
 		cancel()
 		if err == nil {
 			for _, r := range batch {
@@ -331,7 +351,7 @@ func (d *Durable) flushPendingBatches() {
 		}
 		// Fall back to individual persistence so a single bad event cannot fail valid peers.
 		for _, r := range batch {
-			ictx, icancel := context.WithTimeout(context.Background(), WriteTimeout)
+			ictx, icancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), r.parent), WriteTimeout)
 			persistErr := Persist(ictx, d.Pool, r.event)
 			d.queuedBytes.Add(-r.reserved)
 			r.done <- persistErr
@@ -518,7 +538,7 @@ func (d *Durable) Admit(ctx context.Context, e Event) (Event, error) {
 	if err != nil {
 		d.blocked.Add(1)
 		if d.Log != nil {
-			d.Log.Error("audit admission blocked", "operation_id", e.OperationID)
+			d.Log.ErrorContext(ctx, "audit admission blocked", "operation_id", e.OperationID)
 		}
 	}
 	return e, err
@@ -540,12 +560,15 @@ func (d *Durable) Complete(ctx context.Context, e Event) error {
 
 // Record is for standalone denials. Protected actions use Admit and Complete instead.
 func (d *Durable) Record(e Event) {
+	d.RecordContext(context.Background(), e)
+}
+func (d *Durable) RecordContext(ctx context.Context, e Event) {
 	e, err := Prepare(e)
 	if err == nil {
-		err = d.persist(context.Background(), e)
+		err = d.persist(context.WithoutCancel(ctx), e)
 	}
 	if err != nil && d.Log != nil {
-		d.Log.Error("audit event unavailable", "event_id", e.EventID)
+		d.Log.ErrorContext(ctx, "audit event unavailable", "event_id", e.EventID)
 	}
 }
 
@@ -599,7 +622,13 @@ type traceKey struct{}
 func WithTrace(ctx context.Context, parent string) context.Context {
 	return context.WithValue(ctx, traceKey{}, TraceID(parent))
 }
-func TraceFrom(ctx context.Context) string { v, _ := ctx.Value(traceKey{}).(string); return v }
+func TraceFrom(ctx context.Context) string {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		return sc.TraceID().String()
+	}
+	v, _ := ctx.Value(traceKey{}).(string)
+	return v
+}
 
 func ValidID(id string) bool { return uuidPattern.MatchString(id) }
 

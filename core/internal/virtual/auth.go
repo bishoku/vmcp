@@ -68,7 +68,7 @@ func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request,
 		if h.Audit != nil && h.Log != nil {
 			h.Log.InfoContext(r.Context(), "virtual server access denied", "virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action)
 		}
-		h.record(audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
+		h.record(r.Context(), audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
 		if status == http.StatusUnauthorized {
 			ch := `Bearer realm="vmcp"`
 			if h.JWT != nil {

@@ -62,7 +62,7 @@ and requires collector egress when NetworkPolicy is enabled.
 Existing deployments using `VMCP_OTEL_ENABLED=true` and a traces endpoint
 continue exporting traces. Explicit `VMCP_OTEL_ENABLED=false` or
 `OTEL_SDK_DISABLED=true` disables remote exports and preserves local scrape
-and stdout output. Sampling defaults to the local trace-ID ratio of 0.1.
+and stdout output. Sampling defaults to the local trace-ID ratio of 1.0 (100%) when trace export is enabled.
 `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` select an SDK sampler
 and take precedence over the legacy `VMCP_OTEL_SAMPLE_RATIO`.
 
@@ -76,19 +76,27 @@ the HTTP request ID in audit even without a trace exporter. A recognized
 can reject the request before the JSON-RPC body is read.
 
 The shared guarded HTTP transport creates a client span per outbound attempt
-through receipt of the response headers. To continue a REST/MCP trace inside a
-trusted downstream service, set `VMCP_TRACE_TRUSTED_ORIGINS` on the calling
-plane to comma-separated exact origins, for example
-`https://crm.example.internal,https://catalog.example.internal:8443`.
-Match the actual scheme and authority, including an explicit port when used.
-The setting controls W3C trace-context propagation and grants no network access.
-An empty setting keeps client spans local. The destination needs server-side
-tracing to report its part of the trace. The trusted Omni bridge propagates
-trace context separately. The guarded transport excludes baggage and records
-neither request URLs nor payloads.
+through receipt of the response headers. Guarded upstreams receive the current
+W3C `traceparent` by default when a valid trace context exists. Set
+`VMCP_TRACE_PROPAGATION=disabled` on the calling plane to suppress it.
+The other accepted value is `enabled`. Guarded requests strip supplied trace
+headers, baggage and tracestate. The trusted internal Omni bridge propagates
+trace context separately. Egress allowlists and redirect policy still apply.
+
+At the default ratio the collector can receive about ten times as many traces
+as at the previous 0.1 ratio for the same workload. Span count, SQL size and
+exporter throughput determine the actual volume. Collector-side tail sampling
+requires routing all spans of a trace to the same sampling collector. Operators
+can lower the SDK ratio to reduce application and transport costs.
 
 For traced operations, PostgreSQL pool acquisition and query execution have
-separate spans. They carry no SQL text, values, DSN or database error text.
+separate client spans. Query spans and batch query events expose the parameterized
+SQL template in `db.query.text`, capped at 4096 bytes. Bind arguments, DSNs and
+database error messages are excluded. The `db.client.operation.duration` histogram
+measures query and batch duration in seconds, including operations outside sampled
+traces. The guarded transport records time through receipt of response headers in
+`http.client.request.duration`. MCP dispatches increment `vmcp_mcp_requests_total`
+with a bounded method label.
 Compare these timings with pool saturation metrics. A virtual tool-call span
 records the MCP outcome even if HTTP returns 200. Omni search spans record
 the search mode and result count. Discovery workers record their outcome and

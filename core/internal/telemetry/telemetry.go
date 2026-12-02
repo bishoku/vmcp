@@ -7,6 +7,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type Registry struct {
 	gaugeMu            sync.RWMutex
 	gauges             func() map[string]float64
 	handler            http.Handler
+	mcpRequests        metric.Int64Counter
 	httpActive         metric.Int64UpDownCounter
 	httpErrors         metric.Int64Counter
 	httpDuration       metric.Float64Histogram
@@ -45,6 +47,10 @@ func route(path string) string {
 	switch {
 	case strings.HasPrefix(path, "/mcp/"):
 		return "mcp"
+	case strings.HasPrefix(path, "/internal/omni/"):
+		return "internal_omni"
+	case strings.HasPrefix(path, "/.well-known/"):
+		return "well_known"
 	case strings.HasPrefix(path, "/api/"):
 		return "api"
 	case path == "/healthz" || path == "/readyz":
@@ -88,21 +94,39 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		}
 		class := route(req.URL.Path)
 		attrs := metric.WithAttributes(attribute.String("route", class))
-		r.httpActive.Add(req.Context(), 1, attrs)
+
 		start := time.Now()
 		ctx := propagation.TraceContext{}.Extract(req.Context(), propagation.HeaderCarrier(req.Header))
 		ctx, span := otel.Tracer("vmcp/http").Start(ctx, class, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attribute.String("vmcp.route_class", class)))
 		defer span.End()
+		r.httpActive.Add(ctx, 1, attrs)
+		if span.IsRecording() {
+			method := req.Method
+			switch method {
+			case "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT":
+			default:
+				method = "_OTHER"
+			}
+			span.SetAttributes(attribute.String("http.request.method", method))
+		}
 		id := uuid.NewString()
 		ctx = context.WithValue(ctx, requestIDKey{}, id)
 		w.Header().Set("X-Request-Id", id)
 		span.SetAttributes(attribute.String("vmcp.request_id", id))
 		rw := &writer{ResponseWriter: w}
+		traced := req.WithContext(ctx)
 		defer func() {
 			elapsed := time.Since(start).Seconds()
 			code := rw.status
 			if code == 0 {
 				code = 200
+			}
+			if span.IsRecording() && traced.Pattern != "" {
+				_, pattern, ok := strings.Cut(traced.Pattern, " ")
+				if !ok {
+					pattern = traced.Pattern
+				}
+				span.SetAttributes(attribute.String("http.route", pattern))
 			}
 			span.SetAttributes(attribute.Int("http.response.status_code", code))
 			r.httpActive.Add(ctx, -1, attrs)
@@ -119,10 +143,10 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 			if code >= 500 {
 				level = slog.LevelError
 				span.SetStatus(codes.Error, "server error")
+				span.SetAttributes(attribute.String("error.type", strconv.Itoa(code)))
 			}
 			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", time.Since(start).Milliseconds())
 		}()
-		traced := req.WithContext(ctx)
 		traced.Header = req.Header.Clone()
 		propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(traced.Header))
 		next.ServeHTTP(rw, traced)

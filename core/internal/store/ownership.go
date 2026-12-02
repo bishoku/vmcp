@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
@@ -25,8 +26,14 @@ func AccessFrom(ctx context.Context) (Access, bool) {
 	a, ok := ctx.Value(accessKey{}).(Access)
 	return a, ok
 }
-func literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-func ownerPredicate(ctx context.Context, column string) string {
+
+type queryArgs []any
+
+func (args *queryArgs) bind(value any) string {
+	*args = append(*args, value)
+	return "$" + strconv.Itoa(len(*args))
+}
+func (args *queryArgs) ownerPredicate(ctx context.Context, column string) string {
 	a, ok := AccessFrom(ctx)
 	if !ok || a.Role == "admin" {
 		return "TRUE"
@@ -36,19 +43,15 @@ func ownerPredicate(ctx context.Context, column string) string {
 		parts = append(parts, column+" IS NULL")
 	}
 	if len(a.Groups) > 0 {
-		groups := make([]string, len(a.Groups))
-		for i, g := range a.Groups {
-			groups[i] = literal(g)
-		}
-		parts = append(parts, column+" IN (SELECT id FROM teams WHERE issuer="+literal(a.Issuer)+" AND group_value IN ("+strings.Join(groups, ",")+"))")
+		parts = append(parts, column+" IN (SELECT id FROM teams WHERE issuer="+args.bind(a.Issuer)+" AND group_value=ANY("+args.bind(a.Groups)+"::text[]))")
 	}
 	return "(" + strings.Join(parts, " OR ") + ")"
 }
-func vsPredicate(ctx context.Context, alias string) string {
+func (args *queryArgs) vsPredicate(ctx context.Context, alias string) string {
 	if HasConfigurationPolicy(ctx) {
-		return configurationSQL(ctx, "virtual_server", alias)
+		return args.configurationSQL(ctx, "virtual_server", alias)
 	}
-	return ownerPredicate(ctx, "(SELECT owner_team_id FROM projects WHERE id="+alias+".project_id)")
+	return args.ownerPredicate(ctx, "(SELECT owner_team_id FROM projects WHERE id="+alias+".project_id)")
 }
 func (t *Tx) checkOwner(ctx context.Context, team string) error {
 	a, ok := AccessFrom(ctx)
@@ -110,13 +113,17 @@ type Project struct {
 }
 
 func (t *Tx) ListTeams(ctx context.Context) ([]Team, error) {
-	predicate, manage := "TRUE", ownerPredicate(ctx, "id")
+	var args queryArgs
+	predicate, manage := "TRUE", "TRUE"
 	if v, ok := configurationFrom(ctx); ok {
-		predicate = configurationSQL(ctx, "team", "teams")
-		manage = configurationPermissionSQL(v.Policy, v.Who, "teams.manage", "team", "teams")
+		predicate = args.configurationSQL(ctx, "team", "teams")
+		manage = args.configurationPermissionSQL(v.Policy, v.Who, "teams.manage", "team", "teams")
+	} else {
+		manage = args.ownerPredicate(ctx, "id")
 	}
 
-	rows, err := t.q.Query(ctx, `SELECT slug,name,issuer,group_value,version,`+manage+` FROM teams WHERE `+predicate+` ORDER BY slug`)
+	q := `SELECT slug,name,issuer,group_value,version,` + manage + ` FROM teams WHERE ` + predicate + ` ORDER BY slug`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +158,9 @@ func (t *Tx) PutTeam(ctx context.Context, v Team) error {
 	return mapWriteErr(err, "team", v.Slug)
 }
 func (t *Tx) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := t.q.Query(ctx, `SELECT p.slug,p.name,COALESCE(t.slug,''),p.version FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE `+projectConfigurationPredicate(ctx)+` ORDER BY p.slug`)
+	var args queryArgs
+	q := `SELECT p.slug,p.name,COALESCE(t.slug,''),p.version FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE ` + args.projectConfigurationPredicate(ctx) + ` ORDER BY p.slug`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +214,9 @@ func (t *Tx) PutProject(ctx context.Context, v Project) error {
 
 // credentialPredicate prevents a scoped editor from controlling a key/binding
 // that also grants access outside their scope. Empty legacy grants remain default.
-func credentialPredicate(ctx context.Context, kind, alias string) string {
+func (args *queryArgs) credentialPredicate(ctx context.Context, kind, alias string) string {
 	if HasConfigurationPolicy(ctx) {
-		return configurationCredentialSQL(ctx, kind, alias)
+		return args.configurationCredentialSQL(ctx, kind, alias)
 	}
 	a, ok := AccessFrom(ctx)
 	if !ok || a.Role == "admin" {
@@ -218,7 +227,7 @@ func credentialPredicate(ctx context.Context, kind, alias string) string {
 		table, col = "identity_binding_servers", "binding_id"
 	}
 	base := "SELECT 1 FROM " + table + " g JOIN virtual_servers v ON v.id=g.virtual_server_id WHERE g." + col + "=" + alias + ".id"
-	pred := "NOT EXISTS (" + base + " AND NOT " + vsPredicate(ctx, "v") + ")"
+	pred := "NOT EXISTS (" + base + " AND NOT " + args.vsPredicate(ctx, "v") + ")"
 	if a.Role == "team" || (a.Role == "viewer" && a.Write) {
 		pred += " AND EXISTS (" + base + ")"
 	}
@@ -233,7 +242,9 @@ func (t *Tx) checkCredential(ctx context.Context, kind, id string) error {
 		table = "identity_bindings"
 	}
 	var ok bool
-	err := t.q.QueryRow(ctx, `SELECT `+credentialPredicate(ctx, kind, "k")+` FROM `+table+` k WHERE k.id=$1::uuid`, id).Scan(&ok)
+	args := queryArgs{id}
+	q := `SELECT ` + args.credentialPredicate(ctx, kind, "k") + ` FROM ` + table + ` k WHERE k.id=$1::uuid`
+	err := t.q.QueryRow(ctx, q, args...).Scan(&ok)
 	if err != nil {
 		return err
 	}

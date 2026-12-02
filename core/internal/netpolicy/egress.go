@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"net"
@@ -22,11 +23,11 @@ import (
 )
 
 type Policy struct {
-	traceOrigins map[string]bool
-	prefixes     []netip.Prefix
-	hosts        map[string]bool
-	lookup       func(context.Context, string, string) ([]netip.Addr, error)
-	dial         func(context.Context, string, string) (net.Conn, error)
+	disablePropagation bool
+	prefixes           []netip.Prefix
+	hosts              map[string]bool
+	lookup             func(context.Context, string, string) ([]netip.Addr, error)
+	dial               func(context.Context, string, string) (net.Conn, error)
 }
 
 // FromEnv captures an immutable policy. Public unicast destinations are allowed
@@ -35,13 +36,12 @@ func FromEnv() (*Policy, error) {
 	p := &Policy{hosts: map[string]bool{}, lookup: net.DefaultResolver.LookupNetIP}
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	p.dial = d.DialContext
-	p.traceOrigins = make(map[string]bool)
-	for _, origin := range split(os.Getenv("VMCP_TRACE_TRUSTED_ORIGINS")) {
-		u, err := url.Parse(origin)
-		if err != nil || ValidateURL(origin) != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery {
-			return nil, fmt.Errorf("%w: expected exact HTTP origin in VMCP_TRACE_TRUSTED_ORIGINS", ErrInvalidPolicy)
-		}
-		p.traceOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+	switch os.Getenv("VMCP_TRACE_PROPAGATION") {
+	case "", "enabled":
+	case "disabled":
+		p.disablePropagation = true
+	default:
+		return nil, fmt.Errorf("%w: VMCP_TRACE_PROPAGATION must be enabled or disabled", ErrInvalidPolicy)
 	}
 	for _, entry := range split(os.Getenv("VMCP_EGRESS_ALLOW_CIDRS")) {
 		prefix, err := netip.ParsePrefix(entry)
@@ -165,8 +165,9 @@ func (p *Policy) DialContext(ctx context.Context, network, address string) (net.
 }
 
 type guarded struct {
-	base   *http.Transport
-	policy *Policy
+	duration metric.Float64Histogram
+	base     *http.Transport
+	policy   *Policy
 }
 
 func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -179,17 +180,24 @@ func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	ctx, span := otel.Tracer("vmcp/http").Start(r.Context(), "outbound HTTP", trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 	req := r.Clone(ctx)
-	req.Header.Del("Traceparent")
-	req.Header.Del("Tracestate")
-	req.Header.Del("Baggage")
-	if g.policy.traceOrigins[strings.ToLower(req.URL.Scheme+"://"+req.URL.Host)] {
+	for key := range req.Header {
+		if strings.EqualFold(key, "traceparent") || strings.EqualFold(key, "tracestate") || strings.EqualFold(key, "baggage") {
+			delete(req.Header, key)
+		}
+	}
+	if !g.policy.disablePropagation {
 		propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
+		req.Header.Del("Tracestate")
 	}
 	switch req.Method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
 		span.SetAttributes(attribute.String("http.request.method", req.Method))
 	}
+	start := time.Now()
 	res, err := g.base.RoundTrip(req)
+	if g.duration != nil {
+		g.duration.Record(ctx, time.Since(start).Seconds())
+	}
 	if err != nil {
 		span.SetStatus(codes.Error, "transport failure")
 	} else {
@@ -247,7 +255,7 @@ func guardClient(base *http.Client, shared bool) *http.Client {
 		client.Transport = guardTransport(tr, p)
 		return &client
 	}
-	key := os.Getenv("VMCP_EGRESS_ALLOW_CIDRS") + "\x00" + os.Getenv("VMCP_EGRESS_ALLOW_HOSTS") + "\x00" + os.Getenv("VMCP_TRACE_TRUSTED_ORIGINS")
+	key := os.Getenv("VMCP_EGRESS_ALLOW_CIDRS") + "\x00" + os.Getenv("VMCP_EGRESS_ALLOW_HOSTS") + "\x00" + os.Getenv("VMCP_TRACE_PROPAGATION")
 	cache.Lock()
 	byBase := cache.transports[key]
 	if byBase == nil {
@@ -280,7 +288,11 @@ func guardTransport(tr *http.Transport, p *Policy) *guarded {
 	clone.DialContext = p.DialContext
 	clone.DialTLSContext = nil
 	clone.DialTLS = nil
-	return &guarded{clone, p}
+	duration, err := otel.Meter("vmcp/http").Float64Histogram("http.client.request.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60))
+	if err != nil {
+		otel.Handle(err)
+	}
+	return &guarded{base: clone, policy: p, duration: duration}
 }
 
 // Transition ranges can route embedded IPv4 destinations around address checks.

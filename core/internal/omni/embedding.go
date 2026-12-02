@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go.opentelemetry.io/otel"
 	"io"
 	"log/slog"
 	"math"
@@ -38,7 +39,9 @@ func NewHTTPEmbedder(endpoint, model, key string, insecureSkipVerify bool) (*HTT
 func (e *HTTPEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	return e.embed(ctx, texts, e.Profile.DocumentPrefix)
 }
-func (e *HTTPEmbedder) embed(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
+func (e *HTTPEmbedder) embed(ctx context.Context, texts []string, prefix string) (result [][]float32, providerErr error) {
+	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "omni embedding")
+	defer func() { endProviderSpan(span, providerErr) }()
 	input := make([]string, len(texts))
 	for i, s := range texts {
 		r := []rune(s)

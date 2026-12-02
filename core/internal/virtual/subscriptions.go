@@ -215,7 +215,7 @@ func (h *Handler) runClaimedSubscription(parent context.Context, owner, sid, uri
 		h.Metrics.Background("subscription", outcome)
 		if h.Log != nil {
 			if outcome == "error" {
-				h.Log.Warn("background subscription ended", "upstream", up.Slug, "virtual_server", sess.slug, "outcome", outcome, "reason", reason)
+				h.Log.WarnContext(ctx, "background subscription ended", "upstream", up.Slug, "virtual_server", sess.slug, "outcome", outcome, "reason", reason)
 			} else {
 				h.Log.Debug("background subscription ended", "upstream", up.Slug, "virtual_server", sess.slug, "outcome", outcome, "reason", reason)
 			}

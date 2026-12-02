@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -40,7 +42,14 @@ type challengeError struct {
 
 func (e *challengeError) Unwrap() error { return e.HTTPError }
 func (e *HTTPError) Error() string      { return fmt.Sprintf("gateway request failed (%d)", e.Status) }
-func (b *Backend) Request(ctx context.Context, method, path, token, ip, parent string, body any, out any) error {
+func (b *Backend) Request(ctx context.Context, method, path, token, ip, parent string, body any, out any) (requestErr error) {
+	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "gateway request", trace.WithSpanKind(trace.SpanKindClient))
+	defer func() {
+		if requestErr != nil {
+			span.SetStatus(codes.Error, "gateway request failed")
+		}
+		span.End()
+	}()
 	var data []byte
 	var err error
 	if body != nil {
@@ -57,8 +66,7 @@ func (b *Backend) Request(ctx context.Context, method, path, token, ip, parent s
 		input["_audit_ticket"], _ = json.Marshal(ticket)
 		data, _ = json.Marshal(input)
 	}
-	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "gateway request", trace.WithSpanKind(trace.SpanKindClient))
-	defer span.End()
+
 	r, err := http.NewRequestWithContext(ctx, method, b.URL+path, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -81,6 +89,7 @@ func (b *Backend) Request(ctx context.Context, method, path, token, ip, parent s
 		return errors.New("gateway unavailable")
 	}
 	defer res.Body.Close()
+	span.SetAttributes(attribute.Int("http.response.status_code", res.StatusCode))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if res.StatusCode == 401 && strings.Contains(res.Header.Get("WWW-Authenticate"), "insufficient_user_authentication") {
 			return &challengeError{&HTTPError{401}, res.Header.Get("WWW-Authenticate")}

@@ -101,11 +101,21 @@ func (i *Index) Run(ctx context.Context, b *Backend, interval time.Duration) {
 func (i *Index) Refresh(ctx context.Context, b *Backend) {
 	i.runMu.Lock()
 	defer i.runMu.Unlock()
+	ctx, span := otel.Tracer("vmcp/omni").Start(ctx, "omni index refresh")
+	defer span.End()
 	i.mu.Lock()
 	i.status.Refreshing = true
 	i.mu.Unlock()
 	errText := ""
-	defer func() { i.mu.Lock(); i.status.Refreshing = false; i.status.Error = errText; i.mu.Unlock() }()
+	defer func() {
+		if errText != "" {
+			span.SetStatus(codes.Error, "refresh failed")
+		}
+		i.mu.Lock()
+		i.status.Refreshing = false
+		i.status.Error = errText
+		i.mu.Unlock()
+	}()
 	var catalog Catalog
 	if err := b.Request(ctx, "GET", "/internal/omni/catalog", "", "", "", nil, &catalog); err != nil {
 		i.catalogLog.report(ctx, "catalog_refresh", err)
