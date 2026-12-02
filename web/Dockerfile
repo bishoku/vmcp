@@ -14,6 +14,7 @@ ENV VMCP_CONTROL_PLANE_URL=http://control-plane:8081
 ENV NGINX_ENVSUBST_FILTER=^VMCP_CONTROL_PLANE_URL$
 ENV NGINX_ENTRYPOINT_QUIET_LOGS=1
 RUN apk add --no-cache --upgrade 'libssl3>=3.5.9-r2' 'libcrypto3>=3.5.9-r2' \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
     && rm /etc/nginx/conf.d/default.conf \
     && sed -i '/^user /d; s@^pid .*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf \
     && chown -R 65532:65532 /etc/nginx/conf.d /var/cache/nginx

@@ -11,7 +11,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type traceHandler struct{ slog.Handler }
+type traceHandler struct {
+	slog.Handler
+	nativeIDs bool
+}
 
 type levelHandler struct {
 	slog.Handler
@@ -43,7 +46,7 @@ func (h traceHandler) Handle(ctx context.Context, record slog.Record) error {
 	if id != "" {
 		record.AddAttrs(slog.String("request_id", id))
 	}
-	if span.IsValid() {
+	if span.IsValid() && !h.nativeIDs {
 		record.AddAttrs(slog.String("trace_id", span.TraceID().String()), slog.String("span_id", span.SpanID().String()))
 	}
 	return h.Handler.Handle(ctx, record)
@@ -53,10 +56,10 @@ func (h traceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	for i, a := range attrs {
 		safe[i] = safeLogAttr(a)
 	}
-	return traceHandler{h.Handler.WithAttrs(safe)}
+	return traceHandler{h.Handler.WithAttrs(safe), h.nativeIDs}
 }
 func (h traceHandler) WithGroup(name string) slog.Handler {
-	return traceHandler{h.Handler.WithGroup(name)}
+	return traceHandler{h.Handler.WithGroup(name), h.nativeIDs}
 }
 func NewLogger(service string) (*slog.Logger, error) {
 	return newLogger(service, nil)
@@ -75,11 +78,11 @@ func newLogger(service string, extra slog.Handler) (*slog.Logger, error) {
 	default:
 		return nil, errors.New("VMCP_LOG_LEVEL must be DEBUG, INFO, WARN or ERROR")
 	}
-	var h slog.Handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
+	var h slog.Handler = traceHandler{Handler: slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})}
 	if extra != nil {
-		h = slog.NewMultiHandler(h, levelHandler{extra, level})
+		h = slog.NewMultiHandler(h, traceHandler{levelHandler{extra, level}, true})
 	}
-	return slog.New(traceHandler{h}).With("service", service), nil
+	return slog.New(h).With("service", service), nil
 }
 
 // Unknown errors can embed DSNs, URLs or payloads. Preserve their type; callers

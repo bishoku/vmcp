@@ -6,6 +6,8 @@ import (
 	"errors"
 	"github.com/bishoku/vmcp/core/internal/correlation"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"strings"
 	"sync"
@@ -18,7 +20,8 @@ import (
 
 // Event is one audited action. Payload is optional and never included in metadata queries.
 type Event struct {
-	Access *AccessContext
+	parentSpan trace.SpanContext
+	Access     *AccessContext
 	correlation.IDs
 	Mode                 string
 	PolicyRevision       int64
@@ -112,6 +115,10 @@ func (w *Writer) Dropped() int64 { return w.dropped.Load() }
 
 // Record queues an event.
 func (w *Writer) Record(e Event) {
+	w.RecordContext(context.Background(), e)
+}
+func (w *Writer) RecordContext(ctx context.Context, e Event) {
+	e.parentSpan = trace.SpanContextFromContext(ctx)
 	e.RawPayload = nil
 	e.Policy = nil
 	if e.Mode == "" {
@@ -170,6 +177,17 @@ func (w *Writer) run(ctx context.Context) {
 	flush := func(fctx context.Context) error {
 		if len(batch) == 0 {
 			return nil
+		}
+		var links []trace.Link
+		for _, e := range batch {
+			if e.parentSpan.IsSampled() && len(links) < 64 {
+				links = append(links, trace.Link{SpanContext: e.parentSpan})
+			}
+		}
+		var span trace.Span
+		if len(links) > 0 {
+			fctx, span = otel.Tracer("vmcp/audit").Start(fctx, "audit flush", trace.WithNewRoot(), trace.WithLinks(links...))
+			defer span.End()
 		}
 		err := write(fctx, batch)
 		if err != nil {

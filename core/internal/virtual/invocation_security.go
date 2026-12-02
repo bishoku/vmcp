@@ -26,7 +26,7 @@ const InvocationOperationKey = "io.vmcp/operationId"
 func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, snap *config.Snapshot, vs config.VirtualServer, owner Owner, upstream, tool string, raw, meta json.RawMessage, executionContext ...any) bool {
 	rule, err := snap.InvocationSecurity.Effective(upstream, tool)
 	deny := func(status int, reason string, data any) bool {
-		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: owner.Issuer, Subject: owner.Subject, Status: "denied", Reason: reason})
+		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: owner.Issuer, Subject: owner.Subject, Status: "denied", Reason: reason})
 		response := mcp.NewErrorResponse(msg.ID, -32004, reason)
 		response.Error.Data, _ = json.Marshal(data)
 		writeMessage(w, status, response)
@@ -168,7 +168,7 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 		if external && name == rule.Identity.Service && (d.VerifiedUser == nil || d.VerifiedUser.Subject != req.User.Subject || d.VerifiedUser.Issuer != req.User.Issuer || (rule.StepUp != nil && !externalAssurance(*rule.StepUp, *d.VerifiedUser))) {
 			return deny(403, "verified user changed before execution", nil)
 		}
-		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: req.User.Issuer, Subject: req.User.Subject, Status: "ok", Reason: fmt.Sprintf("invocation approval service=%s approval=%s operation=%s policy=%d", name, d.ApprovalID, operation, snap.InvocationSecurity.Revision)})
+		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: req.User.Issuer, Subject: req.User.Subject, Status: "ok", Reason: fmt.Sprintf("invocation approval service=%s approval=%s operation=%s policy=%d", name, d.ApprovalID, operation, snap.InvocationSecurity.Revision)})
 	}
 	return true
 }
@@ -256,7 +256,7 @@ func (h *Handler) preflightInvocation(ctx context.Context, w http.ResponseWriter
 	}
 	id, _ := ctx.Value(assuranceKey{}).(invocation.Identity)
 	recordDenied := func(reason string) {
-		h.record(audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: id.Mode, ActorID: id.CredentialID, Issuer: id.Issuer, Subject: id.Subject, Status: "denied", Reason: reason})
+		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: id.Mode, ActorID: id.CredentialID, Issuer: id.Issuer, Subject: id.Subject, Status: "denied", Reason: reason})
 	}
 	if id.Mode != "oauth" || id.Subject == "" {
 		recordDenied("user authentication required")

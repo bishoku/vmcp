@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"io"
 	"net/http"
 	"strings"
@@ -223,15 +224,17 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 			response = mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "operation failed; consult correlated audit evidence")
 		}
 		raw, _ := json.Marshal(response)
-		finishCtx, finishCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer finishCancel()
 		if err := h.Delivery.Append(finishCtx, op, raw, true); err != nil && h.Log != nil {
-			h.Log.Error("MCP completion delivery unavailable", "operation_id", op.ID)
+			h.Log.ErrorContext(finishCtx, "MCP completion delivery unavailable", "operation_id", op.ID)
 		}
 		cancel()
 		<-heartbeatDone
 	}()
-	w.Header().Set("X-Request-Id", op.ID)
+	if telemetry.RequestID(requestCtx) == "" {
+		w.Header().Set("X-Request-Id", op.ID)
+	}
 	h.serveStream(w, r, sess, op.Stream, 0, true)
 }
 

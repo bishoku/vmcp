@@ -17,12 +17,12 @@ func WithAuditPolicy(ctx context.Context, p authz.Policy, who authz.Principal) c
 	return context.WithValue(ctx, auditPolicyKey{}, auditPolicy{p, who})
 }
 
-// SQL predicates are generated from validated policy data using quoted literals.
+// SQL predicates are generated from validated policy data using bind parameters.
 // They run before pagination and grouping; no payload columns are referenced.
-func auditPermissionSQL(p authz.Policy, who authz.Principal, permission string) string {
-	return auditPermissionSQLFor(p, who, permission, "audit_events")
+func (args *queryArgs) auditPermissionSQL(p authz.Policy, who authz.Principal, permission string) string {
+	return args.auditPermissionSQLFor(p, who, permission, "audit_events")
 }
-func auditPermissionSQLFor(p authz.Policy, who authz.Principal, permission, alias string) string {
+func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal, permission, alias string) string {
 	if alias != "audit_events" && alias != "o" {
 		return "FALSE"
 	}
@@ -54,14 +54,14 @@ func auditPermissionSQLFor(p authz.Policy, who authz.Principal, permission, alia
 			match = "TRUE"
 			tenant = append(tenant, "TRUE")
 		case "team":
-			match = "COALESCE(d.owner_team_id::text,'')=" + literal(a.Scope.ID)
+			match = "COALESCE(d.owner_team_id::text,'')=" + args.bind(a.Scope.ID)
 		case "project":
-			match = "d.project_id::text=" + literal(a.Scope.ID) + " AND COALESCE(d.owner_team_id::text,'')=" + literal(a.Scope.OwnerTeam)
+			match = "d.project_id::text=" + args.bind(a.Scope.ID) + " AND COALESCE(d.owner_team_id::text,'')=" + args.bind(a.Scope.OwnerTeam)
 		case "unmanaged":
 			match = "d.owner_team_id IS NULL"
 		case "upstream", "virtual_server":
 			if a.Scope.Epoch != "" {
-				match = "d.resource_kind=" + literal(a.Scope.Kind) + " AND d.resource_id::text=" + literal(a.Scope.ID) + " AND d.epoch_id::text=" + literal(a.Scope.Epoch)
+				match = "d.resource_kind=" + args.bind(a.Scope.Kind) + " AND d.resource_id::text=" + args.bind(a.Scope.ID) + " AND d.epoch_id::text=" + args.bind(a.Scope.Epoch)
 			}
 		}
 		domains = append(domains, "COALESCE(("+match+"),FALSE)")
@@ -94,5 +94,5 @@ func auditPermissionSQLFor(p authz.Policy, who authz.Principal, permission, alia
 		}
 	}
 	legacy := `(NOT EXISTS(SELECT 1 FROM audit_access_contexts c WHERE c.event_id=` + alias + `.event_id) OR EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='legacy')) AND ` + anyTenant + ` AND ` + legacyGrant
-	return "(" + alias + ".tenant_id=" + literal(p.Tenant) + " AND ((" + resource + ") OR (" + tenantCase + ") OR (" + legacy + ")))"
+	return "(" + alias + ".tenant_id=" + args.bind(p.Tenant) + " AND ((" + resource + ") OR (" + tenantCase + ") OR (" + legacy + ")))"
 }

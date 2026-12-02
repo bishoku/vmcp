@@ -185,11 +185,12 @@ func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) 
 	if err := t.checkVSAccess(ctx, slug); err != nil {
 		return nil, err
 	}
-	q := vsSelect + ` AND v.slug = $1 AND ` + vsPredicate(ctx, "v")
+	args := queryArgs{slug}
+	q := vsSelect + ` AND v.slug = $1 AND ` + args.vsPredicate(ctx, "v")
 	if lock {
 		q += ` FOR UPDATE OF v`
 	}
-	r, err := scanVS(t.q.QueryRow(ctx, q, slug))
+	r, err := scanVS(t.q.QueryRow(ctx, q, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierror.NotFound("virtual server", slug)
 	}
@@ -222,9 +223,11 @@ func (t *Tx) GetVirtualServer(ctx context.Context, slug string) (*VirtualServer,
 
 // ListVirtualServers pages through virtual servers ordered by slug.
 func (t *Tx) ListVirtualServers(ctx context.Context, after string, limit int, enabled *bool) ([]VirtualServer, bool, error) {
-	rows, err := t.q.Query(ctx, vsSelect+` AND `+vsPredicate(ctx, "v")+`
+	args := queryArgs{after, enabled, limit + 1}
+	q := vsSelect + ` AND ` + args.vsPredicate(ctx, "v") + `
 		AND v.slug > $1 AND ($2::boolean IS NULL OR v.enabled = $2)
-		ORDER BY v.slug LIMIT $3`, after, enabled, limit+1)
+		ORDER BY v.slug LIMIT $3`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
 	}

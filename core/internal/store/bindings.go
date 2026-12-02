@@ -143,7 +143,9 @@ func (t *Tx) GetBinding(ctx context.Context, slug string) (*Binding, error) {
 
 // ListBindings pages through bindings ordered by slug.
 func (t *Tx) ListBindings(ctx context.Context, after string, limit int) ([]Binding, bool, error) {
-	rows, err := t.q.Query(ctx, bindingSelect+` AND `+credentialPredicate(ctx, "binding", "b")+` AND b.slug > $1 ORDER BY b.slug LIMIT $2`, after, limit+1)
+	args := queryArgs{after, limit + 1}
+	q := bindingSelect + ` AND ` + args.credentialPredicate(ctx, "binding", "b") + ` AND b.slug > $1 ORDER BY b.slug LIMIT $2`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
 	}

@@ -48,18 +48,21 @@ func testHTTPExport(t *testing.T) {
 	defer collector.Close()
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
 	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-test=ok")
-	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+	t.Setenv("OTEL_TRACES_SAMPLER", "")
+	t.Setenv("VMCP_OTEL_SAMPLE_RATIO", "")
 	t.Setenv("OTEL_SERVICE_NAME", "configured-service")
 	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "600000")
 	sdk, err := Start(t.Context(), "test", "dev")
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := httptest.NewRequest("GET", "/api/example", nil)
+	req.Header.Set("traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-00")
 	sdk.Metrics.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sdk.Log.InfoContext(r.Context(), "completed", "error", errors.New("secret-payload"))
 		sdk.Log.DebugContext(r.Context(), "filtered-debug")
 		sdk.Metrics.BeginOperation(Operation{Family: "virtual_requests", VirtualServer: "demo"})("ok")
-	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/example", nil))
+	})).ServeHTTP(httptest.NewRecorder(), req)
 	_ = scrapeOperations(sdk.Metrics)
 	sdk.Close()
 	lock.Lock()
@@ -86,6 +89,11 @@ func testHTTPExport(t *testing.T) {
 	record := lr.ResourceLogs[0].ScopeLogs[0].LogRecords[0]
 	if !bytes.Equal(span.TraceId, record.TraceId) || !bytes.Equal(span.SpanId, record.SpanId) || len(record.TraceId) != 16 {
 		t.Fatal("log is not correlated to request span")
+	}
+	for _, attr := range record.Attributes {
+		if attr.Key == "trace_id" || attr.Key == "span_id" {
+			t.Fatalf("duplicate native log correlation %s", attr.Key)
+		}
 	}
 	counts := map[string]uint64{}
 	for _, res := range mr.ResourceMetrics {

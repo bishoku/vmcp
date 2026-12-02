@@ -204,11 +204,12 @@ func (t *Tx) getUpstream(ctx context.Context, slug string, lock bool) (*upstream
 	if err := t.checkUpstreamAccess(ctx, slug); err != nil {
 		return nil, err
 	}
-	q := upstreamSelect + ` AND u.slug = $1 AND ` + upstreamConfigurationPredicate(ctx)
+	args := queryArgs{slug}
+	q := upstreamSelect + ` AND u.slug = $1 AND ` + args.upstreamConfigurationPredicate(ctx)
 	if lock {
 		q += ` FOR UPDATE OF u`
 	}
-	r, err := t.scanUpstream(t.q.QueryRow(ctx, q, slug))
+	r, err := t.scanUpstream(t.q.QueryRow(ctx, q, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierror.NotFound("upstream", slug)
 	}
@@ -235,9 +236,11 @@ func (t *Tx) GetUpstream(ctx context.Context, slug string) (*Upstream, error) {
 
 // ListUpstreams pages through upstreams ordered by slug.
 func (t *Tx) ListUpstreams(ctx context.Context, after string, limit int, enabled *bool) ([]Upstream, bool, error) {
-	rows, err := t.q.Query(ctx, upstreamSelect+` AND `+upstreamConfigurationPredicate(ctx)+`
+	args := queryArgs{after, enabled, limit + 1}
+	q := upstreamSelect + ` AND ` + args.upstreamConfigurationPredicate(ctx) + `
 		AND u.slug > $1 AND ($2::boolean IS NULL OR u.enabled = $2)
-		ORDER BY u.slug LIMIT $3`, after, enabled, limit+1)
+		ORDER BY u.slug LIMIT $3`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
 	}

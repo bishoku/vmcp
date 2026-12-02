@@ -160,7 +160,7 @@ func (h *Handler) omniAccess(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !matched {
-		h.record(audit.Event{Method: r.Method, Status: "denied", Reason: "no accessible virtual server", ClientIP: h.ipString(r), Action: "omni/discovery"})
+		h.record(r.Context(), audit.Event{Method: r.Method, Status: "denied", Reason: "no accessible virtual server", ClientIP: h.ipString(r), Action: "omni/discovery"})
 		http.Error(w, "no accessible virtual server", 403)
 		return
 	}

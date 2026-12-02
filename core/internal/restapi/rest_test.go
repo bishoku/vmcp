@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"net/http"
@@ -227,11 +228,15 @@ func TestRESTTracePropagationAndPrivacy(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	otel.SetTracerProvider(provider)
 	defer otel.SetTracerProvider(old)
-	ctx, parent := provider.Tracer("test").Start(context.Background(), "incoming")
+	incoming := propagation.TraceContext{}.Extract(t.Context(), propagation.MapCarrier{
+		"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+		"tracestate":  "vendor=private",
+	})
+	ctx, parent := provider.Tracer("test").Start(incoming, "incoming")
 	defer parent.End()
-	for _, origin := range []string{"", server.URL} {
-		t.Setenv("VMCP_TRACE_TRUSTED_ORIGINS", origin)
-		_, err := compiled.Execute(ctx, server.URL, "lookup", json.RawMessage(`{"id":1,"q":"sensitive"}`), map[string]string{"Baggage": "secret=value"}, tlsconf.Settings{}, Identity{}, nil)
+	for _, mode := range []string{"", "enabled", "disabled"} {
+		t.Setenv("VMCP_TRACE_PROPAGATION", mode)
+		_, err := compiled.Execute(ctx, server.URL, "lookup", json.RawMessage(`{"id":1,"q":"sensitive"}`), map[string]string{"Baggage": "secret=value", "Tracestate": "vendor=private", "Traceparent": "bogus"}, tlsconf.Settings{}, Identity{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,10 +247,10 @@ func TestRESTTracePropagationAndPrivacy(t *testing.T) {
 			t.Fatal("missing client child span")
 		}
 		want := ""
-		if origin != "" {
+		if mode != "disabled" {
 			want = "00-" + span.SpanContext().TraceID().String() + "-" + span.SpanContext().SpanID().String() + "-01"
 		}
-		if hdr.Get("traceparent") != want || hdr.Get("baggage") != "" {
+		if hdr.Get("traceparent") != want || hdr.Get("baggage") != "" || hdr.Get("tracestate") != "" {
 			t.Fatal("unexpected outbound trace headers")
 		}
 		for _, a := range span.Attributes() {

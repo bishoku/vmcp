@@ -24,7 +24,9 @@ type ToolGrant struct {
 }
 
 func (t *Tx) ListToolGrants(ctx context.Context) ([]ToolGrant, error) {
-	rows, err := t.q.Query(ctx, `SELECT v.slug,u.slug,g.tool_name,g.status,g.reason,g.actor,g.version,p.slug,COALESCE(pt.slug,''),COALESCE(ut.slug,''),`+configurationGrantDecisionSQL(ctx)+` FROM tool_grants g JOIN virtual_servers v ON v.id=g.virtual_server_id JOIN upstreams u ON u.id=g.upstream_id JOIN projects p ON p.id=v.project_id LEFT JOIN teams pt ON pt.id=p.owner_team_id LEFT JOIN teams ut ON ut.id=u.owner_team_id WHERE (`+vsPredicate(ctx, "v")+` OR `+upstreamConfigurationPredicate(ctx)+`) ORDER BY v.slug,u.slug,g.tool_name`)
+	var args queryArgs
+	q := `SELECT v.slug,u.slug,g.tool_name,g.status,g.reason,g.actor,g.version,p.slug,COALESCE(pt.slug,''),COALESCE(ut.slug,''),` + args.configurationGrantDecisionSQL(ctx) + ` FROM tool_grants g JOIN virtual_servers v ON v.id=g.virtual_server_id JOIN upstreams u ON u.id=g.upstream_id JOIN projects p ON p.id=v.project_id LEFT JOIN teams pt ON pt.id=p.owner_team_id LEFT JOIN teams ut ON ut.id=u.owner_team_id WHERE (` + args.vsPredicate(ctx, "v") + ` OR ` + args.upstreamConfigurationPredicate(ctx) + `) ORDER BY v.slug,u.slug,g.tool_name`
+	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

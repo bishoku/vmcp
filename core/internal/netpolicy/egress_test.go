@@ -13,6 +13,12 @@ import (
 	"testing"
 )
 
+func TestInvalidTracePropagation(t *testing.T) {
+	t.Setenv("VMCP_TRACE_PROPAGATION", "invalid")
+	if _, err := FromEnv(); !errors.Is(err, ErrInvalidPolicy) {
+		t.Fatalf("expected invalid trace propagation policy, got %v", err)
+	}
+}
 func policy(t *testing.T, cidrs, hosts string) *Policy {
 	t.Helper()
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", cidrs)

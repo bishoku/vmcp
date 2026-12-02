@@ -106,7 +106,7 @@ func (s *Server) RunMockUpstreams(ctx context.Context) {
 		err := s.syncMocks(bounded, "")
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			s.Log.Warn("mock upstream reconciliation failed", "err", err)
+			s.Log.WarnContext(ctx, "mock upstream reconciliation failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():

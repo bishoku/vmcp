@@ -192,6 +192,9 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ctx, dispatchSpan := h.Metrics.MCPRequest(ctx, msg.Method)
+	defer dispatchSpan.End()
+	r = r.WithContext(ctx)
 	var lastVerified atomic.Int64
 	ctx = context.WithValue(ctx, dialHookKey{}, func() {
 		lastVerified.Store(0)
@@ -240,7 +243,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if owner.Mode == discoveryOwnerMode && !discoveryMethodAllowed(msg) {
-		h.record(audit.Event{RequestID: telemetry.RequestID(ctx), TraceID: audit.TraceFrom(ctx), Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
+		h.record(ctx, audit.Event{RequestID: telemetry.RequestID(ctx), TraceID: audit.TraceFrom(ctx), Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
 		http.Error(w, "discovery key permits tool catalog access only", http.StatusForbidden)
 		return
 	}
@@ -449,7 +452,19 @@ func (h *Handler) initialize(ctx context.Context, w http.ResponseWriter, msg *mc
 	})
 }
 
-func (h *Handler) record(e audit.Event) {
+func (h *Handler) record(ctx context.Context, e audit.Event) {
+	if e.RequestID == "" {
+		e.RequestID = telemetry.RequestID(ctx)
+	}
+	if e.TraceID == "" {
+		e.TraceID = audit.TraceFrom(ctx)
+	}
+	if rec, ok := h.Audit.(interface {
+		RecordContext(context.Context, audit.Event)
+	}); ok {
+		rec.RecordContext(ctx, e)
+		return
+	}
 	if h.Audit != nil {
 		h.Audit.Record(e)
 	}
@@ -488,7 +503,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		ev.RequestID = parent.RequestID
 		ev.Policy = parent.Policy
 	}
-	if requestID, ok := ctx.Value(deliveryRequestKey{}).(string); ok {
+	if requestID, ok := ctx.Value(deliveryRequestKey{}).(string); ok && ev.RequestID == "" {
 		ev.RequestID = requestID
 	}
 	var responsePayload json.RawMessage
@@ -513,7 +528,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 				return false
 			}
 		} else {
-			h.record(ev)
+			h.record(ctx, ev)
 		}
 		return true
 	}
@@ -634,6 +649,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		}
 	}
 	if !h.enforceInvocation(ctx, w, msg, snap, vs, sess.owner, up.ID, vt.UpstreamName, args, p.Meta, selectedMeta, dynamicHeaders) {
+		span.SetAttributes(attribute.String("vmcp.outcome", "denied"))
 		return
 	}
 	rule, _ := snap.InvocationSecurity.Effective(up.ID, vt.UpstreamName)
@@ -649,6 +665,8 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			w.Header().Set("X-Request-Id", ev.RequestID)
 		}
 		if err != nil {
+			span.SetAttributes(attribute.String("vmcp.outcome", "error"))
+			span.SetStatus(codes.Error, "audit admission unavailable")
 			http.Error(w, "audit admission unavailable", 503)
 			return
 		}

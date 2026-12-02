@@ -270,7 +270,7 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	ev := audit.Event{RequestID: telemetry.RequestID(ctx), Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method, ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: msg.Method, Target: vs.Slug, Upstream: up.Slug, TraceID: audit.TraceFrom(ctx)}
-	if id, ok := ctx.Value(deliveryRequestKey{}).(string); ok {
+	if id, ok := ctx.Value(deliveryRequestKey{}).(string); ok && ev.RequestID == "" {
 		ev.RequestID = id
 	}
 	ev.Scope = "virtual"
@@ -341,7 +341,7 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 			return
 		}
 	} else {
-		h.record(ev)
+		h.record(ctx, ev)
 	}
 	if err != nil {
 		fail(mcp.CodeInternalError, "catalog operation failed or content cannot be inspected")

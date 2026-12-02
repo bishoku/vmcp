@@ -103,7 +103,7 @@ func (c *Checker) check(ctx context.Context, up config.Upstream) {
 		ON CONFLICT (upstream_id, node) DO UPDATE
 		SET state = $3, breaker = $4, url = $5, latency_ms = $6, error = $7, checked_at = now()`,
 		up.ID, c.Node, state, breaker, url, took.Milliseconds(), msg); err != nil && c.Log != nil {
-		c.Log.Warn("cannot record upstream health", "upstream", up.Slug, "err", err)
+		c.Log.WarnContext(ctx, "cannot record upstream health", "upstream", up.Slug, "err", err)
 	}
 }
 
