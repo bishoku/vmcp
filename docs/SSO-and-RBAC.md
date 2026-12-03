@@ -105,11 +105,28 @@ permissions or backfill historical ownership.
 Only the global admin role opens Access Management. Assigning a custom role containing `access.*` does not
 delegate that administration. Both configuration and audit permissions always apply.
 
-All sessions can open their permitted configuration screens. Navigation, direct resource routes, actions and
-protected fields use self-only `POST /api/v1/configuration-access` decisions. The browser checks each configuration
-read and proposed write before sending its data request; the actual API independently checks again.
-Denied related inventories are not downloaded. Decisions are advisory and are never stored as authority in browser
-storage. Configuration responses use `no-store`; capability request bodies are excluded from audit payload capture.
+The console discovers support through `permissionDiscovery` on `GET /api/v1/me`.
+It shares one in-memory `GET /api/v1/me/permissions` summary across navigation and
+collection views. The `readable` map describes collection access. A general grant
+in `permissions` can apply to only some resources. It never authorizes an operation.
+
+For visible rows the console calls `POST /api/v1/me/permissions/resolve` with
+a resource family, target slugs and action names. For example,
+`{"resource":"upstreams","targets":["crm"],"actions":["update","catalog.refresh"]}`
+returns permitted actions by submitted slug. Each request covers at most 64
+target/action pairs. Resource representations stay unchanged.
+
+The console discards cached hints on identity changes, configuration writes and
+authorization failures. A permission change in another session may require a
+page reload to update controls. The server independently authorizes every data
+request using current policy. Ordinary writes go directly to their endpoint.
+Related inventories and draft-dependent checks can still use
+`POST /api/v1/configuration-access`. Older gateways retain the original preflight flow.
+
+All three self-inspection endpoints use `no-store`. Routine inspections, including
+negative answers, create no durable audit event or payload. Authentication and
+authorization denials at the request boundary remain auditable. This exception
+does not apply to actual operations, role management or policy simulation.
 
 Existing upstream/virtual-server and credential edits send only changed fields. Creating a resource omits optional
 fields the user cannot set and relies on server defaults; virtual-server creation uses POST rather than replacement.

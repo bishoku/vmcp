@@ -35,12 +35,10 @@ func (s *Server) configurationAccess(probe *http.ServeMux) handlerFunc {
 		if len(in.Checks) > 64 {
 			return apierror.Validation([]apierror.FieldError{{Message: "at most 64 checks allowed"}})
 		}
-		policy, err := store.LoadAuthorization(r.Context(), s.Store.Pool)
-		if err != nil {
-			return err
+		policy, who, admin, ok := store.CurrentConfigurationIdentity(r.Context())
+		if !ok {
+			return apierror.Forbidden("configuration identity unavailable")
 		}
-		p := r.Context().Value(principalKey{}).(*principal)
-		policy = (payloadPolicy{Policy: policy}).effective(p)
 		allowed := make([]bool, len(in.Checks))
 		for i, check := range in.Checks {
 			u, e := url.Parse(check.Path)
@@ -58,11 +56,11 @@ func (s *Server) configurationAccess(probe *http.ServeMux) handlerFunc {
 			}
 			op := target.operation
 			op.Body = check.Body
-			op.GlobalAdmin = p.Role == "admin"
+			op.GlobalAdmin = admin
 			if check.Permission != "" {
-				allowed[i] = s.Store.Reader().ConfigurationPermission(r.Context(), policy, payloadPrincipal(p), op, check.Permission) == nil
+				allowed[i] = s.Store.Reader().ConfigurationPermission(r.Context(), policy, who, op, check.Permission) == nil
 			} else {
-				allowed[i] = s.Store.Reader().CheckConfiguration(r.Context(), policy, payloadPrincipal(p), op) == nil
+				allowed[i] = s.Store.Reader().CheckConfiguration(r.Context(), policy, who, op) == nil
 				if allowed[i] && op.Family == "tool_grants" && op.Action == "bulk" {
 					items, ok := op.Body["items"].([]any)
 					if !ok || len(items) > 200 {
@@ -75,8 +73,8 @@ func (s *Server) configurationAccess(probe *http.ServeMux) handlerFunc {
 							allowed[i] = false
 							break
 						}
-						itemOp := store.ConfigurationOperation{Family: "tool_grants", Verb: "create", Body: body, GlobalAdmin: p.Role == "admin"}
-						if s.Store.Reader().CheckConfiguration(r.Context(), policy, payloadPrincipal(p), itemOp) != nil {
+						itemOp := store.ConfigurationOperation{Family: "tool_grants", Verb: "create", Body: body, GlobalAdmin: admin}
+						if s.Store.Reader().CheckConfiguration(r.Context(), policy, who, itemOp) != nil {
 							allowed[i] = false
 							break
 						}

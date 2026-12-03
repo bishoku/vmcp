@@ -146,7 +146,8 @@ func (s *Server) recordDenial(r *http.Request, p *principal, err error) {
 }
 
 func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, p *principal) error {
-	if strings.HasPrefix(r.URL.Path, "/api/v1/openapi.") {
+	// Authentication and actual operation denials are recorded separately in wrap.
+	if permissionInspection(r.Pattern) || strings.HasPrefix(r.URL.Path, "/api/v1/openapi.") {
 		return h(w, r)
 	}
 	if s.Store == nil {
@@ -215,7 +216,7 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	if strings.HasPrefix(r.URL.Path, "/api/v1/virtual-servers/") {
 		e.VirtualServer = r.PathValue("slug")
 	}
-	excluded := r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || r.URL.Path == "/api/v1/configuration-access" || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
+	excluded := r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
 	if excluded {
 		e.Scope = ""
 	}

@@ -17,7 +17,9 @@ for (const screen of [
   'settings',
 ]) {
   test('permission traffic ' + screen, async ({ page }) => {
-    let posts = 0,
+    let summaries = 0,
+      resolutions = 0,
+      posts = 0,
       tools = 0,
       catalogs = 0
     const errors: string[] = []
@@ -25,7 +27,52 @@ for (const screen of [
     await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: true } }))
     await page.route('**/api/v1/**', (r) => {
       const path = new URL(r.request().url()).pathname.slice(7)
-      if (path === '/me') return r.fulfill({ json: { name: 'Admin', role: 'admin', via: 'oidc' } })
+      if (path === '/me')
+        return r.fulfill({
+          json: { name: 'Admin', role: 'admin', via: 'oidc', permissionDiscovery: true },
+        })
+      if (path === '/me/permissions') {
+        summaries++
+        const names = [
+          'upstreams',
+          'virtual_servers',
+          'agent_keys',
+          'identity_bindings',
+          'control_tokens',
+          'teams',
+          'projects',
+          'tool_grants',
+          'platform',
+          'config',
+          'omni',
+          'tool_catalog',
+          'invocation_security',
+        ]
+        return r.fulfill({
+          json: {
+            authorizationRevision: 1,
+            readable: {
+              ...Object.fromEntries(names.map((n) => [n, true])),
+              audit: false,
+              admission: false,
+            },
+            permissions: Object.fromEntries(
+              names.map((n) => [n, ['read', 'create', 'update', 'delete']]),
+            ),
+          },
+        })
+      }
+      if (path === '/me/permissions/resolve') {
+        resolutions++
+        const { targets, actions } = r.request().postDataJSON()
+        return r.fulfill({
+          json: {
+            authorizationRevision: 1,
+            readable: {},
+            permissions: Object.fromEntries(targets.map((t: string) => [t, actions])),
+          },
+        })
+      }
       if (path === '/configuration-access') {
         posts++
         return r.fulfill({
@@ -59,20 +106,20 @@ for (const screen of [
     })
     await page.goto('/' + screen)
     await page.waitForLoadState('networkidle')
-    console.log({ screen, posts, tools, catalogs })
+    console.log({ screen, summaries, resolutions, posts, tools, catalogs })
     await expect(page.getByText('Unexpected Application Error!')).toHaveCount(0)
     expect(errors).toEqual([])
-    expect(posts).toBeGreaterThan(0)
+    expect(summaries).toBe(1)
     const budgets: Record<string, number> = {
-      'virtual-servers/new': 6,
-      'virtual-servers/demo/edit': 8,
-      'virtual-servers': 5,
-      upstreams: 5,
-      'agent-keys': 8,
-      identities: 8,
-      settings: 11,
+      'virtual-servers/new': 2,
+      'virtual-servers/demo/edit': 5,
+      'virtual-servers': 2,
+      upstreams: 2,
+      'agent-keys': 4,
+      identities: 4,
+      settings: 6,
     }
-    expect(posts).toBeLessThanOrEqual(budgets[screen])
+    expect(summaries + resolutions + posts).toBeLessThanOrEqual(budgets[screen])
     expect(catalogs).toBe(screen.endsWith('/edit') ? 1 : 0)
     expect(tools).toBe(screen.endsWith('/edit') ? 1 : 0)
   })

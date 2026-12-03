@@ -16,6 +16,13 @@ Strict mode has no in-memory admission queue to overflow and no local disk to fi
 
 ## Administrative transactions and secret access
 
+Routine self-permission queries (`GET /api/v1/me/permissions`,
+`POST /api/v1/me/permissions/resolve` and `POST /api/v1/configuration-access`)
+do not enter durable audit admission, including when read capture is enabled.
+A negative answer describes a UI choice. It does not indicate an attempted
+operation. Authentication failures and denied actual operations retain their
+normal audit handling. Existing historical records are unchanged.
+
 By default, the control-plane `/api/v1` API uses strict audit handling for authorized mutations, connection tests, configuration export and upstream metadata reads (which internally load encrypted connection settings). It records admission before invoking the handler. Successful configuration transactions insert `mutation` audit records in the **same transaction** as the changes. A failed mutation audit insert rolls back both changes and audit rows. Agent/admin key creation, rotation, revocation and deletion, identity binding changes, tool discovery updates and GitOps apply/prune use this path.
 
 Each affected object contributes an identifier-only target such as `upstream:billing`, `agent-key:bot` or `identity-binding:service`; repeated writes to one object within a transaction are deduplicated. Apply can produce multiple mutation events sharing the operation ID. Mutation records include the revision visible inside that transaction. Tool records carry their authorization snapshot revision; strict standalone events and control-plane admission/outcome records with no supplied revision observe the current database revision when persisted.

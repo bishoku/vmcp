@@ -158,3 +158,95 @@ test('queued reads cannot cross identity changes', async () => {
   await expect(pending).rejects.toMatchObject({ code: 'configuration_identity_changed' })
   expect(fetch).not.toHaveBeenCalled()
 })
+
+test('session discovery shares general and target hints but submits writes to the live server', async () => {
+  resetConfigurationIdentity(true)
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    calls.push(url)
+    if (url.endsWith('/me/permissions'))
+      return Response.json({
+        authorizationRevision: 1,
+        readable: { upstreams: true },
+        permissions: { upstreams: ['create'] },
+      })
+    if (url.endsWith('/resolve')) {
+      expect(JSON.parse(String(options.body))).toEqual({
+        resource: 'upstreams',
+        targets: ['crm'],
+        actions: ['update', 'delete'],
+      })
+      return Response.json({
+        authorizationRevision: 1,
+        permissions: { crm: ['update'] },
+        readable: {},
+      })
+    }
+    return Response.json({ code: 'forbidden', detail: 'Access changed' }, { status: 403 })
+  })
+  const checks = [
+    { method: 'GET', path: '/upstreams' },
+    { method: 'GET', path: '/upstreams', permission: 'upstreams.create' },
+    ...['update', 'delete'].map((action) => ({
+      method: 'GET',
+      path: '/upstreams/crm',
+      permission: 'upstreams.' + action,
+    })),
+  ]
+  expect(await api.inspectPermissions(checks)).toEqual([true, true, true, false])
+  expect(await api.inspectPermissions(checks)).toEqual([true, true, true, false])
+  await expect(api.patchUpstream('crm', { name: 'Changed' }, 1)).rejects.toMatchObject({
+    status: 403,
+  })
+  expect(calls).toEqual([
+    '/api/v1/me/permissions',
+    '/api/v1/me/permissions/resolve',
+    '/api/v1/upstreams/crm',
+  ])
+  await api.inspectPermissions(checks)
+  expect(calls).toHaveLength(5)
+})
+test('a session change discards delayed decisions before draft inspection', async () => {
+  resetConfigurationIdentity(true)
+  let finish!: (response: Response) => void
+  const fetch = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  vi.stubGlobal('fetch', fetch)
+  const pending = api.inspectPermissions([
+    { method: 'PATCH', path: '/upstreams/crm', body: { name: 'draft' } },
+  ])
+  resetConfigurationIdentity(true)
+  finish(Response.json({ authorizationRevision: 1, readable: {}, permissions: {} }))
+  await expect(pending).rejects.toMatchObject({ code: 'configuration_identity_changed' })
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+test('target resolution bounds each batch and draft decisions stay fresh', async () => {
+  resetConfigurationIdentity(true)
+  const batches: number[] = []
+  let drafts = 0
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.endsWith('/me/permissions'))
+      return Response.json({ authorizationRevision: 1, readable: {}, permissions: {} })
+    if (url.endsWith('/resolve')) {
+      const { targets, actions } = JSON.parse(String(options.body))
+      batches.push(targets.length * actions.length)
+      return Response.json({ authorizationRevision: 1, permissions: {} })
+    }
+    return Response.json({ authorizationRevision: 1, allowed: [++drafts === 1] })
+  })
+  const rows = Array.from({ length: 50 }, (_, i) =>
+    ['delete', 'rotate', 'revoke'].map((action) => ({
+      method: 'GET',
+      path: '/agent-keys/k' + i,
+      permission: 'agent_keys.' + action,
+    })),
+  ).flat()
+  const checks = [...rows, { method: 'PATCH', path: '/agent-keys/k1', body: { name: 'draft' } }]
+  expect(await api.inspectPermissions(checks)).toEqual([...rows.map(() => false), true])
+  expect(await api.inspectPermissions(checks)).toEqual([...rows.map(() => false), false])
+  expect(batches).toEqual([63, 63, 24])
+})

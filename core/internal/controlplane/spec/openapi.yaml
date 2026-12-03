@@ -649,7 +649,7 @@ paths:
         Evaluates only the authenticated caller against current server-held policy and live resource facts.
         Returns booleans, no resource data, raw claims or assignments. A decision is advisory and never
         replaces authorization on the real request. Authorization always applies; there is no bypass mode.
-        The body is excluded from audit payload capture and responses use no-store.
+        Routine inspection creates no audit event. Authentication denials remain audited. Responses use no-store.
         Permission checks must belong to the matched configuration family, or ownership.transfer.
         A collection permission without a body reports whether any applicable grant exists; it does
         not authorize a target or replace the exact operation check. No policy state is changed.
@@ -693,6 +693,52 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /api/v1/me/permissions:
+    get:
+      tags: [ System ]
+      operationId: getOwnPermissions
+      summary: Inspect collection visibility and general configuration grants
+      description: Advisory session hints only. General grants can apply to a subset of targets. Routine inspection is excluded from audit. Authentication denials remain audited.
+      responses:
+        "200":
+          description: Current caller only, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionSummary' }
+        default:
+          description: Authentication or policy failure.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /api/v1/me/permissions/resolve:
+    post:
+      tags: [ System ]
+      operationId: resolveOwnPermissions
+      summary: Resolve named actions for caller-supplied configuration targets
+      description: At most 64 target/action pairs. Advisory only. Routine inspection creates no audit event. Authentication denials remain audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [resource, targets, actions]
+              properties:
+                resource: { type: string, enum: [upstreams, virtual_servers, agent_keys, identity_bindings, control_tokens, teams, projects] }
+                targets: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+                actions: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+      responses:
+        "200":
+          description: Allowed actions by submitted slug, no-store.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionSummary' }
+        default:
+          description: Authentication, validation or policy failure.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /api/v1/me:
     get:
       tags: [ System ]
@@ -713,6 +759,7 @@ paths:
                 properties:
                   name: { type: string }
                   role: { type: string, enum: [ viewer, editor, admin, team, custom ] }
+                  permissionDiscovery: { type: boolean, description: Supports session and target permission discovery. }
                   claimsFresh: { type: boolean, description: Whether fresh server-held claim data is available; raw claims are never returned. }
                   claimsExpire: { type: string, format: date-time, description: Deadline for mapping-derived permissions; direct subject and platform administrator rights have independent lifetimes. }
                   via: { type: string, enum: [ bootstrap-token, admin-token, oidc ] }
@@ -3219,6 +3266,21 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    PermissionSummary:
+      type: object
+      required: [authorizationRevision, permissions, readable]
+      properties:
+        authorizationRevision: { type: integer, format: int64 }
+        readable:
+          description: Collection visibility by resource family, empty for target queries.
+          type: object
+          additionalProperties: { type: boolean }
+        permissions:
+          description: Allowed action names by family for session queries or by slug for target queries.
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
     InvocationSecurity:
       type: object
       additionalProperties: false

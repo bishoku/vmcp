@@ -15,7 +15,7 @@ export const configurationPath = (family: string, slug = '') =>
     platform: 'info',
   }[family] ?? family) +
   (slug ? '/' + encodeURIComponent(slug) : '')
-/** No allow cache: policy changes are rechecked by the transport before each request. */
+/** Presentation only. The server authorizes each operation independently. */
 export function useConfigurationChecks(checks: ConfigurationCheck[], delayMs = 0) {
   const key = JSON.stringify(checks)
   const [state, setState] = useState<{ key: string; allowed: boolean[] }>({ key: '', allowed: [] })
@@ -24,11 +24,7 @@ export function useConfigurationChecks(checks: ConfigurationCheck[], delayMs = 0
     const parsed = JSON.parse(key) as ConfigurationCheck[]
     const run = () =>
       void (async () => {
-        const allowed: boolean[] = []
-        for (let i = 0; i < parsed.length; i += 64) {
-          const result = await api.configurationAccess(parsed.slice(i, i + 64), controller.signal)
-          allowed.push(...result.allowed.map((value) => value === true))
-        }
+        const allowed = parsed.length ? await api.inspectPermissions(parsed, controller.signal) : []
         if (!controller.signal.aborted) setState({ key, allowed })
       })().catch(() => {
         if (!controller.signal.aborted) setState({ key, allowed: parsed.map(() => false) })

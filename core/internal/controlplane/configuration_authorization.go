@@ -27,7 +27,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 		return op, method == "POST"
 	case "me":
 		op.Family = "self"
-		return op, method == "GET"
+		return op, r.Pattern == "GET /api/v1/me" || permissionInspection(r.Pattern)
 	case "info", "openapi.json", "openapi.yaml":
 		op.Family = "platform"
 		op.Action = "info.read"

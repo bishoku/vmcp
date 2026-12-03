@@ -70,6 +70,8 @@ func (s *Server) Handler() http.Handler {
 			}
 		})
 	}
+	api("GET /api/v1/me/permissions", s.myPermissions)
+	api("POST /api/v1/me/permissions/resolve", s.resolvePermissions)
 	api("POST /api/v1/configuration-access", s.configurationAccess(probe))
 	mux.HandleFunc("GET /auth/config", s.authConfig)
 	mux.HandleFunc("GET /auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -270,7 +272,7 @@ type principal struct {
 // wrap adds authentication, role checks and problem+json error rendering.
 func (s *Server) wrap(h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/configuration-access" || payloadRoute(r) || auditListRoute(r) || authorizationManagementRoute(r) {
+		if permissionInspection(r.Pattern) || payloadRoute(r) || auditListRoute(r) || authorizationManagementRoute(r) {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		p, err := s.authorize(r)
@@ -305,7 +307,7 @@ func (s *Server) wrap(h handlerFunc) http.Handler {
 		}
 		r = r.WithContext(store.WithAccess(r.Context(), store.Access{Role: accessRole, Issuer: p.Issuer, Groups: p.Groups, Actor: p.ID, Write: r.Method != "GET" && r.Method != "HEAD"}))
 		selected := h
-		if configurationActive && (r.Method == "GET" || r.Method == "HEAD") {
+		if configurationActive && (r.Method == "GET" || r.Method == "HEAD" || permissionInspection(r.Pattern)) {
 			selected = func(w http.ResponseWriter, r *http.Request) error {
 				return s.Store.ConfigurationRead(r.Context(), func(ctx context.Context) error { return h(w, r.WithContext(ctx)) })
 			}
@@ -368,7 +370,10 @@ func (s *Server) authorize(r *http.Request) (*principal, error) {
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request) error {
 	p := *r.Context().Value(principalKey{}).(*principal)
 	w.Header().Set("Cache-Control", "no-store")
-	return writeJSON(w, http.StatusOK, p)
+	return writeJSON(w, http.StatusOK, struct {
+		principal
+		PermissionDiscovery bool `json:"permissionDiscovery"`
+	}{p, true})
 }
 
 func (s *Server) authConfig(w http.ResponseWriter, _ *http.Request) {

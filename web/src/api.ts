@@ -1,10 +1,31 @@
+import { PermissionSession, collection, type Summary } from './permission-session'
 import { authorizationClient } from './authorization/client'
 // Thin typed client for the vMCP control plane (api/openapi.yaml).
 // Token login is deliberately memory-only. SSO uses the server's session cookie.
 const downloadedConfiguration = new Set<string>()
 let configurationIdentityRevision = 0
-export const resetConfigurationIdentity = () => {
+let session: PermissionSession | undefined
+function ensureIdentity(revision: number) {
+  if (revision !== configurationIdentityRevision)
+    throw new ApiError(
+      403,
+      'Your session changed. Reload before continuing.',
+      'configuration_identity_changed',
+    )
+}
+function newSession() {
+  const revision = configurationIdentityRevision
+  return new PermissionSession(
+    () => request<Summary>('GET', '/me/permissions'),
+    (input) => {
+      ensureIdentity(revision)
+      return request<Summary>('POST', '/me/permissions/resolve', input)
+    },
+  )
+}
+export const resetConfigurationIdentity = (discovery = false) => {
   configurationIdentityRevision++
+  session = discovery ? newSession() : undefined
   pendingReads.clear()
   downloadedConfiguration.clear()
 }
@@ -27,8 +48,7 @@ try {
 export const getToken = () => token
 export const setToken = (value: string) => {
   token = value
-  configurationIdentityRevision++
-  pendingReads.clear()
+  resetConfigurationIdentity()
 }
 export const clearToken = () => {
   token = ''
@@ -559,6 +579,7 @@ export interface ValidationProblem {
 }
 
 export interface Me {
+  permissionDiscovery?: boolean
   id?: string
   issuer?: string
   name: string
@@ -603,11 +624,11 @@ export class ApiError extends Error {
 // Share only simultaneous bodyless reads with the same cancellation lifetime.
 // Detach before dispatch so later reads always get a fresh decision.
 type PendingRead = {
-  resolve: (value: ConfigurationAccess) => void
+  resolve: (value: boolean) => void
   reject: (error: unknown) => void
 }
 const pendingReads = new Map<AbortSignal | undefined, Map<string, PendingRead[]>>()
-function checkRead(path: string, signal?: AbortSignal): Promise<ConfigurationAccess> {
+function checkRead(path: string, signal?: AbortSignal): Promise<boolean> {
   let group = pendingReads.get(signal)
   if (!group) {
     const revision = configurationIdentityRevision
@@ -620,21 +641,11 @@ function checkRead(path: string, signal?: AbortSignal): Promise<ConfigurationAcc
       for (let i = 0; i < entries.length; i += 64) {
         const chunk = entries.slice(i, i + 64)
         void (async () => {
-          if (revision !== configurationIdentityRevision)
-            throw new ApiError(
-              403,
-              'Your session changed. Reload before continuing.',
-              'configuration_identity_changed',
-            )
-          const result = await api.configurationAccess(
-            chunk.map(([path]) => ({ method: 'GET', path })),
-            signal,
-          )
-          const valid = Array.isArray(result.allowed) && result.allowed.length === chunk.length
+          ensureIdentity(revision)
+          const checks = chunk.map(([path]) => ({ method: 'GET', path }))
+          const allowed = await api.inspectPermissions(checks, signal)
           chunk.forEach(([, waiters], index) =>
-            waiters.forEach((w) =>
-              w.resolve({ ...result, allowed: [valid && result.allowed[index] === true] }),
-            ),
+            waiters.forEach((w) => w.resolve(allowed[index] === true)),
           )
         })().catch((error) =>
           chunk.forEach(([, waiters]) => waiters.forEach((w) => w.reject(error))),
@@ -662,24 +673,26 @@ async function request<T>(
     !/^\/(me|configuration-access|regex-preview|rest-schema-checks|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
     )
-  if (protectedConfiguration) {
+  const family = collection(path)
+  // Older gateways still require the original discovery protocol. For related
+  // inventories keep exact read checks until the UI can establish visibility.
+  if (protectedConfiguration && (!session || method === 'GET')) {
     const access =
-      method === 'GET' && body === undefined
-        ? await checkRead(path, signal)
-        : await request<ConfigurationAccess>(
-            'POST',
-            '/configuration-access',
-            { checks: [{ method, path, body }] },
-            undefined,
-            signal,
-          )
-    if (identityRevision !== configurationIdentityRevision)
-      throw new ApiError(
-        403,
-        'Your session changed. Reload before continuing.',
-        'configuration_identity_changed',
-      )
-    if (access.allowed[0] !== true) {
+      session && family
+        ? (await session.summary()).readable[family] === true
+        : method === 'GET' && body === undefined
+          ? await checkRead(path, signal)
+          : (
+              await request<ConfigurationAccess>(
+                'POST',
+                '/configuration-access',
+                { checks: [{ method, path, body }] },
+                undefined,
+                signal,
+              )
+            ).allowed[0] === true
+    ensureIdentity(identityRevision)
+    if (!access) {
       if (downloadedConfiguration.has(path.split('?')[0])) {
         downloadedConfiguration.clear()
         window.dispatchEvent(new Event('vmcp:configuration-denied'))
@@ -707,12 +720,20 @@ async function request<T>(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+  ensureIdentity(identityRevision)
   if (res.status === 401) {
     clearToken()
     window.dispatchEvent(new Event('vmcp:session-expired'))
   }
   if (protectedConfiguration && res.ok && method === 'GET')
     downloadedConfiguration.add(path.split('?')[0])
+  if (
+    session &&
+    (protectedConfiguration ||
+      /^\/(roles|role-assignments|identity-mappings)(?:[/?]|$)/.test(path)) &&
+    (res.status === 403 || (res.ok && method !== 'GET' && method !== 'HEAD'))
+  )
+    session = newSession()
   if (res.status === 204) return undefined as T
   if (res.ok && responseType === 'blob') return (await res.blob()) as T
   const data = await res.json().catch(() => ({}))
@@ -951,6 +972,26 @@ export const api = {
     path: string,
     body: LocalAuditSettings & { direction: string; payload: unknown },
   ) => request<AuditPreview>('POST', path + '/preview', body),
+  inspectPermissions: async (checks: ConfigurationCheck[], signal?: AbortSignal) => {
+    const revision = configurationIdentityRevision
+    const exact = async (items: ConfigurationCheck[]) => {
+      const allowed: boolean[] = []
+      let authorizationRevision = 0
+      for (let i = 0; i < items.length; i += 64) {
+        ensureIdentity(revision)
+        const batch = items.slice(i, i + 64)
+        const result = await api.configurationAccess(batch, signal)
+        if (result.allowed.length !== batch.length)
+          throw new Error('Incomplete permission response')
+        allowed.push(...result.allowed.map((value) => value === true))
+        authorizationRevision = result.authorizationRevision
+      }
+      return { allowed, authorizationRevision }
+    }
+    const result = await (session ? session.inspect(checks, exact) : exact(checks))
+    ensureIdentity(revision)
+    return result.allowed
+  },
   configurationAccess: (checks: ConfigurationCheck[], signal?: AbortSignal) =>
     request<ConfigurationAccess>('POST', '/configuration-access', { checks }, undefined, signal),
 

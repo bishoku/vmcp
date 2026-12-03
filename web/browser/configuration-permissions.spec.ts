@@ -214,9 +214,7 @@ test('revocation after opening a draft blocks the mutation before PATCH', async 
   f.revoke()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(
-    page.getByText(
-      'Configuration permissions changed. The view was reloaded; no denied operation was submitted.',
-    ),
+    page.getByText('Configuration permissions changed. The view was reloaded.'),
   ).toBeVisible()
   expect(f.dataCalls.filter((c) => c.method !== 'GET')).toEqual([])
 })
@@ -296,9 +294,7 @@ test('claim expiry clears the draft and retains independent read access without 
   f.revoke()
   await page.clock.fastForward(61_000)
   await expect(
-    page.getByText(
-      'Configuration permissions changed. The view was reloaded; no denied operation was submitted.',
-    ),
+    page.getByText('Configuration permissions changed. The view was reloaded.'),
   ).toBeVisible()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Alpha')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
@@ -359,4 +355,54 @@ test('virtual server template edits without downloading upstream configuration',
   expect(f.dataCalls.some((c) => c.path.startsWith('/upstreams'))).toBe(false)
   expect(f.dataCalls.some((c) => c.path === '/tool-catalog')).toBe(true)
   expect(f.dataCalls.find((c) => c.method === 'PATCH')?.body).toEqual({ name: 'Template editor' })
+})
+
+test('session discovery rechecks a rejected edit and clears the stale draft', async ({ page }) => {
+  const f = await routes(page)
+  let revoked = false,
+    writes = 0,
+    summaries = 0
+  await page.route('**/api/v1/me', (route) =>
+    route.fulfill({
+      json: { name: 'Scoped maintainer', role: 'custom', via: 'oidc', permissionDiscovery: true },
+    }),
+  )
+  await page.route('**/api/v1/me/permissions', (route) => {
+    summaries++
+    return route.fulfill({
+      json: {
+        authorizationRevision: revoked ? 2 : 1,
+        readable: { upstreams: true, teams: false, projects: false },
+        permissions: { upstreams: ['read'] },
+      },
+    })
+  })
+  await page.route('**/api/v1/me/permissions/resolve', (route) =>
+    route.fulfill({
+      json: {
+        authorizationRevision: revoked ? 2 : 1,
+        readable: {},
+        permissions: { alpha: ['read'] },
+      },
+    }),
+  )
+  await page.route('**/api/v1/upstreams/alpha', (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    writes++
+    return route.fulfill({ status: 403, json: { detail: 'Permission changed' } })
+  })
+  await page.goto('/upstreams/alpha')
+  await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Stale draft')
+  expect(summaries).toBe(1)
+  revoked = true
+  f.revoke()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(
+    page.getByText('Configuration permissions changed. The view was reloaded.'),
+  ).toBeVisible()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Alpha')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  expect(writes).toBe(1)
+  expect(summaries).toBe(2)
 })
