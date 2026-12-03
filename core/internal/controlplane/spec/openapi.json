@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "2.4.7",
+    "version": "2.4.8",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -2306,7 +2306,7 @@
         ],
         "operationId": "putVirtualServer",
         "summary": "Create or replace a virtual server (idempotent)",
-        "description": "The `tools` list is replaced atomically. Every selection must reference an existing upstream\nand a tool in its cached schema (`unknown_upstream`, `unknown_tool`), and exposed names\nmust be unique (`duplicate_exposed_name`).\n",
+        "description": "The `tools` list is replaced atomically. Every selection must reference an existing upstream\nand a tool in its cached schema (`unknown_upstream`, `unknown_tool`), and exposed names\nmust be unique (`duplicate_exposed_name`). Each upstream and tool pair may appear only once, even with different aliases.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
