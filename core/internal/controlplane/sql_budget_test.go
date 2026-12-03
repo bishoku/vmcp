@@ -3,13 +3,67 @@
 package controlplane_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"sync/atomic"
 	"testing"
+
+	"github.com/bishoku/vmcp/core/internal/controlplane"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Count completed PostgreSQL protocol cycles, including statement preparation.
+// Never retain or print protocol contents. Pipelined cycles can share a network trip.
+type protocolCounter struct{ cycles, commands atomic.Int64 }
+
+func (c *protocolCounter) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("B\tReadyForQuery\t")) {
+		c.cycles.Add(1)
+	}
+	if bytes.HasPrefix(p, []byte("B\tCommandComplete\t")) {
+		c.commands.Add(1)
+	}
+	return len(p), nil
+}
+
+// Count frontend writes without inspecting their contents. A single write
+// can flush several commands. This is independent of TCP segmentation.
+type countedWriter struct {
+	io.Writer
+	writes *atomic.Int64
+}
+
+func (w countedWriter) Write(p []byte) (int, error) { w.writes.Add(1); return w.Writer.Write(p) }
+
 func TestSQLBudget(t *testing.T) {
-	a, _, _ := controlAuditFixture(t)
+	var wire protocolCounter
+	var writes atomic.Int64
+	// Leave the fixture pool untraced so statistics queries do not count.
+	a, _, _ := seedControlAudit(t, setup(t, func(s *controlplane.Server) {
+		cfg := s.Store.Pool.Config()
+		build := cfg.ConnConfig.BuildFrontend
+		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend { return build(r, countedWriter{w, &writes}) }
+		previous := cfg.AfterConnect
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			if previous != nil {
+				if err := previous(ctx, conn); err != nil {
+					return err
+				}
+			}
+			conn.PgConn().Frontend().Trace(&wire, pgproto3.TracerOptions{SuppressTimestamps: true})
+			return nil
+		}
+		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		s.Store.Pool = pool
+	}))
 	ctx := context.Background()
 	if _, err := a.pool.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"); err != nil {
 		t.Fatal(err)
@@ -22,32 +76,42 @@ func TestSQLBudget(t *testing.T) {
 		}
 		return n, b
 	}
-	measure := func(name string, budget int, run func(int)) {
+	type limits struct{ stats, commands, writes int64 }
+	measure := func(name string, budget limits, run func(int)) {
 		// Background audit work can add commands. Compare the quietest of five runs.
-		best := int(^uint(0) >> 1)
+		passed := false
 		for i := range 5 {
 			n, b := count()
+			initial := wire.commands.Load()
+			start := writes.Load()
+			before := wire.cycles.Load()
 			run(i)
+			commands := wire.commands.Load() - initial
+			sent := writes.Load() - start
+			cycles := wire.cycles.Load() - before
+			if cycles <= 0 {
+				t.Fatal("no protocol cycles recorded")
+			}
 			m, d := count()
-			best = min(best, m-n)
-			t.Log(name, m-n, "including transaction commands", d-b)
+			if m <= n || sent <= 0 || commands <= 0 {
+				t.Fatal("invalid SQL or frontend write count")
+			}
+			passed = passed || (int64(m-n) <= budget.stats && commands <= budget.commands && sent <= budget.writes)
+			t.Log(name, "pg_stat_statements", m-n, "completed commands", commands, "transaction commands", d-b, "protocol cycles", cycles, "frontend writes", sent)
 		}
-		if best <= 0 {
-			t.Fatal("no SQL recorded")
-		}
-		if best > budget {
-			t.Errorf("%s minimum %d exceeds budget %d", name, best, budget)
+		if !passed {
+			t.Errorf("%s never met all limits %+v", name, budget)
 		}
 	}
 	for _, c := range []struct {
 		method, path string
 		body         any
-		budget       int
+		budget       limits
 	}{
-		{"GET", "virtual-servers/chat", nil, 14},
-		{"GET", "upstreams/crm", nil, 31},
-		{"GET", "me/permissions", nil, 5},
-		{"POST", "me/permissions/resolve", map[string]any{"resource": "upstreams", "targets": []string{"crm"}, "actions": []string{"read", "update", "delete"}}, 5},
+		{"GET", "virtual-servers/chat", nil, limits{10, 10, 10}},
+		{"GET", "upstreams/crm", nil, limits{17, 19, 17}},
+		{"GET", "me/permissions", nil, limits{5, 5, 5}},
+		{"POST", "me/permissions/resolve", map[string]any{"resource": "upstreams", "targets": []string{"crm"}, "actions": []string{"read", "update", "delete"}}, limits{5, 5, 5}},
 	} {
 		measure(c.path, c.budget, func(int) { a.expect(200, c.method, "/api/v1/"+c.path, c.body) })
 	}
@@ -55,12 +119,12 @@ func TestSQLBudget(t *testing.T) {
 	for i := range checks {
 		checks[i] = map[string]any{"method": "GET", "path": "/upstreams/crm"}
 	}
-	measure("configuration-access-64", 5, func(int) { a.expect(200, "POST", "/api/v1/configuration-access", map[string]any{"checks": checks}) })
+	measure("configuration-access-64", limits{5, 5, 5}, func(int) { a.expect(200, "POST", "/api/v1/configuration-access", map[string]any{"checks": checks}) })
 	if _, err := a.pool.Exec(ctx, `INSERT INTO upstream_tools(upstream_id,name) SELECT id,'tool'||n FROM upstreams CROSS JOIN generate_series(1,100) n WHERE slug='crm'`); err != nil {
 		t.Fatal(err)
 	}
 	for _, size := range []int{1, 10, 100} {
-		measure(fmt.Sprintf("patch-%d", size), 65, func(i int) {
+		measure(fmt.Sprintf("patch-%d", size), limits{32, 33, 30}, func(i int) {
 			tools := make([]any, size)
 			for j := range tools {
 				tools[j] = map[string]string{"upstream": "crm", "tool": fmt.Sprintf("tool%d", j+1), "alias": fmt.Sprintf("alias%d_%d", i, j)}

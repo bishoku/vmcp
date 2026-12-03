@@ -106,13 +106,25 @@ type configurationCache struct {
 	loaded bool
 }
 
+// ConfigurationAdmission binds the preliminary check to the tenant read
+// alongside the policy revision. Transaction checks independently verify both.
+type ConfigurationAdmission struct {
+	Policy authz.Policy
+	tenant string
+	reader *Tx
+}
+
+func (a ConfigurationAdmission) Check(ctx context.Context, p authz.Policy, who authz.Principal, op ConfigurationOperation) error {
+	return a.reader.checkConfigurationTenant(ctx, configurationPolicy{p, who, op}, a.tenant)
+}
+
 // ConfigurationAuthorization verifies freshness on every request. Effective
 // roles and assignments are request-local. Nested policy data stays read-only.
-func (s *Store) ConfigurationAuthorization(ctx context.Context) (authz.Policy, error) {
+func (s *Store) ConfigurationAuthorization(ctx context.Context) (ConfigurationAdmission, error) {
 	var tenant string
 	var revision int64
 	if err := s.Pool.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&tenant, &revision); err != nil {
-		return authz.Policy{}, err
+		return ConfigurationAdmission{}, err
 	}
 	c := &s.policyCache
 	matches := func() bool { return c.loaded && c.policy.Tenant == tenant && c.policy.Revision == revision }
@@ -126,7 +138,7 @@ func (s *Store) ConfigurationAuthorization(ctx context.Context) (authz.Policy, e
 		if !matches() {
 			fresh, err := LoadAuthorization(ctx, s.Pool)
 			if err != nil {
-				return authz.Policy{}, err
+				return ConfigurationAdmission{}, err
 			}
 			c.policy = fresh
 			c.loaded = true
@@ -135,5 +147,5 @@ func (s *Store) ConfigurationAuthorization(ctx context.Context) (authz.Policy, e
 	}
 	p.Roles = slices.Clip(p.Roles)
 	p.Assignments = slices.Clip(p.Assignments)
-	return p, nil
+	return ConfigurationAdmission{Policy: p, tenant: tenant, reader: s.Reader()}, nil
 }

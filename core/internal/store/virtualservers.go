@@ -181,7 +181,7 @@ func (t *Tx) loadSelections(ctx context.Context, vs []*vsRow) error {
 	return t.loadCatalogSelections(ctx, byID, ids)
 }
 
-func (t *Tx) getVSRow(ctx context.Context, slug string, lock bool) (*vsRow, error) {
+func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) {
 	if err := t.checkVSAccess(ctx, slug); err != nil {
 		return nil, err
 	}
@@ -197,40 +197,19 @@ func (t *Tx) getVSRow(ctx context.Context, slug string, lock bool) (*vsRow, erro
 	if err != nil {
 		return nil, err
 	}
-	return r, nil
-}
-
-func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) {
-	r, err := t.getVSRow(ctx, slug, lock)
-	if err != nil {
-		return nil, err
-	}
 	if err := t.loadSelections(ctx, []*vsRow{r}); err != nil {
 		return nil, err
 	}
 	return r, nil
 }
 
-// VirtualServerVersion returns the ETag version of a virtual server.
-func (t *Tx) VirtualServerVersion(ctx context.Context, slug string) (int64, error) {
-	r, err := t.getVSRow(ctx, slug, false)
-	if err != nil {
-		return 0, err
-	}
-	return r.Version, nil
-}
-
-// GetVirtualServer returns one virtual server.
+// GetVirtualServer returns the resource and its version from the same read.
 func (t *Tx) GetVirtualServer(ctx context.Context, slug string) (*VirtualServer, error) {
-	v, _, err := t.GetVirtualServerWithVersion(ctx, slug)
-	return v, err
-}
-func (t *Tx) GetVirtualServerWithVersion(ctx context.Context, slug string) (*VirtualServer, int64, error) {
 	r, err := t.getVS(ctx, slug, false)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return &r.VirtualServer, r.Version, nil
+	return &r.VirtualServer, nil
 }
 
 // ListVirtualServers pages through virtual servers ordered by slug.
@@ -273,60 +252,45 @@ func (t *Tx) ListVirtualServers(ctx context.Context, after string, limit int, en
 // validateSelections checks every selection against the database and reports all problems.
 func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]apierror.FieldError, error) {
 	var errs []apierror.FieldError
-	slugSet := map[string]bool{}
-	for _, s := range sels {
-		slugSet[s.Upstream] = true
+	if len(sels) == 0 {
+		return nil, nil
 	}
-	slugs := make([]string, 0, len(slugSet))
-	for s := range slugSet {
-		slugs = append(slugs, s)
+	slugs, names := make([]string, len(sels)), make([]string, len(sels))
+	for i, s := range sels {
+		slugs[i], names[i] = s.Upstream, s.Tool
 	}
-
-	known := map[string]bool{}
-	rows, err := t.q.Query(ctx, `SELECT slug FROM upstreams WHERE tenant_id = `+tenantSQL+` AND slug = ANY($1)`, slugs)
+	// Resolve only requested pairs. A missing upstream and a missing tool
+	// produce different field errors, so preserve both with left joins.
+	rows, err := t.q.Query(ctx, `
+ SELECT u.id IS NOT NULL,ut.name IS NOT NULL
+ FROM unnest($1::text[],$2::text[]) WITH ORDINALITY AS s(slug,name,pos)
+ LEFT JOIN upstreams u ON u.slug=s.slug AND u.tenant_id=`+tenantSQL+`
+ LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=s.name
+ ORDER BY s.pos`, slugs, names)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		known[s] = true
-	}
-	rows.Close()
-
-	tools := map[string]bool{}
-	rows, err = t.q.Query(ctx, `
-		SELECT u.slug, ut.name FROM upstream_tools ut JOIN upstreams u ON u.id = ut.upstream_id
-		WHERE u.tenant_id = `+tenantSQL+` AND u.slug = ANY($1)`, slugs)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var s, n string
-		if err := rows.Scan(&s, &n); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		tools[s+"\x00"+n] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
+	defer rows.Close()
 	exposed := map[string]int{}
 	for i, s := range sels {
+		var known, hasTool bool
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("missing tool selection result")
+		}
+		if err := rows.Scan(&known, &hasTool); err != nil {
+			return nil, err
+		}
 		p := fmt.Sprintf("/tools/%d", i)
 		switch {
 		case !ValidSlug(s.Upstream):
 			continue // already reported by input validation
-		case !known[s.Upstream]:
+		case !known:
 			errs = append(errs, fe(p+"/upstream", apierror.CodeUnknownUpstream, fmt.Sprintf("upstream %q does not exist", s.Upstream)))
 			continue
-		case !tools[s.Upstream+"\x00"+s.Tool]:
+		case !hasTool:
 			errs = append(errs, fe(p+"/tool", apierror.CodeUnknownTool,
 				fmt.Sprintf("upstream %q has no cached tool %q; call refresh-tools if it was added recently", s.Upstream, s.Tool)))
 			continue
@@ -339,7 +303,8 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 		}
 		exposed[name] = i
 	}
-	return errs, nil
+	rows.Close()
+	return errs, rows.Err()
 }
 
 func sameSelections(cur []ResolvedSelection, want []ToolSelection) bool {
@@ -355,12 +320,12 @@ func sameSelections(cur []ResolvedSelection, want []ToolSelection) bool {
 	return true
 }
 
+// Removed and upserted keys are disjoint. Compare description_basis too so
+// saving a drifted override acknowledges the latest upstream description.
 func (t *Tx) writeSelections(ctx context.Context, vsID string, sels []ToolSelection) error {
-	if _, err := t.q.Exec(ctx, `DELETE FROM virtual_server_tools WHERE virtual_server_id = $1::uuid`, vsID); err != nil {
-		return err
-	}
 	if len(sels) == 0 {
-		return nil
+		_, err := t.q.Exec(ctx, `DELETE FROM virtual_server_tools WHERE virtual_server_id=$1::uuid`, vsID)
+		return err
 	}
 	var upstreams, tools, aliases, descriptions []string
 	for _, s := range sels {
@@ -370,16 +335,31 @@ func (t *Tx) writeSelections(ctx context.Context, vsID string, sels []ToolSelect
 		descriptions = append(descriptions, s.Description)
 	}
 	_, err := t.q.Exec(ctx, `
-INSERT INTO virtual_server_tools (virtual_server_id,upstream_id,tool_name,alias,position,description,description_basis)
-SELECT $1::uuid,u.id,s.tool,NULLIF(s.alias,''),s.pos-1,NULLIF(s.description,''),CASE WHEN s.description<>'' THEN ut.description END
-FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) WITH ORDINALITY AS s(slug,tool,alias,description,pos)
-JOIN upstreams u ON u.slug=s.slug AND u.tenant_id=`+tenantSQL+`
-LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=s.tool`, vsID, upstreams, tools, aliases, descriptions)
+WITH wanted AS (
+ SELECT u.id AS upstream_id,s.tool,NULLIF(s.alias,'') AS alias,(s.pos-1)::integer AS position,
+        NULLIF(s.description,'') AS description,
+        CASE WHEN s.description<>'' THEN ut.description END AS basis
+ FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) WITH ORDINALITY AS s(slug,tool,alias,description,pos)
+ JOIN upstreams u ON u.slug=s.slug AND u.tenant_id=`+tenantSQL+`
+ LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=s.tool
+), removed AS (
+ DELETE FROM virtual_server_tools old
+ WHERE old.virtual_server_id=$1::uuid AND NOT EXISTS (
+   SELECT 1 FROM wanted w WHERE w.upstream_id=old.upstream_id AND w.tool=old.tool_name
+ )
+)
+INSERT INTO virtual_server_tools AS current_tools
+ (virtual_server_id,upstream_id,tool_name,alias,position,description,description_basis)
+SELECT $1::uuid,upstream_id,tool,alias,position,description,basis FROM wanted
+ON CONFLICT (virtual_server_id,upstream_id,tool_name) DO UPDATE
+ SET alias=excluded.alias,position=excluded.position,description=excluded.description,description_basis=excluded.description_basis
+ WHERE (current_tools.alias,current_tools.position,current_tools.description,current_tools.description_basis)
+ IS DISTINCT FROM (excluded.alias,excluded.position,excluded.description,excluded.description_basis)`, vsID, upstreams, tools, aliases, descriptions)
 	return err
 }
 
-// PutVirtualServer creates or replaces a virtual server and its tool list atomically.
-func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServerInput, ifMatch *int64, createOnly bool) (*VirtualServer, Outcome, error) {
+// putVirtualServer applies the validated change before ownership is finalized.
+func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServerInput, ifMatch *int64, createOnly bool, cur *vsRow) (Outcome, error) {
 	t.auditTarget("virtual-server", slug)
 	if in.Tools == nil {
 		in.Tools = []ToolSelection{}
@@ -389,29 +369,31 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 	errs := append(SlugErrors("/slug", slug), ValidateVirtualServerInput(in)...)
 	selErrs, err := t.validateSelections(ctx, in.Tools)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	if errs = append(errs, selErrs...); len(errs) > 0 {
-		return nil, "", apierror.Validation(errs)
+		return "", apierror.Validation(errs)
 	}
 
 	featuresJSON, _ := json.Marshal(in.ClientFeatures)
 	piiJSON, err := json.Marshal(in.PII)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	polJSON, err := json.Marshal(in.Policy)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	cur, err := t.getVS(ctx, slug, true)
+	if cur == nil {
+		cur, err = t.getVS(ctx, slug, true)
+	}
 	var nf *apierror.Error
 	if errors.As(err, &nf) && nf.Code == apierror.CodeNotFound {
 		if ifMatch != nil {
-			return nil, "", apierror.PreconditionFailed()
+			return "", apierror.PreconditionFailed()
 		}
 		if err := t.validateGuidanceSources(ctx, in.Guidance, nil); err != nil {
-			return nil, "", err
+			return "", err
 		}
 		guidance := in.Guidance
 		if guidance == nil {
@@ -424,25 +406,24 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 			INSERT INTO virtual_servers (tenant_id, slug, name, description, enabled, auth_required, pii_config, tool_policy, rate_limit_per_minute,client_features,guidance,omni_enabled)
 			VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6, $7, $8,$9,$10,$11) RETURNING id::text`,
 			slug, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, in.OmniEnabled != nil && *in.OmniEnabled).Scan(&id); err != nil {
-			return nil, "", mapWriteErr(err, "virtual server", slug)
+			return "", mapWriteErr(err, "virtual server", slug)
 		}
 		if err := t.writeSelections(ctx, id, in.Tools); err != nil {
-			return nil, "", err
+			return "", err
 		}
 		if err := t.writeCatalogSelections(ctx, id, in.Catalog); err != nil {
-			return nil, "", err
+			return "", err
 		}
-		v, err := t.GetVirtualServer(ctx, slug)
-		return v, Created, err
+		return Created, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	if createOnly {
-		return nil, "", apierror.AlreadyExists("virtual server", slug)
+		return "", apierror.AlreadyExists("virtual server", slug)
 	}
 	if ifMatch != nil && *ifMatch != cur.Version {
-		return nil, "", apierror.PreconditionFailed()
+		return "", apierror.PreconditionFailed()
 	}
 	if in.OmniEnabled == nil {
 		in.OmniEnabled = &cur.OmniEnabled
@@ -451,33 +432,32 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 		in.Guidance = cur.Guidance
 	}
 	if errs := validateGuidance(in); len(errs) > 0 {
-		return nil, "", apierror.Validation(errs)
+		return "", apierror.Validation(errs)
 	}
 	if err := t.validateGuidanceSources(ctx, in.Guidance, cur.Guidance); err != nil {
-		return nil, "", err
+		return "", err
 	}
 	normalized := in.Guidance.Normalized()
 	guidanceJSON, _ := json.Marshal(normalized)
 	if *in.OmniEnabled == cur.OmniEnabled && jsonEqual(guidanceJSON, mustJSON(cur.Guidance)) && in.ClientFeatures == cur.ClientFeatures && in.Name == cur.Name && in.Description == cur.Description && in.Enabled == cur.Enabled && in.AuthRequired == cur.AuthRequired && reflect.DeepEqual(in.PII, cur.PII) && reflect.DeepEqual(in.Policy, cur.Policy) && equalInt(in.RateLimit, cur.RateLimit) && sameSelections(cur.Tools, in.Tools) && sameCatalogSelections(cur.Catalog, in.Catalog) {
-		return &cur.VirtualServer, Unchanged, nil
+		return Unchanged, nil
 	}
 	if _, err := t.q.Exec(ctx, `
 		UPDATE virtual_servers SET name=$2, description=$3, enabled=$4, auth_required=$5, pii_config=$6, tool_policy=$7, rate_limit_per_minute=$8,client_features=$9, guidance=$10, omni_enabled=$11, version = version + 1, updated_at = now()
 		WHERE id = $1::uuid`, cur.id, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, *in.OmniEnabled); err != nil {
-		return nil, "", err
+		return "", err
 	}
 	if !sameSelections(cur.Tools, in.Tools) {
 		if err := t.writeSelections(ctx, cur.id, in.Tools); err != nil {
-			return nil, "", err
+			return "", err
 		}
 	}
 	if !sameCatalogSelections(cur.Catalog, in.Catalog) {
 		if err := t.writeCatalogSelections(ctx, cur.id, in.Catalog); err != nil {
-			return nil, "", err
+			return "", err
 		}
 	}
-	v, err := t.GetVirtualServer(ctx, slug)
-	return v, Updated, err
+	return Updated, nil
 }
 
 // PatchVirtualServer applies a JSON merge patch.
@@ -528,7 +508,7 @@ func (t *Tx) PatchVirtualServer(ctx context.Context, slug string, p VirtualServe
 	if p.Tools != nil {
 		in.Tools = slices.Clone(*p.Tools)
 	}
-	v, _, err := t.PutVirtualServer(ctx, slug, in, ifMatch, false)
+	v, _, err := t.saveVirtualServer(ctx, slug, in, ifMatch, false, cur)
 	return v, err
 }
 

@@ -55,14 +55,17 @@ func (c configurationPolicy) any(permission string) bool {
 	return false
 }
 func (t *Tx) checkConfiguration(ctx context.Context, c configurationPolicy) error {
-	if c.Policy.Validate() != nil {
-		return apierror.Forbidden("invalid configuration policy")
-	}
 	var tenantID string
 	if snap, ok := ctx.Value(snapshotKey{}).(*readSnapshot); ok {
 		tenantID = snap.tenant
 	} else if err := t.q.QueryRow(ctx, `SELECT vmcp_tenant_id()`).Scan(&tenantID); err != nil {
 		return err
+	}
+	return t.checkConfigurationTenant(ctx, c, tenantID)
+}
+func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy, tenantID string) error {
+	if c.Policy.Validate() != nil {
+		return apierror.Forbidden("invalid configuration policy")
 	}
 	if tenantID != c.Policy.Tenant {
 		return apierror.Forbidden("configuration tenant mismatch")

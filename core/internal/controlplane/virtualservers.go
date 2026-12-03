@@ -95,11 +95,11 @@ func (s *Server) listVirtualServers(w http.ResponseWriter, r *http.Request) erro
 func (s *Server) getVirtualServer(w http.ResponseWriter, r *http.Request) error {
 	rd := s.Store.Reader()
 	slug := r.PathValue("slug")
-	v, ver, err := rd.GetVirtualServerWithVersion(r.Context(), slug)
+	v, err := rd.GetVirtualServer(r.Context(), slug)
 	if err != nil {
 		return err
 	}
-	setETag(w, ver)
+	setETag(w, v.Version)
 	return writeJSON(w, http.StatusOK, v)
 }
 
@@ -142,20 +142,16 @@ func (s *Server) writeVirtualServer(w http.ResponseWriter, r *http.Request, slug
 	var (
 		v       *store.VirtualServer
 		outcome store.Outcome
-		version int64
 	)
 	err := s.Store.Do(r.Context(), func(tx *store.Tx) error {
 		var err error
-		if v, outcome, err = tx.PutVirtualServer(r.Context(), slug, in, ifMatch, createOnly); err != nil {
-			return err
-		}
-		version, err = tx.VirtualServerVersion(r.Context(), slug)
+		v, outcome, err = tx.PutVirtualServer(r.Context(), slug, in, ifMatch, createOnly)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	setETag(w, version)
+	setETag(w, v.Version)
 	s.setRevision(w, r)
 	status := http.StatusOK
 	if outcome == store.Created {
@@ -175,25 +171,18 @@ func (s *Server) patchVirtualServer(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	var (
-		v       *store.VirtualServer
-		version int64
-	)
+	var v *store.VirtualServer
 	err = s.Store.Do(r.Context(), func(tx *store.Tx) error {
 		var err error
 		v, err = tx.PatchVirtualServer(r.Context(), slug, store.VirtualServerPatch{OmniEnabled: body.OmniEnabled, Project: body.Project,
 			Guidance: body.Guidance, Name: body.Name, Description: body.Description, Enabled: body.Enabled, AuthRequired: body.AuthRequired, PII: body.PII, Policy: body.Policy, RateLimitSet: body.RateLimit.Set, RateLimit: body.RateLimit.Value, Tools: body.Tools, Catalog: body.Catalog, ClientFeatures: body.ClientFeatures,
 		}, ifMatch)
-		if err != nil {
-			return err
-		}
-		version, err = tx.VirtualServerVersion(r.Context(), slug)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	setETag(w, version)
+	setETag(w, v.Version)
 	s.setRevision(w, r)
 	return writeJSON(w, http.StatusOK, v)
 }

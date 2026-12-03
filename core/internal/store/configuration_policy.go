@@ -248,13 +248,14 @@ func (t *Tx) checkConfigurationRevision(ctx context.Context) error {
 		return nil
 	}
 	var revision int64
-	if err := t.q.QueryRow(ctx, `SELECT revision FROM authorization_state WHERE singleton FOR SHARE`).Scan(&revision); err != nil {
+	var tenant string
+	if err := t.q.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton FOR SHARE`).Scan(&tenant, &revision); err != nil {
 		return err
 	}
 	if revision != v.Policy.Revision {
 		return apierror.PreconditionFailed()
 	}
-	return t.checkConfiguration(ctx, v)
+	return t.checkConfigurationTenant(ctx, v, tenant)
 }
 
 type configurationReadKey struct{}
