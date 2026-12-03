@@ -60,6 +60,8 @@ test('one unavailable upstream does not hide another catalog and retry recovers'
       onChange={() => {}}
     />,
   )
+  expect(discovery).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Browse resources and prompts from all upstreams'))
   expect(await screen.findByText('good · prompt · review')).toBeTruthy()
   expect((await screen.findByRole('alert')).textContent).toContain('broken')
   discovery.mockResolvedValue({

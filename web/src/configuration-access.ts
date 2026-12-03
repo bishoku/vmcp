@@ -16,24 +16,30 @@ export const configurationPath = (family: string, slug = '') =>
   }[family] ?? family) +
   (slug ? '/' + encodeURIComponent(slug) : '')
 /** No allow cache: policy changes are rechecked by the transport before each request. */
-export function useConfigurationChecks(checks: ConfigurationCheck[]) {
+export function useConfigurationChecks(checks: ConfigurationCheck[], delayMs = 0) {
   const key = JSON.stringify(checks)
   const [state, setState] = useState<{ key: string; allowed: boolean[] }>({ key: '', allowed: [] })
   useEffect(() => {
     const controller = new AbortController()
     const parsed = JSON.parse(key) as ConfigurationCheck[]
-    void (async () => {
-      const allowed: boolean[] = []
-      for (let i = 0; i < parsed.length; i += 64) {
-        const result = await api.configurationAccess(parsed.slice(i, i + 64), controller.signal)
-        allowed.push(...result.allowed.map((value) => value === true))
-      }
-      if (!controller.signal.aborted) setState({ key, allowed })
-    })().catch(() => {
-      if (!controller.signal.aborted) setState({ key, allowed: parsed.map(() => false) })
-    })
-    return () => controller.abort()
-  }, [key])
+    const run = () =>
+      void (async () => {
+        const allowed: boolean[] = []
+        for (let i = 0; i < parsed.length; i += 64) {
+          const result = await api.configurationAccess(parsed.slice(i, i + 64), controller.signal)
+          allowed.push(...result.allowed.map((value) => value === true))
+        }
+        if (!controller.signal.aborted) setState({ key, allowed })
+      })().catch(() => {
+        if (!controller.signal.aborted) setState({ key, allowed: parsed.map(() => false) })
+      })
+    const timer = delayMs ? setTimeout(run, delayMs) : undefined
+    if (!delayMs) run()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [key, delayMs])
   return { ready: state.key === key, allowed: state.key === key ? state.allowed : [] }
 }
 export function useConfigurationPermissions(

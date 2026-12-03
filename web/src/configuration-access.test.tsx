@@ -118,3 +118,43 @@ test.each([
     }
   },
 )
+test('editor catalog reads batch at 64 and never reuse a previous decision', async () => {
+  const sizes: number[] = []
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.endsWith('/configuration-access')) {
+      const { checks } = JSON.parse(String(options.body))
+      sizes.push(checks.length)
+      return Response.json({ allowed: checks.map(() => true) })
+    }
+    return Response.json({ items: [] })
+  })
+  const signal = new AbortController().signal
+  await Promise.all(Array.from({ length: 200 }, (_, i) => api.listTools(String(i), signal)))
+  await api.listTools('0', signal)
+  expect(sizes.sort((a, b) => a - b)).toEqual([1, 8, 64, 64, 64])
+})
+test('batched reads keep decisions separate and coalesce identical checks', async () => {
+  const paths: string[] = []
+  const data: string[] = []
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.endsWith('/configuration-access')) {
+      const { checks } = JSON.parse(String(options.body))
+      paths.push(...checks.map((c: { path: string }) => c.path))
+      return Response.json({ allowed: [false, true] })
+    }
+    data.push(url)
+    return Response.json({ items: [] })
+  })
+  const results = await Promise.allSettled(['a', 'b', 'a'].map((slug) => api.listTools(slug)))
+  expect(paths).toHaveLength(2)
+  expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'rejected'])
+  expect(data).toEqual(['/api/v1/upstreams/b/tools?limit=200'])
+})
+test('queued reads cannot cross identity changes', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const pending = api.listTools('alpha')
+  resetConfigurationIdentity()
+  await expect(pending).rejects.toMatchObject({ code: 'configuration_identity_changed' })
+  expect(fetch).not.toHaveBeenCalled()
+})
