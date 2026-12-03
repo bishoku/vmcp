@@ -105,7 +105,7 @@ func (t *Tx) loadBindingServers(ctx context.Context, bs []*bindingRow) error {
 	return rows.Err()
 }
 
-func (t *Tx) getBinding(ctx context.Context, slug string, lock bool) (*bindingRow, error) {
+func (t *Tx) getBindingRow(ctx context.Context, slug string, lock bool) (*bindingRow, error) {
 	q := bindingSelect + ` AND b.slug = $1`
 	if lock {
 		q += ` FOR UPDATE OF b`
@@ -120,12 +120,20 @@ func (t *Tx) getBinding(ctx context.Context, slug string, lock bool) (*bindingRo
 	if err := t.checkCredential(ctx, "binding", r.id); err != nil {
 		return nil, err
 	}
+	return r, nil
+}
+
+func (t *Tx) getBinding(ctx context.Context, slug string, lock bool) (*bindingRow, error) {
+	r, err := t.getBindingRow(ctx, slug, lock)
+	if err != nil {
+		return nil, err
+	}
 	return r, t.loadBindingServers(ctx, []*bindingRow{r})
 }
 
 // BindingVersion returns the ETag version of a binding.
 func (t *Tx) BindingVersion(ctx context.Context, slug string) (int64, error) {
-	r, err := t.getBinding(ctx, slug, false)
+	r, err := t.getBindingRow(ctx, slug, false)
 	if err != nil {
 		return 0, err
 	}
@@ -134,11 +142,15 @@ func (t *Tx) BindingVersion(ctx context.Context, slug string) (int64, error) {
 
 // GetBinding returns one binding.
 func (t *Tx) GetBinding(ctx context.Context, slug string) (*Binding, error) {
+	v, _, err := t.GetBindingWithVersion(ctx, slug)
+	return v, err
+}
+func (t *Tx) GetBindingWithVersion(ctx context.Context, slug string) (*Binding, int64, error) {
 	r, err := t.getBinding(ctx, slug, false)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &r.Binding, nil
+	return &r.Binding, r.Version, nil
 }
 
 // ListBindings pages through bindings ordered by slug.
@@ -221,8 +233,12 @@ func (t *Tx) writeBindingServers(ctx context.Context, bindingID string, slugs []
 	if _, err := t.q.Exec(ctx, `DELETE FROM identity_binding_servers WHERE binding_id = $1::uuid`, bindingID); err != nil {
 		return nil, err
 	}
-	for _, s := range slugs {
-		if _, err := t.q.Exec(ctx, `INSERT INTO identity_binding_servers (binding_id, virtual_server_id) VALUES ($1::uuid, $2::uuid)`, bindingID, ids[s]); err != nil {
+	if len(slugs) > 0 {
+		values := make([]string, len(slugs))
+		for i, slug := range slugs {
+			values[i] = ids[slug]
+		}
+		if _, err := t.q.Exec(ctx, `INSERT INTO identity_binding_servers (binding_id,virtual_server_id) SELECT $1::uuid,unnest($2::uuid[])`, bindingID, values); err != nil {
 			return nil, err
 		}
 	}

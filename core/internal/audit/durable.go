@@ -166,7 +166,24 @@ func insertArgs(e Event) ([]any, error) {
 	}
 	return []any{e.EventID, nullable(e.OperationID), nullable(e.RequestID), e.TraceID, e.SchemaVersion, e.ActorType, e.ActorID, e.Issuer, e.Action, e.Target, e.Revision, e.Stage, e.Time, e.VirtualServer, nullable(e.AgentKey), nullable(e.ClientIP), e.Method, nullable(e.Subject), nullable(e.Tool), nullable(e.Upstream), e.Status, nullable(e.Reason), e.DurationMS, e.Redactions, e.Mode, e.PolicyRevision, e.Scope, e.Boundary, e.Direction, nullable(e.ParentOperationID), e.PayloadState, e.PayloadOriginalBytes, e.PayloadStoredBytes, e.PayloadRedactions, e.ConversationID, e.RootConversationID, e.TurnID, e.ConversationGroupID, e.CorrelationStatus}, nil
 }
+
+// Each dependent insert consumes RETURNING from its parent. A replay that
+// conflicts on event_id writes neither provenance nor a replacement payload.
+const controlEventCTE = `WITH new_event AS (` + insertSQL + ` RETURNING event_id)`
+const controlContextInsert = ` INSERT INTO audit_access_contexts(event_id,tenant_id,classification,origin,operation_config_revision,provenance_state)
+ SELECT event_id,$40,$41,$42,$43,'verified' FROM new_event`
+
+const controlContextSQL = controlEventCTE + controlContextInsert
+const controlDomainSQL = controlEventCTE + `, new_context AS (` + controlContextInsert + ` RETURNING event_id)
+ INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id)
+ SELECT event_id,$44,$45,$46,$47,$48,$49 FROM new_context`
+
 func Insert(ctx context.Context, q Sink, e Event) error {
+	return insertEvent(ctx, q, e, q.Exec)
+}
+
+// The first execution can be pipelined with the transaction durability setting.
+func insertEvent(ctx context.Context, q Sink, e Event, firstExec func(context.Context, string, ...any) (pgconn.CommandTag, error)) error {
 	e, err := Prepare(e)
 	if err != nil {
 		return err
@@ -175,15 +192,29 @@ func Insert(ctx context.Context, q Sink, e Event) error {
 	if err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, insertSQL, args...)
+	query := insertSQL
+	c := e.Access
+	combined := c != nil && c.Origin == "control" && len(c.Domains) <= 1
+	if combined {
+		query = controlContextSQL
+		args = append(args, c.Tenant, c.Classification, c.Origin, c.Revision)
+		if len(c.Domains) == 1 {
+			d := c.Domains[0]
+			query = controlDomainSQL
+			args = append(args, d.Kind, d.ResourceKind, d.ResourceID, nullable(d.ProjectID), nullable(d.OwnerTeamID), d.EpochID)
+		}
+	}
+	tag, err := firstExec(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if err = insertAccess(ctx, q, e); err != nil {
-		return err
+	if !combined {
+		if err = insertAccess(ctx, q, e); err != nil {
+			return err
+		}
 	}
 	if len(e.Ciphertext) > 0 {
 		_, err = q.Exec(ctx, `INSERT INTO audit_payloads(event_id,ciphertext,expires_at) VALUES($1::uuid,$2,$3) ON CONFLICT(event_id) DO NOTHING`, e.EventID, e.Ciphertext, e.PayloadExpiresAt)
@@ -201,9 +232,7 @@ func Persist(ctx context.Context, pool *pgxpool.Pool, e Event) error {
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `SET LOCAL synchronous_commit=on`); err != nil {
-		return err
-	}
+
 	if e.Revision == 0 && e.Access != nil {
 		e.Revision = e.Access.Revision
 	}
@@ -212,7 +241,15 @@ func Persist(ctx context.Context, pool *pgxpool.Pool, e Event) error {
 			return err
 		}
 	}
-	if err = Insert(ctx, tx, e); err != nil {
+	durableInsert := func(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+		var tag pgconn.CommandTag
+		batch := &pgx.Batch{}
+		batch.Queue("SET LOCAL synchronous_commit=on")
+		batch.Queue(query, args...).Exec(func(result pgconn.CommandTag) error { tag = result; return nil })
+		err := tx.SendBatch(ctx, batch).Close()
+		return tag, err
+	}
+	if err = insertEvent(ctx, tx, e, durableInsert); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

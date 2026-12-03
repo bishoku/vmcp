@@ -84,11 +84,7 @@ func (s *Server) listAgentKeys(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) getAgentKey(w http.ResponseWriter, r *http.Request) error {
 	rd := s.Store.Reader()
 	slug := r.PathValue("slug")
-	k, err := rd.GetAgentKey(r.Context(), slug)
-	if err != nil {
-		return err
-	}
-	ver, err := rd.AgentKeyVersion(r.Context(), slug)
+	k, ver, err := rd.GetAgentKeyWithVersion(r.Context(), slug)
 	if err != nil {
 		return err
 	}

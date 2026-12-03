@@ -141,3 +141,38 @@ func TestBulkPayloadFailureRollsBackWholeBatch(t *testing.T) {
 		t.Fatal("payload/context association or replay failed", n, err)
 	}
 }
+
+func TestControlEventProvenanceReplayAndRollback(t *testing.T) {
+	pool := batchDatabase(t)
+	ctx := context.Background()
+	events := batchEvents(t, 2)
+	original := events[0].event
+	if err := Persist(ctx, pool, original); err != nil {
+		t.Fatal(err)
+	}
+	original.Access = tenantAccess()
+	original.Access.Origin = "control"
+	if err := Persist(ctx, pool, original); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_access_contexts WHERE event_id=$1", original.EventID).Scan(&n); err != nil || n != 0 {
+		t.Fatal("replay added provenance", n, err)
+	}
+	invalid := events[1].event
+	resource, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid.Access = &AccessContext{Tenant: "default", Origin: "control", Classification: "resource", Revision: 1, Domains: []AccessDomain{{Kind: "target", ResourceKind: "virtual_server", ResourceID: resource, EpochID: epoch}}}
+	if err := Persist(ctx, pool, invalid); err == nil {
+		t.Fatal("missing epoch accepted")
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE event_id=$1", invalid.EventID).Scan(&n); err != nil || n != 0 {
+		t.Fatal("partial event committed", n, err)
+	}
+}

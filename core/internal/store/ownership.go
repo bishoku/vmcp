@@ -260,11 +260,22 @@ func internalAccess(ctx context.Context) context.Context {
 	return configurationInternal(WithAccess(ctx, a))
 }
 func (t *Tx) PutVirtualServer(ctx context.Context, slug string, in VirtualServerInput, match *int64, create bool) (*VirtualServer, Outcome, error) {
+	return t.saveVirtualServer(ctx, slug, in, match, create, nil)
+}
+
+// locked is the row already selected FOR UPDATE by PATCH in this transaction.
+// Load the response only after project changes and grant revocations are complete.
+func (t *Tx) saveVirtualServer(ctx context.Context, slug string, in VirtualServerInput, match *int64, create bool, locked *vsRow) (*VirtualServer, Outcome, error) {
 	var oldProject string
-	err := t.q.QueryRow(ctx, `SELECT p.slug FROM virtual_servers v JOIN projects p ON p.id=v.project_id WHERE v.slug=$1 AND v.tenant_id=`+tenantSQL, slug).Scan(&oldProject)
-	exists := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", err
+	exists := locked != nil
+	if exists {
+		oldProject = locked.Project
+	} else {
+		err := t.q.QueryRow(ctx, `SELECT p.slug FROM virtual_servers v JOIN projects p ON p.id=v.project_id WHERE v.slug=$1 AND v.tenant_id=`+tenantSQL, slug).Scan(&oldProject)
+		exists = err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, "", err
+		}
 	}
 	project := oldProject
 	if in.Project != nil {
@@ -274,32 +285,34 @@ func (t *Tx) PutVirtualServer(ctx context.Context, slug string, in VirtualServer
 		project = "default"
 	}
 	if exists {
-		if err = t.checkProject(ctx, oldProject); err != nil {
+		if err := t.checkProject(ctx, oldProject); err != nil {
 			return nil, "", err
 		}
 		if project != oldProject {
-			if err = platformOnly(ctx); err != nil {
+			if err := platformOnly(ctx); err != nil {
 				return nil, "", err
 			}
 		}
 	}
-	if err = t.checkProject(ctx, project); err != nil {
-		return nil, "", err
+	if !exists || project != oldProject {
+		if err := t.checkProject(ctx, project); err != nil {
+			return nil, "", err
+		}
 	}
 	// Non-tool features have no cross-team approval workflow in this release.
 	for _, c := range in.Catalog {
-		if err = t.checkCatalogOwner(ctx, project, c.Upstream); err != nil {
+		if err := t.checkCatalogOwner(ctx, project, c.Upstream); err != nil {
 			return nil, "", err
 		}
 	}
 	if in.Guidance != nil {
 		for _, up := range in.Guidance.UpstreamInstructions {
-			if err = t.checkCatalogOwner(ctx, project, up); err != nil {
+			if err := t.checkCatalogOwner(ctx, project, up); err != nil {
 				return nil, "", err
 			}
 		}
 	}
-	v, out, err := t.putVirtualServer(ctxInternal(ctx), slug, in, match, create)
+	out, err := t.putVirtualServer(ctxInternal(ctx), slug, in, match, create, locked)
 	if err != nil {
 		return nil, "", err
 	}
@@ -317,7 +330,7 @@ func (t *Tx) PutVirtualServer(ctx context.Context, slug string, in VirtualServer
 			out = Updated
 		}
 	}
-	v, err = t.GetVirtualServer(ctx, slug)
+	v, err := t.GetVirtualServer(ctx, slug)
 	return v, out, err
 }
 func ctxInternal(ctx context.Context) context.Context { return internalAccess(ctx) }
@@ -387,7 +400,8 @@ func (t *Tx) PutUpstream(ctx context.Context, slug string, in UpstreamInput, mat
 	return v, out, err
 }
 func (t *Tx) checkVSAccess(ctx context.Context, slug string) error {
-	if _, ok := AccessFrom(ctx); !ok {
+	// checkOwner needs no owner lookup for the platform role. Resource SQL predicates still apply.
+	if a, ok := AccessFrom(ctx); !ok || a.Role == "admin" {
 		return nil
 	}
 	var owner string
@@ -401,7 +415,8 @@ func (t *Tx) checkVSAccess(ctx context.Context, slug string) error {
 	return t.checkOwner(ctx, owner)
 }
 func (t *Tx) checkUpstreamAccess(ctx context.Context, slug string) error {
-	if _, ok := AccessFrom(ctx); !ok {
+	// checkOwner needs no owner lookup for the platform role. Resource SQL predicates still apply.
+	if a, ok := AccessFrom(ctx); !ok || a.Role == "admin" {
 		return nil
 	}
 	var owner string

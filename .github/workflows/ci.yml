@@ -131,6 +131,16 @@ jobs:
       - run: npm ci --prefix ../web
       - name: Check broker dependency isolation
         run: python3 ../scripts/check-exporter-isolation.py
+      - name: Check control-plane SQL budgets
+        run: |
+          db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=vmcp postgres:17 -c shared_preload_libraries=pg_stat_statements)
+          trap 'docker stop "$db"' EXIT
+          for attempt in {1..30}; do
+            docker exec "$db" pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          addr=$(docker port "$db" 5432/tcp)
+          VMCP_TEST_DATABASE_URL="postgres://postgres:vmcp@$addr/postgres?sslmode=disable" go test -tags sqlbudget -count=1 -run '^TestSQLBudget$' -v ./internal/controlplane
       - name: Run Go race and integration tests
         run: go test -race -count=1 -json ./... | tee ../verification.jsonl
       - name: Check test results (including failures and skips)

@@ -192,6 +192,16 @@ func TestRefreshVirtualServerAndDelete(t *testing.T) {
 		t.Fatalf("code=%d out=%v", code, out)
 	}
 
+	_, duplicate := a.expect(422, "POST", "/api/v1/virtual-servers", map[string]any{
+		"slug": "vs", "name": "VS", "tools": []map[string]string{
+			{"upstream": "fx", "tool": "echo", "alias": "first"},
+			{"upstream": "fx", "tool": "echo", "alias": "second"},
+		},
+	})
+	if !strings.Contains(toJSON(duplicate), "/tools/1/tool") {
+		t.Fatal("missing duplicate tool field", duplicate)
+	}
+
 	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{
 		"slug": "vs", "name": "VS", "tools": []map[string]string{{"upstream": "fx", "tool": "echo", "alias": "say"}}})
 	_, out = a.expect(200, "GET", "/api/v1/virtual-servers/vs", nil)
@@ -610,5 +620,52 @@ func TestDiscoveryKeyLifecycle(t *testing.T) {
 	a.expect(200, "POST", path+"/revoke", nil)
 	if _, ok := load()[digest]; ok {
 		t.Fatal("revoked credential survived")
+	}
+}
+
+func TestVirtualServerPatchPreservesUnchangedSelections(t *testing.T) {
+	a, _, _ := controlAuditFixture(t)
+	ctx := context.Background()
+	if _, err := a.pool.Exec(ctx, `INSERT INTO upstream_tools(upstream_id,name) SELECT id,'tool'||n FROM upstreams CROSS JOIN generate_series(1,3) n WHERE slug='crm'`); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/virtual-servers/chat"
+	tools := func(names ...string) map[string]any {
+		list := []map[string]string{}
+		for _, name := range names {
+			list = append(list, map[string]string{"upstream": "crm", "tool": name})
+		}
+		return map[string]any{"tools": list}
+	}
+	first, _ := a.expect(200, "PATCH", path, tools("tool1", "tool2", "tool3"))
+	rowVersion := func() string {
+		var x string
+		if err := a.pool.QueryRow(ctx, `SELECT vt.xmin::text FROM virtual_server_tools vt JOIN virtual_servers v ON v.id=vt.virtual_server_id WHERE v.slug='chat' AND vt.tool_name='tool1'`).Scan(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	before := rowVersion()
+	h, out := a.expect(200, "PATCH", path, tools("tool1", "tool3"))
+	if rowVersion() != before {
+		t.Fatal("unchanged selection rewritten")
+	}
+	got := out["tools"].([]any)
+	if len(got) != 2 || got[1].(map[string]any)["tool"] != "tool3" {
+		t.Fatal(got)
+	}
+	if h.Get("ETag") == first.Get("ETag") || h.Get("ETag") != fmt.Sprintf("\"%.0f\"", out["version"]) {
+		t.Fatal("incorrect PATCH ETag", h, out)
+	}
+	if code, _, _ := a.do("PATCH", path, tools(), map[string]string{"If-Match": first.Get("ETag")}); code != 412 {
+		t.Fatal("stale version", code)
+	}
+	same, _ := a.expect(200, "PATCH", path, tools("tool1", "tool3"))
+	if same.Get("ETag") != h.Get("ETag") {
+		t.Fatal("no-op changed version")
+	}
+	_, out = a.expect(200, "PATCH", path, tools())
+	if len(out["tools"].([]any)) != 0 {
+		t.Fatal("selections not cleared")
 	}
 }

@@ -60,11 +60,7 @@ func (s *Server) listBindings(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) getBinding(w http.ResponseWriter, r *http.Request) error {
 	rd := s.Store.Reader()
 	slug := r.PathValue("slug")
-	b, err := rd.GetBinding(r.Context(), slug)
-	if err != nil {
-		return err
-	}
-	v, err := rd.BindingVersion(r.Context(), slug)
+	b, v, err := rd.GetBindingWithVersion(r.Context(), slug)
 	if err != nil {
 		return err
 	}

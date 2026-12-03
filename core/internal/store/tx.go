@@ -29,6 +29,7 @@ type dbtx interface {
 
 // Store is the control plane's data access layer.
 type Store struct {
+	policyCache configurationCache
 	WireMockURL string
 	Pool        *pgxpool.Pool
 	Box         *secrets.Box
@@ -82,10 +83,15 @@ func (s *Store) Do(ctx context.Context, fn func(*Tx) error) error {
 	}
 	if ok {
 		// An audit failure rolls the entire configuration transaction back.
+		// Keep the durability setting transaction-local. Pipeline it with the
+		// post-write revision read without moving the commit or audit boundary.
+		batch := &pgx.Batch{}
 		if e.Mode != "relax" {
-			if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit=on`); err != nil {
-				return err
-			}
+			batch.Queue("SET LOCAL synchronous_commit=on")
+		}
+		batch.Queue("SELECT revision FROM config_revision").QueryRow(func(row pgx.Row) error { return row.Scan(&e.Revision) })
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return err
 		}
 		e.Time = time.Now().UTC()
 		e.Stage = "mutation"
@@ -98,9 +104,6 @@ func (s *Store) Do(ctx context.Context, fn func(*Tx) error) error {
 		e.PayloadOriginalBytes = 0
 		e.PayloadStoredBytes = 0
 		e.PayloadRedactions = 0
-		if err := tx.QueryRow(ctx, `SELECT revision FROM config_revision`).Scan(&e.Revision); err != nil {
-			return err
-		}
 		// Mutation metadata describes the post-write config revision, while
 		// retaining the admission's resource identity. Never mutate the parent's
 		// shared context or relabel the request/outcome revision.

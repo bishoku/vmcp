@@ -181,7 +181,7 @@ func (t *Tx) loadKeyServers(ctx context.Context, ks []*keyRow) error {
 	return rows.Err()
 }
 
-func (t *Tx) getKey(ctx context.Context, slug string, lock bool) (*keyRow, error) {
+func (t *Tx) getKeyRow(ctx context.Context, slug string, lock bool) (*keyRow, error) {
 	q := keySelect + ` AND k.slug = $1`
 	if lock {
 		q += ` FOR UPDATE OF k`
@@ -196,6 +196,14 @@ func (t *Tx) getKey(ctx context.Context, slug string, lock bool) (*keyRow, error
 	if err := t.checkCredential(ctx, "key", r.id); err != nil {
 		return nil, err
 	}
+	return r, nil
+}
+
+func (t *Tx) getKey(ctx context.Context, slug string, lock bool) (*keyRow, error) {
+	r, err := t.getKeyRow(ctx, slug, lock)
+	if err != nil {
+		return nil, err
+	}
 	if err := t.loadKeyServers(ctx, []*keyRow{r}); err != nil {
 		return nil, err
 	}
@@ -204,7 +212,7 @@ func (t *Tx) getKey(ctx context.Context, slug string, lock bool) (*keyRow, error
 
 // AgentKeyVersion returns the ETag version of a key.
 func (t *Tx) AgentKeyVersion(ctx context.Context, slug string) (int64, error) {
-	r, err := t.getKey(ctx, slug, false)
+	r, err := t.getKeyRow(ctx, slug, false)
 	if err != nil {
 		return 0, err
 	}
@@ -213,11 +221,15 @@ func (t *Tx) AgentKeyVersion(ctx context.Context, slug string) (int64, error) {
 
 // GetAgentKey returns one key.
 func (t *Tx) GetAgentKey(ctx context.Context, slug string) (*AgentKey, error) {
+	v, _, err := t.GetAgentKeyWithVersion(ctx, slug)
+	return v, err
+}
+func (t *Tx) GetAgentKeyWithVersion(ctx context.Context, slug string) (*AgentKey, int64, error) {
 	r, err := t.getKey(ctx, slug, false)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &r.AgentKey, nil
+	return &r.AgentKey, r.Version, nil
 }
 
 // ListAgentKeys pages through keys ordered by slug.
@@ -323,8 +335,12 @@ func (t *Tx) writeKeyServers(ctx context.Context, keyID string, slugs []string) 
 	if _, err := t.q.Exec(ctx, `DELETE FROM agent_key_servers WHERE agent_key_id = $1::uuid`, keyID); err != nil {
 		return nil, err
 	}
-	for _, s := range slugs {
-		if _, err := t.q.Exec(ctx, `INSERT INTO agent_key_servers (agent_key_id, virtual_server_id) VALUES ($1::uuid, $2::uuid)`, keyID, ids[s]); err != nil {
+	if len(slugs) > 0 {
+		values := make([]string, len(slugs))
+		for i, slug := range slugs {
+			values[i] = ids[slug]
+		}
+		if _, err := t.q.Exec(ctx, `INSERT INTO agent_key_servers (agent_key_id,virtual_server_id) SELECT $1::uuid,unnest($2::uuid[])`, keyID, values); err != nil {
 			return nil, err
 		}
 	}

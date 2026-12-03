@@ -10,7 +10,11 @@ import (
 
 func controlAuditFixture(t *testing.T) (*api, string, string) {
 	t.Helper()
-	a := setup(t)
+	return seedControlAudit(t, setup(t))
+}
+
+func seedControlAudit(t *testing.T, a *api) (*api, string, string) {
+	t.Helper()
 	for _, team := range []string{"before", "after"} {
 		a.expect(200, "POST", "/api/v1/teams", map[string]any{"slug": team, "name": team, "issuer": "https://idp", "group": team})
 	}

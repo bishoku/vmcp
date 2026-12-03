@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/jackc/pgx/v5"
@@ -96,4 +98,54 @@ func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
 		return authz.Policy{}, err
 	}
 	return p, nil
+}
+
+type configurationCache struct {
+	mu     sync.RWMutex
+	policy authz.Policy
+	loaded bool
+}
+
+// ConfigurationAdmission binds the preliminary check to the tenant read
+// alongside the policy revision. Transaction checks independently verify both.
+type ConfigurationAdmission struct {
+	Policy authz.Policy
+	tenant string
+	reader *Tx
+}
+
+func (a ConfigurationAdmission) Check(ctx context.Context, p authz.Policy, who authz.Principal, op ConfigurationOperation) error {
+	return a.reader.checkConfigurationTenant(ctx, configurationPolicy{p, who, op}, a.tenant)
+}
+
+// ConfigurationAuthorization verifies freshness on every request. Effective
+// roles and assignments are request-local. Nested policy data stays read-only.
+func (s *Store) ConfigurationAuthorization(ctx context.Context) (ConfigurationAdmission, error) {
+	var tenant string
+	var revision int64
+	if err := s.Pool.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&tenant, &revision); err != nil {
+		return ConfigurationAdmission{}, err
+	}
+	c := &s.policyCache
+	matches := func() bool { return c.loaded && c.policy.Tenant == tenant && c.policy.Revision == revision }
+	c.mu.RLock()
+	hit := matches()
+	p := c.policy
+	c.mu.RUnlock()
+	if !hit {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !matches() {
+			fresh, err := LoadAuthorization(ctx, s.Pool)
+			if err != nil {
+				return ConfigurationAdmission{}, err
+			}
+			c.policy = fresh
+			c.loaded = true
+		}
+		p = c.policy
+	}
+	p.Roles = slices.Clip(p.Roles)
+	p.Assignments = slices.Clip(p.Assignments)
+	return ConfigurationAdmission{Policy: p, tenant: tenant, reader: s.Reader()}, nil
 }

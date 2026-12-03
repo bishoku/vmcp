@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -171,24 +170,71 @@ func (args *queryArgs) configurationCredentialSQL(ctx context.Context, kind, ali
 func (t *Tx) configurationResource(ctx context.Context, kind, slug string) (authz.Resource, bool, error) {
 	var r authz.Resource
 	r.Kind = kind
+	snap, _ := ctx.Value(snapshotKey{}).(*readSnapshot)
+	key := [2]string{kind, slug}
+	if snap != nil {
+		if cached, ok := snap.resources[key]; ok {
+			return cached, cached.ID != "", nil
+		}
+	}
+	items, err := t.configurationResources(ctx, kind, []string{slug})
+	if err != nil {
+		return r, false, err
+	}
+	if item, ok := items[slug]; ok {
+		r = item
+	}
+	if snap != nil {
+		snap.resources[key] = r
+	}
+	return r, r.ID != "", nil
+}
+func (t *Tx) PrefetchPermissionTargets(ctx context.Context, family string, slugs []string) error {
+	kind := map[string]string{"upstreams": "upstream", "virtual_servers": "virtual_server", "projects": "project", "teams": "team"}[family]
+	snap, _ := ctx.Value(snapshotKey{}).(*readSnapshot)
+	if kind == "" || snap == nil {
+		return nil
+	}
+	items, err := t.configurationResources(ctx, kind, slugs)
+	if err != nil {
+		return err
+	}
+	for _, slug := range slugs {
+		r := items[slug]
+		r.Kind = kind
+		snap.resources[[2]string{kind, slug}] = r
+	}
+	return nil
+}
+func (t *Tx) configurationResources(ctx context.Context, kind string, slugs []string) (map[string]authz.Resource, error) {
 	var query string
 	switch kind {
 	case "upstream":
-		query = `SELECT vmcp_tenant_id(),u.id::text,'',COALESCE(u.owner_team_id::text,''),COALESCE(e.epoch_id::text,'') FROM upstreams u LEFT JOIN audit_resource_epochs e ON e.resource_kind='upstream' AND e.resource_id=u.id AND e.end_revision IS NULL AND e.tenant_id=vmcp_tenant_id() WHERE u.slug=$1 AND u.tenant_id=` + tenantSQL
+		query = `SELECT u.slug,vmcp_tenant_id(),u.id::text,'',COALESCE(u.owner_team_id::text,''),COALESCE(e.epoch_id::text,'') FROM upstreams u LEFT JOIN audit_resource_epochs e ON e.resource_kind='upstream' AND e.resource_id=u.id AND e.end_revision IS NULL AND e.tenant_id=vmcp_tenant_id() WHERE u.slug=ANY($1::text[]) AND u.tenant_id=` + tenantSQL
 	case "virtual_server":
-		query = `SELECT vmcp_tenant_id(),v.id::text,v.project_id::text,COALESCE(p.owner_team_id::text,''),COALESCE(e.epoch_id::text,'') FROM virtual_servers v JOIN projects p ON p.id=v.project_id LEFT JOIN audit_resource_epochs e ON e.resource_kind='virtual_server' AND e.resource_id=v.id AND e.end_revision IS NULL AND e.tenant_id=vmcp_tenant_id() WHERE v.slug=$1 AND v.tenant_id=` + tenantSQL
+		query = `SELECT v.slug,vmcp_tenant_id(),v.id::text,v.project_id::text,COALESCE(p.owner_team_id::text,''),COALESCE(e.epoch_id::text,'') FROM virtual_servers v JOIN projects p ON p.id=v.project_id LEFT JOIN audit_resource_epochs e ON e.resource_kind='virtual_server' AND e.resource_id=v.id AND e.end_revision IS NULL AND e.tenant_id=vmcp_tenant_id() WHERE v.slug=ANY($1::text[]) AND v.tenant_id=` + tenantSQL
 	case "project":
-		query = `SELECT vmcp_tenant_id(),id::text,id::text,COALESCE(owner_team_id::text,''),'' FROM projects WHERE slug=$1`
+		query = `SELECT slug,vmcp_tenant_id(),id::text,id::text,COALESCE(owner_team_id::text,''),'' FROM projects WHERE slug=ANY($1::text[])`
 	case "team":
-		query = `SELECT vmcp_tenant_id(),id::text,'',id::text,'' FROM teams WHERE slug=$1`
+		query = `SELECT slug,vmcp_tenant_id(),id::text,'',id::text,'' FROM teams WHERE slug=ANY($1::text[])`
 	default:
-		return r, false, apierror.Forbidden("unsupported configuration resource")
+		return nil, apierror.Forbidden("unsupported configuration resource")
 	}
-	err := t.q.QueryRow(ctx, query, slug).Scan(&r.Tenant, &r.ID, &r.Project, &r.OwnerTeam, &r.Epoch)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, false, nil
+	rows, err := t.q.Query(ctx, query, slugs)
+	if err != nil {
+		return nil, err
 	}
-	return r, err == nil, err
+	defer rows.Close()
+	out := make(map[string]authz.Resource)
+	for rows.Next() {
+		var slug string
+		r := authz.Resource{Kind: kind}
+		if err := rows.Scan(&slug, &r.Tenant, &r.ID, &r.Project, &r.OwnerTeam, &r.Epoch); err != nil {
+			return nil, err
+		}
+		out[slug] = r
+	}
+	return out, rows.Err()
 }
 func (t *Tx) ConfigurationResource(ctx context.Context, kind, slug string) (authz.Resource, bool, error) {
 	return t.configurationResource(ctx, kind, slug)
@@ -202,16 +248,22 @@ func (t *Tx) checkConfigurationRevision(ctx context.Context) error {
 		return nil
 	}
 	var revision int64
-	if err := t.q.QueryRow(ctx, `SELECT revision FROM authorization_state WHERE singleton FOR SHARE`).Scan(&revision); err != nil {
+	var tenant string
+	if err := t.q.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton FOR SHARE`).Scan(&tenant, &revision); err != nil {
 		return err
 	}
 	if revision != v.Policy.Revision {
 		return apierror.PreconditionFailed()
 	}
-	return t.checkConfiguration(ctx, v)
+	return t.checkConfigurationTenant(ctx, v, tenant)
 }
 
 type configurationReadKey struct{}
+type snapshotKey struct{}
+type readSnapshot struct {
+	tenant    string
+	resources map[[2]string]authz.Resource
+}
 type contextDB struct{ pool *pgxpool.Pool }
 
 func (d contextDB) query(ctx context.Context) dbtx {
@@ -248,7 +300,9 @@ func (s *Store) ConfigurationRead(ctx context.Context, fn func(context.Context) 
 	}
 	v, _ := configurationFrom(ctx)
 	var revision int64
-	if err = tx.QueryRow(ctx, `SELECT revision FROM authorization_state WHERE singleton`).Scan(&revision); err != nil {
+	snap := &readSnapshot{resources: make(map[[2]string]authz.Resource)}
+	ctx = context.WithValue(ctx, snapshotKey{}, snap)
+	if err = tx.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&snap.tenant, &revision); err != nil {
 		return err
 	}
 	if revision != v.Policy.Revision {
