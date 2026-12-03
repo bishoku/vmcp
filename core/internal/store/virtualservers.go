@@ -272,6 +272,7 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 	}
 	defer rows.Close()
 	exposed := map[string]int{}
+	selected := map[[2]string]int{}
 	for i, s := range sels {
 		var known, hasTool bool
 		if !rows.Next() {
@@ -298,9 +299,17 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 		name := config.ExposedName(s.Upstream, s.Tool, s.Alias)
 		if first, dup := exposed[name]; dup {
 			errs = append(errs, fe(p, apierror.CodeDuplicateExposed,
-				fmt.Sprintf("exposed name %q is already used by /tools/%d; set an alias to disambiguate", name, first)))
+				fmt.Sprintf("exposed name %q is already used by /tools/%d; select each tool once and give distinct tools unique names", name, first)))
 			continue
 		}
+		// Storage identifies a selection by upstream and tool even when
+		// two aliases would expose different names.
+		key := [2]string{s.Upstream, s.Tool}
+		if first, dup := selected[key]; dup {
+			errs = append(errs, vf(p+"/tool", fmt.Sprintf("already selected at /tools/%d", first)))
+			continue
+		}
+		selected[key] = i
 		exposed[name] = i
 	}
 	rows.Close()

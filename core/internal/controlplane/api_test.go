@@ -192,6 +192,16 @@ func TestRefreshVirtualServerAndDelete(t *testing.T) {
 		t.Fatalf("code=%d out=%v", code, out)
 	}
 
+	_, duplicate := a.expect(422, "POST", "/api/v1/virtual-servers", map[string]any{
+		"slug": "vs", "name": "VS", "tools": []map[string]string{
+			{"upstream": "fx", "tool": "echo", "alias": "first"},
+			{"upstream": "fx", "tool": "echo", "alias": "second"},
+		},
+	})
+	if !strings.Contains(toJSON(duplicate), "/tools/1/tool") {
+		t.Fatal("missing duplicate tool field", duplicate)
+	}
+
 	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{
 		"slug": "vs", "name": "VS", "tools": []map[string]string{{"upstream": "fx", "tool": "echo", "alias": "say"}}})
 	_, out = a.expect(200, "GET", "/api/v1/virtual-servers/vs", nil)
