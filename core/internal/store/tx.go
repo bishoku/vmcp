@@ -29,6 +29,7 @@ type dbtx interface {
 
 // Store is the control plane's data access layer.
 type Store struct {
+	policyCache configurationCache
 	WireMockURL string
 	Pool        *pgxpool.Pool
 	Box         *secrets.Box

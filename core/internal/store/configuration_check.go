@@ -59,7 +59,9 @@ func (t *Tx) checkConfiguration(ctx context.Context, c configurationPolicy) erro
 		return apierror.Forbidden("invalid configuration policy")
 	}
 	var tenantID string
-	if err := t.q.QueryRow(ctx, `SELECT vmcp_tenant_id()`).Scan(&tenantID); err != nil {
+	if snap, ok := ctx.Value(snapshotKey{}).(*readSnapshot); ok {
+		tenantID = snap.tenant
+	} else if err := t.q.QueryRow(ctx, `SELECT vmcp_tenant_id()`).Scan(&tenantID); err != nil {
 		return err
 	}
 	if tenantID != c.Policy.Tenant {

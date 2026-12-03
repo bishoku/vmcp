@@ -159,11 +159,7 @@ func (s *Server) listUpstreams(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) getUpstream(w http.ResponseWriter, r *http.Request) error {
 	rd := s.Store.Reader()
 	slug := r.PathValue("slug")
-	u, err := rd.GetUpstream(r.Context(), slug)
-	if err != nil {
-		return err
-	}
-	v, err := rd.UpstreamVersion(r.Context(), slug)
+	u, v, err := rd.GetUpstreamWithVersion(r.Context(), slug)
 	if err != nil {
 		return err
 	}

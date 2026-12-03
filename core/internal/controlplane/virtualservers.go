@@ -95,11 +95,7 @@ func (s *Server) listVirtualServers(w http.ResponseWriter, r *http.Request) erro
 func (s *Server) getVirtualServer(w http.ResponseWriter, r *http.Request) error {
 	rd := s.Store.Reader()
 	slug := r.PathValue("slug")
-	v, err := rd.GetVirtualServer(r.Context(), slug)
-	if err != nil {
-		return err
-	}
-	ver, err := rd.VirtualServerVersion(r.Context(), slug)
+	v, ver, err := rd.GetVirtualServerWithVersion(r.Context(), slug)
 	if err != nil {
 		return err
 	}

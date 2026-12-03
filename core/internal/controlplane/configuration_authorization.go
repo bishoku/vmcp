@@ -249,7 +249,7 @@ func (s *Server) prepareConfiguration(r *http.Request, p *principal) (*http.Requ
 	if authorizationManagementRoute(r) || payloadRoute(r) || auditListRoute(r) {
 		return r, false, nil
 	}
-	policy, err := store.LoadAuthorization(r.Context(), s.Store.Pool)
+	policy, err := s.Store.ConfigurationAuthorization(r.Context())
 	if err != nil {
 		return r, false, apierror.New(503, "authorization_unavailable", "Authorization unavailable", "Configuration policy could not be verified")
 	}
@@ -273,7 +273,10 @@ func (s *Server) prepareConfiguration(r *http.Request, p *principal) (*http.Requ
 			}
 		}
 	}
-	if decision == nil {
+	// Permission inspection runs directly inside ConfigurationRead, which
+	// validates the self operation before dispatch. Other routes need the
+	// early decision for denial auditing as well as the snapshot check.
+	if decision == nil && !(permissionInspection(r.Pattern) && op.Family == "self") {
 		decision = s.Store.Reader().CheckConfiguration(r.Context(), policy, payloadPrincipal(p), op)
 	}
 	if decision != nil {

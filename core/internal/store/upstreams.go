@@ -227,11 +227,15 @@ func (t *Tx) UpstreamVersion(ctx context.Context, slug string) (int64, error) {
 
 // GetUpstream returns one upstream.
 func (t *Tx) GetUpstream(ctx context.Context, slug string) (*Upstream, error) {
+	v, _, err := t.GetUpstreamWithVersion(ctx, slug)
+	return v, err
+}
+func (t *Tx) GetUpstreamWithVersion(ctx context.Context, slug string) (*Upstream, int64, error) {
 	r, err := t.getUpstream(ctx, slug, false)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &r.Upstream, nil
+	return &r.Upstream, r.Version, nil
 }
 
 // ListUpstreams pages through upstreams ordered by slug.

@@ -134,6 +134,9 @@ func (s *Server) permissionSummary(w http.ResponseWriter, r *http.Request, famil
 			}
 		}
 	} else {
+		if err := reader.PrefetchPermissionTargets(ctx, family, targets); err != nil {
+			return err
+		}
 		for _, slug := range targets {
 			for _, action := range actions {
 				id := family + "." + action

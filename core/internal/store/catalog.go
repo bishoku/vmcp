@@ -123,8 +123,8 @@ func (t *Tx) ListCatalog(ctx context.Context, slug string) (mcp.Catalog, error) 
 	}
 	return out, rows.Err()
 }
-func (t *Tx) loadCatalogSelections(ctx context.Context, all map[string]*vsRow) error {
-	rows, err := t.q.Query(ctx, `SELECT vc.virtual_server_id::text,u.slug,vc.kind,vc.name,vc.alias,vc.description,vc.description_basis,uc.definition FROM virtual_catalog vc JOIN upstreams u ON u.id=vc.upstream_id LEFT JOIN upstream_catalog uc ON uc.upstream_id=vc.upstream_id AND uc.kind=vc.kind AND uc.name=vc.name ORDER BY vc.virtual_server_id,vc.position`)
+func (t *Tx) loadCatalogSelections(ctx context.Context, all map[string]*vsRow, ids []string) error {
+	rows, err := t.q.Query(ctx, `SELECT vc.virtual_server_id::text,u.slug,vc.kind,vc.name,vc.alias,vc.description,vc.description_basis,uc.definition FROM virtual_catalog vc JOIN upstreams u ON u.id=vc.upstream_id LEFT JOIN upstream_catalog uc ON uc.upstream_id=vc.upstream_id AND uc.kind=vc.kind AND uc.name=vc.name WHERE vc.virtual_server_id=ANY($1::uuid[]) ORDER BY vc.virtual_server_id,vc.position`, ids)
 	if err != nil {
 		return err
 	}

@@ -178,10 +178,10 @@ func (t *Tx) loadSelections(ctx context.Context, vs []*vsRow) error {
 		return err
 	}
 	rows.Close()
-	return t.loadCatalogSelections(ctx, byID)
+	return t.loadCatalogSelections(ctx, byID, ids)
 }
 
-func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) {
+func (t *Tx) getVSRow(ctx context.Context, slug string, lock bool) (*vsRow, error) {
 	if err := t.checkVSAccess(ctx, slug); err != nil {
 		return nil, err
 	}
@@ -197,6 +197,14 @@ func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) 
 	if err != nil {
 		return nil, err
 	}
+	return r, nil
+}
+
+func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) {
+	r, err := t.getVSRow(ctx, slug, lock)
+	if err != nil {
+		return nil, err
+	}
 	if err := t.loadSelections(ctx, []*vsRow{r}); err != nil {
 		return nil, err
 	}
@@ -205,7 +213,7 @@ func (t *Tx) getVS(ctx context.Context, slug string, lock bool) (*vsRow, error) 
 
 // VirtualServerVersion returns the ETag version of a virtual server.
 func (t *Tx) VirtualServerVersion(ctx context.Context, slug string) (int64, error) {
-	r, err := t.getVS(ctx, slug, false)
+	r, err := t.getVSRow(ctx, slug, false)
 	if err != nil {
 		return 0, err
 	}
@@ -214,11 +222,15 @@ func (t *Tx) VirtualServerVersion(ctx context.Context, slug string) (int64, erro
 
 // GetVirtualServer returns one virtual server.
 func (t *Tx) GetVirtualServer(ctx context.Context, slug string) (*VirtualServer, error) {
+	v, _, err := t.GetVirtualServerWithVersion(ctx, slug)
+	return v, err
+}
+func (t *Tx) GetVirtualServerWithVersion(ctx context.Context, slug string) (*VirtualServer, int64, error) {
 	r, err := t.getVS(ctx, slug, false)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &r.VirtualServer, nil
+	return &r.VirtualServer, r.Version, nil
 }
 
 // ListVirtualServers pages through virtual servers ordered by slug.
@@ -347,17 +359,23 @@ func (t *Tx) writeSelections(ctx context.Context, vsID string, sels []ToolSelect
 	if _, err := t.q.Exec(ctx, `DELETE FROM virtual_server_tools WHERE virtual_server_id = $1::uuid`, vsID); err != nil {
 		return err
 	}
-	for i, s := range sels {
-		if _, err := t.q.Exec(ctx, `
-			INSERT INTO virtual_server_tools (virtual_server_id, upstream_id, tool_name, alias, position, description, description_basis)
-			SELECT $1::uuid, u.id, $3, NULLIF($4, ''), $5, NULLIF($6, ''),
-			       CASE WHEN $6 <> '' THEN (SELECT ut.description FROM upstream_tools ut WHERE ut.upstream_id = u.id AND ut.name = $3) END
-			FROM upstreams u
-			WHERE u.tenant_id = `+tenantSQL+` AND u.slug = $2`, vsID, s.Upstream, s.Tool, s.Alias, i, s.Description); err != nil {
-			return err
-		}
+	if len(sels) == 0 {
+		return nil
 	}
-	return nil
+	var upstreams, tools, aliases, descriptions []string
+	for _, s := range sels {
+		upstreams = append(upstreams, s.Upstream)
+		tools = append(tools, s.Tool)
+		aliases = append(aliases, s.Alias)
+		descriptions = append(descriptions, s.Description)
+	}
+	_, err := t.q.Exec(ctx, `
+INSERT INTO virtual_server_tools (virtual_server_id,upstream_id,tool_name,alias,position,description,description_basis)
+SELECT $1::uuid,u.id,s.tool,NULLIF(s.alias,''),s.pos-1,NULLIF(s.description,''),CASE WHEN s.description<>'' THEN ut.description END
+FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) WITH ORDINALITY AS s(slug,tool,alias,description,pos)
+JOIN upstreams u ON u.slug=s.slug AND u.tenant_id=`+tenantSQL+`
+LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=s.tool`, vsID, upstreams, tools, aliases, descriptions)
+	return err
 }
 
 // PutVirtualServer creates or replaces a virtual server and its tool list atomically.

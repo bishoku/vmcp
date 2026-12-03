@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/jackc/pgx/v5"
@@ -95,5 +97,43 @@ func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
 	if err = p.Validate(); err != nil {
 		return authz.Policy{}, err
 	}
+	return p, nil
+}
+
+type configurationCache struct {
+	mu     sync.RWMutex
+	policy authz.Policy
+	loaded bool
+}
+
+// ConfigurationAuthorization verifies freshness on every request. Effective
+// roles and assignments are request-local. Nested policy data stays read-only.
+func (s *Store) ConfigurationAuthorization(ctx context.Context) (authz.Policy, error) {
+	var tenant string
+	var revision int64
+	if err := s.Pool.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&tenant, &revision); err != nil {
+		return authz.Policy{}, err
+	}
+	c := &s.policyCache
+	matches := func() bool { return c.loaded && c.policy.Tenant == tenant && c.policy.Revision == revision }
+	c.mu.RLock()
+	hit := matches()
+	p := c.policy
+	c.mu.RUnlock()
+	if !hit {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !matches() {
+			fresh, err := LoadAuthorization(ctx, s.Pool)
+			if err != nil {
+				return authz.Policy{}, err
+			}
+			c.policy = fresh
+			c.loaded = true
+		}
+		p = c.policy
+	}
+	p.Roles = slices.Clip(p.Roles)
+	p.Assignments = slices.Clip(p.Assignments)
 	return p, nil
 }
