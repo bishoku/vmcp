@@ -75,15 +75,22 @@ function Application() {
   const [expired, setExpired] = useState(false)
   const [configurationRevision, setConfigurationRevision] = useState(0)
   const claimsExpirationHandled = useRef(false)
-  const refresh = () =>
-    api.me().then(
+  const refreshNumber = useRef(0)
+  const refresh = () => {
+    const current = ++refreshNumber.current
+    resetConfigurationIdentity()
+    return api.me().then(
       (value) => {
-        resetConfigurationIdentity()
+        if (current !== refreshNumber.current) return
+        resetConfigurationIdentity(value.permissionDiscovery)
         setMe(value)
         setExpired(false)
       },
-      () => setMe(null),
+      () => {
+        if (current === refreshNumber.current) setMe(null)
+      },
     )
+  }
   useEffect(() => {
     void refresh()
     const expired = () => {
@@ -92,6 +99,7 @@ function Application() {
     }
     window.addEventListener('vmcp:session-expired', expired)
     const denied = () => {
+      setMe(undefined)
       setConfigurationRevision((value) => value + 1)
       void refresh()
     }
@@ -99,8 +107,7 @@ function Application() {
     const claimsExpired = () => {
       if (claimsExpirationHandled.current) return
       claimsExpirationHandled.current = true
-      setConfigurationRevision((value) => value + 1)
-      void refresh()
+      denied()
     }
     window.addEventListener('vmcp:claims-expired', claimsExpired)
     return () => {
@@ -111,7 +118,7 @@ function Application() {
   }, [])
   const signedIn = (identity: Me) => {
     claimsExpirationHandled.current = false
-    resetConfigurationIdentity()
+    resetConfigurationIdentity(identity.permissionDiscovery)
     setMe(identity)
     setExpired(false)
   }
@@ -148,8 +155,7 @@ function Application() {
               <ClaimSessionNotice me={me} />
               {configurationRevision > 0 && (
                 <p role="status" className="mx-4 mt-4 text-sm">
-                  Configuration permissions changed. The view was reloaded; no denied operation was
-                  submitted.
+                  Configuration permissions changed. The view was reloaded.
                 </p>
               )}
 

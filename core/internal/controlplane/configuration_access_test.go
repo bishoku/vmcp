@@ -2,8 +2,9 @@ package controlplane_test
 
 import (
 	"context"
-	"github.com/bishoku/vmcp/core/internal/audit"
 	"testing"
+
+	"github.com/bishoku/vmcp/core/internal/audit"
 )
 
 func TestConfigurationSelfAccessUsesLiveSourceAndFieldPolicy(t *testing.T) {
@@ -61,22 +62,30 @@ func TestConfigurationSelfAccessUsesLiveSourceAndFieldPolicy(t *testing.T) {
 		t.Fatal("caller identity injection accepted", code)
 	}
 }
-func TestConfigurationSelfAccessDoesNotCaptureProbePayloads(t *testing.T) {
+func TestPermissionInspectionDoesNotCreateAuditEvents(t *testing.T) {
 	a := setup(t)
 	settings := settingsFor(t, a)
 	settings.Mode = "strict"
 	settings.Scopes["control"] = audit.Capture{Request: true, Response: true}
+	settings.Scopes["reads"] = audit.Capture{Request: true, Response: true}
 	a.expect(200, "PUT", "/api/v1/audit-settings", settings)
 
-	headers, out := a.expect(200, "POST", "/api/v1/configuration-access", map[string]any{"checks": []any{map[string]any{"method": "POST", "path": "/upstreams", "body": map[string]any{"slug": "probe-only", "url": a.fixture.URL, "headers": map[string]string{"Authorization": "probe-secret"}}}}})
+	_, out := a.expect(200, "POST", "/api/v1/configuration-access", map[string]any{"checks": []any{map[string]any{"method": "POST", "path": "/upstreams", "body": map[string]any{"slug": "probe-only", "url": a.fixture.URL, "headers": map[string]string{"Authorization": "probe-secret"}}}}})
 	if out["allowed"].([]any)[0] != true {
 		t.Fatal(out)
 	}
-	op := headers.Get("X-Request-Id")
-	awaitControlEvent(t, a, op, "outcome")
-	var count, payloads int
-	if err := a.pool.QueryRow(context.Background(), `SELECT count(*),count(p.event_id) FROM audit_events e LEFT JOIN audit_payloads p USING(event_id) WHERE e.operation_id=$1`, op).Scan(&count, &payloads); err != nil || count == 0 || payloads != 0 {
-		t.Fatal("probe payload persisted", count, payloads, err)
+	a.expect(200, "GET", "/api/v1/me/permissions", nil)
+	a.expect(200, "POST", "/api/v1/me/permissions/resolve", map[string]any{"resource": "upstreams", "targets": []string{"probe-only"}, "actions": []string{"update"}})
+	var count int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action IN ('POST /api/v1/configuration-access','GET /api/v1/me/permissions','POST /api/v1/me/permissions/resolve')`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("unexpected permission audit events", count, err)
+	}
+	status, _, _ := a.do("GET", "/api/v1/me/permissions", nil, map[string]string{"Authorization": "Bearer wrong"})
+	if status != 401 {
+		t.Fatal(status)
+	}
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action='GET /api/v1/me/permissions' AND status='denied'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal("missing authentication denial", count, err)
 	}
 	code, _, _ := a.do("GET", "/api/v1/upstreams/probe-only", nil, nil)
 	if code != 404 {
@@ -110,5 +119,51 @@ func TestConfigurationSelfAccessPreservesTokenRotationIdentityBoundary(t *testin
 		if out["allowed"].([]any)[i] != want {
 			t.Fatal("token rotation escaped identity boundary", out)
 		}
+	}
+}
+
+func TestSessionAndTargetPermissionDiscovery(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	token, id := payloadReader(t, a)
+	configurationGrant(t, a, id, []string{"upstreams.read", "upstreams.update"}, "team", team, nil)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	code, _, me := a.do("GET", "/api/v1/me", nil, headers)
+	if code != 200 || me["permissionDiscovery"] != true {
+		t.Fatal(code, me)
+	}
+	code, h, out := a.do("GET", "/api/v1/me/permissions", nil, headers)
+	if code != 200 || h.Get("Cache-Control") != "no-store" || out["readable"].(map[string]any)["upstreams"] != true {
+		t.Fatal(code, out)
+	}
+	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "credentials.update"}}
+	check := func(want int) {
+		t.Helper()
+		code, h, out := a.do("POST", "/api/v1/me/permissions/resolve", query, headers)
+		if code != 200 || h.Get("Cache-Control") != "no-store" {
+			t.Fatal(code, out)
+		}
+		decisions := out["permissions"].(map[string]any)
+		got := decisions["crm"].([]any)
+		if len(got) != want || (want == 1 && got[0] != "update") || len(decisions["missing"].([]any)) != 0 {
+			t.Fatal(out)
+		}
+	}
+	check(1)
+	if _, err := a.pool.Exec(context.Background(), `UPDATE authorization_assignments SET enabled=false WHERE principal_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	code, _, _ = a.do("PATCH", "/api/v1/upstreams/crm", map[string]any{"name": "Denied"}, headers)
+	if code != 403 {
+		t.Fatal(code)
+	}
+	var denied int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE status='denied' AND action='PATCH /api/v1/upstreams/{slug}'`).Scan(&denied); err != nil || denied != 1 {
+		t.Fatal("actual denial not audited", denied, err)
+	}
+	query["principal"] = "another-user"
+	code, _, _ = a.do("POST", "/api/v1/me/permissions/resolve", query, headers)
+	if code != 422 {
+		t.Fatal(code)
 	}
 }

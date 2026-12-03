@@ -361,3 +361,10 @@ func (t *Tx) ConfigurationPermission(ctx context.Context, p authz.Policy, who au
 	}
 	return c.require(permission, resource)
 }
+
+// CurrentConfigurationIdentity returns the effective caller already verified
+// for this request, including the policy revision pinned by the middleware.
+func CurrentConfigurationIdentity(ctx context.Context) (authz.Policy, authz.Principal, bool, bool) {
+	c, ok := configurationFrom(ctx)
+	return c.Policy, c.Who, c.Operation.GlobalAdmin, ok
+}
