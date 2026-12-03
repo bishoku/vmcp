@@ -105,7 +105,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
   )
   const canEdit = draft?.isNew ? creationAccess.can('create') : access.can('update')
   const targetAccess = useConfigurationChecks(
-    servers.map((server) => ({
+    (editing || draft?.isNew ? servers : []).map((server) => ({
       method: draft?.isNew ? 'POST' : 'PATCH',
       path: draft?.isNew ? '/agent-keys' : '/agent-keys/' + encodeURIComponent(draft?.slug ?? ''),
       body: { virtualServers: [...new Set([...(draft?.virtualServers ?? []), server.slug])] },
@@ -113,11 +113,6 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
   )
   const canTarget = (slug: string) =>
     targetAccess.allowed[servers.findIndex((server) => server.slug === slug)] === true
-  const rowCan = useConfigurationRows(
-    'agent_keys',
-    keys.map((item) => item.slug),
-    ['delete', 'rotate', 'revoke'],
-  )
   const fieldAllowed = (field: string) =>
     field === '' ||
     access.can(
@@ -283,6 +278,13 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
     Expires: (k) => (k.expiresAt ? Date.parse(k.expiresAt) : null),
     Status: (k) => keyState(k),
   })
+  const visibleRows = sorting.rows.slice(0, limit)
+  const rowCan = useConfigurationRows(
+    'agent_keys',
+    visibleRows.map((item) => item.slug),
+    ['delete', 'rotate', 'revoke'],
+  )
+
   return (
     <ConfigurationFields.Provider value={fieldAllowed}>
       <FormScope validation={validation}>
@@ -422,7 +424,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
               actions={5}
               minWidth={880}
             >
-              {sorting.rows.slice(0, limit).map((k) => (
+              {visibleRows.map((k) => (
                 <tr key={k.slug} className="border-t border-line hover:bg-canvas/50">
                   <td className="max-w-60 panel-inset py-4">
                     <button

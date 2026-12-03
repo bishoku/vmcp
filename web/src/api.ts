@@ -5,6 +5,7 @@ const downloadedConfiguration = new Set<string>()
 let configurationIdentityRevision = 0
 export const resetConfigurationIdentity = () => {
   configurationIdentityRevision++
+  pendingReads.clear()
   downloadedConfiguration.clear()
 }
 export interface ConfigurationCheck {
@@ -27,6 +28,7 @@ export const getToken = () => token
 export const setToken = (value: string) => {
   token = value
   configurationIdentityRevision++
+  pendingReads.clear()
 }
 export const clearToken = () => {
   token = ''
@@ -598,6 +600,53 @@ export class ApiError extends Error {
   }
 }
 
+// Share only simultaneous bodyless reads with the same cancellation lifetime.
+// Detach before dispatch so later reads always get a fresh decision.
+type PendingRead = {
+  resolve: (value: ConfigurationAccess) => void
+  reject: (error: unknown) => void
+}
+const pendingReads = new Map<AbortSignal | undefined, Map<string, PendingRead[]>>()
+function checkRead(path: string, signal?: AbortSignal): Promise<ConfigurationAccess> {
+  let group = pendingReads.get(signal)
+  if (!group) {
+    const revision = configurationIdentityRevision
+    const batch = new Map<string, PendingRead[]>()
+    group = batch
+    pendingReads.set(signal, batch)
+    queueMicrotask(() => {
+      if (pendingReads.get(signal) === batch) pendingReads.delete(signal)
+      const entries = [...batch]
+      for (let i = 0; i < entries.length; i += 64) {
+        const chunk = entries.slice(i, i + 64)
+        void (async () => {
+          if (revision !== configurationIdentityRevision)
+            throw new ApiError(
+              403,
+              'Your session changed. Reload before continuing.',
+              'configuration_identity_changed',
+            )
+          const result = await api.configurationAccess(
+            chunk.map(([path]) => ({ method: 'GET', path })),
+            signal,
+          )
+          const valid = Array.isArray(result.allowed) && result.allowed.length === chunk.length
+          chunk.forEach(([, waiters], index) =>
+            waiters.forEach((w) =>
+              w.resolve({ ...result, allowed: [valid && result.allowed[index] === true] }),
+            ),
+          )
+        })().catch((error) =>
+          chunk.forEach(([, waiters]) => waiters.forEach((w) => w.reject(error))),
+        )
+      }
+    })
+  }
+  const waiters = group.get(path) ?? []
+  group.set(path, waiters)
+  return new Promise((resolve, reject) => waiters.push({ resolve, reject }))
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -614,13 +663,16 @@ async function request<T>(
       path,
     )
   if (protectedConfiguration) {
-    const access = await request<ConfigurationAccess>(
-      'POST',
-      '/configuration-access',
-      { checks: [{ method, path, body }] },
-      undefined,
-      signal,
-    )
+    const access =
+      method === 'GET' && body === undefined
+        ? await checkRead(path, signal)
+        : await request<ConfigurationAccess>(
+            'POST',
+            '/configuration-access',
+            { checks: [{ method, path, body }] },
+            undefined,
+            signal,
+          )
     if (identityRevision !== configurationIdentityRevision)
       throw new ApiError(
         403,

@@ -88,11 +88,6 @@ export default function Upstreams() {
   const access = useConfigurationPermissions('upstreams', '', ['create'])
   const canEdit = access.can('create')
   const [items, setItems] = useState<Upstream[]>([])
-  const rowCan = useConfigurationRows(
-    'upstreams',
-    items.map((item) => item.slug),
-    ['delete', 'catalog.refresh'],
-  )
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [transport, setTransport] = useState('')
@@ -140,6 +135,16 @@ export default function Upstreams() {
     Discovery: (u) => (u.lastRefreshAt ? Date.parse(u.lastRefreshAt) : null),
   })
   const currentPage = Math.min(page, Math.max(0, Math.ceil(shown.length / serverPageSize) - 1))
+  const visibleRows = sorting.rows.slice(
+    currentPage * serverPageSize,
+    (currentPage + 1) * serverPageSize,
+  )
+  const rowCan = useConfigurationRows(
+    'upstreams',
+    visibleRows.map((item) => item.slug),
+    ['delete', 'catalog.refresh'],
+  )
+
   const reset = () => {
     setQuery('')
     setStatus('')
@@ -373,126 +378,124 @@ export default function Upstreams() {
             : 'No upstreams yet. Add an MCP endpoint, test its stored credentials, then refresh discovery.'
         }
       >
-        {sorting.rows
-          .slice(currentPage * serverPageSize, (currentPage + 1) * serverPageSize)
-          .map((u) => (
-            <article
-              key={u.slug}
-              aria-label={u.name}
-              className="min-w-0 flex flex-col overflow-hidden surface-card surface-interactive"
-            >
-              <div className="flex items-start gap-3 panel-body">
-                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
-                  <Server aria-hidden="true" className="icon-feature" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="panel-title break-words">
-                    <Link
-                      className="text-accent-700 hover:underline"
-                      to={`/upstreams/${encodeURIComponent(u.slug)}`}
-                    >
-                      {u.name}
-                    </Link>
-                  </h2>
-                  <p className="meta-copy mt-1 break-all font-mono text-xs text-ink-muted">
-                    {u.slug}
-                  </p>
-                </div>
-                <Pill status={u.enabled ? 'enabled' : 'disabled'} />
+        {visibleRows.map((u) => (
+          <article
+            key={u.slug}
+            aria-label={u.name}
+            className="min-w-0 flex flex-col overflow-hidden surface-card surface-interactive"
+          >
+            <div className="flex items-start gap-3 panel-body">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
+                <Server aria-hidden="true" className="icon-feature" />
               </div>
-              <div className="flex-1 panel-inset pb-5">
-                <p className="line-clamp-2 min-h-10 text-xs leading-relaxed text-ink-muted">
-                  {u.description || 'Upstream service supplying capabilities to virtual servers.'}
-                </p>
-                {u.kind === 'local' ? (
-                  <DetailRow label="Defined tools">{u.toolCount}</DetailRow>
-                ) : (
-                  <>
-                    <div className="mt-4 surface-inset p-3">
-                      <p className="text-xs font-medium">Connection endpoint</p>
-                      <p className="mt-1 break-all font-mono text-xs leading-relaxed text-ink-muted">
-                        {u.url}
-                      </p>
-                    </div>
-                    <dl className="mt-2 divide-y divide-line">
-                      <DetailRow label="Transport">
-                        {u.rest?.mock
-                          ? 'Mock / WireMock'
-                          : u.kind === 'rest'
-                            ? 'REST API'
-                            : u.transport === 'sse'
-                              ? 'SSE'
-                              : 'Streamable HTTP'}
-                      </DetailRow>
-                      <DetailRow label="Discovered tools">{u.toolCount}</DetailRow>
-                      <DetailRow label="Last discovery refresh">
-                        <span
-                          tabIndex={u.lastRefreshAt ? 0 : undefined}
-                          data-tooltip={u.lastRefreshAt ?? undefined}
-                        >
-                          {ago(u.lastRefreshAt)}
-                        </span>
-                      </DetailRow>
-                      <DetailRow label="Recorded health">
-                        <Pill status={u.health?.state ?? 'unknown'} />
-                      </DetailRow>
-                    </dl>
-                  </>
-                )}
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <DiscoveryStatus u={u} />
-                  <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-                    <ShieldCheck aria-hidden="true" className="icon-inline" />
-                    {u.kind === 'rest'
-                      ? u.rest?.auth.type
-                      : u.auth?.type === 'oauth_client_credentials'
-                        ? 'OAuth'
-                        : u.headerNames.length
-                          ? 'Configured headers'
-                          : 'No auth headers'}
-                  </span>
-                </div>
-                {u.lastRefreshError && (
-                  <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-red-700">
-                    {u.lastRefreshError}
-                  </p>
-                )}
-              </div>
-              <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line panel-footer">
-                <span className="text-xs text-ink-muted">Saved version {u.version}</span>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="panel-title break-words">
                   <Link
-                    className={btn}
-                    aria-label={`View ${u.name}`}
+                    className="text-accent-700 hover:underline"
                     to={`/upstreams/${encodeURIComponent(u.slug)}`}
                   >
-                    View server
-                    <ArrowUpRight aria-hidden="true" className="icon-inline" />
+                    {u.name}
                   </Link>
-                  {u.kind !== 'local' && (
-                    <button
-                      disabled={!rowCan(u.slug, 'catalog.refresh') || busy}
-                      className={`${btn} action-icon`}
-                      data-tooltip={u.kind === 'rest' ? 'Refresh Tools' : 'Refresh capabilities'}
-                      aria-label={`${u.kind === 'rest' ? 'Refresh tools' : 'Refresh capabilities'} for ${u.name}`}
-                      onClick={() => void refresh(u)}
-                    >
-                      <RefreshCw aria-hidden="true" className="icon-inline" />
-                    </button>
-                  )}
+                </h2>
+                <p className="meta-copy mt-1 break-all font-mono text-xs text-ink-muted">
+                  {u.slug}
+                </p>
+              </div>
+              <Pill status={u.enabled ? 'enabled' : 'disabled'} />
+            </div>
+            <div className="flex-1 panel-inset pb-5">
+              <p className="line-clamp-2 min-h-10 text-xs leading-relaxed text-ink-muted">
+                {u.description || 'Upstream service supplying capabilities to virtual servers.'}
+              </p>
+              {u.kind === 'local' ? (
+                <DetailRow label="Defined tools">{u.toolCount}</DetailRow>
+              ) : (
+                <>
+                  <div className="mt-4 surface-inset p-3">
+                    <p className="text-xs font-medium">Connection endpoint</p>
+                    <p className="mt-1 break-all font-mono text-xs leading-relaxed text-ink-muted">
+                      {u.url}
+                    </p>
+                  </div>
+                  <dl className="mt-2 divide-y divide-line">
+                    <DetailRow label="Transport">
+                      {u.rest?.mock
+                        ? 'Mock / WireMock'
+                        : u.kind === 'rest'
+                          ? 'REST API'
+                          : u.transport === 'sse'
+                            ? 'SSE'
+                            : 'Streamable HTTP'}
+                    </DetailRow>
+                    <DetailRow label="Discovered tools">{u.toolCount}</DetailRow>
+                    <DetailRow label="Last discovery refresh">
+                      <span
+                        tabIndex={u.lastRefreshAt ? 0 : undefined}
+                        data-tooltip={u.lastRefreshAt ?? undefined}
+                      >
+                        {ago(u.lastRefreshAt)}
+                      </span>
+                    </DetailRow>
+                    <DetailRow label="Recorded health">
+                      <Pill status={u.health?.state ?? 'unknown'} />
+                    </DetailRow>
+                  </dl>
+                </>
+              )}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <DiscoveryStatus u={u} />
+                <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                  <ShieldCheck aria-hidden="true" className="icon-inline" />
+                  {u.kind === 'rest'
+                    ? u.rest?.auth.type
+                    : u.auth?.type === 'oauth_client_credentials'
+                      ? 'OAuth'
+                      : u.headerNames.length
+                        ? 'Configured headers'
+                        : 'No auth headers'}
+                </span>
+              </div>
+              {u.lastRefreshError && (
+                <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-red-700">
+                  {u.lastRefreshError}
+                </p>
+              )}
+            </div>
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line panel-footer">
+              <span className="text-xs text-ink-muted">Saved version {u.version}</span>
+              <div className="flex items-center gap-2">
+                <Link
+                  className={btn}
+                  aria-label={`View ${u.name}`}
+                  to={`/upstreams/${encodeURIComponent(u.slug)}`}
+                >
+                  View server
+                  <ArrowUpRight aria-hidden="true" className="icon-inline" />
+                </Link>
+                {u.kind !== 'local' && (
                   <button
-                    disabled={!rowCan(u.slug, 'delete') || busy}
-                    className={`${btn} action-danger-outline action-icon`}
-                    data-tooltip="Delete"
-                    aria-label={`Delete ${u.name}`}
-                    onClick={() => void remove(u)}
+                    disabled={!rowCan(u.slug, 'catalog.refresh') || busy}
+                    className={`${btn} action-icon`}
+                    data-tooltip={u.kind === 'rest' ? 'Refresh Tools' : 'Refresh capabilities'}
+                    aria-label={`${u.kind === 'rest' ? 'Refresh tools' : 'Refresh capabilities'} for ${u.name}`}
+                    onClick={() => void refresh(u)}
                   >
-                    <Trash2 aria-hidden="true" className="icon-inline text-red-600" />
+                    <RefreshCw aria-hidden="true" className="icon-inline" />
                   </button>
-                </div>
-              </footer>
-            </article>
-          ))}
+                )}
+                <button
+                  disabled={!rowCan(u.slug, 'delete') || busy}
+                  className={`${btn} action-danger-outline action-icon`}
+                  data-tooltip="Delete"
+                  aria-label={`Delete ${u.name}`}
+                  onClick={() => void remove(u)}
+                >
+                  <Trash2 aria-hidden="true" className="icon-inline text-red-600" />
+                </button>
+              </div>
+            </footer>
+          </article>
+        ))}
       </ServerListResults>
       <p className="text-xs leading-relaxed text-ink-muted">
         Health and discovery describe recorded observations. Reloading this list does not test

@@ -74,11 +74,6 @@ export default function SettingsPage({
   ])
   const canManage = access.can('create') && access.can('access.update')
   const [tokens, setTokens] = useState<AdminToken[]>([])
-  const rowCan = useConfigurationRows(
-    'control_tokens',
-    tokens.map((token) => token.slug),
-    ['rotate', 'revoke', 'delete'],
-  )
   const [info, setInfo] = useState<{
     version: string
     configRevision: number
@@ -190,6 +185,13 @@ export default function SettingsPage({
     'Last used': (t) => (t.lastUsedAt ? Date.parse(t.lastUsedAt) : null),
     Status: (t) => tokenState(t),
   })
+  const visibleRows = sorting.rows.slice(0, limit)
+  const rowCan = useConfigurationRows(
+    'control_tokens',
+    visibleRows.map((token) => token.slug),
+    ['rotate', 'revoke', 'delete'],
+  )
+
   return (
     <ConfigurationFields.Provider
       value={(field) => field !== 'expiresAt' || access.can('constraints.update')}
@@ -503,7 +505,7 @@ export default function SettingsPage({
                 actions={5}
                 minWidth={840}
               >
-                {sorting.rows.slice(0, limit).map((token) => (
+                {visibleRows.map((token) => (
                   <tr key={token.slug} className="border-t border-line hover:bg-canvas/50">
                     <td className="max-w-60 px-4 py-4">
                       <button

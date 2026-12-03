@@ -16,6 +16,7 @@ export default function ToolPicker({
   selected,
   disabled,
   loading,
+  onScope,
   onAdd,
 }: {
   upstreams: Upstream[]
@@ -24,6 +25,7 @@ export default function ToolPicker({
   selected: ToolSelection[]
   disabled: boolean
   loading: boolean
+  onScope?: (scope: string) => void
   onAdd: (tools: ToolSelection[]) => void
 }) {
   const uid = useId()
@@ -66,6 +68,8 @@ export default function ToolPicker({
       groups.set(tool.upstream, group)
     }
   const search = query.trim().toLowerCase()
+  const requested = tab === 'available' ? scope || (search ? 'all' : '') : ''
+  useEffect(() => onScope?.(requested), [requested, onScope])
   const shown = [...groups]
     .filter(([slug]) => scope === 'all' || scope === slug || (!scope && !!search))
     .map(([slug, group]) => ({

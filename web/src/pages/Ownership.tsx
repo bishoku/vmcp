@@ -87,11 +87,12 @@ export default function Ownership() {
   const [review, setReview] = useState<ToolGrant | null>(null),
     [error, setError] = useState('')
   const decisionAccess = useConfigurationChecks(
-    ['approved', 'rejected', 'revoked'].map((status) => ({
+    (review ? ['approved', 'rejected', 'revoked'] : []).map((status) => ({
       method: 'POST',
       path: '/tool-grants',
       body: { ...review, status, reason: decisionReason.trim() || review?.reason || '' },
     })),
+    150,
   )
   const decisionAllowed = (status: string) =>
     decisionAccess.allowed[['approved', 'rejected', 'revoked'].indexOf(status)] === true

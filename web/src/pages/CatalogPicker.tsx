@@ -32,8 +32,13 @@ export default function CatalogPicker({
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [browse, setBrowse] = useState(false)
+  const all = browse || upstreams.length <= 1
+  const selectedSlugs = JSON.stringify(all ? [] : [...new Set(value.map((v) => v.upstream))].sort())
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    const selected = new Set<string>(JSON.parse(selectedSlugs))
+    const sources = all ? upstreams : upstreams.filter((u) => selected.has(u.slug))
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setLoading(true)
@@ -41,9 +46,7 @@ export default function CatalogPicker({
       setCatalogs({})
     }, 0)
     void Promise.allSettled(
-      upstreams.map(
-        async (u) => [u.slug, await api.listCatalog(u.slug, controller.signal)] as const,
-      ),
+      sources.map(async (u) => [u.slug, await api.listCatalog(u.slug, controller.signal)] as const),
     ).then((results) => {
       clearTimeout(timer)
       if (controller.signal.aborted) return
@@ -52,7 +55,7 @@ export default function CatalogPicker({
       )
       setCatalogs(Object.fromEntries(entries))
       const failed = results.flatMap((result, i) =>
-        result.status === 'rejected' ? [upstreams[i].slug] : [],
+        result.status === 'rejected' ? [sources[i].slug] : [],
       )
       setError(
         failed.length
@@ -65,7 +68,7 @@ export default function CatalogPicker({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [upstreams, attempt])
+  }, [upstreams, attempt, all, selectedSlugs])
   const identity = (s: CatalogSelection) => `${s.upstream}\0${s.kind}\0${s.name}`
   const choices = upstreams.flatMap((u) => {
     const catalog = catalogs[u.slug]
@@ -113,7 +116,12 @@ export default function CatalogPicker({
             {error}
           </ErrorBox>
         )}
-        {!loading && !error && choices.length === 0 && (
+        {!all && (
+          <button type="button" className={btn} onClick={() => setBrowse(true)}>
+            Browse resources and prompts from all upstreams
+          </button>
+        )}
+        {all && !loading && !error && choices.length === 0 && (
           <EmptyState
             title="No resources or prompts discovered."
             description="Refresh discovery from the upstream configuration to find available catalog objects."
@@ -124,7 +132,10 @@ export default function CatalogPicker({
           <SearchField
             label="Search catalog"
             value={search}
-            onChange={(value) => setSearch(value)}
+            onChange={(value) => {
+              setBrowse(true)
+              setSearch(value)
+            }}
             placeholder="Upstream, name or description"
             className="block text-xs font-medium"
             visibleLabel
@@ -134,7 +145,10 @@ export default function CatalogPicker({
             <Select
               className={input + ' mt-2'}
               value={kind}
-              onChange={(e) => setKind(e.target.value)}
+              onChange={(e) => {
+                setBrowse(true)
+                setKind(e.target.value)
+              }}
             >
               <option value="">All kinds</option>
               <option value="resource">Resources</option>

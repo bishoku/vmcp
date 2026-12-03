@@ -26,7 +26,7 @@ import { Link } from 'react-router-dom'
 import { serverPath } from '../connections/model'
 import type { SelectionProps } from '../connections/ManagementRoute'
 import { useInitialSelection } from '../connections/useInitialSelection'
-import { useSources, source, optionalSource, readSources } from '../requests'
+import { useSources, source, optionalSource } from '../requests'
 import { StaleRecovery } from '../ui'
 import { CopyButton, ErrorBox } from '../ui'
 import { useDraft, useOperation } from '../interaction'
@@ -245,6 +245,46 @@ export default function VirtualServerEditor({
   const [exposedLimit, setExposedLimit] = useState(50)
   const { busy, run } = useOperation()
 
+  const [scope, setScope] = useState('')
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState('')
+  const wanted = JSON.stringify(
+    upstreams
+      .filter(
+        (u) =>
+          scope === 'all' || scope === u.slug || draft?.tools.some((t) => t.upstream === u.slug),
+      )
+      .map((u) => u.slug),
+  )
+  useEffect(() => {
+    const controller = new AbortController()
+    const missing = JSON.parse(wanted) as string[]
+    const timer = setTimeout(() => {
+      setCatalog({})
+      setCatalogLoading(missing.length > 0)
+      setCatalogError('')
+    }, 0)
+    void Promise.allSettled(
+      missing.map(async (slug) => {
+        const tools = await api.listTools(slug, controller.signal)
+        return [slug, tools] as const
+      }),
+    ).then((results) => {
+      if (controller.signal.aborted) return
+      clearTimeout(timer)
+      setCatalog(
+        Object.fromEntries(results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))),
+      )
+      setCatalogError('')
+      setCatalogLoading(false)
+      if (results.some((r) => r.status === 'rejected'))
+        setCatalogError('Some tool catalogs could not be loaded.')
+    })
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [wanted, upstreams])
   const { load, loading, readError } = useSources(() => [
     source(
       'Virtual servers',
@@ -252,11 +292,6 @@ export default function VirtualServerEditor({
         const items = initialSelection
           ? [await api.getVirtualServer(initialSelection, signal)]
           : await api.listVirtualServers(signal)
-        const selected = items.find((v) => v.slug === initialSelection)
-        if (selected?.hasGuidance) {
-          const full = await api.getVirtualServer(selected.slug, signal)
-          return items.map((v) => (v.slug === full.slug ? full : v))
-        }
         return items
       },
       setServers,
@@ -277,18 +312,6 @@ export default function VirtualServerEditor({
         if (signal.aborted) return
         setUpstreams(us)
         setCatalog({})
-        const failures = await readSources(
-          us.map((u) =>
-            optionalSource(
-              u.slug,
-              (s) => api.listTools(u.slug, s),
-              (tools) => setCatalog((previous) => ({ ...previous, [u.slug]: tools })),
-              [],
-            ),
-          ),
-          signal,
-        )
-        if (failures) throw new Error(failures)
       },
     },
   ])
@@ -670,13 +693,19 @@ export default function VirtualServerEditor({
                     </p>
                   </div>
                   <div className="grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
+                    {catalogError && (
+                      <ErrorBox title="Tool discovery" onRetry={load} busy={loading}>
+                        {catalogError}
+                      </ErrorBox>
+                    )}
                     <ToolPicker
+                      onScope={setScope}
                       upstreams={upstreams}
                       catalog={catalog}
                       shared={sharedTools}
                       selected={draft.tools}
                       disabled={!canEdit || busy}
-                      loading={loading}
+                      loading={loading || catalogLoading}
                       onAdd={addTools}
                     />
 
