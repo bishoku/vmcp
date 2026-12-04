@@ -174,6 +174,7 @@
               "minimum": 1,
               "maximum": 2147483647
             },
+            "providerLogoutEnabled": { "type": "boolean" },
             "groupsClaim": {
               "type": "string"
             },

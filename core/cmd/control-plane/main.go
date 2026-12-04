@@ -227,6 +227,10 @@ func oidcFromEnv(ctx context.Context, masterKey string, pool *pgxpool.Pool) (*oi
 	if issuer == "" {
 		return nil, nil
 	}
+	providerLogout, err := strconv.ParseBool(config.Env("VMCP_OIDC_PROVIDER_LOGOUT_ENABLED", "true"))
+	if err != nil {
+		return nil, errors.New("VMCP_OIDC_PROVIDER_LOGOUT_ENABLED must be true or false")
+	}
 	clientID, err := config.MustEnv("VMCP_OIDC_CLIENT_ID")
 	if err != nil {
 		return nil, err
@@ -260,19 +264,20 @@ func oidcFromEnv(ctx context.Context, masterKey string, pool *pgxpool.Pool) (*oi
 	// A separate cookie name prevents older nodes interpreting references as identities.
 	key := sha256.Sum256([]byte("vmcp-session-v1:" + masterKey + ":" + store.TenantID()))
 	return oidc.New(ctx, oidc.Config{
-		Issuer:       issuer,
-		DiscoveryURL: config.Env("VMCP_OIDC_DISCOVERY_URL", ""),
-		ClientID:     clientID,
-		ClientSecret: config.Env("VMCP_OIDC_CLIENT_SECRET", ""),
-		RedirectURL:  redirect,
-		ClaimTTL:     claimTTL,
-		GroupsClaim:  config.Env("VMCP_OIDC_GROUPS_CLAIM", "groups"),
-		AdminGroups:  list("VMCP_OIDC_ADMIN_GROUPS"),
-		EditorGroups: list("VMCP_OIDC_EDITOR_GROUPS"),
-		ViewerGroups: list("VMCP_OIDC_VIEWER_GROUPS"),
-		SessionKey:   key[:],
-		Sessions:     oidc.PostgresSessions{Pool: pool, Box: box, Issuer: issuer},
-		ClaimPaths:   func(ctx context.Context) ([]string, error) { return store.LoadOIDCClaimPaths(ctx, pool, issuer) },
+		Issuer:                issuer,
+		DisableProviderLogout: !providerLogout,
+		DiscoveryURL:          config.Env("VMCP_OIDC_DISCOVERY_URL", ""),
+		ClientID:              clientID,
+		ClientSecret:          config.Env("VMCP_OIDC_CLIENT_SECRET", ""),
+		RedirectURL:           redirect,
+		ClaimTTL:              claimTTL,
+		GroupsClaim:           config.Env("VMCP_OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroups:           list("VMCP_OIDC_ADMIN_GROUPS"),
+		EditorGroups:          list("VMCP_OIDC_EDITOR_GROUPS"),
+		ViewerGroups:          list("VMCP_OIDC_VIEWER_GROUPS"),
+		SessionKey:            key[:],
+		Sessions:              oidc.PostgresSessions{Pool: pool, Box: box, Issuer: issuer},
+		ClaimPaths:            func(ctx context.Context) ([]string, error) { return store.LoadOIDCClaimPaths(ctx, pool, issuer) },
 		CustomLogin: func(ctx context.Context, verifiedIssuer, subject string, claims map[string]any) (bool, error) {
 			if verifiedIssuer != issuer {
 				return false, nil

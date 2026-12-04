@@ -35,6 +35,7 @@ runtime:
     redirectURL: ""
     clientSecret: {existingSecret: "", key: client-secret, value: ""}
     claimTTLSeconds: 900
+    providerLogoutEnabled: true
     groupsClaim: groups
     adminGroups: []
     editorGroups: []

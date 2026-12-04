@@ -23,6 +23,7 @@ All configuration is through environment variables. Durations use Go syntax (`30
 | `VMCP_OIDC_CLIENT_ID` | required with issuer | OIDC client |
 | `VMCP_OIDC_CLIENT_SECRET` | empty | OIDC client secret |
 | `VMCP_OIDC_REDIRECT_URL` | required with issuer | Public URL of `/auth/callback` |
+| `VMCP_OIDC_PROVIDER_LOGOUT_ENABLED` | `true` | By default (`true`), redirect to the advertised provider logout endpoint after local sign-out. Set to `false` to sign out of vMCP only. |
 | `VMCP_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim carrying groups or roles. Nested paths work, e.g. `realm_access.roles` (Keycloak realm roles) |
 | `VMCP_OIDC_ADMIN_GROUPS`, `VMCP_OIDC_EDITOR_GROUPS`, `VMCP_OIDC_VIEWER_GROUPS` | empty | Comma-separated groups per role |
 
