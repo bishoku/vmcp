@@ -271,6 +271,10 @@ func TestSplitHorizonDiscovery(t *testing.T) {
 	if u.Host != "sso.public.example" || u.Query().Get("client_id") != "vmcp" || u.Query().Get("post_logout_redirect_uri") != "http://app.test/" {
 		t.Fatalf("end session url: %s", u)
 	}
+	p.cfg.DisableProviderLogout = true
+	if p.EndSessionURL() != "" {
+		t.Fatal("local logout must skip the advertised provider endpoint")
+	}
 }
 
 func TestExternalTeamLoginAndClaimFreshness(t *testing.T) {

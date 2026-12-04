@@ -12,6 +12,7 @@ Set on the **control plane**:
 | `VMCP_OIDC_CLIENT_ID`, `VMCP_OIDC_CLIENT_SECRET` | Client registered at the provider |
 | `VMCP_OIDC_REDIRECT_URL` | Public URL of `/auth/callback`, e.g. `https://vmcp.example.com/auth/callback` |
 | `VMCP_OIDC_CLAIM_TTL_SECONDS` | Maximum verified claim age from sign-in in seconds (default 900). For one hour set this to 3600, or set Helm value `runtime.oidc.claimTTLSeconds=3600`. Takes effect at the next sign-in after deployment. |
+| `VMCP_OIDC_PROVIDER_LOGOUT_ENABLED` | By default (`true`), redirect to the advertised provider logout endpoint after local sign-out. Set to `false` to sign out of vMCP only. |
 | `VMCP_OIDC_GROUPS_CLAIM` | ID-token claim with groups (default `groups`) |
 | `VMCP_OIDC_ADMIN_GROUPS`, `VMCP_OIDC_EDITOR_GROUPS`, `VMCP_OIDC_VIEWER_GROUPS` | Comma-separated group names per role |
 
@@ -33,6 +34,13 @@ The realm (`deploy/keycloak/vmcp-realm.json`) defines the `vmcp` client (confide
 `http://localhost:3000/auth/callback`), the groups `vmcp-admins|editors|viewers` and a *group membership* mapper that puts
 `groups` (without the leading slash) into the ID token. Tokens carry issuer `http://localhost:8180/realms/vmcp` while the
 control plane reaches Keycloak as `http://keycloak:8080` (`VMCP_OIDC_DISCOVERY_URL`).
+
+Set `VMCP_OIDC_PROVIDER_LOGOUT_ENABLED=false` on the control plane if the provider requires
+`id_token_hint` (which vMCP does not send), or if other applications should keep their SSO session.
+vMCP still revokes the local session, clears its cookie and records the logout. On shared devices,
+sign out of the provider separately. Otherwise the next user may be able to sign back in without a prompt.
+
+For Helm, set `runtime.oidc.providerLogoutEnabled: false`.
 
 For another provider, check that it puts the groups in the **ID token** and that the redirect URI and post-logout redirect
 URI (the UI's origin) are registered.

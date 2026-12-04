@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "2.4.8",
+    "version": "2.4.9",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -1494,7 +1494,7 @@
             }
           },
           "204": {
-            "description": "Signed out (no provider-side logout available)"
+            "description": "Signed out locally. Provider logout is disabled or unavailable."
           }
         }
       }

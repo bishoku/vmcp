@@ -41,7 +41,8 @@ const (
 
 // Config comes from environment variables (see README).
 type Config struct {
-	Issuer string
+	DisableProviderLogout bool
+	Issuer                string
 	// DiscoveryURL, when set, is where the discovery document is fetched from while Issuer stays
 	// the public value tokens carry (split-horizon setups such as containers behind a public host name).
 	DiscoveryURL string
@@ -279,9 +280,9 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 }
 
 // EndSessionURL returns the identity provider's logout URL (RP-initiated logout) that brings the
-// browser back to the UI afterwards, or "" when the provider does not advertise one.
+// browser back to the UI afterwards, or "" when provider logout is disabled or unavailable.
 func (p *Provider) EndSessionURL() string {
-	if p.endSession == "" {
+	if p.cfg.DisableProviderLogout || p.endSession == "" {
 		return ""
 	}
 	u, err := url.Parse(p.cfg.RedirectURL)
