@@ -63,6 +63,14 @@ Kabul ve sonuç → sınırlı toplu yazıcı → PostgreSQL audit günlüğü
 - Upstream kanıtının daha erken kalıcı olması gerekiyorsa ara commit korunur. Birleştirme için aradaki crash senaryosunda kanıt eşdeğerliği gösterilmelidir. Approval rezervasyonu, tekrar koruması, bağımsız alt işlemler, streaming teslimi ve yönetim mutasyonlarının transaction sınırları ayrı değerlendirilir.
 - Strict mod kapasite veya kalıcılık hatasında sessizce daha zayıf moda geçmez. Best effort açık tercihtir. Yalnızca kabulü senkron yazan ara mod ayrı bir ürün kararıdır.
 
+### Faz 2 uygulaması
+
+V3 yayımlanana kadar [ilk SQL dosyası](core/migrations/v3/00001_v3.sql) doğrudan güncellenir. Uyumsuz değişikliklerde başlangıç şeması işareti değişir. Önceki geliştirme veritabanları korunmalı ve yeni kurulum boş bir veritabanında yapılmalıdır.
+
+İlk journal uygulaması erişim sınıfını ve kaynağını olay satırına taşır. Tenant ve revizyon aynı satırdan okunur. Böylece ayrı context tablosu, indeksi ve bu tabloya yapılan yazım kalkar. Geçmiş sahiplik bilgileri olayın domain kayıtlarında kalır. Provider kaydı consumer erişimi vermez. Şifreli içerik bağımsız silinebilir.
+
+Tekil ve toplu yazım aynı SQL yolunu kullanır. Her kalıcılık aşaması kendi commit onayını bekler. Aynı olay kimliğiyle farklı kanıt gönderilirse yazım reddedilir. İçeriği silinmiş olayın tekrarı içeriği geri getiremez. Ayrıntılar [kalıcılık sözleşmesinde](docs/AUDIT_DURABILITY.md#v3-journal-writes) bulunur.
+
 ### Fiziksel veri modeli adayları
 
 | Kaynak | Saklanacak bilgi ve kural |
@@ -92,14 +100,14 @@ PostgreSQL ilk tercihtir. Replicated broker sıcak audit SQL'ini sıfırlayabili
 
 Isınmış seri doğrudan REST, agent key, ek approval veya delivery olmadan, strict modda istemci SQL sayıları aşağıdadır. Batching ortalamaları bu sayılarla karıştırılmamalıdır.
 
-| Yol | v2 | v3 adayı |
-|---|---:|---:|
-| Oturumlu, metadata | 13 | 3 |
-| Oturumlu, içerik açık | 31 | 3–5 |
-| Stateless, metadata | 12 | 2 |
-| Stateless, içerik açık | 30 | 2–4 |
+| Yol | v2 | v3 hedefi | Faz 2 ölçümü |
+|---|---:|---:|---:|
+| Oturumlu, metadata | 13 | 3 | 3 |
+| Oturumlu, içerik açık | 31 | 3–5 | 5 |
+| Stateless, metadata | 12 | 2 | 2 |
+| Stateless, içerik açık | 30 | 2–4 | 4 |
 
-Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst sınır bağımsız upstream kanıtlarını korur. Bu sayılar tasarım hedefidir. Güvenlik kabul testleri önceliklidir. Mevcut SQL bütçesi testleri korunur, doğrulanmış iyileşmelerden sonra sıkılaştırılır.
+Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst sınır bağımsız upstream kanıtlarını korur. [Faz 2 karşılaştırması](benchmark/audit/JOURNAL.md) sonrasında SQL bütçeleri ölçülen sınırlara indirildi. Bu sayılar istemci SQL ifadelerini kapsar. Trigger çalışması ve WAL maliyeti ayrıca değerlendirilmelidir.
 
 ## Geliştirme ve geçiş sırası
 

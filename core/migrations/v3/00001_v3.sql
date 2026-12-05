@@ -16,6 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
+    baseline integer NOT NULL DEFAULT 2 CHECK (baseline = 2),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -77,21 +78,6 @@ CREATE TABLE agent_keys (
     discovery_only boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_keys_rate_limit_per_minute_check CHECK ((rate_limit_per_minute > 0)),
     CONSTRAINT discovery_key_digest CHECK (((NOT discovery_only) OR (octet_length(key_hash) = 33)))
-);
-
-CREATE TABLE audit_access_contexts (
-    event_id uuid NOT NULL,
-    tenant_id text DEFAULT vmcp_tenant_id() NOT NULL,
-    context_version integer DEFAULT 1 NOT NULL,
-    classification text NOT NULL,
-    origin text NOT NULL,
-    operation_config_revision bigint NOT NULL,
-    provenance_state text NOT NULL,
-    CONSTRAINT audit_access_contexts_check CHECK (((classification = 'legacy'::text) = (provenance_state = 'legacy'::text))),
-    CONSTRAINT audit_access_contexts_classification_check CHECK ((classification = ANY (ARRAY['resource'::text, 'tenant'::text, 'legacy'::text]))),
-    CONSTRAINT audit_access_contexts_context_version_check CHECK ((context_version = 1)),
-    CONSTRAINT audit_access_contexts_operation_config_revision_check CHECK ((operation_config_revision >= 0)),
-    CONSTRAINT audit_access_contexts_provenance_state_check CHECK ((provenance_state = ANY (ARRAY['verified'::text, 'legacy'::text])))
 );
 
 CREATE TABLE audit_access_domains (
@@ -161,10 +147,26 @@ CREATE TABLE audit_events (
     turn_id text DEFAULT ''::text NOT NULL,
     conversation_group_id text DEFAULT ''::text NOT NULL,
     correlation_status text DEFAULT ''::text NOT NULL,
+    -- Digest of the prepared append, independent of payload retention and rekeying.
+    replay_digest bytea CHECK (octet_length(replay_digest)=32),
+    -- The event owns tenant and revision. Missing evidence stays legacy.
+    access_class text NOT NULL DEFAULT 'legacy',
+    access_origin text NOT NULL DEFAULT '',
+    CONSTRAINT audit_event_access CHECK (
+        (access_class='legacy' AND access_origin='') OR
+        (access_class IN ('resource','tenant') AND access_origin<>'' AND config_revision>0)
+    ),
     CONSTRAINT audit_events_lifecycle_check CHECK ((((stage <> ALL (ARRAY['admission'::text, 'outcome'::text])) OR ((operation_id IS NOT NULL) AND (request_id IS NOT NULL))) AND ((stage <> 'admission'::text) OR (status = 'started'::text)) AND ((stage <> 'outcome'::text) OR (status <> 'started'::text)) AND (schema_version > 0))),
     CONSTRAINT audit_events_stage_check CHECK ((stage = ANY (ARRAY['event'::text, 'admission'::text, 'outcome'::text, 'mutation'::text]))),
     CONSTRAINT audit_events_status_check CHECK ((status = ANY (ARRAY['started'::text, 'ok'::text, 'tool_error'::text, 'error'::text, 'denied'::text])))
 );
+
+-- Read projection for evidence inspection. There is no second context row.
+CREATE VIEW audit_access_contexts AS
+SELECT event_id, tenant_id, 1 AS context_version, access_class AS classification,
+       access_origin AS origin, config_revision AS operation_config_revision,
+       'verified'::text AS provenance_state
+FROM audit_events WHERE access_class <> 'legacy';
 
 ALTER TABLE audit_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME audit_events_id_seq
@@ -619,9 +621,6 @@ ALTER TABLE ONLY agent_keys
 ALTER TABLE ONLY agent_keys
     ADD CONSTRAINT agent_keys_tenant_id_slug_key UNIQUE (tenant_id, slug);
 
-ALTER TABLE ONLY audit_access_contexts
-    ADD CONSTRAINT audit_access_contexts_pkey PRIMARY KEY (event_id);
-
 ALTER TABLE ONLY audit_access_domains
     ADD CONSTRAINT audit_access_domains_pkey PRIMARY KEY (event_id, domain_kind, resource_kind, resource_id);
 
@@ -917,10 +916,10 @@ BEGIN
  RETURN NEW;
 END $$;
 
-CREATE FUNCTION reject_audit_context_update() RETURNS trigger
+CREATE FUNCTION reject_audit_evidence_update() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-BEGIN RAISE EXCEPTION 'audit access provenance is immutable'; END $$;
+BEGIN RAISE EXCEPTION 'audit evidence is immutable'; END $$;
 
 CREATE FUNCTION sync_audit_resource_epoch(k text, rid uuid, pid uuid, tid uuid, removed boolean) RETURNS void
     LANGUAGE plpgsql
@@ -942,14 +941,30 @@ BEGIN
  END IF;
 END $$;
 
-CREATE FUNCTION validate_audit_context() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE recorded_tenant text;
+-- Only called for IDs skipped by ON CONFLICT. VOLATILE takes a fresh snapshot
+-- after waiting for a concurrent inserter under READ COMMITTED. Missing evidence
+-- (including a concurrent purge) fails closed. Never UPDATE a row on replay.
+CREATE FUNCTION verify_audit_replay(candidate uuid, expected bytea)
+RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
- SELECT tenant_id INTO recorded_tenant FROM audit_events WHERE event_id=NEW.event_id;
- IF recorded_tenant IS NULL OR recorded_tenant<>NEW.tenant_id THEN
-  RAISE EXCEPTION 'audit context tenant does not match event';
+ IF NOT EXISTS (SELECT 1 FROM audit_events
+                WHERE event_id=candidate AND replay_digest=expected) THEN
+  RAISE EXCEPTION 'conflicting audit event replay' USING ERRCODE='23505';
+ END IF;
+END $$;
+
+-- A journal append can run in an implicit transaction or inside a control
+-- mutation. The local setting survives trigger return until transaction end.
+CREATE FUNCTION require_audit_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM set_config('synchronous_commit','on',true);
+ RETURN NULL;
+END $$;
+
+CREATE FUNCTION validate_audit_tenant() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.tenant_id IS DISTINCT FROM vmcp_tenant_id() THEN
+  RAISE EXCEPTION 'audit context tenant does not match deployment';
  END IF;
  RETURN NEW;
 END $$;
@@ -957,12 +972,13 @@ END $$;
 CREATE FUNCTION validate_audit_domain() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE e audit_resource_epochs; c audit_access_contexts;
+DECLARE e audit_resource_epochs; recorded_tenant text;
 BEGIN
  SELECT * INTO e FROM audit_resource_epochs WHERE epoch_id=NEW.epoch_id;
- SELECT * INTO c FROM audit_access_contexts WHERE event_id=NEW.event_id;
- IF e.epoch_id IS NULL OR c.event_id IS NULL OR c.classification<>'resource' OR
-    e.tenant_id<>c.tenant_id OR e.resource_kind<>NEW.resource_kind OR e.resource_id<>NEW.resource_id OR
+ SELECT tenant_id INTO recorded_tenant FROM audit_events
+ WHERE event_id=NEW.event_id AND access_class='resource';
+ IF e.epoch_id IS NULL OR recorded_tenant IS NULL OR
+    e.tenant_id<>recorded_tenant OR e.resource_kind<>NEW.resource_kind OR e.resource_id<>NEW.resource_id OR
     e.project_id IS DISTINCT FROM NEW.project_id OR e.owner_team_id IS DISTINCT FROM NEW.owner_team_id THEN
   RAISE EXCEPTION 'audit domain does not match its recorded epoch and tenant';
  END IF;
@@ -1271,11 +1287,16 @@ CREATE TRIGGER agent_key_servers_bump AFTER INSERT OR DELETE OR UPDATE ON agent_
 
 CREATE TRIGGER agent_keys_bump AFTER INSERT OR DELETE OR UPDATE ON agent_keys FOR EACH STATEMENT EXECUTE FUNCTION bump_config_revision();
 
-CREATE TRIGGER audit_access_contexts_immutable BEFORE UPDATE ON audit_access_contexts FOR EACH ROW EXECUTE FUNCTION reject_audit_context_update();
+CREATE TRIGGER audit_commit BEFORE INSERT ON audit_events
+FOR EACH STATEMENT EXECUTE FUNCTION require_audit_commit();
 
-CREATE TRIGGER audit_access_contexts_validate BEFORE INSERT ON audit_access_contexts FOR EACH ROW EXECUTE FUNCTION validate_audit_context();
+CREATE TRIGGER audit_tenant BEFORE INSERT ON audit_events
+FOR EACH ROW WHEN (NEW.access_class <> 'legacy') EXECUTE FUNCTION validate_audit_tenant();
 
-CREATE TRIGGER audit_access_domains_immutable BEFORE UPDATE ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION reject_audit_context_update();
+CREATE TRIGGER audit_event_immutable BEFORE UPDATE ON audit_events
+FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
+
+CREATE TRIGGER audit_access_domains_immutable BEFORE UPDATE ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
 
 CREATE TRIGGER audit_access_domains_validate BEFORE INSERT ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION validate_audit_domain();
 
@@ -1339,14 +1360,11 @@ ALTER TABLE ONLY agent_key_servers
 ALTER TABLE ONLY agent_keys
     ADD CONSTRAINT agent_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY audit_access_contexts
-    ADD CONSTRAINT audit_access_contexts_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_events(event_id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY audit_access_domains
     ADD CONSTRAINT audit_access_domains_epoch_id_fkey FOREIGN KEY (epoch_id) REFERENCES audit_resource_epochs(epoch_id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY audit_access_domains
-    ADD CONSTRAINT audit_access_domains_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_access_contexts(event_id) ON DELETE CASCADE;
+    ADD CONSTRAINT audit_access_domains_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_events(event_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY audit_deliveries
     ADD CONSTRAINT audit_deliveries_consumer_fkey FOREIGN KEY (consumer) REFERENCES audit_export_state(consumer);

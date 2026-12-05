@@ -96,6 +96,11 @@ PostgreSQL volume. Changing only the schema or search path is insufficient.
    databases and reconcile actions already dispatched. Switching traffic
    cannot undo external side effects.
 
+During v3 development, incompatible edits to the initial SQL file change the
+baseline marker. A database created by an earlier development build may still
+report revision 1. If the baseline check fails, retain it with matching binaries
+and provision another empty database. Never edit the marker or mix builds.
+
 The installer serializes concurrent starts and commits the schema, defaults
 and independent v3 revision together. Repeating it on a current v3 database
 preserves existing records. Subsequent updates use only the v3 revision sequence.

@@ -74,10 +74,9 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 	if len(tenant) > 0 {
 		anyTenant = "TRUE"
 	}
-	contextMatch := "c.event_id=" + alias + ".event_id AND c.tenant_id=" + alias + ".tenant_id"
 	domainWhere := "d.event_id=" + alias + ".event_id AND d.domain_kind IN ('consumer','target')"
-	resource := `EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='resource') AND EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + ` AND NOT (` + anyDomain + `))`
-	tenantCase := `EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='tenant') AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND ` + anyTenant
+	resource := alias + `.access_class='resource' AND EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + ` AND NOT (` + anyDomain + `))`
+	tenantCase := alias + `.access_class='tenant' AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND ` + anyTenant
 	legacyGrant := "FALSE"
 	if permission == "audit.legacy.events.read" {
 		legacyGrant = anyTenant
@@ -93,6 +92,6 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 			}
 		}
 	}
-	legacy := `(NOT EXISTS(SELECT 1 FROM audit_access_contexts c WHERE c.event_id=` + alias + `.event_id) OR EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='legacy')) AND ` + anyTenant + ` AND ` + legacyGrant
+	legacy := alias + `.access_class='legacy' AND ` + anyTenant + ` AND ` + legacyGrant
 	return "(" + alias + ".tenant_id=" + args.bind(p.Tenant) + " AND ((" + resource + ") OR (" + tenantCase + ") OR (" + legacy + ")))"
 }

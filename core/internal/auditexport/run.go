@@ -31,6 +31,9 @@ func Run(ctx context.Context, log *slog.Logger, factory func() (audit.Publisher,
 	}
 	defer pool.Close()
 	if err := store.CheckSchema(ctx, pool); err != nil {
+		if errors.Is(err, migrations.ErrBaseline) {
+			return migrations.ErrBaseline
+		}
 		if errors.Is(err, migrations.ErrOccupied) {
 			return migrations.ErrOccupied
 		}
