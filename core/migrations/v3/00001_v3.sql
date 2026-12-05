@@ -16,7 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
-    baseline integer NOT NULL DEFAULT 2 CHECK (baseline = 2),
+    baseline integer NOT NULL DEFAULT 3 CHECK (baseline = 3),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -1479,6 +1479,51 @@ ALTER TABLE ONLY virtual_servers
 
 ALTER TABLE ONLY virtual_servers
     ADD CONSTRAINT virtual_servers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE;
+
+-- Immutable upload bytes are kept out of catalog reads and configuration snapshots.
+CREATE TABLE plugin_artifacts (
+ tenant_id uuid NOT NULL REFERENCES tenants(id),
+ digest bytea NOT NULL,
+ package bytea NOT NULL CHECK (octet_length(package) BETWEEN 1 AND 16777216),
+ PRIMARY KEY (tenant_id,digest),
+ CHECK (sha256(package)=digest)
+);
+
+CREATE TABLE plugin_versions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tenant_id uuid NOT NULL REFERENCES tenants(id),
+ digest bytea NOT NULL,
+ name text NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+ version text NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
+ repository text NOT NULL CHECK (length(repository) BETWEEN 1 AND 2048),
+ abi text NOT NULL,
+ dependencies jsonb NOT NULL CHECK (jsonb_typeof(dependencies)='array' AND jsonb_array_length(dependencies)>0),
+ source_check text NOT NULL,
+ min_pages integer NOT NULL CHECK (min_pages BETWEEN 0 AND 4096),
+ scope text NOT NULL,
+ team_id uuid REFERENCES teams(id) ON DELETE RESTRICT,
+ enabled boolean NOT NULL,
+ settings jsonb NOT NULL CHECK (jsonb_typeof(settings)='object'),
+ revision bigint NOT NULL DEFAULT 1,
+ settings_revision bigint NOT NULL DEFAULT 1,
+ uploaded_by jsonb NOT NULL,
+ uploaded_at timestamptz NOT NULL DEFAULT now(),
+ CHECK ((scope='tenant' AND team_id IS NULL) OR (scope='team' AND team_id IS NOT NULL)),
+ FOREIGN KEY (tenant_id,digest) REFERENCES plugin_artifacts(tenant_id,digest)
+);
+CREATE UNIQUE INDEX plugin_tenant_version ON plugin_versions(tenant_id,name,version) WHERE scope='tenant';
+CREATE UNIQUE INDEX plugin_team_version ON plugin_versions(tenant_id,team_id,name,version) WHERE scope='team';
+CREATE INDEX plugin_team_refs ON plugin_versions(team_id) WHERE team_id IS NOT NULL;
+CREATE TABLE plugin_changes (
+ plugin_id uuid NOT NULL REFERENCES plugin_versions(id),
+ revision bigint NOT NULL,
+ actor jsonb NOT NULL,
+ changed_at timestamptz NOT NULL DEFAULT now(),
+ configuration jsonb NOT NULL,
+ PRIMARY KEY(plugin_id,revision)
+);
+CREATE TRIGGER plugin_revision AFTER INSERT OR UPDATE OR DELETE ON plugin_versions
+ FOR EACH ROW EXECUTE FUNCTION bump_config_revision();
 
 INSERT INTO vmcp_schema (major,version) VALUES (3,1);
 END

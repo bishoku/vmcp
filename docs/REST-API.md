@@ -13,6 +13,37 @@ The contract is [`api/openapi.yaml`](https://github.com/bishoku/vmcp/blob/main/a
 - Secrets are write-only and appear once at creation: upstream headers and client keys never, agent/admin keys only in the
   creation or rotation response.
 
+## Composite plugin catalog (v3 development)
+
+Platform administrators can register a CLI package in a fresh v3 installation.
+Registration stores the package and desired settings. Tool publication, worker
+activation and GitOps import/export of plugins are still pending.
+
+```sh
+curl --fail-with-body -H "Authorization: Bearer $VMCP_ADMIN_TOKEN" \
+  -F 'metadata={"repository":"https://git.example.org/team/customer","scope":"team","team":"support"};type=application/json' \
+  -F 'package=@plugin.vmcp;type=application/octet-stream' \
+  "$VMCP_URL/api/v1/plugins"
+```
+
+Use `"scope":"tenant"` and omit `team` for tenant-wide availability. Team scope
+follows upstream ownership. Upload the original file (up to 16 MiB). The HTTPS
+repository link is declared by the administrator and is never fetched. Omit
+credentials, query strings and fragments. The server validates the C0 package
+without executing the uploaded code. Only upload code from trusted authors.
+
+- `GET /plugins` returns metadata and suggested defaults. Uploads start enabled
+  and isolated unless explicit execution settings select pooling.
+- `GET /plugins/{id}` uses the UUID returned by upload. Retain the response ETag.
+- `PUT /plugins/{id}` requires that ETag in `If-Match` and a full document with
+  `scope`, optional `team`, `enabled` and `settings`. To set limits during upload,
+  include the same settings object in metadata. Pooled execution requires the
+  unsigned source check declaration, pool limits and explicit shared-state
+  acceptance. A pooled instance may retain previous callers' data.
+- `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
+  oldest revision as `?before=N` for earlier entries. The settings revision tracks
+  desired configuration. It does not attest that workers have restarted.
+
 ## Endpoint overview
 
 | Area | Endpoints |

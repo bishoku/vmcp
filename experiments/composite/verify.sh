@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 tools=$(cd "${1:?provide vmcp-tools checkout path}" && pwd)
+cmp contract/package.go ../../core/internal/controlplane/plugincontract/package.go
 cmp contract/package.go "$tools/internal/contract/package.go"
 cmp contract/exchange.go "$tools/internal/contract/exchange.go"
 tmp=$(mktemp -d)

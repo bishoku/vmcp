@@ -160,6 +160,9 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 			return op, false
 		}
 		return op, len(parts) == 1 || (len(parts) == 2 && parts[1] == "shared-services")
+	case "plugins":
+		op.Family = "plugins"
+		return op, pluginRoute(r)
 	case "admission-settings":
 		op.Family = "admission"
 		if method == "GET" {
@@ -261,7 +264,9 @@ func (s *Server) prepareConfiguration(r *http.Request, p *principal) (*http.Requ
 	if !known {
 		decision = apierror.Forbidden("configuration route has no registered permission")
 	}
-	if decision == nil && r.Method != "GET" && r.Method != "HEAD" && r.Method != "DELETE" {
+	// Plugin uploads are bounded multipart streams. Their authorization depends
+	// only on the authenticated administrator, never on client-supplied fields.
+	if decision == nil && op.Family != "plugins" && r.Method != "GET" && r.Method != "HEAD" && r.Method != "DELETE" {
 		raw, readErr := io.ReadAll(io.LimitReader(r.Body, requestBodyLimit(r)+1))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		if readErr != nil || int64(len(raw)) > requestBodyLimit(r) {

@@ -22,7 +22,7 @@ func TestPlatformOperatorIsNotAdministrator(t *testing.T) {
 	if code != 200 || me["role"] == "admin" {
 		t.Fatal("assignment changed identity", code, me)
 	}
-	for _, path := range []string{"/api/v1/roles", "/api/v1/role-assignments", "/api/v1/identity-mappings", "/api/v1/access/status"} {
+	for _, path := range []string{"/api/v1/plugins", "/api/v1/roles", "/api/v1/role-assignments", "/api/v1/identity-mappings", "/api/v1/access/status"} {
 		code, _, _ = a.do("GET", path, nil, headers)
 		if code != 403 {
 			t.Fatal("operator accessed management", path, code)

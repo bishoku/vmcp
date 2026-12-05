@@ -104,6 +104,12 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 	}
 
 	tenant := authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}
+	if op.Family == "plugins" {
+		if !op.GlobalAdmin {
+			return apierror.Forbidden("platform admin required for plugin management")
+		}
+		return nil
+	}
 	if op.Family == "self" {
 		return nil
 	}

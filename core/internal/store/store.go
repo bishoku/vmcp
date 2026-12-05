@@ -76,7 +76,7 @@ func BindTenant(ctx context.Context, pool *pgxpool.Pool) error {
 	if !ValidSlug(id) {
 		return fmt.Errorf("invalid tenant identity")
 	}
-	_, err := pool.Exec(ctx, `UPDATE tenant_runtime_identity SET tenant_id=$1 WHERE tenant_id='default' AND NOT EXISTS(SELECT 1 FROM upstreams) AND NOT EXISTS(SELECT 1 FROM virtual_servers) AND NOT EXISTS(SELECT 1 FROM admin_tokens) AND NOT EXISTS(SELECT 1 FROM agent_keys) AND NOT EXISTS(SELECT 1 FROM audit_events) AND NOT EXISTS(SELECT 1 FROM sessions) AND NOT EXISTS(SELECT 1 FROM browser_sessions)`, id)
+	_, err := pool.Exec(ctx, `UPDATE tenant_runtime_identity SET tenant_id=$1 WHERE tenant_id='default' AND NOT EXISTS(SELECT 1 FROM plugin_versions) AND NOT EXISTS(SELECT 1 FROM upstreams) AND NOT EXISTS(SELECT 1 FROM virtual_servers) AND NOT EXISTS(SELECT 1 FROM admin_tokens) AND NOT EXISTS(SELECT 1 FROM agent_keys) AND NOT EXISTS(SELECT 1 FROM audit_events) AND NOT EXISTS(SELECT 1 FROM sessions) AND NOT EXISTS(SELECT 1 FROM browser_sessions)`, id)
 	if err != nil {
 		return err
 	}
