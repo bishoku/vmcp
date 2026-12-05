@@ -1,6 +1,7 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5’in kalan işleri sürüm öncesine ertelendi. Güncel çalışma çağrı altyapısının sadeleştirilmesi. İlk referans `e492bec` (P2-A).
+**Durum** — V3.0.0 kapsamı sabitlendi. [R0 yayın hazırlığı](#v300-kapsamı-ve-yayın-planı) sürüyor.
+İlk referans `e492bec` (P2-A).
 [Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
 [okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
 
@@ -402,6 +403,66 @@ REST listesi ile sanal sunucunun seçili araçları ve kayıtlı yetenekleri, y�
 Sanal sunucuda araç düzenlemeleri kaynak ve araç kimliğiyle eşleşir. Filtreler ve sayfalama kaydedilen seçimi daraltmaz. Filtreler temizlendiğinde sürükleme veya sıra numarasıyla taşıma kullanılabilir. Kayıtlı yetenekler görünümü keşif, açıklama değişikliği ve onay durumlarını gösterir. Çalışma anındaki erişim denetimi değişmez.
 
 Operasyon düzenleyicisinde parametre filtreleri yalnızca görünümü değiştirir. İstek ve yanıt şemaları örnek JSON, alan ağacı veya JSON Schema üzerinden düzenlenebilir. Yanıtta araca dönecek alanlar ayrı seçilir. Önizleme mevcut alan seçimi kurallarını kullanır. Son seçimin kaldırılması kendiliğinden tam yanıta geçmez. Şema değişiklikleri önce operasyon taslağına uygulanır ve upstream kaydedildiğinde yayımlanır. Bu düzenlemeler çağrı yoluna SQL erişimi eklemez.
+
+## V3.0.0 kapsamı ve yayın planı
+
+**5 Aralık 2026 — Feature freeze.** V3.0.0 için yeni ürün özelliği eklemiyoruz.
+Güvenlik ve doğruluk hataları, regresyonlar, performans sorunları, kurulum,
+test, dokümantasyon ve sürüm hazırlığı kapsamda. Yeni talepleri sonraki
+sürüm için kaydederiz. Kapsamı ancak açık bir ürün kararıyla genişletiriz.
+Bu karar ilk migration dosyasını henüz kilitlemez. Yayına kadar temiz kurulum
+kuralı geçerlidir. Yayından sonra ilk SQL değişmez ve yeni migration eklenir.
+
+Faz 1–3, çağrı altyapısı ve [Composite REST E0–E3](COMPOSITE_REST_V3_PLAN.md)
+uygulandı. Faz 4, Faz 5 ve E4 için kalan doğrulamaları aşağıdaki sırayla
+ele alıyoruz. Önceki ölçümler karşılaştırma içindir. Her aşamanın sonucunu
+denenen commit, ortam, ölçüm ve açık risklerle birlikte kaydederiz.
+
+| Sıra | Öncelik | İş ve tamamlanma koşulu |
+|---|---|---|
+| R0 | P0 | Kapsamı sabitle. SDK sözleşmesini, TinyGo paketini, Linux entegrasyonunu ve iki pod testini CI'a bağla. Atlanan testleri hata saymaya devam et. İki depodaki revizyonları ve ortak PR durumunu doğrula. |
+| R1 | P0 | vmcp-tools deposunu yayın öncesi incele, herkese aç ve bağımsız sürüm hazırla. CLI, SDK ve ABI uyumluluğunu belirt. Temiz bir makinede yerel replace olmadan init, test, mock, build ve validate çalıştır. CI referansını doğrulanmış SDK commit’ine sabitle. Araç yayını ayrıca onay gerektirir. |
+| R2 | P0 | Compose, Helm, Kustomize ve işletim rehberini eşleştir. Kapalı runtime, pod bellek bütçesi, minIdle, hazır olma, kurum CA'ları ve alarm örneklerini doğrula. V2 migration talimatlarını ayır. Relax kayıp sınırını, strict seçimini ve GitOps kapsamını açıkla. |
+| R3 | P0 | Nihai şema ve dağıtım paketleriyle B5.1–3'ü doğrula. Boş ve tekrarlı kurulum, tam ve kısmi v2 reddi, uyumsuz geliştirme şeması, roller, ayrı yedek ve anahtarlarla geri dönüşü sına. Trafik dönüşünde bekleyen işleri ve audit kanıtlarını koru. |
+| R4 | P1 | Manuel işlev kontrolünden sonra E4 ve audit ölçümlerini yap. 100 plugin, 500 tool, toplam 250 TPS, dengesiz yük ve ani artışları çok pod ve uzak PostgreSQL ile karşılaştır. Önceden kabul sınırlarını belirle. SQL bütçeleri, p95/p99, RSS, havuz bekleme ve retleri, WAL, kuyruk, metadata kaybı ve işaretli payload atlamalarını ayrı raporla. B4.1–3 için kalan riski kaydet. |
+| R5 | P0 | Tenant ve takım sınırları, yetki iptali, ortak kota, maskeleme, TLS, reset hatası, sürüm değişimi, pod kaybı ve DB/Redis/exporter kesintilerini doğrula. Varsayılan relax ve strict garantilerini ayrı değerlendir. Bağımlılık ve imaj taramalarını incele. |
+| R6 | P0 | OpenAPI, üretilmiş sözleşmeler, Helm ve sürüm notlarını eşleştir. Breaking changes, temiz kurulum, geri dönüş ve bilinen sınırları yayıma hazırla. RC kanıtını değerlendir. Son PR commit’inde zorunlu kontroller, onaylı merge ve doğrulanmış main commit’i üzerinden ayrı yayın onayı gerekir. |
+
+P1 ölçümlerinin sonucu veya gerekçeli erteleme kararı RC değerlendirmesine
+girer. Güvenlik, veri bütünlüğü veya SQL bütçesi regresyonu açıkken yayın
+önermeyiz. Ortama özgü HA ve kurtarma kabulü için ayrıca
+[üretim rehberi](docs/PRODUCTION_DEPLOYMENT.md) geçerlidir.
+
+### R0 — Doğrulama düzeni
+
+- Aynı SDK sürümünden tek bir gerçek TinyGo paketi üret. CLI ve sözleşme
+  kontrollerinden geçen paketi Linux ve Kubernetes işlerinde paylaş.
+- Linux race çalışmasında atlanan testlere izin verme. SDK reset, paket kabulü,
+  gateway ve sistem CA testlerinin gerçekten geçtiğini isimleriyle doğrula.
+- Yalıtılmış cluster gerektiren testi ayrı derle. İki pod testinde açık başarı
+  kaydı ve başarılı pod çıkışı ara. Bu iş, SDK ve Linux işi birlikte mevcut
+  zorunlu `core` kontrolünü belirler. Eksik iş kanıtı release için kullanılamaz.
+- R0 ile R1 arasındaki bağımlılık açık. vmcp-tools şu anda private. R1'de
+  herkese açıldığında CI'a sabitlenen commit de erişilebilir olmalı. Fork
+  PR'larına özel anahtar verilmez. R1'e yerel R0 doğrulamasından sonra
+  başlayabiliriz. Depo açıldıktan sonra R0'ın GitHub kontrolünü tamamlarız.
+- 5 Aralık yerel doğrulamasında vMCP `5f12a77` üzerine R0 değişiklikleri
+  ve vmcp-tools `f3dd82f` kullanıldı. TinyGo 0.45.0 ve Binaryen 134.a ile
+  üretilen paket mock kontrollerini geçti. Linux arm64, Go 1.27.4, PostgreSQL
+  17, Redis 7, Kafka, RabbitMQ, WireMock ve Node 22 ile race çalışmasında
+  62 pakette 1.235 test geçti. Atlanan test yok. Dört composite kontrolü ve
+  hedef kotası açık ve kapalı SQL bütçeleri geçti. Ayrı kind kümesinde iki
+  gateway ile iptal, toparlanma ve ortak kota testi geçti.
+- Yerel komutlar [geliştirme rehberinde](maintainer/Development.md).
+  Gerçek GitHub çalışması başarılı olana kadar R0 açık kalır.
+
+### Sonraki sürümlere ayrılan işler
+
+Composite GitOps taşıma, plugin imzalama ve registry, kademeli plugin yayını,
+yazma operasyonları ve yeni UI özellikleri kapsam dışında. GitOps export
+composite kaynakları taşımaz. Hedefte bunları referans veren sanal sunuculardan
+önce hazırlamak gerekir. İleri sorgu optimizasyonları ve harici arşiv tatbikatı
+için Faz 4 backlog’u korunur. V2 üzerinden otomatik migration planlanmıyor.
 
 ## Geliştirme akışı
 

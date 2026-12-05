@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REQUIRED_JOBS = {
-    "core", "web", "upstream-sdk", "Invocation security demo",
+    "core", "core-integration", "composite-sdk", "composite-pods",
+    "web", "upstream-sdk", "Invocation security demo",
     "Helm and image validation (disposable cluster)", "Image security",
 }
 MAX_AUDIT_AGE = timedelta(hours=24)

@@ -40,6 +40,37 @@ Database-backed suites skip without `VMCP_TEST_DATABASE_URL`. With `VMCP_TEST_RE
 rate-limit test also runs. Integration tests in `core/internal/e2e` and `core/internal/controlplane` spin up real fixture
 upstreams (including TLS/mTLS with generated certificates) and one or two data-plane nodes.
 
+### Composite release checks
+
+Use the vmcp-tools commit pinned in the `composite-sdk` job in
+[ci.yml](../.github/workflows/ci.yml). The pin must be publicly readable before
+running PR checks, including forks. Never give PR jobs a private repository token.
+When updating the pin, review the SDK changes and run the following from the
+vMCP root with TinyGo 0.45.0 and Binaryen 134.a on PATH.
+
+```sh
+fixture_dir=$(mktemp -d)
+export VMCP_TEST_RESET_PLUGIN="$fixture_dir/plugin.vmcp"
+export VMCP_TEST_PLUGIN="$VMCP_TEST_RESET_PLUGIN"
+scripts/build-composite-fixture.sh ../vmcp-tools "$VMCP_TEST_RESET_PLUGIN"
+make composite-pods
+```
+
+The builder compares both repositories' contracts, tests the SDK and CLI,
+builds the two-tool template, validates it and runs mock cases against the
+actual package. Both CI consumers use that same artifact. Keep it outside
+the checkout. Remove the temporary directory after verification.
+
+The protected `core` check requires three successful jobs. The SDK job
+produces the package. Linux `core-integration` runs the race suite with both
+plugin variables. Its evidence gate rejects skips and requires explicit passes
+for package upload, SDK reuse, gateway execution and system CA trust.
+The separate `composite-pods` job runs the
+[replica test](../docs/composite-embedded.md#test-replica-convergence) using
+Docker, kind and kubectl. Only that script builds with `-tags compositepods`
+and provisions the disposable database for permission changes. Running
+`go test ./...` alone does not exercise that cluster.
+
 ## UI and API tooling
 
 ```sh
@@ -185,8 +216,10 @@ by these tests.
 Use the Go version in `core/go.mod`, Node 22 or newer and Docker. From a clean
 checkout run `npm ci --prefix web` and `cd web && npx playwright install chromium`.
 Start disposable PostgreSQL 17 and Redis 7, set `VMCP_TEST_DATABASE_URL` (a role
-allowed to create/drop temporary test databases) and `VMCP_TEST_REDIS_URL`, then
-run `make verify`. Never point these variables at production infrastructure.
+allowed to create/drop temporary test databases) and `VMCP_TEST_REDIS_URL`.
+For full verification use Linux, build the composite fixture above and set
+`VMCP_TEST_WIREMOCK_URL`, `VMCP_TEST_KAFKA_BROKERS` and
+`VMCP_TEST_RABBITMQ_URL` to isolated services as in CI. Run `make verify`. Never point these variables at production infrastructure.
 The release command sets `VMCP_REQUIRE_INTEGRATION=1` and
 `VMCP_REQUIRE_SDK_INTEROP=1` and rejects skipped tests in the Go JSON results.
 CI runs the same race, vet, frontend, browser and OpenAPI checks, plus dependency

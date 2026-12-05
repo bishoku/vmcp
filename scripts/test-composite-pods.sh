@@ -21,7 +21,7 @@ trap cleanup EXIT
 mkdir "$tmp/image"
 export GOOS=linux CGO_ENABLED=0
 go build -o "$tmp/image/gateway" ./cmd/data-plane
-go test -c -o "$tmp/image/check" ./internal/controlplane
+go test -tags compositepods -c -o "$tmp/image/check" ./internal/controlplane
 printf 'FROM alpine:3.23\nCOPY gateway check /\n' >"$tmp/image/Dockerfile"
 docker build -q -t "$image" "$tmp/image"
 kind create cluster --name "$name" --image kindest/node:v1.32.2 --wait 90s

@@ -1,3 +1,5 @@
+//go:build compositepods
+
 package controlplane_test
 
 import (
@@ -20,7 +22,7 @@ import (
 // Both gateways run the production binary in separate Kubernetes pods.
 func TestCompositePods(t *testing.T) {
 	if os.Getenv("VMCP_DISPOSABLE_POD_TEST") != "1" {
-		t.Skip("run scripts/test-composite-pods.sh")
+		t.Fatal("run scripts/test-composite-pods.sh against its disposable cluster")
 	}
 	// The normal control-plane TestMain restricts clients to loopback.
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "10.96.0.0/12")
