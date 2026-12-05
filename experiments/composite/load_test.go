@@ -1,6 +1,9 @@
 package composite
 
 import (
+	"context"
+	"encoding/json"
+	"github.com/bishoku/vmcp/experiments/composite/contract"
 	"os"
 	"runtime"
 	"sort"
@@ -16,12 +19,21 @@ func TestLoad(t *testing.T) {
 	if mode == "" {
 		t.Skip("optional process load sample")
 	}
-	h := host(t, example(t), limits())
+	var h *Host
+	if mode == "pooled" || mode == "pooled2" {
+		o := options()
+		if mode == "pooled2" {
+			o.MaxInstances = 2
+		}
+		h = pooled(t, example(t), o)
+	} else {
+		h = host(t, example(t), limits())
+	}
 	workers := 4
 	switch mode {
 	case "baseline":
 		h.idle = nil
-	case "optimized":
+	case "optimized", "pooled", "pooled2":
 	case "headroom":
 		workers = 2
 	case "native":
@@ -33,6 +45,18 @@ func TestLoad(t *testing.T) {
 	requests := 500
 	if workers == 2 {
 		requests = 1000
+	}
+	target := mock(true)
+	if os.Getenv("VMCP_C0_DELAY") == "1" {
+		requests = 100
+		target = func(ctx context.Context, c contract.Call) (json.RawMessage, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * time.Millisecond):
+				return mock(true)(ctx, c)
+			}
+		}
 	}
 	samples := make([]time.Duration, workers*requests)
 	sentinel := make([]time.Duration, 0, 10000)
@@ -64,7 +88,7 @@ func TestLoad(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := h.Run(ctx, input, mock(true))
+			_, err := h.Run(ctx, input, target)
 			ready <- struct{}{}
 			if err != nil {
 				t.Error(err)
@@ -73,7 +97,7 @@ func TestLoad(t *testing.T) {
 			<-start
 			for j := range requests {
 				before := time.Now()
-				out, err := h.Run(ctx, input, mock(true))
+				out, err := h.Run(ctx, input, target)
 				samples[i*requests+j] = time.Since(before)
 				if err != nil || string(out) != `{"orders":2,"overdue":7,"risk":"high"}` {
 					t.Error(string(out), err)

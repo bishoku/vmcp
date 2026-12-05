@@ -14,7 +14,15 @@ trap 'rm -rf "$tmp"' EXIT
  "$tmp/cli" test
  "$tmp/cli" build --raw
  mv plugin.vmcp raw.vmcp
- "$tmp/cli" build
+ printf 'package main\nvar previousCustomer string\n' > retained.go
+ if "$tmp/cli" build --pooled >check.log 2>&1; then
+   echo "pooled build accepted package state" >&2
+   exit 1
+ fi
+ grep -q 'rejects package variables' check.log
+ mv retained.go retained.go.disabled
+ "$tmp/cli" check
+ "$tmp/cli" build --pooled
  "$tmp/cli" validate plugin.vmcp
 )
 VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .

@@ -23,9 +23,13 @@ type Manifest struct {
 	Version      string   `json:"version"`
 	Dependencies []string `json:"dependencies"`
 }
+
+const StatelessProfile = "go-stateless-c0"
+
 type Package struct {
-	Manifest Manifest `json:"manifest"`
-	WASM     []byte   `json:"wasm"`
+	SourceCheck string   `json:"sourceCheck,omitempty"`
+	Manifest    Manifest `json:"manifest"`
+	WASM        []byte   `json:"wasm"`
 }
 type Call struct {
 	Name string          `json:"name"`
@@ -61,6 +65,9 @@ func Read(path string) (Package, error) {
 	return p, err
 }
 func Compile(ctx context.Context, r wazero.Runtime, p Package) (wazero.CompiledModule, error) {
+	if p.SourceCheck != "" && p.SourceCheck != StatelessProfile {
+		return nil, errors.New("unknown source check")
+	}
 	m := p.Manifest
 	if m.ABI != "c0" || m.Name == "" || m.Version == "" || len(m.Dependencies) == 0 {
 		return nil, errors.New("invalid C0 manifest")

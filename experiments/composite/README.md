@@ -26,7 +26,7 @@ To measure without the race detector, build the example and run
 ```sh
 tools=$(cd ../../../vmcp-tools && pwd)
 (cd "$tools" && go build -o bin/vmcp-tools ./cmd/vmcp-tools)
-(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build)
+(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build --pooled)
 export VMCP_C0_PACKAGE="$tools/cmd/vmcp-tools/template/plugin.vmcp"
 VMCP_C0_SAMPLE=1 go test -count=1 -v -run TestSample -bench Overview -cpu 1,4 .
 ```
@@ -39,8 +39,8 @@ before dispatch. Its target callback must also enforce actual permissions in a
 real deployment. The manifest cannot confer authority. Full schemas, multiple
 tools, caller context and typed public failures are outside this experiment.
 
-A host compiles once for a fixed set of limits. Each invocation gets a fresh
-anonymous instance, calls `_initialize`, then `run`. The only application import
+A host compiles once for a fixed set of limits. By default each invocation gets a fresh
+anonymous instance. Each instance calls `_initialize` once and `run` per call. The only application import
 is `vmcp_c0.exchange(op, inputPtr, inputLen, outputPtr, outputCapacity) -> i32`.
 Offsets and lengths are unsigned 32-bit guest memory coordinates. The result is
 the reply length or -1. All messages are JSON, bounded to 256 KiB each.
@@ -148,7 +148,7 @@ authors. None can enforce erasure of plugin globals, reachable heap objects,
 library caches, deferred work, mutable WASM globals or tables. A guest can
 also bypass the SDK. A per-team pool still mixes callers and changing grants.
 Even per-user pools need rules for revocation, stale state, memory growth,
-traps, cancellation and eviction. Keep live reuse confined to the benchmark.
+traps, cancellation and eviction. The opt-in pool below accepts this residual risk.
 A future alternative is a runtime-enforced pristine snapshot or a fresh worker
 cloned from a clean template. Verify full guest and host state restoration,
 including grown memory and pending work, before treating either as equivalent.
@@ -185,3 +185,69 @@ go test -c -o /tmp/vmcp-c0-load.test .
 # Choose native, baseline, optimized or headroom. On macOS time -l reports RSS.
 GOMAXPROCS=4 VMCP_C0_LOAD=optimized /usr/bin/time -l /tmp/vmcp-c0-load.test -test.run '^TestLoad$' -test.v
 ```
+
+## Isolated and pooled host experiment
+
+`New` always uses isolated execution, including for checked packages.
+`NewPooled` requires explicit host options and the unsigned
+`sourceCheck: go-stateless-c0` declaration from `vmcp-tools build --pooled`.
+Anyone can forge this field. Trust in reviewed code is a prerequisite.
+The stateful probe deliberately forges it to exercise reuse. A pool offers
+no confidentiality boundary between callers of the same publication.
+
+Allocate one Host per immutable publication and revision. The experiment
+has no global live pool registry. The production snapshot owner must separate
+tenants, servers, upstreams, tools, package versions, bindings, policies and
+limit revisions, then close superseded hosts. The per-call target callback is
+responsible for actual authorization. Never route unrelated publications to
+the same Host. There is no production selection UI or persistence yet.
+
+Pools start empty and allocate on demand. A slot stays exclusive through target
+waits. MaxWaiting bounds queued work beyond MaxInstances. Overflow returns
+ErrPoolBusy. The parent deadline includes queue time. Each call gets new host
+state. A successful guest can return to the pool until its use, age or idle
+limit. Idle timers reclaim storage without traffic. Lifetime controls reuse,
+while the invocation deadline controls running work. Any failed call discards
+its reactor. Closing rejects new work, cancels queued and active calls, closes
+idle reactors and waits for active calls. Target callbacks must honor cancellation.
+There is no automatic retry. The SDK expires saved context callbacks when the
+handler returns. Guest globals and library state can persist.
+
+### Concurrent comparison
+
+Apple M5 Max, Go 1.27.2, GOMAXPROCS=4. Medians of three separate process runs
+per row using the same checked package and four concurrent callers. Peak RSS
+includes compilation. Allocation covers the timed process workload, including
+the native sentinel. Measurements exclude initial warm-up. The delayed mock
+sleeps 5 ms per target across three sequential stages, with two middle targets
+running concurrently. No network, SQL, production authentication or audit.
+
+| Mock | Mode | Calls/s | p50 ms | p99 ms | Allocated MiB | GC cycles | Peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Immediate, 2,000 calls | isolated | 3,351 | 1.162 | 1.670 | 554.8 | 18 | 107 |
+| Immediate | pooled, 4 slots | 25,677 | 0.148 | 0.269 | 59.3 | 2 | 130 |
+| Immediate | pooled, 2 slots | 12,712 | 0.309 | 0.479 | 37.1 | 2 | 104 |
+| Delayed, 400 calls | isolated | 237 | 16.799 | 17.598 | 114.9 | 3 | 107 |
+| Delayed | pooled, 4 slots | 257 | 15.533 | 16.533 | 26.7 | 1 | 117 |
+| Delayed | pooled, 2 slots | 129 | 30.907 | 31.627 | 20.2 | 1 | 97 |
+
+Pooling trades retained memory and cross-call state for lower CPU and allocation
+pressure. Size slots against in-flight work including target waits. Two slots
+queued half the callers and almost doubled delayed latency. Short mock runs
+cannot predict steady-state capacity. Measure many idle publications, churn,
+revocations and mixed gateway traffic before production rollout.
+
+To repeat after exporting VMCP_C0_PACKAGE above, run each combination three times.
+
+```sh
+go test -c -o /tmp/vmcp-c0-pool.test .
+for delay in 0 1; do
+  for mode in optimized pooled pooled2; do
+    GOMAXPROCS=4 VMCP_C0_DELAY=$delay VMCP_C0_LOAD=$mode /usr/bin/time -l /tmp/vmcp-c0-pool.test -test.run '^TestLoad$' -test.v
+  done
+done
+```
+
+Here `optimized` selects isolated execution with cleared storage. The other
+modes use four and two slots respectively. Replace the macOS time command
+with the platform equivalent when measuring RSS elsewhere.

@@ -27,6 +27,7 @@ type Host struct {
 	limits   Limits
 	allowed  map[string]bool
 	idle     chan []byte
+	pool     *reactorPool
 }
 
 func New(ctx context.Context, p contract.Package, l Limits) (*Host, error) {
@@ -55,7 +56,12 @@ func (h *Host) init(ctx context.Context, p contract.Package) error {
 	h.compiled = c
 	return err
 }
-func (h *Host) Close(ctx context.Context) error { return h.r.Close(ctx) }
+func (h *Host) Close(ctx context.Context) error {
+	if h.pool != nil {
+		h.pool.close()
+	}
+	return h.r.Close(ctx)
+}
 
 type key struct{}
 type invocation struct {
@@ -75,6 +81,9 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 	defer cancel()
 	s := &invocation{h: h, input: input, target: target}
 	ctx = context.WithValue(ctx, key{}, s)
+	if h.pool != nil {
+		return h.pool.invoke(ctx, s)
+	}
 	// Anonymous fresh reactor, empty WASI environment, no mounted filesystem.
 	initCtx := ctx
 	if h.idle != nil {
@@ -82,12 +91,20 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 		defer lease.release()
 		initCtx = lease.bind(ctx)
 	}
-	m, err := h.r.InstantiateModule(initCtx, h.compiled, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
+	m, err := h.instantiate(initCtx)
 	if err != nil {
 		return nil, err
 	}
 	defer m.Close(context.Background())
-	_, err = m.ExportedFunction("run").Call(ctx)
+	return s.execute(ctx, m.ExportedFunction("run"))
+}
+
+func (h *Host) instantiate(ctx context.Context) (api.Module, error) {
+	return h.r.InstantiateModule(ctx, h.compiled, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
+}
+
+func (s *invocation) execute(ctx context.Context, run api.Function) (json.RawMessage, error) {
+	_, err := run.Call(ctx)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
