@@ -610,7 +610,7 @@ paths:
     post:
       operationId: uploadPlugin
       summary: Register a scoped plugin version
-      description: Platform administrators only. Upload the exact CLI package and a JSON metadata part. The repository URL is an operator declaration. The server does not fetch it. ABI validation does not establish provenance or publish a tool.
+      description: Platform administrators only. Upload a checked c1 package with vmcp_reset() i32 along with a JSON metadata part. The repository URL is an operator declaration. The server does not fetch it. ABI validation does not establish provenance or publish a tool.
       requestBody:
         required: true
         content:
@@ -4388,10 +4388,8 @@ components:
     PluginSettings:
       type: object
       additionalProperties: false
-      required: [mode, memoryMiB, calls, parallel, timeoutMs, bytes]
+      required: [memoryMiB, calls, parallel, timeoutMs, bytes, pool]
       properties:
-        mode: { type: string, enum: [isolated, pooled] }
-        acceptSharedState: { type: boolean, default: false, description: Required and true for pooled execution with a checked build. }
         memoryMiB: { type: integer, minimum: 1, maximum: 256 }
         calls: { type: integer, minimum: 1, maximum: 64 }
         parallel: { type: integer, minimum: 1, maximum: 64, description: Cannot exceed calls. }
@@ -4399,15 +4397,15 @@ components:
         bytes: { type: integer, minimum: 1, maximum: 16777216 }
         pool:
           type: object
-          description: Required only in pooled mode. Idle timeout cannot exceed lifetime.
+          description: Dynamic instance pool per gateway and security scope. Idle timeout cannot exceed lifetime.
           additionalProperties: false
-          required: [instances, idleSeconds, lifetimeSeconds, uses]
+          required: [idleSeconds, lifetimeSeconds, uses]
           properties:
-            instances: { type: integer, minimum: 1, maximum: 256 }
-            waiting: { type: integer, minimum: 0, maximum: 4096, default: 0 }
-            idleSeconds: { type: integer, minimum: 1 }
-            lifetimeSeconds: { type: integer, minimum: 1 }
-            uses: { type: integer, minimum: 1 }
+            minIdle: { type: integer, minimum: 0, maximum: 4096, description: Omit to inherit VMCP_COMPOSITE_MIN_IDLE. Explicit zero disables warmup. }
+            retainMiB: { type: integer, minimum: 0, maximum: 256, default: 0, description: Discard larger instances after use. Zero follows memoryMiB. }
+            idleSeconds: { type: integer, minimum: 1, maximum: 9223372036, default: 60 }
+            lifetimeSeconds: { type: integer, minimum: 1, maximum: 9223372036, default: 1800 }
+            uses: { type: integer, minimum: 1, maximum: 9007199254740991, default: 10000 }
     PluginConfiguration:
       type: object
       additionalProperties: false

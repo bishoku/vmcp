@@ -303,7 +303,7 @@ func run(sdk *telemetry.SDK) error {
 		if cs.Configured {
 			gauges["composite_configured"] = 1
 		}
-		for _, reason := range []string{"disabled", "snapshot", "preparing", "capacity", "artifact", "timeout", "reset", "package", "reuse_not_approved"} {
+		for _, reason := range []string{"disabled", "snapshot", "preparing", "capacity", "artifact", "timeout", "reset", "package"} {
 			gauges["composite_pending_"+reason] = float64(cs.Reasons[reason])
 		}
 		if journal != pool {

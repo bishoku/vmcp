@@ -38,17 +38,14 @@ If another ingress fronts the console, allow 17 MiB request bodies on
 `/api/v1/plugins` for the package and multipart overhead.
 
 - `GET /plugins` returns metadata, suggested defaults and saved consumers in `uses`. Uploads start enabled
-  and isolated unless explicit execution settings select pooling.
+  and use the returned defaults when metadata omits `settings`.
 - `GET /plugins/{id}` uses the UUID returned by upload. Retain the response ETag.
 - `PUT /plugins/{id}` requires that ETag in `If-Match` and a full document with
-  `scope`, optional `team`, `enabled` and `settings`. To set limits during upload,
-  include the same settings object in metadata. Pooled execution requires the
-  unsigned source check declaration, pool limits and explicit shared-state
-  acceptance. A pooled instance may retain previous callers' data.
-  The [embedded gateway](composite-embedded.md) also requires a working
-  `vmcp_reset` export. Isolated selections remain pending. The API still
-  accepts the pilot instance and waiting limits, but the gateway sizes pools
-  dynamically within its shared memory budget.
+  `scope`, optional `team`, `enabled` and `settings`. The same settings object
+  can be supplied at upload. Every version uses dynamic pools. Remove the old
+  `mode`, `acceptSharedState`, `pool.instances` and `pool.waiting` fields.
+  They now fail validation. See [pool settings](composite-embedded.md#pool-settings)
+  for the limits, inheritance and memory calculation.
 - `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
   oldest revision as `?before=N` for earlier entries. The settings revision tracks
   desired configuration. Check each gateway for readiness after a change.

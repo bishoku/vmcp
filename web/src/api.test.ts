@@ -125,8 +125,7 @@ test('plugin uploads preserve binary multipart data, authentication and browser 
     repository: 'https://git.example/team/tools',
     scope: 'tenant' as const,
     settings: {
-      mode: 'isolated' as const,
-      acceptSharedState: false,
+      pool: { retainMiB: 0, idleSeconds: 60, lifetimeSeconds: 1800, uses: 10000 },
       memoryMiB: 32,
       calls: 4,
       parallel: 2,

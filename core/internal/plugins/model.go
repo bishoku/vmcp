@@ -20,22 +20,21 @@ type Actor struct {
 }
 
 type Pool struct {
-	Instances       int `json:"instances"`
-	Waiting         int `json:"waiting"`
-	IdleSeconds     int `json:"idleSeconds"`
-	LifetimeSeconds int `json:"lifetimeSeconds"`
-	Uses            int `json:"uses"`
+	// Nil inherits the gateway default. An explicit zero keeps no warm floor.
+	MinIdle         *int `json:"minIdle,omitempty"`
+	RetainMiB       int  `json:"retainMiB"`
+	IdleSeconds     int  `json:"idleSeconds"`
+	LifetimeSeconds int  `json:"lifetimeSeconds"`
+	Uses            int  `json:"uses"`
 }
 
 type Settings struct {
-	Mode              string `json:"mode"`
-	AcceptSharedState bool   `json:"acceptSharedState"`
-	MemoryMiB         int    `json:"memoryMiB"`
-	Calls             int    `json:"calls"`
-	Parallel          int    `json:"parallel"`
-	TimeoutMS         int    `json:"timeoutMs"`
-	Bytes             int    `json:"bytes"`
-	Pool              *Pool  `json:"pool,omitempty"`
+	MemoryMiB int  `json:"memoryMiB"`
+	Calls     int  `json:"calls"`
+	Parallel  int  `json:"parallel"`
+	TimeoutMS int  `json:"timeoutMs"`
+	Bytes     int  `json:"bytes"`
+	Pool      Pool `json:"pool"`
 }
 
 type Configuration struct {
@@ -74,7 +73,7 @@ type Version struct {
 }
 
 func Defaults() Settings {
-	return Settings{Mode: "isolated", MemoryMiB: 64, Calls: 4, Parallel: 2, TimeoutMS: 2000, Bytes: 1 << 20}
+	return Settings{Pool: Pool{IdleSeconds: 60, LifetimeSeconds: 1800, Uses: 10000}, MemoryMiB: 64, Calls: 4, Parallel: 2, TimeoutMS: 2000, Bytes: 1 << 20}
 }
 
 func (c Configuration) Validate(profile string, minPages uint32) error {
@@ -87,16 +86,17 @@ func (c Configuration) Validate(profile string, minPages uint32) error {
 		s.TimeoutMS < 1 || s.TimeoutMS > 60000 || s.Bytes < 1 || s.Bytes > 16<<20 {
 		return errors.New("invalid execution limits or insufficient memory for this module")
 	}
-	if s.Mode == "isolated" && s.Pool == nil && !s.AcceptSharedState {
-		return nil
+	if profile != "go-stateless-c0" {
+		return errors.New("rebuild the plugin with vmcp-tools build")
 	}
 	p := s.Pool
-	if s.Mode != "pooled" || profile != "go-stateless-c0" || !s.AcceptSharedState || p == nil {
-		return errors.New("use isolated without pool options, or explicitly accept shared state for a checked pooled build")
+	if p.MinIdle != nil && (*p.MinIdle < 0 || *p.MinIdle > 4096) {
+		return errors.New("minIdle must be between 0 and 4096 or omitted to inherit the gateway default")
 	}
-	if p.Instances < 1 || p.Instances > 256 || p.Waiting < 0 || p.Waiting > 4096 ||
-		p.Uses < 1 || p.IdleSeconds < 1 || p.LifetimeSeconds < p.IdleSeconds ||
-		int64(p.LifetimeSeconds) > int64(time.Duration(1<<63-1)/time.Second) {
+	if p.RetainMiB < 0 || p.RetainMiB > s.MemoryMiB || (p.RetainMiB > 0 && uint32(p.RetainMiB*16) < minPages) {
+		return errors.New("retainMiB must be zero or between the module minimum and the instance memory limit")
+	}
+	if p.Uses < 1 || int64(p.Uses) > 9007199254740991 || p.IdleSeconds < 1 || p.LifetimeSeconds < p.IdleSeconds || int64(p.LifetimeSeconds) > int64(time.Duration(1<<63-1)/time.Second) {
 		return errors.New("invalid pool limits")
 	}
 	return nil

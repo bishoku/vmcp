@@ -302,7 +302,7 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 type versionSwitch struct {
 	original, next, invalid string
 	selectVersion           func(string)
-	approve                 func()
+	disableWarmup           func()
 }
 
 func (v versionSwitch) exercise(t *testing.T, ctx context.Context, s *snapshot.Syncer, m *embedded.Manager, b *wasmpool.Budget, client *upstream.Client, trace *runtimeTrace) {
@@ -370,18 +370,9 @@ func (v versionSwitch) exercise(t *testing.T, ctx context.Context, s *snapshot.S
 		t.Fatal("old callback was not canceled")
 	}
 	stale(old)
-	// A selected version without reuse approval stays hidden. Never fall back.
-	awaitEmbedded(t, 10*time.Second, func() bool {
-		st := embedded.Report(s, m)
-		return st.Ready == 0 && st.Reasons["reuse_not_approved"] == 3 && b.Reserved() == 64<<20 && b.WarmTarget() == 0
-	})
-	if tools, err := client.ListTools(ctx); err != nil || len(tools) != 0 {
-		t.Fatal("unprepared replacement visible", tools, err)
-	}
-	v.approve()
 	next := ready(v.next)
 	// Measure before calling. Borrowing can trigger an extra minIdle refill.
-	awaitEmbedded(t, 5*time.Second, func() bool { return b.WarmTarget() == 192<<20 && b.Reserved() == 256<<20 })
+	awaitEmbedded(t, 5*time.Second, func() bool { return b.WarmTarget() == 384<<20 && b.Reserved() == 448<<20 })
 	call()
 	unblock()
 	select {
@@ -392,6 +383,24 @@ func (v versionSwitch) exercise(t *testing.T, ctx context.Context, s *snapshot.S
 	case <-time.After(5 * time.Second):
 		t.Fatal("retired call did not exit")
 	}
+	// Explicit zero overrides the positive deployment default on the same
+	// published version. Wait for the new snapshot before testing the handle.
+	v.disableWarmup()
+	awaitEmbedded(t, 35*time.Second, func() bool {
+		active := s.Snapshot().Publications.Active
+		if len(active) != 3 || b.WarmTarget() != 0 || b.Reserved() != 0 {
+			return false
+		}
+		for _, p := range active {
+			if p.Settings.Pool.MinIdle == nil || *p.Settings.Pool.MinIdle != 0 {
+				return false
+			}
+		}
+		return true
+	})
+	stale(next)
+	next = ready(v.next)
+	call()
 	reads := trace.artifacts.Load()
 	v.selectVersion(v.invalid)
 	awaitEmbedded(t, 35*time.Second, func() bool {

@@ -44,10 +44,15 @@ func TestPoolScope(t *testing.T) {
 		t.Fatal("distinct grants shared memory")
 	}
 }
-func TestLegacyIsolationNeverSilentlyReused(t *testing.T) {
-	m := &Manager{}
-	if e, why := m.prepare(t.Context(), composite.Plan{Settings: plugins.Defaults()}); e != nil || why != "reuse_not_approved" {
-		t.Fatal(why)
+func TestPoolOverrides(t *testing.T) {
+	s := plugins.Defaults()
+	if c := poolConfig(s, 3); c.MinIdle != 3 || c.RetainBytes != 64<<20 {
+		t.Fatal(c)
+	}
+	s.Pool.MinIdle = new(0)
+	s.Pool.RetainMiB = 12
+	if c := poolConfig(s, 3); c.MinIdle != 0 || c.RetainBytes != 12<<20 || c.InstanceBytes != 64<<20 {
+		t.Fatal(c)
 	}
 }
 

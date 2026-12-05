@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/embedded"
-	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/upstream"
@@ -90,10 +89,7 @@ func TestCompositePods(t *testing.T) {
 	}
 	v := upload(t, a, token, tenantUpload, raw, 201)
 	cfg := v.Configuration
-	cfg.Settings.Mode = "pooled"
-	cfg.Settings.AcceptSharedState = true
 	cfg.Settings.TimeoutMS = 30000
-	cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
 	configure := func(enabled bool) {
 		path := "/api/v1/plugins/" + v.ID
 		h, _ := a.expect(200, "GET", path, nil)

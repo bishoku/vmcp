@@ -227,16 +227,14 @@ export interface RESTQuota {
   perMinute: number
 }
 export interface PluginSettings {
-  mode: 'isolated' | 'pooled'
-  acceptSharedState: boolean
   memoryMiB: number
   calls: number
   parallel: number
   timeoutMs: number
   bytes: number
-  pool?: {
-    instances: number
-    waiting: number
+  pool: {
+    minIdle?: number
+    retainMiB: number
     idleSeconds: number
     lifetimeSeconds: number
     uses: number

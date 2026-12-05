@@ -16,7 +16,6 @@ import (
 	"time"
 
 	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
-	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
@@ -141,9 +140,6 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 	if v.SourceCheck != contract.StatelessProfile {
 		t.Fatal("missing checked source profile")
 	}
-	cfg.Settings.Mode = "pooled"
-	cfg.Settings.AcceptSharedState = true
-	cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
 	if code, _, out := a.do("PUT", "/api/v1/plugins/"+v.ID, cfg, map[string]string{"If-Match": `"1"`}); code != 200 {
 		t.Fatal(code, out)
 	}
@@ -190,15 +186,17 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 			t.Fatal(code, out)
 		}
 	}
-	approve := func(version plugins.Version) {
-		settings := version.Configuration
-		settings.Settings = cfg.Settings
-		if code, _, out := a.do("PUT", "/api/v1/plugins/"+version.ID, settings, map[string]string{"If-Match": `"1"`}); code != 200 {
+	// The replacement overrides the pod default, including during overlap.
+	next.Settings.Pool.MinIdle = new(2)
+	if code, _, out := a.do("PUT", "/api/v1/plugins/"+next.ID, next.Configuration, map[string]string{"If-Match": `"1"`}); code != 200 {
+		t.Fatal(code, out)
+	}
+	rollout := versionSwitch{original: v.ID, next: next.ID, invalid: invalid.ID, selectVersion: switchTo, disableWarmup: func() {
+		next.Settings.Pool.MinIdle = new(0)
+		if code, _, out := a.do("PUT", "/api/v1/plugins/"+next.ID, next.Configuration, map[string]string{"If-Match": `"2"`}); code != 200 {
 			t.Fatal(code, out)
 		}
-	}
-	approve(invalid)
-	rollout := versionSwitch{original: v.ID, next: next.ID, invalid: invalid.ID, selectVersion: switchTo, approve: func() { approve(next) }}
+	}}
 	testEmbeddedGateway(t, a, s, failures, enable, rollout, func() int {
 		cfg.Settings.TimeoutMS++
 		path := "/api/v1/plugins/" + v.ID

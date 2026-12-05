@@ -194,6 +194,22 @@ func TestPluginLifecycle(t *testing.T) {
 		return result
 	}
 	cfg := v.Configuration
+	// Reject retired fields even alongside a valid dynamic pool.
+	legacy, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{
+		{`"pool":{`, `"pool":{"instances":1,`},
+		{`"pool":{`, `"pool":{"waiting":1,`},
+		{`"settings":{`, `"settings":{"mode":"isolated",`},
+		{`"settings":{`, `"settings":{"acceptSharedState":true,`},
+	} {
+		body := json.RawMessage(bytes.Replace(legacy, []byte(pair[0]), []byte(pair[1]), 1))
+		if code, _, out := a.do("PUT", path, body, map[string]string{"If-Match": `"1"`}); code != 422 {
+			t.Fatal(code, out)
+		}
+	}
 	save("", cfg, 428)
 	cfg.Scope = "tenant"
 	cfg.Team = ""
@@ -202,10 +218,10 @@ func TestPluginLifecycle(t *testing.T) {
 	cfg.Settings.MemoryMiB = 1
 	save("\"1\"", cfg, 422)
 	cfg.Settings.MemoryMiB = 32
-	cfg.Settings.Mode = "pooled"
-	cfg.Settings.Pool = &plugins.Pool{Instances: 1, IdleSeconds: 60, LifetimeSeconds: 1800, Uses: 10000}
+	cfg.Settings.Pool.RetainMiB = 33
 	save("\"1\"", cfg, 422)
-	cfg.Settings.AcceptSharedState = true
+	cfg.Settings.Pool.RetainMiB = 16
+	cfg.Settings.Pool.MinIdle = new(0)
 	save("\"1\"", cfg, 200)
 	save("\"1\"", cfg, 412)
 	cfg.Enabled = false

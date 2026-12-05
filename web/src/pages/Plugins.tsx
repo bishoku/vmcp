@@ -14,6 +14,7 @@ import { ErrorBox } from '../ui'
 import { useConfirm, discardConfirmation } from '../confirmation'
 import { useDraft } from '../interaction'
 import { TeamField } from './composite-ui'
+import { WarmBudget } from './WarmBudget'
 import { problem } from './composite-errors'
 
 function History({ id }: { id: string }) {
@@ -89,7 +90,8 @@ function Limits({
     <section className="space-y-3">
       <h2 className="font-semibold">Execution limits</h2>
       <p className="text-sm text-ink-muted">
-        These are requested settings. Changes may require a data-plane restart.
+        Gateways apply changes when they refresh configuration. Updating limits replaces this
+        version’s pools and can interrupt active calls.
       </p>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {number(
@@ -105,76 +107,61 @@ function Limits({
         )}
         {number('Timeout (ms)', v.timeoutMs, 1, 60000, (timeoutMs) => change({ ...v, timeoutMs }))}
         {number('Data budget (bytes)', v.bytes, 1, 16777216, (bytes) => change({ ...v, bytes }))}
-        <label>
-          Instance mode
-          <select
-            className={input}
-            value={v.mode}
-            onChange={(e) =>
-              change(
-                e.target.value === 'isolated'
-                  ? { ...v, mode: 'isolated', pool: undefined, acceptSharedState: false }
-                  : {
-                      ...v,
-                      mode: 'pooled',
-                      acceptSharedState: false,
-                      pool: {
-                        instances: 2,
-                        waiting: 8,
-                        idleSeconds: 60,
-                        lifetimeSeconds: 600,
-                        uses: 100,
-                      },
-                    },
-              )
-            }
-          >
-            <option value="isolated">Isolated</option>
-            <option
-              value="pooled"
-              disabled={!!version && version.sourceCheck !== 'go-stateless-c0'}
-            >
-              Pooled
-            </option>
-          </select>
-        </label>
       </div>
-      {pool ? (
-        <div className="surface-inset space-y-3 p-4">
-          <p>
-            Pooling requires the go-stateless-c0 source check. A reused instance can retain data
-            from earlier calls, including calls by other users.
-          </p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {number('Instances', pool.instances, 1, 256, (instances) =>
-              change({ ...v, pool: { ...pool, instances } }),
+      <div className="surface-inset space-y-3 p-4">
+        <h3 className="font-semibold">Dynamic instance pool</h3>
+        <p className="text-sm">
+          Each instance serves one call at a time. Reset clears SDK state, but plugin memory can
+          retain earlier callers’ data. Only deploy reviewed, stateless code.
+        </p>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={pool.minIdle == null}
+            onChange={(e) =>
+              change({ ...v, pool: { ...pool, minIdle: e.target.checked ? undefined : 0 } })
+            }
+          />
+          Use the gateway minimum idle setting
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {pool.minIdle != null &&
+            number('Minimum idle instances', pool.minIdle, 0, 4096, (minIdle) =>
+              change({ ...v, pool: { ...pool, minIdle } }),
             )}
-            {number('Waiting calls', pool.waiting, 0, 4096, (waiting) =>
-              change({ ...v, pool: { ...pool, waiting } }),
-            )}
-            {number('Idle timeout (s)', pool.idleSeconds, 1, pool.lifetimeSeconds, (idleSeconds) =>
-              change({ ...v, pool: { ...pool, idleSeconds } }),
-            )}
-            {number('Lifetime (s)', pool.lifetimeSeconds, 1, 9223372036, (lifetimeSeconds) =>
-              change({ ...v, pool: { ...pool, lifetimeSeconds } }),
-            )}
-            {number('Uses per instance', pool.uses, 1, Number.MAX_SAFE_INTEGER, (uses) =>
-              change({ ...v, pool: { ...pool, uses } }),
-            )}
-          </div>
-          <label>
-            <input
-              type="checkbox"
-              required
-              checked={v.acceptSharedState}
-              onChange={(e) => change({ ...v, acceptSharedState: e.target.checked })}
-            />{' '}
-            I accept the risk of shared instance state.
-          </label>
+          {number(
+            'Retained memory limit (MiB)',
+            pool.retainMiB,
+            0,
+            v.memoryMiB || 256,
+            (retainMiB) => change({ ...v, pool: { ...pool, retainMiB } }),
+          )}
+          {number('Idle timeout (s)', pool.idleSeconds, 1, pool.lifetimeSeconds, (idleSeconds) =>
+            change({ ...v, pool: { ...pool, idleSeconds } }),
+          )}
+          {number('Lifetime (s)', pool.lifetimeSeconds, 1, 9223372036, (lifetimeSeconds) =>
+            change({ ...v, pool: { ...pool, lifetimeSeconds } }),
+          )}
+          {number('Uses per instance', pool.uses, 1, Number.MAX_SAFE_INTEGER, (uses) =>
+            change({ ...v, pool: { ...pool, uses } }),
+          )}
         </div>
-      ) : (
-        <p className="text-sm">Each invocation starts with a fresh instance.</p>
-      )}
+        <p className="text-sm">
+          Instances above the retained memory limit are discarded after use. Zero uses the instance
+          memory limit. Idle timeout applies only above the warm target.
+        </p>
+        <p className="text-sm" aria-live="polite">
+          {pool.minIdle == null
+            ? 'The gateway default sets the warm target.'
+            : Number.isSafeInteger(pool.minIdle * v.memoryMiB) &&
+                pool.minIdle >= 0 &&
+                v.memoryMiB > 0
+              ? `Warm target: ${pool.minIdle * v.memoryMiB} MiB per security pool on each pod.`
+              : 'Enter valid memory and minimum idle values.'}{' '}
+          Each warm instance reserves its full memory limit. The pool can grow while pod capacity
+          allows.
+        </p>
+      </div>
     </section>
   )
 }
@@ -442,32 +429,40 @@ export default function Plugins() {
             }}
           />
         ) : (
-          <section className="surface-card divide-y divide-line">
-            {!inventory.items.length && <p className="p-5">No versions uploaded yet.</p>}
-            {inventory.items.map((x) => (
-              <article key={x.id} className="flex flex-wrap items-center justify-between gap-3 p-5">
-                <div className="min-w-0">
-                  <h2 className="break-all font-semibold">
-                    {x.name} · {x.version}
-                  </h2>
-                  <p className="text-sm">
-                    {x.enabled ? 'Enabled' : 'Disabled'} · {x.team || 'Tenant-wide'} ·{' '}
-                    {x.settings.mode} · {x.tools?.length ?? 0} tools
-                  </p>
-                  <code className="break-all text-xs">{x.sha256}</code>
-                </div>
-                <button
-                  className={btn}
-                  onClick={() => {
-                    tell('')
-                    select(x.id)
-                  }}
+          <>
+            {' '}
+            <WarmBudget inventory={inventory} />{' '}
+            <section className="surface-card divide-y divide-line">
+              {!inventory.items.length && <p className="p-5">No versions uploaded yet.</p>}
+              {inventory.items.map((x) => (
+                <article
+                  key={x.id}
+                  className="flex flex-wrap items-center justify-between gap-3 p-5"
                 >
-                  Manage version
-                </button>
-              </article>
-            ))}
-          </section>
+                  <div className="min-w-0">
+                    <h2 className="break-all font-semibold">
+                      {x.name} · {x.version}
+                    </h2>
+                    <p className="text-sm">
+                      {x.enabled ? 'Enabled' : 'Disabled'} · {x.team || 'Tenant-wide'} · Minimum
+                      idle {x.settings.pool.minIdle ?? 'from gateway'} · {x.tools?.length ?? 0}{' '}
+                      tools
+                    </p>
+                    <code className="break-all text-xs">{x.sha256}</code>
+                  </div>
+                  <button
+                    className={btn}
+                    onClick={() => {
+                      tell('')
+                      select(x.id)
+                    }}
+                  >
+                    Manage version
+                  </button>
+                </article>
+              ))}
+            </section>
+          </>
         ))}
     </div>
   )

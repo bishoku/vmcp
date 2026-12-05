@@ -298,7 +298,7 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 				continue
 			}
 			key := probeKey{t.Digest, plan.Settings.MemoryMiB}
-			if failed, ok := rejected[key]; ok && reuseApproved(plan.Settings) {
+			if failed, ok := rejected[key]; ok {
 				m.failed[t] = failed
 				m.mu.Unlock()
 				continue
@@ -342,20 +342,23 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 	}
 }
 
-func reuseApproved(s plugins.Settings) bool {
-	return s.Mode == "pooled" && s.AcceptSharedState && s.Pool != nil
+func poolConfig(s plugins.Settings, fallback int) wasmpool.Config {
+	idle := fallback
+	if s.Pool.MinIdle != nil {
+		idle = *s.Pool.MinIdle
+	}
+	retain := s.Pool.RetainMiB
+	if retain == 0 {
+		retain = s.MemoryMiB
+	}
+	return wasmpool.Config{MinIdle: idle, InstanceBytes: uint64(s.MemoryMiB) << 20, RetainBytes: uint64(retain) << 20,
+		IdleTimeout: time.Duration(s.Pool.IdleSeconds) * time.Second, Lifetime: time.Duration(s.Pool.LifetimeSeconds) * time.Second,
+		MaxUses: uint64(s.Pool.Uses), InitTimeout: 3 * time.Second, ResetTimeout: 100 * time.Millisecond}
 }
 
 func (m *Manager) prepare(ctx context.Context, p composite.Plan) (*wasmhost.Embedded, string) {
 	s := p.Settings
-	// Never silently reuse a legacy isolated publication's request memory.
-	if !reuseApproved(s) {
-		return nil, "reuse_not_approved"
-	}
-	memory := uint64(s.MemoryMiB) << 20
-	cfg := wasmpool.Config{MinIdle: m.minIdle, InstanceBytes: memory, RetainBytes: memory,
-		IdleTimeout: time.Duration(s.Pool.IdleSeconds) * time.Second, Lifetime: time.Duration(s.Pool.LifetimeSeconds) * time.Second,
-		MaxUses: uint64(s.Pool.Uses), InitTimeout: 3 * time.Second, ResetTimeout: 100 * time.Millisecond}
+	cfg := poolConfig(s, m.minIdle)
 	limits := wasmhost.Limits{Calls: s.Calls, Bytes: s.Bytes, Timeout: time.Duration(s.TimeoutMS) * time.Millisecond}
 	reason := "package"
 	engine, err := m.library.Prepare(ctx, p.PluginID, p.Digest, p.Name, func(ctx context.Context) ([]byte, error) {

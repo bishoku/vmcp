@@ -14,7 +14,7 @@ providers, including any [private CA certificates](Upstream-TLS.md).
 | Gateway setting | Default | Meaning |
 |---|---:|---|
 | `VMCP_COMPOSITE_MEMORY_MIB` | 0 | Positive pod-wide WASM linear memory budget in MiB enables execution. Zero leaves composite selections pending |
-| `VMCP_COMPOSITE_MIN_IDLE` | 0 | Desired idle instances per security pool on each gateway. Zero creates serving instances on demand |
+| `VMCP_COMPOSITE_MIN_IDLE` | 0 | Default idle target per security pool on each gateway. A version can override this, including with zero |
 
 For example, a 512 MiB budget can reserve eight instances with a 64 MiB
 ceiling. Setting minIdle to one across eight distinct pools would spend all
@@ -34,15 +34,56 @@ Upload rejects legacy c0, unchecked packages and missing or incompatible reset
 exports. Existing checked c1 artifacts with the reset export need no rebuild.
 The CLI mock and gateway also exercise reset on a disposable instance.
 
-In the current admin screen explicitly enable pooled reuse and accept shared
-state. Legacy isolated selections stay pending with `reuse_not_approved`.
-The embedded runtime honors package memory, time, exchange size, total steps,
-step parallelism, idle timeout, lifetime and use count. The pilot's fixed
-instance count and waiting fields no longer control scheduling. Dynamic pools
-grow within the gateway budget. A busy gateway can refuse work. If the sum of warm targets exceeds the
-budget, additional publications stay pending with reason `capacity`. Check
-each replica independently. Never replay
-an interrupted call automatically. A provider may already have completed it.
+The pre-release schema now uses baseline 8. Preserve older development
+databases and install in a separate empty database. The migrator rejects
+incompatible baselines without modifying them. Review each version for safe
+reuse before uploading it again.
+
+## Pool settings
+
+In **Upstreams → Manage plugins**, set limits during upload or edit a saved
+version. Each gateway applies changes on its next snapshot. Changing settings
+retires the old pools and can interrupt calls. Never automatically replay an
+interrupted call. The provider may already have completed it.
+
+The following example overrides the gateway default with two warm instances.
+
+```json
+{
+  "memoryMiB": 64,
+  "calls": 4,
+  "parallel": 2,
+  "timeoutMs": 2000,
+  "bytes": 1048576,
+  "pool": {
+    "minIdle": 2,
+    "retainMiB": 32,
+    "idleSeconds": 60,
+    "lifetimeSeconds": 1800,
+    "uses": 10000
+  }
+}
+```
+
+| Pool field | Default | Effect |
+|---|---:|---|
+| `minIdle` | Inherit | Omit to follow the pod setting. An explicit 0 disables background warmup. Values through 4096 are supported. Each security pool replenishes independently within the shared budget. |
+| `retainMiB` | 0 | Zero follows the instance ceiling. A positive threshold must fit between the module minimum and that ceiling. Discard instances exceeding it after use. Warm pools must also fit the initialized module after reset. |
+| `idleSeconds` | 60 | Retire surplus idle instances after this interval. |
+| `lifetimeSeconds` | 1800 | Retire aged instances when idle or returned. Must cover the idle timeout. |
+| `uses` | 10000 | Retire after this many uses, including instances needed for the warm target. |
+
+The example reserves 128 MiB of linear memory capacity per warm pool even
+when both instances use less than 32 MiB. Three independent pools target
+384 MiB per pod. Pools can grow beyond the target and refill is asynchronous.
+Capacity pressure can leave publications pending or cause calls to be refused.
+
+**Estimate warm memory per gateway pod** sums the targets for enabled versions.
+Enter the deployment default and budget. The initial pool counts assume one
+pool per saved selection on enabled upstreams. Adjust for sharing, ineligible
+selections and planned deployments. These inputs are local estimates. Check
+[OpenTelemetry](OBSERVABILITY.md#embedded-wasm-pools) for each pod's actual
+reservations, warm target and deficit.
 
 Reset clears SDK-owned state. It cannot guarantee that every byte of the
 previous request disappears from guest memory. Do not deploy a package whose
@@ -50,14 +91,14 @@ security requirements prohibit reuse.
 
 ## Switch or roll back a version
 
-Upload the new package as a separate version. Check its settings and shared
-state approval, then select it on the composite upstream and save the REST
+Upload the new package as a separate version. Review its settings and safety
+for reuse, then select it on the composite upstream and save the REST
 bindings. Upload alone leaves the active version unchanged. To roll back,
 select the previous version and save again. Check grants after either change.
 
 Each gateway switches when it observes the new snapshot. It withdraws the old
 handles and cancels outstanding work. A tool may briefly disappear from discovery
-until the new package passes preparation. An unapproved, invalid or over-budget
+until the new package passes preparation. An invalid or over-budget
 replacement stays pending. There is no automatic fallback or replay. Check
 `pendingReasons` on each replica. A rollback uses fresh instance memory.
 

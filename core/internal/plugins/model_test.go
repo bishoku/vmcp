@@ -15,7 +15,7 @@ func TestRepository(t *testing.T) {
 
 func TestPluginPolicy(t *testing.T) {
 	c := Configuration{Scope: "tenant", Settings: Defaults()}
-	if err := c.Validate("", 1024); err != nil {
+	if err := c.Validate("go-stateless-c0", 1024); err != nil {
 		t.Fatal(err)
 	}
 	for _, edit := range []func(*Configuration){
@@ -25,22 +25,22 @@ func TestPluginPolicy(t *testing.T) {
 		func(c *Configuration) { c.Settings.TimeoutMS = 0 },
 		func(c *Configuration) { c.Settings.Bytes = 17 << 20 },
 		func(c *Configuration) { c.Settings.MemoryMiB = 63 },
-		func(c *Configuration) { c.Settings.AcceptSharedState = true },
+		func(c *Configuration) { c.Settings.Pool.MinIdle = new(-1) },
+		func(c *Configuration) { c.Settings.Pool.MinIdle = new(4097) },
+		func(c *Configuration) { c.Settings.Pool.RetainMiB = 63 },
+		func(c *Configuration) { c.Settings.Pool.RetainMiB = 65 },
+		func(c *Configuration) { c.Settings.Pool.Uses = 0 },
+		func(c *Configuration) { c.Settings.Pool.LifetimeSeconds = 30 },
+		func(c *Configuration) { c.Settings.Pool = Pool{} },
 	} {
 		bad := c
 		edit(&bad)
-		if bad.Validate("", 1024) == nil {
+		if bad.Validate("go-stateless-c0", 1024) == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	c.Settings.Mode = "pooled"
-	c.Settings.AcceptSharedState = true
-	c.Settings.Pool = &Pool{Instances: 1, IdleSeconds: 60, LifetimeSeconds: 1800, Uses: 10000}
+	c.Settings.Pool.MinIdle = new(0)
 	if c.Validate("", 1) == nil || c.Validate("go-stateless-c0", 1) != nil {
-		t.Fatal("pooled profile check")
-	}
-	c.Settings.Pool.Waiting = -1
-	if c.Validate("go-stateless-c0", 1) == nil {
-		t.Fatal("negative queue accepted")
+		t.Fatal("checked profile required")
 	}
 }

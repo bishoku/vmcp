@@ -346,7 +346,7 @@ ayrı gösteriyor.
 
 [Composite REST geliştirme planı](COMPOSITE_REST_V3_PLAN.md) bu altyapıyı
 kullanarak virtual server üzerinden bağlı REST operasyonlarının nasıl
-çalıştırılacağını ele alıyor. Data-plane artık [gömülü Wazero](docs/composite-embedded.md), dinamik instance havuzu ve SDK reset kullanıyor. Worker kaldırıldı. Tek çalışma modelinin yönetim ekranı ve CLI geçişi E2 kapsamında. Ölçekleme birimi data-plane deployment'ı. Doğrudan ve composite REST aynı [hedef kotasını](docs/REST-API.md#rest-target-quotas) kullanır. Plugin bellek ölçümleri, sıcak kapasite ve SQL kabul koşulları ilgili planda izlenir.
+çalıştırılacağını ele alıyor. Data-plane artık [gömülü Wazero](docs/composite-embedded.md), dinamik instance havuzu ve SDK reset kullanıyor. Worker kaldırıldı. E2 ile CLI, API ve yönetim ekranı tek havuz modeline geçti. Plugin sürümüne özel sıcak kapasite ve yaşam döngüsü ayarları mevcut snapshot üzerinden uygulanır. Yönetim ekranı pod başına sıcak bellek hedefini tahmin eder. Şema işareti 8 oldu. Önceki geliştirme kurulumları için ayrı, boş veritabanı gerekir. Ölçekleme birimi data-plane deployment'ı. Doğrudan ve composite REST aynı [hedef kotasını](docs/REST-API.md#rest-target-quotas) kullanır. Plugin bellek ölçümleri, sıcak kapasite ve SQL kabul koşulları ilgili planda izlenir.
 
 ## Faz 5 backlog — Sürüm öncesi trafik geçişi
 

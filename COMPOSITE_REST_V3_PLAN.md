@@ -1,8 +1,8 @@
 # Composite REST için v3 geliştirme planı
 
-**Güncel karar — E2 başladı.** Wazero doğrudan data-plane içinde çalışıyor. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
+**Güncel karar — E2 tamamlandı.** Wazero doğrudan data-plane içinde çalışıyor. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
 
-**Bugünkü durum.** [Gateway kurulum ve geçiş rehberi](docs/composite-embedded.md). Pozitif `VMCP_COMPOSITE_MEMORY_MIB` gömülü yürütmeyi açar. Varsayılan kapalıdır. `VMCP_COMPOSITE_MIN_IDLE` pod içindeki her güvenlik havuzuna uygulanır. Eski worker adresiyle başlatma reddedilir. E2 tamamlanana kadar mevcut ekranda durumu paylaşma izni verilen, kontrol edilmiş ve reset destekleyen paketler çalışır. Eski isolated seçimler bekler.
+**Bugünkü durum.** [Gateway kurulum ve geçiş rehberi](docs/composite-embedded.md). Pozitif `VMCP_COMPOSITE_MEMORY_MIB` gömülü yürütmeyi açar. Varsayılan kapalıdır. `VMCP_COMPOSITE_MIN_IDLE` her güvenlik havuzunun varsayılan sıcak instance hedefidir. Plugin sürümü bu değeri değiştirebilir. Eski worker adresiyle başlatma reddedilir. İlk v3 şemasının işareti 8 oldu. Daha eski geliştirme kurulumlarını koruyup ayrı, boş bir veritabanı kullanın.
 
 ## Hedef mimari ve işletim
 
@@ -20,7 +20,7 @@
 3. Dağıtım öncesi tüm havuzlar için `Σ(minIdle × instance bellek tavanı)` hesabını göster. Aktif çağrılar ve sürüm geçişi için ek pay gerekir. Hazır sayısı hedefe ulaşmadan sıcak kabul etme. Sürekli açığı ve nedenini göster. Yeni replika hazırlanırken eski kapasiteyi erken çekme.
 4. Paylaşılan pod bütçesinden instance üst sınırını oluşturma öncesi ayır. Kapanış bitince iade et. Baskı altında önce hedef üzerindeki boş instance'ları geri kazan. Kapasite hâlâ yetersizse ölçülebilir ret ver. Kod, heap ve HTTP tamponlarına ayrıca pay bırak.
 5. Başarılı çağrıda reset çalıştır. Reset hatası veya timeout halinde instance'ı at, tamamlanmış işlemi tekrarlama. Trap, iptal, geçersiz sonuç ve süresi dolan instance da kapanır. Kullanımdaki instance'ı salt yaşı nedeniyle yarıda kesme. Fazla büyümüş belleği havuzda tutma.
-6. `idleTimeout` yalnız hedef üzerindeki boş kapasiteyi azaltır. `maxLifetime`, `maxUses` ve `maxRetainedMemory` hedefteki instance'lar için de geçerli. Örnek deney profili 60 sn boşta kalma, 30 dk ömür, 10.000 kullanım ve 100 ms reset süresi. Bunlar henüz ürün varsayılanı değil.
+6. `idleTimeout` yalnız hedef üzerindeki boş kapasiteyi azaltır. `maxLifetime`, `maxUses` ve `maxRetainedMemory` hedefteki instance'lar için de geçerli. Varsayılanlar 60 sn boşta kalma, 30 dk ömür, 10.000 kullanım ve 100 ms reset süresi.
 
 ### Ölçümler ve ölçekleme kararı
 
@@ -56,7 +56,7 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 - Yeni revizyon yüklenirken composite çağrılar kısa süre reddedilebilir. Başarılı yüklemede uygun kalan havuzlar korunur. Yeni revizyon yüklenemezse veya son doğrulama süresi dolarsa yerel zamanlayıcı ve snapshot yöneticisi eski işleri iptal eder. Güncel yetkilerle temiz havuzlar hazırlanır. Kopuk pod iptali anında öğrenemez. Testte `VMCP_AUTH_MAX_STALE=5s` kullanıldı, varsayılan 30 saniyedir. [İşletim ayrıntıları](docs/AUTHORIZATION_CONSISTENCY.md).
 - **Ortak REST kotası tamamlandı.** İki pod testinde doğrudan çağrı ve composite adım birbirinin kapasitesini iki yönde de tüketti. Pod içi eşzamanlılık ve Redis üzerinden ortak dakikalık bütçe ayrı doğrulandı. [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) aynı sınırları kota açık ve kapalı çalıştırıyor.
 - **E2 paket kabulü tamamlandı.** CLI build ve kaynaktan mock her derlemede hedef bağımlılıklarını denetler. CLI ve yükleme API’si c1, kaynak beyanı, WASI imzaları ve reset imzasını doğrular. Uyumsuz paketler yeniden derleme mesajıyla reddedilir. Uyumlu eski paketler aynı ABI ile kullanılabilir. Mock ve gateway ayrı bir instance ile reset sonucunu da sınar. Yönetim servisi yüklenen kodu çalıştırmaz. [İki depo doğrulaması](experiments/composite/verify.sh) ortak kuralları karşılaştırır.
-- **E2 kalan iş.** Tek modeli ilk v3 migration, API ve admin ekranına taşı. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle, toplam sıcak bütçe ve yaşam döngüsü ayarlarını göster.
+- **E2 havuz yönetimi tamamlandı.** API, ilk migration ve yönetim ekranı tek modeli kullanıyor. Eski mod, paylaşım onayı ve sabit havuz alanları reddedilir. Sürüm başına minIdle, elde tutulacak bellek, boşta bekleme, ömür ve kullanım sınırı düzenlenebilir. Mevcut snapshot sorgusu ayarları taşır. Yönetim ekranı etkin seçimlerden hareketle pod başına sıcak bütçeyi tahmin eder. Paylaşılan havuzlar için sayılar düzeltilebilir. Gerçek değerler OpenTelemetry üzerinden izlenir. Sırada E3 var.
 - **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle.
 - **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
 
@@ -288,10 +288,10 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 
 ### C2 yönetim ekranları
 
-- **Upstreams → Manage plugins** üzerinden platform yöneticisi CLI paketini ve zorunlu HTTPS depo adresini kaydeder. Kapsam, etkinlik, isolated veya pooled çalışma biçimi ve limitler sürüm bazında düzenlenir. Pooled seçiminde paylaşılan durum riski açıkça kabul edilir. Ekran geçmiş revizyonları ve etkilenen yayınları gösterir.
+- **Upstreams → Manage plugins** üzerinden platform yöneticisi CLI paketini ve zorunlu HTTPS depo adresini kaydeder. Kapsam, etkinlik ve dinamik havuz ayarları sürüm bazında düzenlenir. Ekran geçmiş revizyonları ve etkilenen yayınları gösterir.
 - **Upstreams → Add composite REST** ile sahip, sürüm ve tool seçilir. Her bağımlılık ayrı eşlenir. Seçenekler, kayıt ve sözleşme incelemesi aynı REST uygunluk kontrolünü kullanır. Kaydetme sırasında yetki ve revizyon tekrar doğrulanır.
 - Composite detayı geçersiz bağımlılıkları ve erişilebilen sanal sunuculardaki yayın kararlarını gösterir. REST sağlayıcısı ekranında etkilenen eşlemeler listelenir. Bu bilgiler yönetim isteği sırasında okunur. Mevcut tool çağrıları ve snapshot sorguları değişmez.
-- Yönetim durumu istenen konfigürasyonu gösterir. Pod üzerinde çalışan sürüm ve limitlerin doğrulanması C3 worker entegrasyonuna bağlıdır.
+- Yönetim ekranı istenen konfigürasyonu gösterir. Her pod’un uyguladığı durumu hazırlık bilgisi ve OpenTelemetry ölçümleriyle kontrol edin.
 
 Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerinden iki tool içeren TinyGo paketi yüklendi. Pooled moda geçildi, bir tool eşlendi ve sanal sunucudaki alias yönetim ekranında doğrulandı. Bu test WASM yürütmesini kapsamıyor.
 

@@ -4,13 +4,12 @@ import { upstream } from '../src/connections/fixtures'
 
 test('upload a package, bind its tool, save and request publication', async ({ page }) => {
   const settings = {
-    mode: 'isolated',
     memoryMiB: 64,
     calls: 4,
     parallel: 2,
     timeoutMs: 2000,
     bytes: 1024,
-    acceptSharedState: false,
+    pool: { retainMiB: 0, idleSeconds: 60, lifetimeSeconds: 1800, uses: 10000 },
   }
   const plugin = {
     id: 'package-id',
@@ -39,6 +38,7 @@ test('upload a package, bind its tool, save and request publication', async ({ p
         expect(req.headers()['content-type']).toContain('multipart/form-data; boundary=')
         expect(req.headers()['x-vmcp-csrf']).toBe('1')
         expect(req.postDataBuffer()?.toString()).toContain('https://git.example/team/repo')
+        expect(req.postDataBuffer()?.toString()).toContain('"minIdle":2')
         expect(req.postDataBuffer()?.toString()).toContain('filename="example.vmcp"')
         uploaded = true
         return json(plugin, 201)
@@ -98,6 +98,9 @@ test('upload a package, bind its tool, save and request publication', async ({ p
   await page.getByRole('link', { name: 'Manage plugins' }).click()
   await page.getByRole('button', { name: 'Upload plugin' }).click()
   await page.getByLabel('Repository URL').fill('https://git.example/team/repo')
+  await page.getByLabel('Use the gateway minimum idle setting').uncheck()
+  await page.getByLabel('Minimum idle instances').fill('2')
+  await expect(page.getByText(/Warm target: 128 MiB/)).toBeVisible()
   await page.getByLabel(/CLI package/).setInputFiles({
     name: 'example.vmcp',
     mimeType: 'application/octet-stream',

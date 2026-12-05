@@ -24,8 +24,7 @@ const plugin: PluginVersion = {
   uploadedBy: { id: 'admin' },
   uploadedAt: '2026-01-01',
   settings: {
-    mode: 'isolated',
-    acceptSharedState: false,
+    pool: { retainMiB: 0, idleSeconds: 60, lifetimeSeconds: 1800, uses: 10000 },
     memoryMiB: 64,
     calls: 4,
     parallel: 2,
@@ -110,7 +109,7 @@ test('admin can upload a team package with explicit limits', async () => {
     }),
   )
 })
-test('pooling requires explicit acceptance and version conflicts preserve edits', async () => {
+test('pool overrides distinguish explicit zero from inheritance and survive conflicts', async () => {
   const update = vi
     .spyOn(api, 'updatePlugin')
     .mockRejectedValue(new ApiError(412, 'Reload this version'))
@@ -121,22 +120,44 @@ test('pooling requires explicit acceptance and version conflicts preserve edits'
   )
   fireEvent.click(await screen.findByText('Manage version'))
   expect(screen.getByText(/sales \/ customer/)).toBeTruthy()
-  change(screen.getByLabelText(/Instance mode/), 'pooled')
-  const accept = screen.getByLabelText(/accept the risk/)
-  expect(accept).toHaveProperty('required', true)
-  fireEvent.click(accept)
+  expect(screen.queryByLabelText(/Instance mode/)).toBeNull()
+  const inherit = screen.getByLabelText(/Use the gateway minimum/)
+  fireEvent.click(inherit)
+  const idle = screen.getByLabelText('Minimum idle instances')
+  change(idle, '2')
+  expect(screen.getByText(/Warm target: 128 MiB/)).toBeTruthy()
+  change(idle, '0')
+  change(screen.getByLabelText(/Retained memory/), '32')
   fireEvent.click(screen.getByText('Save version'))
   await screen.findByText('Reload this version')
   expect(update).toHaveBeenCalledWith(
     'id',
     3,
     expect.objectContaining({
-      settings: expect.objectContaining({ mode: 'pooled', acceptSharedState: true }),
+      settings: {
+        ...plugin.settings,
+        pool: { ...plugin.settings.pool, minIdle: 0, retainMiB: 32 },
+      },
     }),
   )
-  expect(accept).toHaveProperty('checked', true)
-  change(screen.getByLabelText(/Instance mode/), 'isolated')
-  expect(screen.queryByLabelText(/accept the risk/)).toBeNull()
+  expect(idle).toHaveProperty('value', '0')
+  fireEvent.click(inherit)
+  expect(screen.queryByLabelText('Minimum idle instances')).toBeNull()
+})
+test('warm memory estimate uses saved selections and editable per-pod assumptions', async () => {
+  render(
+    <MemoryRouter>
+      <Plugins />
+    </MemoryRouter>,
+  )
+  fireEvent.click(await screen.findByText('Estimate warm memory per gateway pod'))
+  change(screen.getByLabelText(/Gateway minimum idle/), '2')
+  expect(screen.getByText(/Estimated warm target: 128 MiB/)).toBeTruthy()
+  change(screen.getByLabelText(/Pools for customers/), '3')
+  change(screen.getByLabelText(/Pod WASM budget/), '256')
+  expect(
+    screen.getByText(/Estimated warm target: 384 MiB per pod. Exceeds budget by 128 MiB/),
+  ).toBeTruthy()
 })
 test('the same dependency can select different operations per tool, and scope changes clear both', async () => {
   const save = vi.spyOn(api, 'saveComposite').mockRejectedValue(new Error('Review mappings'))

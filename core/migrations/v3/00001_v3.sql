@@ -16,7 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
-    baseline integer NOT NULL DEFAULT 7 CHECK (baseline = 7),
+    baseline integer NOT NULL DEFAULT 8 CHECK (baseline = 8),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -1501,15 +1501,21 @@ CREATE TABLE plugin_versions (
  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
  version text NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
  repository text NOT NULL CHECK (length(repository) BETWEEN 1 AND 2048),
- abi text NOT NULL,
- tools json NOT NULL CHECK (json_typeof(tools)='array' AND ((abi='c0' AND json_array_length(tools)=0) OR (abi='c1' AND json_array_length(tools)>0))),
+ abi text NOT NULL CHECK (abi='c1'),
+ tools json NOT NULL CHECK (json_typeof(tools)='array' AND json_array_length(tools)>0),
  dependencies jsonb NOT NULL CHECK (jsonb_typeof(dependencies)='array' AND jsonb_array_length(dependencies)>0),
- source_check text NOT NULL,
+ source_check text NOT NULL CHECK (source_check='go-stateless-c0'),
  min_pages integer NOT NULL CHECK (min_pages BETWEEN 0 AND 4096),
  scope text NOT NULL,
  team_id uuid REFERENCES teams(id) ON DELETE RESTRICT,
  enabled boolean NOT NULL,
- settings jsonb NOT NULL CHECK (jsonb_typeof(settings)='object'),
+ settings jsonb NOT NULL CHECK (
+   jsonb_typeof(settings)='object' AND settings ?& ARRAY['memoryMiB','calls','parallel','timeoutMs','bytes','pool']
+   AND NOT (settings ?| ARRAY['mode','acceptSharedState'])
+   AND jsonb_typeof(settings->'pool')='object'
+   AND (settings->'pool') ?& ARRAY['idleSeconds','lifetimeSeconds','uses','retainMiB']
+   AND NOT ((settings->'pool') ?| ARRAY['instances','waiting'])
+ ),
  revision bigint NOT NULL DEFAULT 1,
  settings_revision bigint NOT NULL DEFAULT 1,
  uploaded_by jsonb NOT NULL,
