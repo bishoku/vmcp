@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { api, type CompositeQuota } from '../api'
 import { useConfigurationChecks } from '../configuration-access'
@@ -64,6 +65,27 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
         <p role="status">Loading quota…</p>
       ) : (
         <>
+          <div className="space-y-2">
+            <h3 className="font-semibold">Affected composite tools</h3>
+            {saved?.uses?.length ? (
+              <>
+                <p className="text-sm">
+                  Changing this provider or its invocation policy requires reviewing these mappings.
+                  Quota changes alone preserve them.
+                </p>
+                {saved.uses.map((x) => (
+                  <div key={JSON.stringify(x)}>
+                    <Link className="underline" to={'/upstreams/' + encodeURIComponent(x.upstream)}>
+                      {x.upstream} / {x.tool}
+                    </Link>{' '}
+                    · {x.operation}
+                  </div>
+                ))}
+              </>
+            ) : (
+              <p className="text-sm">No visible mappings.</p>
+            )}
+          </div>
           <fieldset
             disabled={!writable || !session?.editing || session.saving}
             className="grid gap-4 sm:grid-cols-2"

@@ -1,4 +1,8 @@
-import { useConfigurationRows, useConfigurationPermissions } from '../configuration-access'
+import {
+  useConfigurationChecks,
+  useConfigurationRows,
+  useConfigurationPermissions,
+} from '../configuration-access'
 import Button from '../Button'
 import { StatusBadge } from '../Badge'
 import { filterItem } from '../search-filters'
@@ -90,6 +94,7 @@ export default function Upstreams() {
 
   const access = useConfigurationPermissions('upstreams', '', ['create'])
   const canEdit = access.can('create')
+  const pluginAccess = useConfigurationChecks([{ method: 'GET', path: '/plugins' }])
   const [items, setItems] = useState<Upstream[]>([])
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -213,6 +218,16 @@ export default function Upstreams() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {pluginAccess.allowed[0] && (
+            <Link className={btn} to="/plugins">
+              Manage plugins
+            </Link>
+          )}
+          {canEdit && (
+            <Link className={btn} to="/upstreams/new?kind=composite_rest">
+              Add composite REST
+            </Link>
+          )}
           <Button
             loading={loading}
             className={btn}

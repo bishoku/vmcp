@@ -10,8 +10,9 @@ import (
 )
 
 type CompositeQuota struct {
-	UpstreamID string `json:"upstreamId"`
-	Revision   int64  `json:"revision"`
+	Uses       []ProviderUse `json:"uses,omitempty"`
+	UpstreamID string        `json:"upstreamId"`
+	Revision   int64         `json:"revision"`
 	composite.Quota
 }
 
@@ -21,6 +22,9 @@ func (t *Tx) CompositeQuota(ctx context.Context, slug string) (CompositeQuota, e
  FROM upstreams WHERE tenant_id=`+tenantSQL+` AND slug=$1 AND kind='rest'`, slug).Scan(&q.UpstreamID, &q.Revision, &q.Concurrent, &q.PerMinute)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return q, apierror.NotFound("REST upstream", slug)
+	}
+	if err == nil {
+		q.Uses, err = t.providerUses(ctx, q.UpstreamID)
 	}
 	return q, err
 }

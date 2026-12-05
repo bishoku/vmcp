@@ -860,6 +860,15 @@
               "type": "string"
             },
             "description": "Omit for an unowned upstream."
+          },
+          {
+            "name": "targets",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include eligible REST operations for this owner."
           }
         ],
         "responses": {
@@ -1060,6 +1069,17 @@
       ],
       "get": {
         "operationId": "listUpstreamPluginOptions",
+        "parameters": [
+          {
+            "name": "targets",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include eligible REST operations for this owner."
+          }
+        ],
         "summary": "List eligible plugin versions and their tools for an existing upstream",
         "description": "Requires upstream read and connection update permissions. Selection grants no provider access.",
         "responses": {
@@ -1093,9 +1113,45 @@
                   "type": "object",
                   "required": [
                     "items",
-                    "defaults"
+                    "defaults",
+                    "uses"
                   ],
                   "properties": {
+                    "uses": {
+                      "type": "array",
+                      "description": "Saved consumers, including disabled upstreams. Server and exposed alias appear for each selection.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "pluginId",
+                          "upstream",
+                          "tool",
+                          "enabled"
+                        ],
+                        "properties": {
+                          "pluginId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "upstream": {
+                            "type": "string"
+                          },
+                          "tool": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean",
+                            "description": "Composite upstream activation requested."
+                          },
+                          "server": {
+                            "type": "string"
+                          },
+                          "exposed": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
                     "items": {
                       "type": "array",
                       "items": {
@@ -6318,6 +6374,29 @@
                   "type": "integer",
                   "format": "int64"
                 },
+                "uses": {
+                  "type": "array",
+                  "description": "Visible composite mappings that depend on this provider.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "upstream",
+                      "tool",
+                      "operation"
+                    ],
+                    "properties": {
+                      "upstream": {
+                        "type": "string"
+                      },
+                      "tool": {
+                        "type": "string"
+                      },
+                      "operation": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
                 "concurrent": {
                   "$ref": "#/components/schemas/CompositeQuotaInput/properties/concurrent"
                 },
@@ -6330,7 +6409,7 @@
         }
       },
       "CompositeDraft": {
-        "description": "Saved disabled composite upstream.",
+        "description": "Saved composite upstream with configuration diagnostics. Worker readiness is independent.",
         "headers": {
           "ETag": {
             "$ref": "#/components/headers/ETag"
@@ -6344,12 +6423,78 @@
                 "definition",
                 "version",
                 "sha256",
-                "needsReview"
+                "needsReview",
+                "enabled",
+                "pluginEligible",
+                "pluginName",
+                "pluginVersion"
               ],
               "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Publication requested by the operator."
+                },
+                "pluginEligible": {
+                  "type": "boolean"
+                },
+                "pluginName": {
+                  "type": "string"
+                },
+                "pluginVersion": {
+                  "type": "string"
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "tool",
+                      "dependency",
+                      "reason"
+                    ],
+                    "properties": {
+                      "tool": {
+                        "type": "string"
+                      },
+                      "dependency": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "selections": {
+                  "type": "array",
+                  "description": "Selections on readable virtual servers. Status describes configuration only.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "tool",
+                      "server",
+                      "exposed",
+                      "status"
+                    ],
+                    "properties": {
+                      "tool": {
+                        "type": "string"
+                      },
+                      "server": {
+                        "type": "string"
+                      },
+                      "exposed": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
                 "needsReview": {
                   "type": "boolean",
-                  "description": "Package eligibility, ownership or provider revisions have changed. The ETag tracks edits to the definition only."
+                  "description": "Package eligibility, ownership, provider revisions or operation contracts have changed. The ETag tracks edits to the definition only."
                 },
                 "definition": {
                   "$ref": "#/components/schemas/CompositeDefinition"
@@ -7813,6 +7958,28 @@
           "items"
         ],
         "properties": {
+          "targets": {
+            "type": "array",
+            "description": "Returned on request. Only readable, in-scope providers with eligible operations appear. Save rechecks authorization and contracts.",
+            "items": {
+              "type": "object",
+              "required": [
+                "upstream",
+                "operations"
+              ],
+              "properties": {
+                "upstream": {
+                  "type": "string"
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {

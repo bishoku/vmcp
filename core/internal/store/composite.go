@@ -17,7 +17,6 @@ import (
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/plugins"
-	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -41,10 +40,16 @@ type CompositeBinding struct {
 	Operation  string `json:"operation"`
 }
 type CompositeDraft struct {
-	NeedsReview bool                `json:"needsReview"`
-	Definition  CompositeDefinition `json:"definition"`
-	Version     int64               `json:"version"`
-	Digest      string              `json:"sha256"`
+	Enabled        bool                 `json:"enabled"`
+	PluginEligible bool                 `json:"pluginEligible"`
+	PluginName     string               `json:"pluginName"`
+	PluginVersion  string               `json:"pluginVersion"`
+	Issues         []CompositeIssue     `json:"issues,omitempty"`
+	Selections     []CompositeSelection `json:"selections,omitempty"`
+	NeedsReview    bool                 `json:"needsReview"`
+	Definition     CompositeDefinition  `json:"definition"`
+	Version        int64                `json:"version"`
+	Digest         string               `json:"sha256"`
 }
 
 func (t *Tx) compositeOwner(ctx context.Context, slug string) (string, error) {
@@ -108,7 +113,7 @@ func (t *Tx) checkComposite(ctx context.Context, c configurationPolicy) error {
 
 // Resolve the provider independently of the editing rights on the parent.
 // A missing or invisible target yields the same denial.
-func (t *Tx) compositeTargets(ctx context.Context, names map[string]bool) (map[string]authz.Resource, error) {
+func (t *Tx) compositeTargets(ctx context.Context, names map[string]map[string]bool) (map[string]authz.Resource, error) {
 	targets, err := t.configurationResources(ctx, "upstream", slices.Collect(maps.Keys(names)))
 	if err != nil {
 		return nil, err
@@ -129,11 +134,11 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 	d.Slug = slug
 	var id, owner, tenant string
 	var eligible bool
-	err := t.q.QueryRow(ctx, `SELECT coalesce(u.owner_team_id::text,''),vmcp_tenant_id(),coalesce((`+eligiblePlugin+`),false),u.id::text,u.name,u.description,coalesce(tm.slug,''),u.version,b.plugin_id::text,encode(b.digest,'hex')
+	err := t.q.QueryRow(ctx, `SELECT u.enabled,p.name,p.version,coalesce(u.owner_team_id::text,''),vmcp_tenant_id(),coalesce((`+eligiblePlugin+`),false),u.id::text,u.name,u.description,coalesce(tm.slug,''),u.version,b.plugin_id::text,encode(b.digest,'hex')
  FROM upstreams u JOIN composite_bindings b ON b.upstream_id=u.id
  JOIN plugin_versions p ON p.id=b.plugin_id AND p.tenant_id=u.tenant_id
  LEFT JOIN teams tm ON tm.id=u.owner_team_id
- WHERE u.tenant_id=`+tenantSQL+` AND u.slug=$1 AND u.kind='composite_rest'`, slug).Scan(&owner, &tenant, &eligible, &id, &d.Name, &d.Description, &d.OwnerTeam, &out.Version, &d.PluginID, &out.Digest)
+ WHERE u.tenant_id=`+tenantSQL+` AND u.slug=$1 AND u.kind='composite_rest'`, slug).Scan(&out.Enabled, &out.PluginName, &out.PluginVersion, &owner, &tenant, &eligible, &id, &d.Name, &d.Description, &d.OwnerTeam, &out.Version, &d.PluginID, &out.Digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, apierror.NotFound("composite upstream", slug)
 	}
@@ -142,23 +147,22 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 	}
 	// Report drift without silently rebinding. Publication must still verify
 	// the exact pinned contracts against its own immutable snapshot.
+	out.PluginEligible = eligible
 	out.NeedsReview = !eligible
 	rows, err := t.q.Query(ctx, `SELECT e.tool,e.dependency,u.slug,e.operation,e.target_epoch::text,
- u.enabled AND u.kind='rest' AND u.version=e.target_version AND u.invocation_security_revision=e.target_security_revision
+ CASE WHEN NOT u.enabled THEN 'REST upstream disabled' WHEN u.version<>e.target_version THEN 'Provider configuration changed' WHEN u.invocation_security_revision<>e.target_security_revision THEN 'Invocation policy changed' ELSE '' END,encode(e.public_digest,'hex'),encode(e.internal_digest,'hex')
  FROM composite_dependencies e
  JOIN upstreams u ON u.id=e.target_id WHERE e.upstream_id=$1 AND u.tenant_id=`+tenantSQL+` ORDER BY e.tool,e.dependency`, id)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
-	targets := map[string]bool{}
-	epochs := map[string]string{}
+	var edges []reviewedEdge
 	for rows.Next() {
 		var tool string
 		var b CompositeBinding
-		var epoch string
-		var current bool
-		if err := rows.Scan(&tool, &b.Dependency, &b.Upstream, &b.Operation, &epoch, &current); err != nil {
+		var edge reviewedEdge
+		if err := rows.Scan(&tool, &b.Dependency, &b.Upstream, &b.Operation, &edge.epoch, &edge.reason, &edge.public, &edge.private); err != nil {
 			return out, err
 		}
 		if len(d.Tools) == 0 || d.Tools[len(d.Tools)-1].Name != tool {
@@ -166,21 +170,40 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 		}
 		last := &d.Tools[len(d.Tools)-1]
 		last.Bindings = append(last.Bindings, b)
-		targets[b.Upstream] = true
-		epochs[b.Upstream] = epoch
-		out.NeedsReview = out.NeedsReview || !current
+
+		edge.tool, edge.binding = tool, b
+		edges = append(edges, edge)
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
+	targets := d.selection()
 	resources, err := t.compositeTargets(ctx, targets)
 	if err != nil {
 		return CompositeDraft{}, err
 	}
-	for name, r := range resources {
-		if r.Epoch != epochs[name] || !composite.InScope(tenant, owner, r.Tenant, r.OwnerTeam) {
-			out.NeedsReview = true
+	security, err := t.InvocationSecurity(ctx)
+	if err != nil {
+		return CompositeDraft{}, err
+	}
+	contracts, err := t.reviewContracts(ctx, owner, targets, security)
+	if err != nil {
+		return CompositeDraft{}, err
+	}
+	for _, edge := range edges {
+		b := edge.binding
+		r := resources[b.Upstream]
+		if r.Epoch != edge.epoch || !composite.InScope(tenant, owner, r.Tenant, r.OwnerTeam) {
+			edge.reason = "Provider ownership changed"
 		}
+		contract, ok := contracts[b.Upstream].operations[b.Operation]
+		if reason := edge.issue(contract, ok); reason != "" {
+			out.NeedsReview = true
+			out.Issues = append(out.Issues, CompositeIssue{edge.tool, b.Dependency, reason})
+		}
+	}
+	if err := t.reviewSelections(ctx, id, owner, &out, security); err != nil {
+		return CompositeDraft{}, err
 	}
 	return out, nil
 }
@@ -288,75 +311,56 @@ type dependencyPin struct {
 	Internal   string `json:"internal"`
 }
 
-func (t *Tx) pinComposite(ctx context.Context, d CompositeDefinition, owner string) ([]dependencyPin, error) {
-	names := map[string]bool{}
+func (d CompositeDefinition) selection() map[string]map[string]bool {
+	names := map[string]map[string]bool{}
 	for _, tool := range d.Tools {
 		for _, b := range tool.Bindings {
-			names[b.Upstream] = true
+			if names[b.Upstream] == nil {
+				names[b.Upstream] = map[string]bool{}
+			}
+			names[b.Upstream][b.Operation] = true
 		}
 	}
+	return names
+}
+
+// The editor, drift report and save path resolve the same contracts. Recheck
+// delegation under the write lock even if the UI previously offered a target.
+func (t *Tx) pinComposite(ctx context.Context, d CompositeDefinition, owner string) ([]dependencyPin, error) {
+	names := d.selection()
 	targets, err := t.compositeTargets(ctx, names)
 	if err != nil {
 		return nil, err
+	}
+	c, _ := configurationFrom(ctx)
+	for _, r := range targets {
+		if !composite.InScope(c.Policy.Tenant, owner, r.Tenant, r.OwnerTeam) || r.Epoch == "" {
+			return nil, invalidPlugin("a team composite can only bind REST targets owned by that team")
+		}
+		if owner == "" && r.OwnerTeam != "" {
+			if err := c.require("upstreams.rest.manage", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	security, err := t.InvocationSecurity(ctx)
 	if err != nil {
 		return nil, err
 	}
-	type provider struct {
-		resource authz.Resource
-		version  int64
-		compiled *restapi.Compiled
+	providers, err := t.reviewContracts(ctx, owner, names, security)
+	if err != nil {
+		return nil, err
 	}
-	providers := map[string]provider{}
-	contracts := map[[2]string]restapi.DependencyContract{}
 	var pins []dependencyPin
 	for _, tool := range d.Tools {
 		for _, b := range tool.Bindings {
-			p, ok := providers[b.Upstream]
-			if !ok {
-				r := targets[b.Upstream]
-				c, _ := configurationFrom(ctx) // compositeTargets already required the editor policy.
-				if !composite.InScope(c.Policy.Tenant, owner, r.Tenant, r.OwnerTeam) || r.Epoch == "" {
-					return nil, invalidPlugin("a team composite can only bind REST targets owned by that team")
-				}
-				// An unmanaged-workspace editor with catalog visibility must not gain
-				// tenant-wide execution authority just by omitting ownerTeam.
-				if owner == "" && r.OwnerTeam != "" {
-					if err := c.require("upstreams.rest.manage", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
-						return nil, err
-					}
-				}
-				u, err := t.getUpstream(configurationInternal(ctx), b.Upstream, false)
-				if err != nil {
-					return nil, err
-				}
-				if u.id != r.ID || u.Kind != "rest" || !u.Enabled || u.rest == nil {
-					return nil, invalidPlugin("target must be an enabled REST upstream")
-				}
-				compiled, err := restapi.Compile(u.URL, *u.rest, u.headers)
-				if err != nil {
-					return nil, invalidPlugin("cannot compile REST target")
-				}
-				p = provider{r, u.Version, compiled}
-				providers[b.Upstream] = p
-			}
-			key := [2]string{p.resource.ID, b.Operation}
-			contract, ok := contracts[key]
-			if !ok {
-				plan, err := security.Plan(p.resource.ID, b.Operation)
-				if err != nil || !composite.Allowed(p.compiled.Operations[b.Operation], plan) {
-					return nil, invalidPlugin(fmt.Sprintf("%s/%s requires an enabled GET classified read-only by both REST and invocation policy, without identity, step-up or approval requirements", tool.Name, b.Dependency))
-				}
-				dep, err := p.compiled.PrepareDependency(b.Operation)
-				if err != nil {
-					return nil, invalidPlugin("cannot pin REST dependency contract")
-				}
-				contract = dep.Contract
-				contracts[key] = contract
+			r, p := targets[b.Upstream], providers[b.Upstream]
+			contract, ok := p.operations[b.Operation]
+			if !ok || p.id != r.ID {
+				return nil, invalidPlugin(fmt.Sprintf("%s/%s requires an enabled GET classified read-only by both REST and invocation policy, without identity, step-up or approval requirements", tool.Name, b.Dependency))
 			}
 			private := contract.InternalDigest()
-			pins = append(pins, dependencyPin{tool.Name, b.Dependency, p.resource.ID, b.Operation, p.version, p.resource.Epoch, hex.EncodeToString(contract.Public[:]), hex.EncodeToString(private[:])})
+			pins = append(pins, dependencyPin{tool.Name, b.Dependency, r.ID, b.Operation, p.version, r.Epoch, hex.EncodeToString(contract.Public[:]), hex.EncodeToString(private[:])})
 		}
 	}
 	return pins, nil

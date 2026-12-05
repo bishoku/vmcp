@@ -13,7 +13,15 @@ func (s *Server) newCompositeOptions(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, map[string]any{"items": items})
+	out := map[string]any{"items": items}
+	if r.URL.Query().Get("targets") == "true" {
+		targets, err := s.Store.Reader().CompositeTargetOptions(r.Context(), "", r.URL.Query().Get("ownerTeam"))
+		if err != nil {
+			return err
+		}
+		out["targets"] = targets
+	}
+	return writeJSON(w, 200, out)
 }
 
 func (s *Server) compositeUpstream(w http.ResponseWriter, r *http.Request) error {

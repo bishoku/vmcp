@@ -41,7 +41,15 @@ func (s *Server) pluginOptions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, map[string]any{"items": items})
+	out := map[string]any{"items": items}
+	if r.URL.Query().Get("targets") == "true" {
+		targets, err := s.Store.Reader().CompositeTargetOptions(r.Context(), r.PathValue("slug"), "")
+		if err != nil {
+			return err
+		}
+		out["targets"] = targets
+	}
+	return writeJSON(w, 200, out)
 }
 
 func (s *Server) listPlugins(w http.ResponseWriter, r *http.Request) error {
@@ -49,7 +57,11 @@ func (s *Server) listPlugins(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, map[string]any{"items": items, "defaults": plugins.Defaults()})
+	uses, err := s.Store.Reader().PluginUses(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"items": items, "defaults": plugins.Defaults(), "uses": uses})
 }
 
 func (s *Server) getPlugin(w http.ResponseWriter, r *http.Request) error {

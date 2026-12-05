@@ -23,8 +23,10 @@ func (o snapshotOwnership) addUpstream(id, slug, owner string) {
 // The grant is joined by server ID, upstream ID and original tool name.
 // It grants only that tool. Catalog objects and instructions require ownership.
 func (o snapshotOwnership) allowTool(server, upstream, grant string) bool {
-	owner := o.owners[upstream]
-	return owner == "" || grant == "approved" || (owner == o.projects[server] && grant != "revoked" && grant != "rejected")
+	return ownerAllowsTool(o.owners[upstream], o.projects[server], grant)
+}
+func ownerAllowsTool(owner, team, grant string) bool {
+	return owner == "" || grant == "approved" || (owner == team && grant != "revoked" && grant != "rejected")
 }
 
 func (o snapshotOwnership) filterCatalog(v config.VirtualServer) config.VirtualServer {

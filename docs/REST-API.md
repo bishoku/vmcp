@@ -16,8 +16,11 @@ The contract is [`api/openapi.yaml`](https://github.com/bishoku/vmcp/blob/main/a
 ## Composite plugin catalog (v3 development)
 
 Platform administrators can register a CLI package in a fresh v3 installation.
-Registration stores the package and desired settings. Tool publication, worker
-activation and GitOps import/export of plugins are still pending.
+Open **Upstreams → Manage plugins → Upload plugin**. Select the CLI package,
+provide its HTTPS repository URL and choose tenant or team visibility.
+**Manage version** shows the requested limits, change history and affected
+tools, including virtual server aliases. Worker execution and GitOps
+import/export of packages remain pending.
 
 ```sh
 curl --fail-with-body -H "Authorization: Bearer $VMCP_ADMIN_TOKEN" \
@@ -31,8 +34,10 @@ follows upstream ownership. Upload the original file (up to 16 MiB). The HTTPS
 repository link is declared by the administrator and is never fetched. Omit
 credentials, query strings and fragments. The server validates the package
 without executing the uploaded code. Only upload code from trusted authors.
+If another ingress fronts the console, allow 17 MiB request bodies on
+`/api/v1/plugins` for the package and multipart overhead.
 
-- `GET /plugins` returns metadata and suggested defaults. Uploads start enabled
+- `GET /plugins` returns metadata, suggested defaults and saved consumers in `uses`. Uploads start enabled
   and isolated unless explicit execution settings select pooling.
 - `GET /plugins/{id}` uses the UUID returned by upload. Retain the response ETag.
 - `PUT /plugins/{id}` requires that ETag in `If-Match` and a full document with
@@ -53,14 +58,18 @@ uploads remain visible to admins with an empty tool list and cannot be selected.
 Upstream editors with read and connection update permission can call
 `GET /upstreams/{slug}/plugin-options`. Each item contains the version ID,
 name, version, digest (`sha256`) and tools. The upstream owner determines team
-scope. Listing does not grant access to any provider or publish a tool.
+scope. Add `?targets=true` to either options endpoint to include permitted REST
+operations grouped by provider. Saving rechecks each selection under the
+configuration lock.
 
 ## Composite REST publication
 
 New composite upstreams start disabled. Saving one records the exact package version,
 the selected subset of tools and the REST operation for each logical dependency.
-The worker does not execute drafts. The web inventory shows the saved mappings
-read-only. Use the management API to create or edit them.
+In **Upstreams → Add composite REST**, choose the owner and version, select
+tools and map every dependency. After saving, enable the upstream and select
+tools on a virtual server. Use **Edit mappings** to review and pin changes.
+**Refresh status** reads configuration again. The equivalent API workflow follows.
 
 1. Call `GET /composite-options?ownerTeam=crm` before creation. Omit the team for
    a tenant-wide composite. Use `GET /upstreams/{slug}/plugin-options` when editing.
@@ -133,7 +142,10 @@ never returned. The saved definition remains a historical selection if the
 package is disabled or the target changes. The response sets `needsReview` if
 package eligibility, ownership epoch, provider configuration or invocation
 policy no longer matches. This advisory flag can change while the definition
-ETag stays the same. Recheck and replace the definition to pin updated targets.
+ETag stays the same. `issues` identifies affected tool dependencies.
+`selections` reports aliases and configuration decisions on readable servers,
+including orphaned selections. These fields may be absent when empty.
+Recheck and replace the definition to pin updated targets.
 Publication must independently verify the exact contracts. Uploading a newer
 package never retargets an existing draft.
 
@@ -146,6 +158,9 @@ revokes pending and approved grants for affected tools.
 Only a worker acknowledgement for the exact publication makes the tool discoverable.
 **This build has no production WASM worker.** Valid selections remain pending.
 The management catalog can show selectable tools while MCP discovery omits them.
+
+The REST provider quota panel lists visible dependent tools and operations.
+The response-only `uses` field can change independently of the quota revision.
 
 ## Composite provider quotas
 

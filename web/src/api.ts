@@ -220,12 +220,87 @@ export interface LocalTool {
   response: string
 }
 export interface CompositeQuota {
+  uses?: { upstream: string; tool: string; operation: string }[]
   upstreamId: string
   revision: number
   concurrent: number
   perMinute: number
 }
+export interface PluginSettings {
+  mode: 'isolated' | 'pooled'
+  acceptSharedState: boolean
+  memoryMiB: number
+  calls: number
+  parallel: number
+  timeoutMs: number
+  bytes: number
+  pool?: {
+    instances: number
+    waiting: number
+    idleSeconds: number
+    lifetimeSeconds: number
+    uses: number
+  }
+}
+export interface PluginConfiguration {
+  scope: 'tenant' | 'team'
+  team?: string
+  enabled: boolean
+  settings: PluginSettings
+}
+export interface PluginOption {
+  id: string
+  name: string
+  version: string
+  sha256: string
+  tools: {
+    name: string
+    description?: string
+    dependencies: string[]
+    inputSchema: unknown
+    outputSchema: unknown
+  }[]
+}
+export interface PluginVersion extends PluginOption, PluginConfiguration {
+  repository: string
+  revision: number
+  settingsRevision: number
+  sourceCheck?: string
+  minPages: number
+  abi: string
+  bindingEligible: boolean
+  uploadedBy: { id: string }
+  uploadedAt: string
+}
+export interface PluginInventory {
+  defaults: PluginSettings
+  items: PluginVersion[]
+  uses: {
+    pluginId: string
+    upstream: string
+    tool: string
+    enabled: boolean
+    server?: string
+    exposed?: string
+  }[]
+}
+export interface PluginChange {
+  revision: number
+  changedAt: string
+  actor: { id: string }
+  configuration: unknown
+}
+export interface CompositeOptions {
+  items: PluginOption[]
+  targets: { upstream: string; operations: string[] }[]
+}
 export interface CompositeDraft {
+  enabled?: boolean
+  pluginEligible?: boolean
+  pluginName?: string
+  pluginVersion?: string
+  issues?: { tool: string; dependency: string; reason: string }[]
+  selections?: { tool: string; server: string; exposed: string; status: string }[]
   needsReview: boolean
   version: number
   sha256: string
@@ -730,6 +805,7 @@ async function request<T>(
       )
     }
   }
+  const multipart = body instanceof FormData
   const res = await fetch(`/api/v1${path}`, {
     method,
     signal,
@@ -740,11 +816,12 @@ async function request<T>(
       'X-VMCP-CSRF': '1',
       ...extraHeaders,
       ...(version !== undefined && { 'If-Match': `"${version}"` }),
-      ...(body !== undefined && {
-        'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json',
-      }),
+      ...(body !== undefined &&
+        !multipart && {
+          'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json',
+        }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
   })
   ensureIdentity(identityRevision)
   if (res.status === 401) {
@@ -1157,8 +1234,48 @@ export const api = {
   }) => request<ConnectionTestResult>('POST', '/connection-tests', input),
   getCompositeQuota: (path: string, signal?: AbortSignal) =>
     request<CompositeQuota>('GET', path, undefined, undefined, signal),
-  saveCompositeQuota: (path: string, { revision, ...body }: CompositeQuota) =>
-    request<CompositeQuota>('PUT', path, body, revision),
+  saveCompositeQuota: (
+    path: string,
+    { revision, upstreamId, concurrent, perMinute }: CompositeQuota,
+  ) => request<CompositeQuota>('PUT', path, { upstreamId, concurrent, perMinute }, revision),
+  plugins: (signal?: AbortSignal) =>
+    request<PluginInventory>('GET', '/plugins', undefined, undefined, signal),
+  uploadPlugin: (
+    file: File,
+    metadata: Omit<PluginConfiguration, 'enabled'> & { repository: string },
+  ) => {
+    const data = new FormData()
+    data.append('metadata', JSON.stringify(metadata))
+    data.append('package', file)
+    return request<PluginVersion>('POST', '/plugins', data)
+  },
+  updatePlugin: (id: string, revision: number, config: PluginConfiguration) =>
+    request<PluginVersion>('PUT', '/plugins/' + encodeURIComponent(id), config, revision),
+  pluginChanges: (id: string, before?: number, signal?: AbortSignal) =>
+    request<{ items: PluginChange[] }>(
+      'GET',
+      '/plugins/' + encodeURIComponent(id) + '/changes' + (before ? '?before=' + before : ''),
+      undefined,
+      undefined,
+      signal,
+    ),
+  compositeOptions: (slug: string, team: string, signal?: AbortSignal) =>
+    request<CompositeOptions>(
+      'GET',
+      slug
+        ? '/upstreams/' + encodeURIComponent(slug) + '/plugin-options?targets=true'
+        : '/composite-options?targets=true&ownerTeam=' + encodeURIComponent(team),
+      undefined,
+      undefined,
+      signal,
+    ),
+  saveComposite: (d: CompositeDraft['definition'], version?: number) =>
+    request<CompositeDraft>(
+      version === undefined ? 'POST' : 'PUT',
+      '/composite-upstreams' + (version === undefined ? '' : '/' + encodeURIComponent(d.slug)),
+      d,
+      version,
+    ),
   getCompositeDraft: (slug: string, signal?: AbortSignal) =>
     request<CompositeDraft>(
       'GET',
