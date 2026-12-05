@@ -4,7 +4,7 @@
 
 ## Ürün kararı
 
-Composite REST geliştirmesine başlayabiliriz. İlk önerideki harici Go SDK, kurumsal CI, imzalı paket, sabit sürüm seçimi ve tek MCP sonucu korunmalı. WASM ilk deneyin paket formatı olsun. Gateway içinde çalıştırma kararı ölçüme bağlı kalsın. Yeni bir genel yürütme katmanı hazırlamak için P0/P1'i uzatmaya gerek görmüyorum.
+Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi uygun plugin'i seçip REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. WASM ilk deneyin paket formatı olsun. Gateway içinde çalıştırma kararı ölçüme bağlı kalsın.
 
 Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin `customer_overview` önce CRM'den hesap numarasını alır, siparişler ve ödemeleri paralel sorgular, gecikme varsa risk servisine gider. Sonuç açık sipariş sayısı, gecikmiş tutar ve gerekiyorsa risk bilgisidir. Üç veya dört HTTP isteği yapılır. Başarı ölçütü aynı işi daha az model turu ve daha az veri paylaşımıyla bitirmektir. Backend yükü ayrıca ölçülür.
 
@@ -18,7 +18,7 @@ Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin
 | [Hedef hazırlığı](core/internal/virtual/target.go) ve [dispatch kontrolleri](core/internal/virtual/dispatch.go) ortak | Her hedefi özgün girişten hazırla. Aynı istek içindeki tazelik bilgisini paylaş. Üst onayı ve kardeş hedef header'larını taşıma. |
 | [runREST](core/internal/virtual/rest_execution.go) yapılandırılmış sonuç, breaker ve metrik sağlıyor | Çağıranın önceden tamamladığı politika ve audit kabulünü alt hedefte de zorunlu kıl. [REST sonucunu](core/internal/restapi/execute.go) MCP'ye sarılmadan işle. |
 | [Protokol gözlemi](core/internal/audit/observation.go) payload kapsamı iki yönde kapalıyken kayıt üretmiyor | Composite adım metadata'sını payload seçiminden bağımsız koru. HTTP sonucu ve iş sonucunu ayrı göster. |
-| [v3 şeması](core/migrations/v3/00001_v3.sql) yayın iznini sunucu, upstream ve özgün tool adına bağlıyor | Yayınlanmayan bağımlılığa açık kullanım izni, paket güveni ve sürümlü bağlantı ekle. |
+| [v3 şeması](core/migrations/v3/00001_v3.sql) yayın iznini sunucu, upstream ve özgün tool adına bağlıyor | Yayınlanmayan bağımlılığa açık kullanım izni, paket kapsamı ve sürümlü bağlantı ekle. |
 
 **Tek giriş yolu** — Virtual server → mevcut katalog ve çağıran kontrolleri → yayınlanmış composite tool → sınırlı host işlemi → mevcut REST yürütme → doğrulanmış tek MCP sonucu. Yeni kanal, genel isimle tool çağıran dispatcher veya vMCP'ye geri HTTP çağrısı gerekmiyor. Omni üzerinden erişim varsa aynı yayın ve politika sınırı geçerli. Yönetim önizlemesi yalnızca doğrulama yapar. Canlı test de normal yetkili girişten geçer.
 
@@ -26,11 +26,11 @@ Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin
 
 | Nesne | İçerik ve değişim kuralı |
 |---|---|
-| Paket sürümü | İsim, ürün sürümü, SDK ve ABI sürümleri, WASM, tool bazında girdi/çıktı şemaları, mantıksal bağımlılıklar, istenen context alanları ve limitler. İmza tüm içeriğin değişmez özetini kapsar. |
-| `composite_rest` upstream | Tek digest seçer, birden fazla tool sunabilir. Her tool için mantıksal ad → kararlı REST upstream ID + özgün operasyon + beklenen sözleşme özeti eşlemesi taşır. Ortam ayarları gizli bilgi içermez. |
+| Paket sürümü | İsim, ürün sürümü, SDK ve ABI sürümleri, WASM, tool bazında girdi/çıktı şemaları, mantıksal bağımlılıklar, istenen context alanları ve limitler. vMCP yüklenen paketin özetini hesaplar. |
+| `composite_rest` upstream | Seçilen kapsamlı paket kaydına ve digest değerine sabitlenir, birden fazla tool sunabilir. Her tool için mantıksal ad → kararlı REST upstream ID + özgün operasyon + beklenen sözleşme özeti eşlemesi taşır. Ortam ayarları gizli bilgi içermez. |
 | Yayın | Virtual server hangi üst tool'u hangi alias ile sunacağını mevcut yöntemle seçer. Aynı paket başka ortamda farklı hedeflere bağlanabilir. |
 | Bağımlılık kullanım izni | Sağlayıcı, belirli sunucu + composite upstream + özgün üst tool + digest + bağlantı revizyonu için belirli hedef operasyonun kullanımını onaylar. Tam bağlantı kümesi incelemeye sunulur. |
-| Çalışma planı | Snapshot bu dört kaydı doğrular, hedeflere ve etkin politikalara salt okunur referanslar üretir. Guest yalnızca o tool'un mantıksal adlarını kullanabilir. |
+| Çalışma planı | Snapshot paket kapsamını, bağlantıyı, yayını ve izinleri doğrular, hedeflere ve etkin politikalara salt okunur referanslar üretir. Guest yalnızca o tool'un mantıksal adlarını kullanabilir. |
 
 Örneğin risk operasyonu katalogda görünmeden yalnızca `customer_overview` tarafından kullanılabilir. Aynı paketteki başka bir tool, başka bir sunucu veya eski digest bu izni devralamaz. Genel yayın izni de otomatik kullanım izni sağlamaz. İlgili açık ret ve iptal kararları önceliklidir. Sağlayıcı iptal ekranında doğrudan ve dolaylı tüketicileri birlikte görebilmeli ve tümünü durdurabilmelidir.
 
@@ -49,6 +49,18 @@ Yayın sırasında tüm olası dallar kontrol edilir. Eksik koşullu bağımlıl
 
 **Veri aktarımı** — Kod gördüğü bilgiyi dönüştürüp başka bir argümana gömebilir. Salt alan filtreleri kaynak takibi garantisi vermez. Pilot onayı, tüm görünür girdilerin tüm bağlı hedeflere ve son tüketiciye aktarılabilmesini kapsamalı. Bu kabul edilemiyorsa bağlantı reddedilmeli. Aynı tenant tek başına yeterli değildir. Kullanıcı bazlı veri sınırı olan hedeflerde kimlik ve kaynak kapsamını host veya hedef zorlamalı. Geniş servis hesabıyla bu sınır garanti edilemiyorsa operasyon uygun değildir.
 
+## İki depo, tek paket sözleşmesi
+
+| Depo | Sorumluluk |
+|---|---|
+| `vmcp` | Admin ekranı ve API, paket saklama, kapsam ve yetki, snapshot, WASM host, REST yürütme ve audit. Desteklenen paket biçimi, manifest şeması ve host ABI tanımının esas kopyası burada sürümlenir. |
+| `vmcp-tools` (önerilen isim) | Go SDK ve CLI birlikte geliştirilir. Proje şablonu, yerel sahte hedefler, örnek plugin, paketleme, sözleşme testleri ve geliştirici dokümantasyonu burada tutulur. |
+| Ekiplerin kendi depoları | Plugin kaynak kodu ve iş kuralları burada yaşar. Yüklemede istenen URL bu depoyu gösterir. |
+
+Önerilen CLI akışı `init` ile örnek oluşturma, `test` ile sahte hedeflerde çalıştırma, `build` ile WASM, manifest ve şemaları tek dosyada paketleme, `validate` ile yerel uyumluluk kontrolüdür. İlk sürümde CLI için vMCP hesabı, sunucu bağlantısı veya otomatik yayın komutu gerekmez.
+
+SDK ve CLI aynı araç sürümüyle yayınlanabilir. vMCP bağımsız sürümlenir. Uyumluluk paket biçimi ve ABI sürümü üzerinden belirlenir. Araç deposu sözleşmenin sabit bir sürümünü kullanır. İki depo aynı geçerli ve geçersiz örneklerle test edilir. CLI çıktısı değiştirilmeden admin ekranına yüklenebilmelidir. Host desteklemediği sürümü açık hatayla reddeder. vMCP derlemesi araç deposunun yerel kopyasına, SDK da vMCP'nin iç Go paketlerine bağımlı olmaz.
+
 ## SDK ve çalışma ortamı deneyi
 
 Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve `Parallel` ile mantıksal adlara erişir, tipli sonuç veya güvenli hata döndürür. Yerel sahte hedeflerle aynı akış sınanır. Serbest URL, ham header, credential, dosya, ortam, socket, DB ve doğrudan log çıkışı verilmez. Host izinli import'ları ve mesaj sınırlarını denetler.
@@ -60,14 +72,33 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 - Aynı sahte servislerle doğrudan Go referansı, gömülü WASM ve gerekirse ayrı worker karşılaştırılır. Soğuk derleme, sıcak instance açılışı, p95/p99 ek süre, RSS, throughput ve eşzamanlı normal tool gecikmesi ayrı raporlanır.
 - Sonsuz döngü, bellek büyümesi, bozuk pointer, büyük batch, iptal ve tenant'lar arası kalıntı test edilir. Ölçümden önce pilot donanımı, trafik ve kabul edilebilir ek gecikme/bellek sınırı kaydedilir. İptalde kaynaklar geri alınamıyorsa veya gateway sınırları korunamıyorsa gömülü seçenek elenir. Ağsız, işletim sistemi kotalı worker aynı sınırlı host API'sini kullanır. İki seçenek de başarısızsa yayın durur.
 
-## Dağıtım ve veri modeli
+## Admin ekranı ve kullanım kapsamı
 
-1. Müşteri CI süreci test, sözleşme kontrolü, tarama, derleme, SBOM ve kaynak/build kanıtı üretir. Manifest tüm dosya özetlerini içerir. İmza manifest üzerinde ayrı taşınır. İlk teslim imzalı çevrimdışı paket ve otomasyona uygun import API'sidir. OCI daha sonra aynı doğrulayıcıya bağlanabilir.
-2. Import boyut, içerik, imza, güvenilen yayıncı ve CI kimliği, ABI ve izinleri doğrular. Yükleme, güven onayı, bağlama, sağlayıcı izni ve yayın ayrı RBAC işlemleridir. Tümü yönetim audit'ine girer. Aynı isim ve sürüm farklı içerikle üzerine yazılamaz.
-3. Pilot için sınırlı boyutlu paketleri PostgreSQL'de digest anahtarlı ayrı depoda tutmayı öneriyorum. Boyut, yedekleme ve node başlangıç yükünü ölç. Büyük dağıtımda aynı digest üzerinden nesne deposuna geçilebilir. Snapshot yalnızca referans taşır. Her node etkinleştirmeden önce eksik içeriği alır, doğrular ve hazırlar. Hazır olmayan node ilgili yayına trafik kabul etmez.
-4. Paket, güven kararı, bağlantı, izin ve iptal değişimleri config revizyonunu ilerletir. İzinler ve onaylar ortama aittir. Config export/import sırları, güveni veya onayları taşımaz. Bağlantılar hedef ortamda yeniden doğrulanır.
-5. İptalde yeni çağrı reddedilir, çalışanlar iptal edilir, sonraki gönderim ve sonuç teslimi engellenir. Kopuk node güven tazeliğini kanıtlayamazsa kapanan kapsam composite olur. İlk pilot hedefi iptalin en geç 5 saniyede uygulanmasıdır. Bunu node başına paylaşılan revizyon takibi ve süreli tazelikle iki node üzerinde ölç. Bu süre oturum kontrolünden bağımsızdır. Hedef sağlanmadan yayın açılmaz.
-6. Yükseltme yeni digest ve izin farklarının incelenmesiyle atomik etkinleşir. Geri dönüş de güncel güven ve izinlerden geçer. Kullanımdaki sürüm silinemez. Acil kapatma anahtarı tüm composite yürütmesini durdurur.
+1. Admin **Plugin'ler → Yükle** ekranında paket dosyası, zorunlu kaynak repo URL'si ve kapsam seçer. Takım kapsamı seçilirse takım da zorunludur. Tenant mevcut yönetim bağlamından gelir. Ad, sürüm ve tool listesi manifestten okunur.
+2. Sunucu admin yetkisini, tenant ve takım ilişkisini, URL biçimini, boyutları, paket yapısını, şemaları, ABI ve izinli WASM import'larını kontrol eder. Hatalı paket kaydedilmez. Başarılı yükleme hemen ilgili kapsamda seçilebilir. Ek onay ekranı yoktur.
+3. Liste ad, sürüm, kapsam, repo bağlantısı, yükleyen, tarih ve etkinlik durumunu gösterir. Detayda içerik özeti ve kullanan upstream'ler görülebilir. Admin kapsamı değiştirmeden veya paketi devre dışı bırakmadan önce etkilenen upstream'leri görür.
+4. Composite upstream ekranı seçili upstream'in sahipliğine uygun etkin paketleri listeler. Kullanıcı ad ve sürümle seçim yapar, digest girmesi gerekmez. Yeni yükleme mevcut bağlantıları otomatik güncellemez.
+
+Repo URL'si adminin kaynak beyanıdır. vMCP depoya bağlanmaz, kod çekmez ve paketin o kaynaktan üretildiğini iddia etmez. Özel depolar erişim anahtarı verilmeden kaydedilebilir. URL içine gömülü parola ve token kabul edilmez. Arayüzde imza veya kaynak doğrulaması izlenimi verilmez. İçerik özeti saklanan baytların bütünlüğünü izler. Host yüklenen kodu kısıtlı ortamda çalıştırır.
+
+| Paket kapsamı | Aynı tenant, A takımının upstream'i | Aynı tenant, B takımının upstream'i | Aynı tenant, takımsız upstream | Başka tenant |
+|---|---|---|---|---|
+| Tenant geneli | Evet | Evet | Evet | Hayır |
+| Yalnız A takımı | Evet | Hayır | Hayır | Hayır |
+
+Tablo mevcut upstream düzenleme yetkisine ek koşuldur. “Herkes” aynı tenant içindeki yetkili upstream yöneticilerini kapsar. Birden fazla takıma üye kullanıcı ve admin için de belirleyici olan [upstream'in güncel sahibi](core/internal/store/ownership_snapshot.go). Pilotun REST hedef sahipliği ve veri aktarım kuralları ayrıca geçerlidir. Plugin kapsamı tek başına tool yayınlama, çağırma, alt hedefe erişme veya paket indirme yetkisi vermez.
+
+- Kapsamı listeleme, doğrudan ID ile erişim, kaydetme, kopyalama, import ve snapshot derlemede sunucu uygular. Başka takımın özel repo bilgisi seçim ekranına sızmaz.
+- Upstream devri, kapsam daraltma, takım silme veya devre dışı bırakma sonrasında uyumsuz bağlantılar çalışamaz. Takım silinince paket kendiliğinden tenant geneline açılmaz. Uygun paket seçilene kadar neden yönetimde görünür.
+- Kurumsal CI zorunluluğu, imza politikaları, kaynak kanıtı, registry entegrasyonu ve otomatik yayın ileride ihtiyaç olursa ayrıca ele alınır.
+
+## Saklama ve etkinleştirme
+
+- Paket kaydı tenant, açık kapsam türü, gerektiğinde takım ID'si, repo URL'si, ad, sürüm, digest, yükleyen, zaman ve etkinlik durumunu taşır. Aynı kapsamda aynı ad ve sürüm farklı içerikle ezilemez. Yeni içerik yeni sürüm olarak yüklenir. Kapsam değişiminde de çakışma kontrol edilir. Aynı içerik farklı kapsamlarda ayrı kullanım kayıtlarıyla bulunabilir. Digest tek başına erişim anahtarı olamaz.
+- Pilot için sınırlı boyutlu dosyaları PostgreSQL'de ayrı saklamayı öneriyorum. Snapshot yalnızca referans taşır. Node etkinleştirmeden önce içeriği alır, özetini kontrol eder ve hazırlar. Hazır olmayan node ilgili yayına trafik kabul etmez.
+- Yükleme, kapsam ve durum değişimleri yönetim audit'ine girer. Paket, sahiplik, bağlantı ve izin değişimleri config revizyonunu ilerletir. Yetki snapshot'ta çözülür. Çağrı sırasında kapsam için ek SQL yoktur. Ortamlar arası import hedefte mevcut paketi, kapsamı ve izinleri yeniden kontrol eder.
+- İptalde yeni çağrı reddedilir, çalışanlar iptal edilir, sonraki gönderim ve sonuç teslimi engellenir. Kopuk node güncel revizyonu teyit edemezse composite erişimini durdurur. İlk pilot hedefi iptalin en geç 5 saniyede uygulanmasıdır. İki node üzerinde ölçülür. Bu süre oturum kontrolünden bağımsızdır.
+- Sürüm değiştirme ve önceki sürüme dönüş aynı seçim ekranından yapılır. Güncel kapsam, sözleşme ve bağımlılık izinleri yeniden değerlendirilir. Kullanımdaki paket silinemez. Acil kapatma anahtarı tüm composite yürütmesini durdurur.
 
 v3 yayınlanana kadar yeni tabloları, tür kısıtlarını, indeksleri, RBAC ve revizyon tetikleyicilerini ilk migration içinde geliştir. v2 tabloları varsa yazmadan reddetme kuralı korunur. Daha önce kurulmuş geliştirme DB'lerinde değişen ilk migration kendiliğinden uygulanmaz. Testler temiz DB ile yapılır. v3 önce yayınlanırsa sonraki değişiklik ayrı migration gerektirir.
 
@@ -91,20 +122,20 @@ Varsayılan relax modda önce metadata korunur. Yükte bırakılan payload neden
 
 - Yeni bağımlılık, grant, paket veya politika SELECT'i çağrı başına **0** olmalı. Normal tool yolunda paket yükleme, registry erişimi veya instance tahsisi yok. Plansız hedef için DB'ye geri düşme yok.
 - Uzun çağrıda mevcut istek içi 5 saniyelik oturum kontrolü yenilenebilir. JWT, onay, ret, kopma ve ilave protokol denemelerinin maliyetini ayrı ölç. Tazelik kurallarını SQL hedefi için zayıflatma.
-- Relax arka plan yazıları, WAL, kuyruk yaşı, kayıp, pool beklemesi, node güven yenilemesi ve snapshot yükü ayrı raporlanır. Composite olmayan mevcut iki snapshot fixture'ında 13 SELECT korunur. Composite konfigürasyonu varsa toplu yükle, bağımlılık sayısıyla sorgu sayısı artmasın.
+- Relax arka plan yazıları, WAL, kuyruk yaşı, kayıp, pool beklemesi, node revizyon yenilemesi ve snapshot yükü ayrı raporlanır. Composite olmayan mevcut iki snapshot fixture'ında 13 SELECT korunur. Composite konfigürasyonu varsa toplu yükle, bağımlılık sayısıyla sorgu sayısı artmasın.
 - [Bütçe testlerine](core/internal/virtual/budgets_test.go) 1, 3, 4 ve limit kadar adım, paralel akış, payload açık/kapalı ve iki audit modu ekle. Gerçek PostgreSQL ile SQL ve bağlantı edinimini say. Süre aşan ve reddedilen akışlar için ayrı beklenti yaz.
 
 ## Geliştirme sırası ve çıkış koşulları
 
-Her aşama aynı geliştirme dalında bağımsız doğrulanabilir. Aşamalar ayrı issue gerektirmez. Özellik varsayılan kapalı kalır. Ara aşamalarda üretime açık geçici yürütme yolu eklenmez.
+vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç deposunda yürütülür. Aşamalar ayrı issue gerektirmez. Özellik varsayılan kapalı kalır. Ara aşamalarda üretime açık geçici yürütme yolu eklenmez.
 
 | Aşama | Teslim | Geçiş koşulu |
 |---|---|---|
-| C0 — Sözleşme ve deney | Örnek paket, sahte CRM akışı, ABI deneyi, tehdit modeli, başlangıç ölçümleri | 3/4 çağrı doğru, iptal ve izolasyon kanıtlı, runtime ve kaynak sınırları gerekçeli |
+| C0 — Sözleşme ve deney | vMCP host deneyi ve ortak örnekler, araç deposunda SDK ve paketleyen CLI prototipi | Yerel paket host tarafından okunuyor, 3/4 çağrı doğru, iptal ve izolasyon ölçülmüş |
 | C1 — Tek bağımlılık | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
-| C2 — Kalıcı plan | v3 şeması, imzalı import, güven ve kullanım izinleri, snapshot derleme, ters indeks, kapalı yönetim API'si | Eksik izin, sürüm kayması, silme, sahiplik değişimi ve tenant ihlali engelleniyor. Temiz kurulum ve v2 reddi geçiyor |
-| C3 — Gerçek paket | Seçilen runtime, Go SDK, mock testleri, CI örneği, host bütçeleri, paralellik, node hazırlığı | İmzalı örnek baştan sona çalışıyor. Kötü paket, iptal, race, audit arızası ve SQL matrisi geçiyor |
-| C4 — Yönetim ve pilot | Paket seçimi, bağlantı ve izin farkı, yayın, adım görünümü, revoke, rollback, operasyon kılavuzu | İki node, ağ kopması, güven iptali, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
+| C2 — Admin yükleme ve kapsam | v3 şeması, yükleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
+| C3 — Gerçek paket | vMCP runtime, host bütçeleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
+| C4 — Yayın ve pilot | Bağlantı ve izin farkı, yayın, adım görünümü, devre dışı bırakma, sürüm değiştirme ve iki depo için kullanım kılavuzu | İki node, ağ kopması, kapsam kaybı, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
 
 **İlk çalışma paketi** — C0 için aynı girdiler ve beklenen çıktılarla deterministik örnek oluştur. Risk çağrısının yapılmadığı dalı, paralel sonuçların ters sırada gelişini ve iptali kapsa. Aynı örneği C1'in test verisi olarak kullan. C0'ın runtime deneyi ile C1'in yetki ve audit testleri bağımsız ilerleyebilir. Kalıcı ABI, şema ve yönetim ekranı kararlarını bu sonuçlardan sonra sabitle.
 

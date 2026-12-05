@@ -346,8 +346,9 @@ ayrı gösteriyor.
 
 [Composite REST geliştirme planı](COMPOSITE_REST_V3_PLAN.md) bu altyapıyı
 kullanarak virtual server üzerinden bağlı REST operasyonlarının nasıl
-çalıştırılacağını ele alıyor. Paket güveni, kullanım izinleri, adım audit'i,
-SQL bütçeleri ve pilot koşulları öneri aşamasında.
+çalıştırılacağını ele alıyor. Admin ekranından paket yükleme,
+tenant veya takım kapsamı, ayrı bir depoda Go SDK ve CLI geliştirme,
+kullanım izinleri, adım audit'i ve SQL bütçeleri öneri aşamasında.
 
 ## Faz 5 backlog — Sürüm öncesi trafik geçişi
 
