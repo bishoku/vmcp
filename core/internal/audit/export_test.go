@@ -2,10 +2,10 @@ package audit_test
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/testdb"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -33,7 +33,16 @@ func TestExporterRetryRestartRetentionAndLegalHold(t *testing.T) {
 			t.Error("no stable event ID")
 		}
 		ids[id]++
-		io.Copy(io.Discard, r.Body)
+		var event map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+			t.Error(err)
+		}
+		if _, ok := event["replay_digest"]; ok {
+			t.Error("internal replay digest exported")
+		}
+		if event["event_id"] != id || event["action"] != "export-test" || event["access_class"] != "legacy" {
+			t.Error("missing export metadata")
+		}
 		if fail.Load() {
 			w.WriteHeader(503)
 		} else {

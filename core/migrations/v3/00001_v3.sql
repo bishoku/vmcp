@@ -106,8 +106,22 @@ CREATE TABLE audit_deliveries (
 );
 
 CREATE TABLE audit_events (
+    -- Keep fixed-width fields together to limit alignment padding.
+    -- Readers and writers name columns explicitly. See benchmark/audit/COLUMNS.md.
+    event_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    operation_id uuid,
+    request_id uuid,
+    parent_operation_id uuid,
     id bigint NOT NULL,
+    config_revision bigint DEFAULT 0 NOT NULL,
+    policy_revision bigint DEFAULT 0 NOT NULL,
     ts timestamp with time zone DEFAULT now() NOT NULL,
+    duration_ms integer DEFAULT 0 NOT NULL,
+    redactions integer DEFAULT 0 NOT NULL,
+    schema_version integer DEFAULT 1 NOT NULL,
+    payload_original_bytes integer DEFAULT 0 NOT NULL,
+    payload_stored_bytes integer DEFAULT 0 NOT NULL,
+    payload_redactions integer DEFAULT 0 NOT NULL,
     virtual_server text NOT NULL,
     agent_key text,
     client_ip text,
@@ -116,42 +130,29 @@ CREATE TABLE audit_events (
     upstream text,
     status text NOT NULL,
     reason text,
-    duration_ms integer DEFAULT 0 NOT NULL,
-    redactions integer DEFAULT 0 NOT NULL,
     subject text,
-    event_id uuid DEFAULT gen_random_uuid() NOT NULL,
-    operation_id uuid,
-    request_id uuid,
     trace_id text DEFAULT ''::text NOT NULL,
-    schema_version integer DEFAULT 1 NOT NULL,
     actor_type text DEFAULT ''::text NOT NULL,
     actor_id text DEFAULT ''::text NOT NULL,
     issuer text DEFAULT ''::text NOT NULL,
     action text DEFAULT ''::text NOT NULL,
     target text DEFAULT ''::text NOT NULL,
-    config_revision bigint DEFAULT 0 NOT NULL,
     stage text DEFAULT 'event'::text NOT NULL,
     tenant_id text DEFAULT vmcp_tenant_id() NOT NULL,
     audit_mode text DEFAULT 'legacy'::text NOT NULL,
-    policy_revision bigint DEFAULT 0 NOT NULL,
     scope text DEFAULT ''::text NOT NULL,
     boundary text DEFAULT ''::text NOT NULL,
     direction text DEFAULT ''::text NOT NULL,
-    parent_operation_id uuid,
     payload_state text DEFAULT 'disabled'::text NOT NULL,
-    payload_original_bytes integer DEFAULT 0 NOT NULL,
-    payload_stored_bytes integer DEFAULT 0 NOT NULL,
-    payload_redactions integer DEFAULT 0 NOT NULL,
     conversation_id text DEFAULT ''::text NOT NULL,
     root_conversation_id text DEFAULT ''::text NOT NULL,
     turn_id text DEFAULT ''::text NOT NULL,
     conversation_group_id text DEFAULT ''::text NOT NULL,
     correlation_status text DEFAULT ''::text NOT NULL,
-    -- Digest of the prepared append, independent of payload retention and rekeying.
-    replay_digest bytea CHECK (octet_length(replay_digest)=32),
-    -- The event owns tenant and revision. Missing evidence stays legacy.
     access_class text NOT NULL DEFAULT 'legacy',
     access_origin text NOT NULL DEFAULT '',
+    -- Internal replay evidence survives payload expiry and key rotation.
+    replay_digest bytea CHECK (octet_length(replay_digest)=32),
     CONSTRAINT audit_event_access CHECK (
         (access_class='legacy' AND access_origin='') OR
         (access_class IN ('resource','tenant') AND access_origin<>'' AND config_revision>0)
@@ -796,11 +797,10 @@ CREATE INDEX audit_events_pending_idx ON audit_events USING btree (ts, operation
 
 CREATE INDEX audit_events_request_id_idx ON audit_events USING btree (request_id);
 
+-- Also serves newest-first time scans in reverse order.
 CREATE INDEX audit_events_retention ON audit_events USING btree (ts, id);
 
 CREATE INDEX audit_events_server_idx ON audit_events USING btree (virtual_server, id DESC);
-
-CREATE INDEX audit_events_ts_idx ON audit_events USING btree (ts DESC);
 
 CREATE INDEX audit_payloads_expiry_idx ON audit_payloads USING btree (expires_at);
 

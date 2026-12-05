@@ -6,6 +6,10 @@ vMCP offers three separately deployed binaries:
 - `audit-exporter-kafka`: Kafka producer.
 - `audit-exporter-rabbitmq`: RabbitMQ AMQP 0-9-1 publisher.
 
+New envelopes select public event fields explicitly. The internal replay_digest
+stays in PostgreSQL. Retries reuse any previously frozen envelope byte for byte,
+including fields that were present when that envelope was created.
+
 They read persisted audit events directly from PostgreSQL using their own
 connection pools (maximum two connections per process). They do not run inside
 the data plane or control plane. Broker clients are imported only by the respective
