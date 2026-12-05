@@ -133,8 +133,10 @@ func TestOAuthNoReplayAndTokenAuthMethods(t *testing.T) {
 			}
 			denied := errors.New("revoked")
 			_, err = compiled.Execute(context.Background(), srv.URL, "lookup", json.RawMessage(`{"id":1}`), nil, tlsconf.Settings{}, Identity{}, func() error { return denied })
-			if !errors.Is(err, denied) || calls.Load() != 1 {
-				t.Fatal("revoked request dispatched")
+			// The 401 invalidates the first token. Authorization must still run after
+			// fetching its replacement and before sending another operation.
+			if !errors.Is(err, denied) || calls.Load() != 1 || tokens.Load() != 2 {
+				t.Fatalf("late denial: err=%v requests=%d tokens=%d", err, calls.Load(), tokens.Load())
 			}
 		})
 	}
