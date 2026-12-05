@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -19,32 +19,6 @@ var (
 	ErrClosed   = errors.New("WASM pool closed")
 	ErrReset    = errors.New("invalid or failed vmcp_reset")
 )
-
-// Budget is shared by all pools in one gateway. Charge the configured memory
-// ceiling before initialization, including during reset and physical close.
-type Budget struct {
-	Limit uint64 // immutable bytes, excludes compiled code and host memory
-	used  atomic.Uint64
-	floor atomic.Uint64
-}
-
-func (b *Budget) Reserved() uint64 { return b.used.Load() }
-
-// WarmTarget reports the aggregate configured floor, not an additional
-// reservation. Active demand may temporarily consume this headroom.
-func (b *Budget) WarmTarget() uint64 { return b.floor.Load() }
-
-func (b *Budget) acquire(counter *atomic.Uint64, n uint64) bool {
-	for {
-		old := counter.Load()
-		if n > b.Limit-old {
-			return false
-		}
-		if counter.CompareAndSwap(old, old+n) {
-			return true
-		}
-	}
-}
 
 type Config struct {
 	MinIdle                                          int
@@ -60,7 +34,7 @@ type Stats struct {
 	MinIdle, Idle, Active, Creating, Deficit                              int
 	ReservedBytes, LinearBytes, IdleBytes, LargestBytes                   uint64
 	Created, Reused, InitFailures, ResetFailures, Rejected, RefillBlocked uint64
-	Expired, Oversized, FailedCalls                                       uint64
+	Expired, Oversized, FailedCalls, Reclaimed                            uint64
 }
 
 type instance struct {
@@ -71,6 +45,7 @@ type instance struct {
 }
 
 type Pool struct {
+	plugin  Plugin
 	cfg     Config
 	budget  *Budget
 	runtime wazero.Runtime
@@ -86,27 +61,36 @@ type Pool struct {
 	closed  sync.Once
 }
 
-// New starts asynchronous warmup. The supplied runtime must enforce InstanceBytes with
-// wazero's page limit and enable WithCloseOnContextDone for guest deadlines.
-func New(cfg Config, b *Budget, r wazero.Runtime, code wazero.CompiledModule) (*Pool, error) {
-	if b == nil || r == nil || code == nil || cfg.MinIdle < 0 ||
-		cfg.InstanceBytes == 0 || cfg.InstanceBytes > b.Limit || uint64(cfg.MinIdle) > b.Limit/cfg.InstanceBytes ||
+// New probes initialization and reset before starting asynchronous warmup.
+// The supplied runtime must enforce InstanceBytes with wazero's page limit
+// and enable WithCloseOnContextDone for guest deadlines.
+func New(parent context.Context, plugin Plugin, cfg Config, b *Budget, r wazero.Runtime, code wazero.CompiledModule) (*Pool, error) {
+	if plugin.ID == "" || plugin.Version == "" || b == nil || r == nil || code == nil || cfg.MinIdle < 0 ||
+		cfg.InstanceBytes == 0 || cfg.InstanceBytes > b.limit || uint64(cfg.MinIdle) > b.limit/cfg.InstanceBytes ||
 		cfg.RetainBytes == 0 || cfg.RetainBytes > cfg.InstanceBytes || cfg.IdleTimeout <= 0 ||
 		cfg.Lifetime <= 0 || cfg.ResetTimeout <= 0 || cfg.InitTimeout <= 0 || cfg.MaxUses == 0 {
 		return nil, errors.New("invalid WASM pool configuration or impossible minIdle")
 	}
 	f := code.ExportedFunctions()["vmcp_reset"]
 	if f == nil || len(f.ParamTypes()) != 0 || len(f.ResultTypes()) != 1 || f.ResultTypes()[0] != api.ValueTypeI32 || code.ExportedMemories()["memory"] == nil {
+		b.event(parent, "invalid_reset_export")
 		return nil, ErrReset
 	}
-	if !b.acquire(&b.floor, uint64(cfg.MinIdle)*cfg.InstanceBytes) {
-		return nil, errors.New("aggregate WASM minIdle exceeds gateway budget")
-	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Pool{
-		cfg: cfg, budget: b, runtime: r, code: code,
+		plugin: plugin, cfg: cfg, budget: b, runtime: r, code: code,
 		life: ctx, cancel: cancel, wake: make(chan struct{}, 1),
 		live: make(map[*instance]struct{}),
+	}
+	if err := b.attach(p); err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := p.probe(parent); err != nil {
+		b.event(parent, "prepare_failed")
+		p.Close()
+		return nil, err
 	}
 	p.wg.Go(p.maintain)
 	return p, nil
@@ -143,7 +127,7 @@ func (p *Pool) signal() {
 func (p *Pool) Close() { p.closed.Do(p.drain) }
 
 func (p *Pool) drain() {
-	defer p.budget.floor.Add(-(uint64(p.cfg.MinIdle) * p.cfg.InstanceBytes))
+	defer p.budget.detach(p)
 	p.mu.Lock()
 	p.cancel()
 	p.mu.Unlock()
@@ -165,10 +149,24 @@ func (p *Pool) drop(i *instance) {
 	p.mu.Unlock()
 }
 
-func (p *Pool) instantiate(ctx context.Context, warm bool) (*instance, error) {
-	p.mu.Lock()
-	if !p.budget.acquire(&p.budget.used, p.cfg.InstanceBytes) {
-		if warm {
+type creationReason uint8
+
+const (
+	onDemand creationReason = iota
+	refill
+	verification
+)
+
+func (p *Pool) instantiate(ctx context.Context, reason creationReason) (*instance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !p.budget.reserve(ctx, p) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		if reason == refill {
 			p.counts.RefillBlocked++
 		} else {
 			p.counts.Rejected++
@@ -176,6 +174,7 @@ func (p *Pool) instantiate(ctx context.Context, warm bool) (*instance, error) {
 		p.mu.Unlock()
 		return nil, ErrCapacity
 	}
+	p.mu.Lock()
 	p.counts.Creating++
 	p.mu.Unlock()
 	// Initialization never inherits a request's host callbacks or credentials.
@@ -184,9 +183,12 @@ func (p *Pool) instantiate(ctx context.Context, warm bool) (*instance, error) {
 	defer stop()
 	defer cancel()
 	m, err := p.runtime.InstantiateModule(init, p.code, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
+	if err != nil && ctx.Err() != nil {
+		err = errors.Join(ctx.Err(), err)
+	}
 	var i *instance
-	if err == nil && init.Err() != nil {
-		err = init.Err()
+	if err == nil && (init.Err() != nil || ctx.Err() != nil) {
+		err = errors.Join(init.Err(), ctx.Err())
 		_ = m.Close(context.Background())
 	}
 	if err == nil {
@@ -201,7 +203,9 @@ func (p *Pool) instantiate(ctx context.Context, warm bool) (*instance, error) {
 		return nil, err
 	}
 	p.live[i] = struct{}{}
-	p.counts.Created++
+	if reason != verification {
+		p.counts.Created++
+	}
 	return i, nil
 }
 
@@ -214,7 +218,7 @@ func (p *Pool) borrow(ctx context.Context) (*instance, error) {
 		n := len(p.idle)
 		if n == 0 {
 			p.mu.Unlock()
-			return p.instantiate(ctx, false)
+			return p.instantiate(ctx, onDemand)
 		}
 		i := p.idle[n-1]
 		p.idle[n-1] = nil
@@ -252,7 +256,9 @@ func (p *Pool) Run(parent context.Context, fn func(context.Context, api.Module) 
 	defer cancel()
 	stop := context.AfterFunc(p.life, cancel)
 	defer stop()
+	start := time.Now()
 	i, err := p.borrow(ctx)
+	record(ctx, p.budget.metrics.checkout, start)
 	if err != nil {
 		return err
 	}
@@ -289,19 +295,46 @@ func (p *Pool) recycle(i *instance) {
 		p.drop(i)
 		return
 	}
-	// No Exchange is bound here. A guest cannot initiate another REST step.
-	ctx, cancel := context.WithTimeout(p.life, p.cfg.ResetTimeout)
-	result, err := i.reset.Call(ctx)
-	ok := err == nil && ctx.Err() == nil && len(result) == 1 && result[0] == 0 && !i.m.IsClosed()
-	cancel()
-	if !ok {
+	if err := p.reset(p.life, i); err != nil {
 		p.mu.Lock()
 		p.counts.ResetFailures++
 		p.mu.Unlock()
+		p.budget.event(p.life, "reset_failed")
 		p.drop(i)
 		return
 	}
 	p.park(i)
+}
+
+// A disposable probe consumes the same budget as traffic. Never serve a
+// caller with the probe, even on success. No request values reach the guest.
+func (p *Pool) probe(ctx context.Context) error {
+	i, err := p.instantiate(ctx, verification)
+	if err != nil {
+		return err
+	}
+	defer p.drop(i)
+
+	if err = p.reset(ctx, i); err != nil {
+		return err
+	}
+	if p.cfg.MinIdle > 0 && uint64(i.m.Memory().Size()) > p.cfg.RetainBytes {
+		return errors.New("WASM initial memory exceeds retention limit for minIdle")
+	}
+	return ctx.Err()
+}
+
+func (p *Pool) reset(parent context.Context, i *instance) error {
+	defer record(parent, p.budget.metrics.reset, time.Now())
+	ctx, cancel := context.WithTimeout(context.Background(), p.cfg.ResetTimeout)
+	stop := context.AfterFunc(parent, cancel)
+	defer stop()
+	defer cancel()
+	result, err := i.reset.Call(ctx)
+	if err != nil || ctx.Err() != nil || len(result) != 1 || result[0] != 0 || i.m.IsClosed() {
+		return errors.Join(ErrReset, parent.Err(), ctx.Err(), err)
+	}
+	return nil
 }
 
 func (p *Pool) park(i *instance) bool {
@@ -335,7 +368,7 @@ func (p *Pool) maintain() {
 			if !need {
 				break
 			}
-			i, err := p.instantiate(p.life, true)
+			i, err := p.instantiate(p.life, refill)
 			if err != nil || !p.park(i) {
 				break
 			}

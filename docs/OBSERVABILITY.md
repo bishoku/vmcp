@@ -106,6 +106,51 @@ Bounded asynchronous log and trace batches can drop telemetry during
 outages. Collector availability is independent of readiness and durable audit.
 Each process allows up to three seconds for telemetry shutdown.
 
+## Embedded WASM pools
+
+E0 instruments the embedded runtime. The live gateway still uses the separate
+worker pilot until the E1 switch. Expect these series only where the embedded
+budget is instantiated. Create one budget per gateway after telemetry startup,
+close its pools and then close the budget before SDK shutdown. The
+`vmcp/wasm` meter uses the application provider, private Prometheus reader and
+configured OTLP exporter. Collection reads local memory and never queries SQL.
+
+All names below start with `vmcp_wasm_`. Plugin series use the host package
+record ID (`plugin_id`) and version (`plugin_version`). Independent security
+pools for one record contribute to the same series. A surplus in one pool
+cannot hide another pool's deficit. Closing the last pool removes that
+version's observations. A later activation starts fresh counters.
+
+| Metric suffix | Meaning |
+|---|---|
+| `budget_bytes`, `reserved_bytes`, `warm_target_bytes` | Pod linear memory limit, current reservations and sum of minIdle times each instance ceiling. The target is already accounted for when warm instances exist |
+| `plugin_active`, `plugin_idle`, `plugin_creating` | Non-idle live instances including reset or disposal, ready idle instances and ongoing initialization |
+| `plugin_min_idle`, `plugin_idle_deficit` | Target and missing warm instances across scopes |
+| `plugin_reserved_bytes` | Sum of instance ceilings including initialization |
+| `plugin_linear_bytes`, `plugin_idle_bytes`, `plugin_largest_bytes` | Last observed linear memory across instances, idle subset and largest individual size. Samples at creation and return can lag growth during a call |
+| `plugin_events_total` | Bounded `event` values include created, reused, init_failed, reset_failed, rejected, refill_blocked, expired, oversized, call_failed and reclaimed. Reclaimed counts surplus closed in the donor pool |
+| `failures_total` | Pod failures by `reason` for invalid reset export, failed preparation probe or failed return reset. Remains visible when a failed pool disappears |
+| `checkout_seconds`, `reset_seconds` | Pod histograms. Checkout includes cold creation and pressure handling. Reset includes disposable preparation probes |
+
+Compare reservations with pod working set, RSS, Go heap, GC and throttling.
+Compiled code, host buffers and allocator overhead fall outside the linear
+memory budget. Physical memory can remain resident after a reservation ends.
+
+Example PromQL for a persistent warm deficit and recent capacity rejections,
+using the pod labels supplied by your scraper.
+
+```promql
+min_over_time(vmcp_wasm_plugin_idle_deficit[5m]) > 0
+rate(vmcp_wasm_plugin_events_total{event="rejected"}[5m])
+vmcp_wasm_reserved_bytes / vmcp_wasm_budget_bytes
+```
+
+If the warm target alone nearly consumes the budget on idle pods, tune minIdle
+or increase per-pod memory and its budget together. Adding replicas duplicates
+the same warm target. If rejection and checkout latency rise with active traffic,
+check upstream latency and quotas before scaling out. During rollout, leave
+headroom for a new revision's disposable probe as well as old active calls.
+
 ## Database and quota budgets
 
 `VMCP_DB_MAX_CONNS=16`, `VMCP_DB_MIN_CONNS=2`, and

@@ -33,7 +33,7 @@ type embeddedTool struct {
 
 // PrepareEmbedded takes the package already pinned and verified by the caller.
 // The checked source marker is a build declaration, not authentication.
-func PrepareEmbedded(ctx context.Context, pkg contract.Package, limits Limits, cfg wasmpool.Config, b *wasmpool.Budget) (*Embedded, error) {
+func PrepareEmbedded(ctx context.Context, pluginID string, pkg contract.Package, limits Limits, cfg wasmpool.Config, b *wasmpool.Budget) (*Embedded, error) {
 	const mib = 1 << 20
 	if pkg.Manifest.ABI != "c1" || pkg.SourceCheck != contract.StatelessProfile || cfg.InstanceBytes%mib != 0 || cfg.InstanceBytes < mib || cfg.InstanceBytes > 256*mib ||
 		limits.Calls < 1 || limits.Calls > 64 || limits.Bytes < 1 || limits.Bytes > 16*mib || limits.Timeout <= 0 || limits.Timeout > time.Minute {
@@ -56,7 +56,7 @@ func PrepareEmbedded(ctx context.Context, pkg contract.Package, limits Limits, c
 		return nil, err
 	}
 	e.code = c
-	e.pool, err = wasmpool.New(cfg, b, c.runtime, c.module)
+	e.pool, err = wasmpool.New(ctx, wasmpool.Plugin{ID: pluginID, Version: pkg.Manifest.Version}, cfg, b, c.runtime, c.module)
 	if err != nil {
 		c.runtime.Close(context.Background())
 		return nil, err

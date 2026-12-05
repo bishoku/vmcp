@@ -21,12 +21,21 @@ func TestEmbeddedSDKReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &wasmpool.Budget{Limit: 64 << 20}
+	const limit = 64 << 20
+	b, err := wasmpool.NewBudget(limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	cfg := wasmpool.Config{
-		InstanceBytes: b.Limit, RetainBytes: b.Limit, MaxUses: 100,
+		InstanceBytes: limit, RetainBytes: limit, MaxUses: 100,
 		IdleTimeout: time.Minute, Lifetime: time.Minute, InitTimeout: time.Second, ResetTimeout: time.Second,
 	}
-	e, err := PrepareEmbedded(t.Context(), pkg, Limits{Calls: 4, Bytes: 1 << 20, Timeout: 5 * time.Second}, cfg, b)
+	e, err := PrepareEmbedded(t.Context(), "example", pkg, Limits{Calls: 4, Bytes: 1 << 20, Timeout: 5 * time.Second}, cfg, b)
 	if err != nil {
 		t.Fatal(err)
 	}

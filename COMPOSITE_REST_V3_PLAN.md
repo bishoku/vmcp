@@ -1,6 +1,6 @@
 # Composite REST için v3 geliştirme planı
 
-**Güncel karar — C3/E0.** Wazero doğrudan data-plane içinde çalışacak. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
+**Güncel karar — E0 tamamlandı, sırada E1 var.** Wazero doğrudan data-plane içinde çalışacak. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
 
 **Bugünkü durum.** [Gömülü yürütücü](core/internal/wasmworker/embedded.go) aynı paketin farklı tool'larını yerel Go callback ile çalıştırıyor. [Havuz](core/internal/wasmpool/pool.go) ve [vmcp-tools](https://github.com/bishoku/vmcp-tools) şablonundaki reset ayrı test edilebiliyor. Canlı virtual server hâlâ [worker pilotunu](docs/composite-worker.md) kullanıyor. E1 geçişi tamamlanana kadar iki üretim modu veya otomatik fallback sunulmayacak.
 
@@ -24,7 +24,7 @@
 
 ### Ölçümler ve ölçekleme kararı
 
-Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plugin kırılımında kararlı paket kimliği ve etkin sürüm kullan. Yetki havuzlarını plugin düzeyinde topla. Açıkları havuz bazında hesaplayıp topla, başka bir havuzdaki boş kapasite açığı gizlemesin. İstek, kullanıcı, alias, ham URL, hata metni veya payload etiketi kullanma. Kapanan sürümlerin serilerini kaldır.
+Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve örnek sorgular](docs/OBSERVABILITY.md#embedded-wasm-pools) mevcut ölçümleri listeler. Aşağıdaki tablo E3 hedeflerini de içerir. Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plugin kırılımında kararlı paket kimliği ve etkin sürüm kullan. Yetki havuzlarını plugin düzeyinde topla. Açıkları havuz bazında hesaplayıp topla, başka bir havuzdaki boş kapasite açığı gizlemesin. İstek, kullanıcı, alias, ham URL, hata metni veya payload etiketi kullanma. Kapanan sürümlerin serilerini kaldır.
 
 | İzlenecek değer | Yorum |
 |---|---|
@@ -42,10 +42,11 @@ Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plug
 
 ### Geliştirme sırası
 
-- **E0 başladı.** Yerel çoklu tool yürütme, bütçeli dinamik havuz, arka planda minIdle, reset, emeklilik ve havuz içi sayaçlar. SDK şablonu ve mock aynı instance'ı ardışık kullanır. Kalan işler arasında havuzlar arası boş kapasite geri kazanımı, hazırlıkta reset doğrulaması ve toplam sıcak bütçenin yönetim ekranına taşınması var. Gateway bütçesini aşan toplam minIdle talebi havuz açılışında reddedilir.
+- **E0 tamamlandı.** Gömülü yürütücü, SDK reset, dinamik havuz, ortak bütçe ve OpenTelemetry ölçümleri gerçek WASM ile sınandı. Gateway bütçesini aşan toplam minIdle talebi reddedilir. Baskıda havuzlar arasında en eski fazla boş instance önce kapatılır. Adaylar toplamda yetersizse gereksiz tahliye yapılmaz. Ödünç alınmış instance ve sıcak taban korunur.
+- Hazırlık sırasında reset fonksiyonunun parametre ve dönüş tipi denetiminden sonra bütçeden yer ayrılır. Geçici bir instance üzerinde başlatma ve süreli reset gerçekten çalışır. İstek bilgisi veya REST yetkisi verilmez. Başarısızlıkta hazırlık reddedilir. Deneme instance'ı her durumda kapatılır. Bu denetim reset'in tüm belleği temizlediğini kanıtlamaz. Başarılı hazırlık ile minIdle hedefine ulaşma ayrı durumlardır.
 - **E1.** Gateway snapshot ve dispatch entegrasyonu, kapsam anahtarı, derlenmiş kod paylaşımı, iptal ve atomik değişim. Worker bağlantısı, receipt, lease, ayrı binary ve pilot limitlerini kaldır. Paralellik ayarını REST executor'a doğrudan uygula. SQL regresyonunu paket tablosu kilitli testle de doğrula.
-- **E2.** Tek modeli CLI, kabul doğrulaması, ilk v3 migration, API ve admin ekranına taşı. Kaynak kontrolünü standartlaştır. Eski paketler için yeniden derleme mesajı göster. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle ve yaşam döngüsü ayarlarını göster.
-- **E3.** Plugin metriklerini Prometheus, hazır olma bilgisi ve Grafana'ya bağla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle. Worker'a özgü panelleri kaldır.
+- **E2.** Tek modeli CLI, kabul doğrulaması, ilk v3 migration, API ve admin ekranına taşı. Kaynak kontrolünü standartlaştır. Eski paketler için yeniden derleme mesajı göster. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle, toplam sıcak bütçe ve yaşam döngüsü ayarlarını göster.
+- **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle. Worker'a özgü panelleri kaldır.
 - **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
 
 ### E0 yerel doğrulama
