@@ -207,7 +207,7 @@ func appendJournal(ctx context.Context, q Sink, events []Event, resolveRevision 
 	}
 	sql, args, err := journalStatement(events, resolveRevision)
 	if err != nil {
-		return err
+		return journalInputError{err}
 	}
 	_, err = q.Exec(ctx, sql, args...)
 	return err

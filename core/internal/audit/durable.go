@@ -151,7 +151,7 @@ type Sink interface {
 }
 
 func transient(err error) bool {
-	if errors.Is(err, errBatchReplayConflict) {
+	if isolateEvent(err) {
 		return false
 	}
 	var pe *pgconn.PgError
@@ -265,6 +265,18 @@ func (d *Durable) groupPersist(ctx context.Context, e Event) error {
 	}
 }
 
+// Always make progress for a single oversized event within the queue limit.
+func strictGroupSize(queue []*persistReq) int {
+	var bytes int64
+	for i, r := range queue {
+		if i == 64 || (i > 0 && bytes+r.reserved > batchTargetBytes) {
+			return i
+		}
+		bytes += r.reserved
+	}
+	return len(queue)
+}
+
 func (d *Durable) flushPendingBatches() {
 	for {
 		runtime.Gosched()
@@ -274,7 +286,7 @@ func (d *Durable) flushPendingBatches() {
 			d.batchMu.Unlock()
 			return
 		}
-		n := min(len(d.pendingBatch), 64)
+		n := strictGroupSize(d.pendingBatch)
 		batch := make([]*persistReq, n)
 		copy(batch, d.pendingBatch[:n])
 		clear(d.pendingBatch[:n]) // Release completed payload references in the backing array.
@@ -311,7 +323,14 @@ func (d *Durable) flushPendingBatches() {
 		if len(links) > 0 {
 			bctx, span = otel.Tracer("vmcp/audit").Start(bctx, "audit batch write", trace.WithLinks(links...))
 		}
-		err := persistBatch(bctx, d.Pool, batch)
+		write := func(ctx context.Context, group []*persistReq) error { return persistBatch(ctx, d.Pool, group) }
+		err := write(bctx, batch)
+		resolveGroup(bctx, batch, err, write, func(group []*persistReq, result error) {
+			for _, r := range group {
+				d.queuedBytes.Add(-r.reserved)
+				r.done <- result
+			}
+		})
 		if span != nil {
 			if err != nil {
 				span.SetStatus(codes.Error, "database operation failed")
@@ -319,21 +338,6 @@ func (d *Durable) flushPendingBatches() {
 			span.End()
 		}
 		cancel()
-		if err == nil {
-			for _, r := range batch {
-				d.queuedBytes.Add(-r.reserved)
-				r.done <- nil
-			}
-			continue
-		}
-		// Fall back to individual persistence so a single bad event cannot fail valid peers.
-		for _, r := range batch {
-			ictx, icancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), r.parent), WriteTimeout)
-			persistErr := Persist(ictx, d.Pool, r.event)
-			d.queuedBytes.Add(-r.reserved)
-			r.done <- persistErr
-			icancel()
-		}
 	}
 }
 

@@ -4,18 +4,16 @@ package audit
 import (
 	"context"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/correlation"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/bishoku/vmcp/core/internal/correlation"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Event is one audited action. Payload is optional and never included in metadata queries.
@@ -237,22 +235,48 @@ func (w *Writer) run(ctx context.Context) {
 		err := write(fctx, batch)
 		if err != nil {
 			w.failed.Add(1)
+		}
+		if err != nil && !isolateEvent(err) {
 			return err
 		}
+		// Keep only unacknowledged entries. The callback visits disjoint groups
+		// in order, so compacting the slice cannot overwrite a later group.
+		kept := batch[:0]
+		var remaining int64
+		shared := resolveGroup(fctx, batch, err, write, func(group []Event, result error) {
+			if result == nil {
+				return
+			}
+			if isolateEvent(result) {
+				if !markedPermanent {
+					w.dead.Add(1)
+				}
+				w.dropped.Add(1)
+				w.log.Error("best-effort audit dropping invalid event", "event_id", group[0].EventID)
+				return
+			}
+			for _, e := range group {
+				remaining += eventQueueBytes(e)
+			}
+			kept = append(kept, group...)
+		})
 		w.mu.Lock()
-		w.pending.Add(-int64(len(batch)))
-		w.pendingBytes.Add(-batchBytes)
-		clear(batch)
-		batch = batch[:0]
-		batchBytes = 0
-		markedPermanent = false
+		w.pending.Add(-int64(len(batch) - len(kept)))
+		w.pendingBytes.Add(remaining - batchBytes)
+		clear(batch[len(kept):])
+		batch = kept
+		batchBytes = remaining
+		if len(batch) == 0 {
+			markedPermanent = false
+		}
 		if w.pending.Load() == 0 {
 			w.oldest.Store(0)
 		}
 		w.mu.Unlock()
-		return nil
+		return shared
 	}
-	// Once a batch fails, stop draining the bounded queue and retain that exact batch.
+	// Retain unresolved evidence after shared failures. A subsequent row error
+	// must still be isolated even if an earlier attempt failed permanently.
 	retry := func(retryCtx context.Context) error {
 		delay := 25 * time.Millisecond
 		logged := false
@@ -268,46 +292,6 @@ func (w *Writer) run(ctx context.Context) {
 				logged = true
 			}
 			if !markedPermanent && !transient(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				if isolateEvent(err) {
-					var kept []Event
-					dropped := 0
-					for _, e := range batch {
-						sctx, scancel := context.WithTimeout(retryCtx, WriteTimeout)
-						serr := write(sctx, []Event{e})
-						scancel()
-						if serr == nil {
-							dropped++
-							w.pendingBytes.Add(-eventQueueBytes(e))
-							continue
-						}
-						var spe *pgconn.PgError
-						if errors.As(serr, &spe) && invalidEventCode(spe.Code) {
-							w.dead.Add(1)
-							w.dropped.Add(1)
-							w.pendingBytes.Add(-eventQueueBytes(e))
-							dropped++
-							w.log.Error("best-effort audit dropping invalid event", "event_id", e.EventID, "code", spe.Code)
-							continue
-						}
-						kept = append(kept, e)
-					}
-					if dropped > 0 {
-						w.mu.Lock()
-						w.pending.Add(-int64(dropped))
-						batch = kept
-						batchBytes = 0
-						for _, e := range kept {
-							batchBytes += eventQueueBytes(e)
-						}
-						if w.pending.Load() == 0 {
-							w.oldest.Store(0)
-						}
-						w.mu.Unlock()
-					}
-					if len(batch) == 0 {
-						return nil
-					}
-				}
 				w.dead.Add(int64(len(batch)))
 				markedPermanent = true
 			}
@@ -381,15 +365,6 @@ func nullable(s string) any {
 // (including zero), as in the original per-event Insert path.
 func insert(ctx context.Context, q Sink, evs []Event) error {
 	return appendJournal(ctx, q, evs, false)
-}
-
-func invalidEventCode(code string) bool {
-	return strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23")
-}
-
-func isolateEvent(err error) bool {
-	var pe *pgconn.PgError
-	return errors.Is(err, errBatchReplayConflict) || (errors.As(err, &pe) && invalidEventCode(pe.Code))
 }
 
 // Purge deletes events older than the retention period and returns how many.

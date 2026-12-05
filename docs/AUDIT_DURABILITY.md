@@ -29,6 +29,12 @@ There is no local spill file. Database pool exhaustion, database disk-full and d
 
 ## V3 journal writes
 
+On fresh v3 installations, statement triggers check all inserted tenants and
+resource domains before commit. Skipped IDs still require the replay digest
+check in the journal writer. A raw conflict that inserts nothing does not run
+row validation on the skipped candidate. Earlier development databases retain
+their original triggers until reprovisioned from the current baseline.
+
 The event contains its immutable access classification, origin, tenant and
 configuration revision. The inspection view `audit_access_contexts` projects
 verified rows. Missing provenance remains legacy. Resource domains still pin
@@ -43,12 +49,19 @@ deferred errors. Inside an administrative transaction the outer commit remains
 the acknowledgement boundary. Admission and outcome still commit separately.
 One client statement can execute multiple database operations and triggers.
 
+Strict groups contain at most 64 events and target 2 MiB of reserved memory.
+One larger event can run alone within the queue budget. Independent virtual
+and upstream admissions and outcomes retain their own acknowledgement points.
+
 The relax writer also submits a group of up to 200 events in one statement.
 It also flushes at an estimated 2 MiB per group or on the one-second timer.
 The last event can cross the byte target. The queue and in-flight group share
-a 32 MiB budget. Its acknowledgement remains best effort. A conflicting replay within the group
-or a database data or constraint error triggers individual retries to isolate
-invalid records. A full successful group uses one client statement including
+a 32 MiB budget. Its acknowledgement remains best effort. Both writers bisect rejected groups on input,
+data or constraint errors. Each successful subgroup commits independently.
+One invalid event among 64 takes at most 12 additional attempts if the database
+remains healthy. All attempts share one deadline. Shared failures such as
+disk exhaustion stop splitting. Relax retains only unresolved events for the
+next attempt. Strict reports failures to the affected callers. A full successful group uses one client statement including
 implicit commit, down from 200 appends plus BEGIN, SET LOCAL and COMMIT.
 
 Replay identity covers prepared metadata, ordered domains, ciphertext digest
@@ -59,7 +72,7 @@ or changing expiry produces a different input. Only the original digest survives
 payload expiry or rekeying. An identical replay cannot recreate content.
 
 Conflicting IDs fail the append, including fresh peers in the same statement.
-The existing batch fallback may retry peers individually. Concurrent duplicates
+The writer may retry smaller groups as described above. Concurrent duplicates
 wait on the unique index. A volatile database function checks skipped IDs using
 a fresh snapshot under READ COMMITTED. Missing or unverifiable evidence fails
 closed. The digest supports idempotence within retained history. It provides
@@ -75,7 +88,7 @@ plane keeps administrative transactions on their original connection.
 
 Divide the rate of vmcp_audit_strict_queue_wait_seconds_total by the rate of
 vmcp_audit_strict_dequeued_total to estimate mean wait before batch execution.
-This excludes database execution and individual fallback retries. Compare
+This excludes database execution and subgroup retries. Compare
 with pool acquisition time, blocked admissions, failed outcome attempts,
 incomplete operations and drops. A failed attempt can still commit later.
 

@@ -175,8 +175,31 @@ func TestJournalRejectsForgedHistoricalOwner(t *testing.T) {
 	e := batchEvents(t, 1)[0].event
 	e.Access = &AccessContext{Tenant: "default", Classification: "resource", Origin: "virtual", Revision: 1,
 		Domains: []AccessDomain{{Kind: "consumer", ResourceKind: "virtual_server", ResourceID: resource, EpochID: epoch}}}
-	if err := Persist(ctx, pool, e); err == nil {
-		t.Fatal("accepted missing historical owner")
+	peer := batchEvents(t, 1)[0].event
+	valid := *e.Access
+	valid.Domains = append([]AccessDomain(nil), valid.Domains...)
+	valid.Domains[0].OwnerTeamID = owner
+	peer.Access = &valid
+	wrongTenant := valid
+	wrongTenant.Tenant = "foreign"
+	for _, tc := range []struct {
+		access  *AccessContext
+		message string
+	}{
+		{e.Access, "audit domain does not match its recorded epoch and tenant"},
+		{&wrongTenant, "audit context tenant does not match deployment"},
+	} {
+		bad := e
+		bad.Access = tc.access
+		err := appendJournal(ctx, pool, []Event{peer, bad}, true)
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) || pe.Code != "23514" || pe.Message != tc.message {
+			t.Fatalf("expected %q, got %v", tc.message, err)
+		}
+		var count int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE event_id IN ($1,$2)", peer.EventID, bad.EventID).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("partial append: count=%d err=%v", count, err)
+		}
 	}
 	// The failed append must leave the ID available for the correct snapshot,
 	// even after the resource epoch has closed.
