@@ -27,3 +27,12 @@ trap 'rm -rf "$tmp"' EXIT
 )
 VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .
 VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -v ./...
+if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
+ (
+  cd "$tmp/example"
+  "$tmp/cli" check --compiler tinygo
+  "$tmp/cli" build --compiler tinygo --pooled
+  "$tmp/cli" validate plugin.vmcp
+ )
+ VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -run 'Test(Example|Pool|Worker|SharedCode)' .
+fi

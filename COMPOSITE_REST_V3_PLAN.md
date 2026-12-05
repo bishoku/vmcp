@@ -94,11 +94,19 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 | Etkin üst çağrı / bekleyen | 1 / 8 |
 | Üst çağrı başına paralel REST | 2 |
 
-Bellek rezervasyonu her isolated yayın için etkin slot sayısı, pooled için azami instance sayısı ile yayın bellek limitinin çarpımıdır. Boş havuz da rezervasyon tutar. Bir yayın tamamen kapanınca kapasite iade edilir. Derleme, Go dışı bellek, tamponlar ve pod çalışma maliyetleri ayrıca yer kaplar. GOMEMLIMIT yumuşak hedeftir. Mevcut prototip aynı paketi her yayın için yeniden derler. Derlenmiş kodu güvenli paylaşma optimizasyonu kapasite hesabına henüz dahil edilmedi.
+Bellek rezervasyonu her isolated yayın için etkin slot sayısı, pooled için azami instance sayısı ile yayın bellek limitinin çarpımıdır. Boş havuz da rezervasyon tutar. Bir yayın tamamen kapanınca kapasite iade edilir. Derleme, Go dışı bellek, tamponlar ve pod çalışma maliyetleri ayrıca yer kaplar. GOMEMLIMIT yumuşak hedeftir. Kod paylaşımı aynı artifact için tüketimi azaltıyor. Farklı paketlerde aynı kazanç beklenmediği için pilot limitleri korunuyor.
 
 Kontrol düzlemi yayınları kapasitesi uygun worker'lara yerleştirmeli. Yeni revizyon için geçici ek kapasite veya yeni pod gerekebilir. Sınırlar aşılırsa yayın hazır sayılmaz. Daha yüksek eşzamanlılık için önce yatay ölçekleme uygulanır. Ağ bekleme süresi yüksekse ek slot profili ayrıca ölçülür. Aktif ve bekleyen işler, retler, rezervasyon, gerçek konteyner belleği, CPU kısıtlaması ve kapanış nedeni izlenir.
 
 **Kapsam.** C0'da gerçek normal tool trafiği, ayrı kaynak sınırları ve worker kapasite kodu denendi. Gateway ile worker arasındaki üretim protokolü, yerleştirme, Kubernetes dağıtımı ve uçtan uca composite gecikmesi C3 teslimidir. C1'de aynı adım sözleşmesi test içi sahte worker ile doğrulanır.
+
+### Derlenmiş modül paylaşımı ve TinyGo
+
+Worker, WASM baytlarının SHA-256 özeti ve doğrusal bellek sınırı aynıysa derlenmiş kodu yayınlar arasında paylaşır. ABI ve diğer runtime ayarları C0 boyunca sabittir. Bunlar değişken hale gelirse anahtara eklenir. Her yayının manifesti ve izinleri ayrı doğrulanır. Canlı instance, havuz, hedef yetkisi ve iptal durumu yayına aittir. Son yayın kapandığında derlenmiş modül de bırakılır. Çağrı sırasında hash hesaplanmaz.
+
+Standart Go varsayılandır. CLI ile `build --compiler tinygo` deneysel olarak desteklenir. Pooled için aynı komuta `--pooled` eklenir. Kaynak kontrolü seçilen derleyicinin bağımlılık grafiğini kullanır. Derleyici değişikliği yeni paket sürümü gerektirir.
+
+[Yedi yayın ölçümünde](experiments/composite/SHARING.md) aynı Go paketiyle konteyner belleği 314 MiB'dan 124 MiB'a indi. Paylaşımlı TinyGo örneği 66 MiB kullandı. Sıcak pooled çağrı süreleri birbirine yakındı. TinyGo'nun avantajı paket boyutu, hazırlık maliyeti ve isolated çağrılarda belirgindi.
 
 ### Çalışma modu kararı
 

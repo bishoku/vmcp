@@ -24,19 +24,30 @@ type PoolOptions struct {
 // NewPooled opts into persistent guest state across callers. SourceCheck is an
 // unsigned developer declaration. The operator must trust the reviewed build.
 func NewPooled(ctx context.Context, p contract.Package, l Limits, o PoolOptions) (*Host, error) {
-	if p.SourceCheck != contract.StatelessProfile {
-		return nil, errors.New("pooled execution requires a checked build")
-	}
-	if o.MaxInstances < 1 || o.MaxInstances > 256 || o.MaxWaiting < 0 || o.MaxWaiting > 4096 || o.MaxUses < 1 || o.IdleTimeout <= 0 || o.Lifetime <= 0 {
-		return nil, errors.New("invalid pool limits")
+	if err := validatePool(p, o); err != nil {
+		return nil, err
 	}
 	h, err := New(ctx, p, l)
 	if err != nil {
 		return nil, err
 	}
+	h.enablePool(o)
+	return h, nil
+}
+
+func validatePool(p contract.Package, o PoolOptions) error {
+	if p.SourceCheck != contract.StatelessProfile {
+		return errors.New("pooled execution requires a checked build")
+	}
+	if o.MaxInstances < 1 || o.MaxInstances > 256 || o.MaxWaiting < 0 || o.MaxWaiting > 4096 || o.MaxUses < 1 || o.IdleTimeout <= 0 || o.Lifetime <= 0 {
+		return errors.New("invalid pool limits")
+	}
+	return nil
+}
+
+func (h *Host) enablePool(o PoolOptions) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	h.pool = &reactorPool{options: o, admission: make(chan struct{}, o.MaxInstances+o.MaxWaiting), slots: make(chan struct{}, o.MaxInstances), ctx: lifetime, cancel: cancel}
-	return h, nil
 }
 
 type reactor struct {

@@ -21,41 +21,63 @@ type Limits struct {
 	Timeout                time.Duration
 }
 type Target func(context.Context, contract.Call) (json.RawMessage, error)
-type Host struct {
+type moduleCode struct {
 	r        wazero.Runtime
 	compiled wazero.CompiledModule
-	limits   Limits
-	allowed  map[string]bool
-	idle     chan []byte
-	pool     *reactorPool
+}
+
+type Host struct {
+	*moduleCode
+	limits  Limits
+	allowed map[string]bool
+	idle    chan []byte
+	pool    *reactorPool
+}
+
+func validateLimits(l Limits) error {
+	if l.MemoryMiB < 1 || l.MemoryMiB > 256 || l.Calls < 1 || l.Calls > 64 || l.Parallel < 1 || l.Parallel > l.Calls || l.Bytes < 1 || l.Bytes > 16<<20 || l.Timeout <= 0 || l.Timeout > time.Minute {
+		return errors.New("invalid experiment limits")
+	}
+	return nil
 }
 
 func New(ctx context.Context, p contract.Package, l Limits) (*Host, error) {
-	if l.MemoryMiB < 1 || l.MemoryMiB > 256 || l.Calls < 1 || l.Calls > 64 || l.Parallel < 1 || l.Parallel > l.Calls || l.Bytes < 1 || l.Bytes > 16<<20 || l.Timeout <= 0 || l.Timeout > time.Minute {
-		return nil, errors.New("invalid experiment limits")
+	if err := validateLimits(l); err != nil {
+		return nil, err
 	}
-	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(l.MemoryMiB*16).WithCloseOnContextDone(true))
-	h := &Host{idle: idleMemory, r: r, limits: l, allowed: map[string]bool{}}
+	code, err := compile(ctx, p, l.MemoryMiB)
+	if err != nil {
+		return nil, err
+	}
+	return bindHost(code, p, l, idleMemory), nil
+}
+
+func bindHost(code *moduleCode, p contract.Package, l Limits, idle chan []byte) *Host {
+	h := &Host{moduleCode: code, idle: idle, limits: l, allowed: map[string]bool{}}
 	for _, n := range p.Manifest.Dependencies {
 		h.allowed[n] = true
 	}
-	if err := h.init(ctx, p); err != nil {
+	return h
+}
+
+func compile(ctx context.Context, p contract.Package, memoryMiB uint32) (*moduleCode, error) {
+	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(memoryMiB*16).WithCloseOnContextDone(true))
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
 		r.Close(ctx)
 		return nil, err
 	}
-	return h, nil
-}
-func (h *Host) init(ctx context.Context, p contract.Package) error {
-	if _, err := wasi_snapshot_preview1.Instantiate(ctx, h.r); err != nil {
-		return err
+	if _, err := r.NewHostModuleBuilder("vmcp_c0").NewFunctionBuilder().WithFunc(exchange).Export("exchange").Instantiate(ctx); err != nil {
+		r.Close(ctx)
+		return nil, err
 	}
-	if _, err := h.r.NewHostModuleBuilder("vmcp_c0").NewFunctionBuilder().WithFunc(exchange).Export("exchange").Instantiate(ctx); err != nil {
-		return err
+	c, err := contract.Compile(ctx, r, p)
+	if err != nil {
+		r.Close(ctx)
+		return nil, err
 	}
-	c, err := contract.Compile(ctx, h.r, p)
-	h.compiled = c
-	return err
+	return &moduleCode{r: r, compiled: c}, nil
 }
+
 func (h *Host) Close(ctx context.Context) error {
 	if h.pool != nil {
 		h.pool.close()

@@ -2,7 +2,7 @@
 
 **Runtime decision.** Run wazero in a dedicated worker pod for both modes.
 See the [mixed gateway measurements and worker limits](MIXED_LOAD.md).
-The earlier samples below document how the decision evolved.
+See [compiled code sharing and TinyGo](SHARING.md) for the current worker cache and compiler comparison. The earlier samples below document how the decision evolved.
 
 This standalone module exercises an experimental Go WASI reactor with wazero.
 There is no production route, database access, live HTTP, admin UI or plugin

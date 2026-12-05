@@ -64,20 +64,29 @@ func Read(path string) (Package, error) {
 	err = Decode(b, &p)
 	return p, err
 }
-func Compile(ctx context.Context, r wazero.Runtime, p Package) (wazero.CompiledModule, error) {
+
+// ValidateManifest must run for every publication, even on a compiled code hit.
+func ValidateManifest(p Package) error {
 	if p.SourceCheck != "" && p.SourceCheck != StatelessProfile {
-		return nil, errors.New("unknown source check")
+		return errors.New("unknown source check")
 	}
 	m := p.Manifest
 	if m.ABI != "c0" || m.Name == "" || m.Version == "" || len(m.Dependencies) == 0 {
-		return nil, errors.New("invalid C0 manifest")
+		return errors.New("invalid C0 manifest")
 	}
 	seen := map[string]bool{}
 	for _, n := range m.Dependencies {
 		if n == "" || seen[n] {
-			return nil, errors.New("invalid dependency")
+			return errors.New("invalid dependency")
 		}
 		seen[n] = true
+	}
+	return nil
+}
+
+func Compile(ctx context.Context, r wazero.Runtime, p Package) (wazero.CompiledModule, error) {
+	if err := ValidateManifest(p); err != nil {
+		return nil, err
 	}
 	c, err := r.CompileModule(ctx, p.WASM)
 	if err != nil {

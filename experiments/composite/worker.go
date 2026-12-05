@@ -2,6 +2,7 @@ package composite
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -22,7 +23,19 @@ func PilotLimits() WorkerLimits {
 
 var ErrWorkerBusy = errors.New("worker capacity exhausted")
 
+// ABI, import modules and runtime configuration other than the page limit
+// are fixed in C0. Extend this key if another compile profile is introduced.
+type codeKey struct {
+	digest    [sha256.Size]byte
+	memoryMiB uint32
+}
+type sharedCode struct {
+	code *moduleCode
+	refs int
+}
+
 type Worker struct {
+	modules                   map[codeKey]*sharedCode
 	limits                    WorkerLimits
 	compile, active, admitted chan struct{}
 	idle                      chan []byte
@@ -35,13 +48,14 @@ func NewWorker(l WorkerLimits) (*Worker, error) {
 	if l.Hosts < 1 || l.Active < 1 || l.Active > 256 || l.Waiting < 0 || l.Waiting > 4096 || l.TargetParallel < 1 || l.LinearMiB == 0 {
 		return nil, errors.New("invalid worker limits")
 	}
-	return &Worker{limits: l, compile: make(chan struct{}, 1), active: make(chan struct{}, l.Active), admitted: make(chan struct{}, l.Active+l.Waiting), idle: make(chan []byte, 1)}, nil
+	return &Worker{modules: make(map[codeKey]*sharedCode), limits: l, compile: make(chan struct{}, 1), active: make(chan struct{}, l.Active), admitted: make(chan struct{}, l.Active+l.Waiting), idle: make(chan []byte, 1)}, nil
 }
 
 // Publication owns a reservation until Close drains all calls, including when
 // every reactor is idle. Never share a publication across authorization scopes.
 type Publication struct {
 	worker  *Worker
+	key     codeKey
 	memory  uint64
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -72,11 +86,16 @@ func (w *Worker) Open(ctx context.Context, p contract.Package, l Limits, pool *P
 	if memory > uint64(w.limits.LinearMiB) {
 		return nil, errors.New("publication exceeds worker memory budget")
 	}
-	select {
-	case w.compile <- struct{}{}:
-		defer func() { <-w.compile }()
-	default:
-		return nil, ErrWorkerBusy
+	if err := validateLimits(l); err != nil {
+		return nil, err
+	}
+	if err := contract.ValidateManifest(p); err != nil {
+		return nil, err
+	}
+	if pool != nil {
+		if err := validatePool(p, *pool); err != nil {
+			return nil, err
+		}
 	}
 	w.mu.Lock()
 	if w.hosts >= w.limits.Hosts || w.reserved+memory > uint64(w.limits.LinearMiB) {
@@ -86,20 +105,18 @@ func (w *Worker) Open(ctx context.Context, p contract.Package, l Limits, pool *P
 	w.hosts++
 	w.reserved += memory
 	w.mu.Unlock()
-	var h *Host
-	var err error
-	if pool == nil {
-		h, err = New(ctx, p, l)
-	} else {
-		h, err = NewPooled(ctx, p, l, *pool)
-	}
+	key := codeKey{digest: sha256.Sum256(p.WASM), memoryMiB: l.MemoryMiB}
+	code, err := w.acquireCode(ctx, key, p)
 	if err != nil {
 		w.release(memory)
 		return nil, err
 	}
-	h.idle = w.idle
+	h := bindHost(code, p, l, w.idle)
+	if pool != nil {
+		h.enablePool(*pool)
+	}
 	life, cancel := context.WithCancel(context.Background())
-	return &Publication{worker: w, host: h, memory: memory, ctx: life, cancel: cancel}, nil
+	return &Publication{key: key, worker: w, host: h, memory: memory, ctx: life, cancel: cancel}, nil
 }
 
 func (w *Worker) release(memory uint64) {
@@ -117,7 +134,10 @@ func (p *Publication) Close() error {
 		p.host = nil
 		p.mu.Unlock()
 		p.running.Wait()
-		p.err = h.Close(context.Background())
+		if h.pool != nil {
+			h.pool.close()
+		}
+		p.err = p.worker.releaseCode(p.key)
 		p.worker.release(p.memory)
 	})
 	return p.err
@@ -161,4 +181,56 @@ func (p *Publication) Run(ctx context.Context, in json.RawMessage, target Target
 		return nil, p.ctx.Err()
 	}
 	return out, err
+}
+
+// Only misses wait for the single compiler. Admission bounds waiting opens.
+// Recheck after taking the compiler slot so concurrent opens share the result.
+func (w *Worker) retain(key codeKey) *moduleCode {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if entry := w.modules[key]; entry != nil {
+		entry.refs++
+		return entry.code
+	}
+	return nil
+}
+func (w *Worker) acquireCode(ctx context.Context, key codeKey, p contract.Package) (*moduleCode, error) {
+	if code := w.retain(key); code != nil {
+		return code, nil
+	}
+	select {
+	case w.compile <- struct{}{}:
+		defer func() { <-w.compile }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if code := w.retain(key); code != nil {
+		return code, nil
+	}
+	code, err := compile(ctx, p, key.memoryMiB)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	w.modules[key] = &sharedCode{code: code, refs: 1}
+	w.mu.Unlock()
+	return code, nil
+}
+
+func (w *Worker) releaseCode(key codeKey) error {
+	w.mu.Lock()
+	entry := w.modules[key]
+	entry.refs--
+	last := entry.refs == 0
+	if last {
+		delete(w.modules, key)
+	}
+	w.mu.Unlock()
+	if last {
+		return entry.code.r.Close(context.Background())
+	}
+	return nil
 }

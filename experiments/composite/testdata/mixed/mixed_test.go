@@ -321,3 +321,64 @@ func TestC0Mixed(t *testing.T) {
 		t.Errorf("expected one foreground query per call")
 	}
 }
+
+// Compare one worker cache with independent caches using identical publication
+// and instance lifetimes. Limits here deliberately exceed the pilot host count.
+func TestC0Sharing(t *testing.T) {
+	p, err := contract.Read(os.Getenv("VMCP_C0_PACKAGE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := number(t, "HOSTS", 7)
+	if n < 1 || n > 32 {
+		t.Fatal("expected 1..32 hosts")
+	}
+	cfg := c.PilotLimits()
+	cfg.Hosts = n
+	cfg.LinearMiB = 64 * uint32(n)
+	l := c.Limits{MemoryMiB: 64, Calls: 4, Parallel: 2, Bytes: 1 << 20, Timeout: 3 * time.Second}
+	o := c.PoolOptions{MaxInstances: 1, MaxUses: 20000, IdleTimeout: time.Minute, Lifetime: 30 * time.Minute}
+	var w *c.Worker
+	pubs := make([]*c.Publication, 0, n)
+	var total time.Duration
+	for i := range n {
+		if i == 0 || os.Getenv("SHARE") != "1" {
+			w, err = c.NewWorker(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		pub, err := w.Open(t.Context(), p, l, &o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs = append(pubs, pub)
+		if err := invoke(t.Context(), pub); err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		total += elapsed
+		debug.FreeOSMemory()
+		t.Logf("OPEN count=%d us=%d totalUs=%d current=%s peak=%s", i+1, elapsed.Microseconds(), total.Microseconds(), cg("memory.current"), cg("memory.peak"))
+	}
+	for i := 1; i < n; i++ {
+		if err := pubs[i].Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	for range 10000 {
+		if err := invoke(t.Context(), pubs[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("REUSE nsPerCall=%d", time.Since(start).Nanoseconds()/10000)
+	if err := pubs[0].Close(); err != nil {
+		t.Fatal(err)
+	}
+	clear(pubs)
+	runtime.GC()
+	debug.FreeOSMemory()
+	usage(t, "released")
+}

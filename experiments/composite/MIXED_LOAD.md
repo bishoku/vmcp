@@ -78,8 +78,8 @@ Peak is cumulative within this process.
 
 The observed incremental cost is about 36 MiB per publication here. An idle
 reactor timeout cannot reclaim a still-referenced compiled host. Placement must
-also unload unused publications. Sharing compiled code across compatible
-revisions is a later optimization. Never share live guest state across scopes.
+also unload unused publications. The subsequent [worker cache experiment](SHARING.md)
+implements sharing across compatible revisions and repeats this comparison. Never share live guest state across scopes.
 
 ## Initial worker profile
 
