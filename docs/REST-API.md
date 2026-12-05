@@ -55,9 +55,9 @@ Upstream editors with read and connection update permission can call
 name, version, digest (`sha256`) and tools. The upstream owner determines team
 scope. Listing does not grant access to any provider or publish a tool.
 
-## Composite REST drafts
+## Composite REST publication
 
-A draft is a disabled upstream. Saving one records the exact package version,
+New composite upstreams start disabled. Saving one records the exact package version,
 the selected subset of tools and the REST operation for each logical dependency.
 The worker does not execute drafts. The web inventory shows the saved mappings
 read-only. Use the management API to create or edit them.
@@ -100,9 +100,13 @@ read-only. Use the management API to create or edit them.
    Keep the slug and owner. Each successful replacement pins the current
    contracts again and removes omitted tools. Missing or stale versions return
    428 or 412 respectively. A failed save preserves the previous definition.
-4. Delete through `DELETE /upstreams/customer-services`. Remove or replace
-   references before deleting a provider, even with `force=true`. Drafts are
-   excluded from declarative export and prune.
+4. Send `PATCH /upstreams/customer-services` with `{"enabled":true}` and the
+   current ETag. This requires activation permission. Select the saved tools
+   on a virtual server and optionally assign aliases. Set `enabled` to false
+   to withdraw all its tools. Other composite fields use the dedicated API.
+5. Delete through `DELETE /upstreams/customer-services`. Remove or replace
+   references before deleting a provider, even with `force=true`. Composite sources are
+   excluded from declarative export and prune. Provision them before importing servers that reference them.
 
 Creating or replacing requires the corresponding upstream permission plus
 `upstreams.connection.update` and `upstreams.rest.manage`. Reading a definition
@@ -124,7 +128,7 @@ explicitly read-only in both REST and invocation policy, with no identity,
 step-up or approval requirement. Saving performs no outbound requests.
 
 The stored target ID, ownership epoch, revisions and contract digests support
-future publication checks. Hidden parameter values and internal digests are
+snapshot publication checks. Hidden parameter values and internal digests are
 never returned. The saved definition remains a historical selection if the
 package is disabled or the target changes. The response sets `needsReview` if
 package eligibility, ownership epoch, provider configuration or invocation
@@ -132,6 +136,16 @@ policy no longer matches. This advisory flag can change while the definition
 ETag stays the same. Recheck and replace the definition to pin updated targets.
 Publication must independently verify the exact contracts. Uploading a newer
 package never retargets an existing draft.
+
+Enabling requests publication. Each snapshot checks server policy, owner approval,
+package scope, limits and every pinned edge. Provider versions apply to the whole
+upstream, so a revision change requires reviewing all tools bound to that provider.
+Replacing a definition preserves activation. Changing a package or pinned edge
+revokes pending and approved grants for affected tools.
+
+Only a worker acknowledgement for the exact publication makes the tool discoverable.
+**This build has no production WASM worker.** Valid selections remain pending.
+The management catalog can show selectable tools while MCP discovery omits them.
 
 ## Composite provider quotas
 

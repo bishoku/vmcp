@@ -57,7 +57,7 @@ func TestCompositePersistence(t *testing.T) {
 	}
 	a.want("POST", composites, d, 409)
 	a.want("PUT", path, d, 428)
-	a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": true}, 422)
+	a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": true, "url": "https://invalid.example"}, 422)
 	a.want("DELETE", "/api/v1/upstreams/source?force=true", nil, 409)
 	before, err := store.Revision(ctx, a.pool)
 	if err != nil {

@@ -56,7 +56,7 @@ func (c *Checker) CheckOnce(ctx context.Context) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 16)
 	for _, up := range c.Snap.Snapshot().Upstreams {
-		if up.Kind == "local" || up.REST != nil {
+		if up.Kind == "local" || up.Kind == "composite_rest" || up.REST != nil {
 			continue
 		}
 		select {
@@ -109,6 +109,9 @@ func (c *Checker) check(ctx context.Context, up config.Upstream) {
 
 // Probe connects to the upstream (trying its URLs in order) and returns the URL that answered.
 func Probe(ctx context.Context, up config.Upstream) (url string, took time.Duration, err error) {
+	if up.Kind == "composite_rest" {
+		return "", 0, errors.New("composite tools have no connection to probe")
+	}
 	if up.Kind == "local" {
 		return "", 0, errors.New("local tools run inside VMCP")
 	}

@@ -85,3 +85,21 @@ func TestSlowConfirmationDoesNotExtendWindow(t *testing.T) {
 		t.Fatal("zero config disabled default bound")
 	}
 }
+
+func TestReadinessReloadAtSameRevision(t *testing.T) {
+	loads := 0
+	s := &Syncer{Log: slog.Default(), wake: make(chan struct{}, 1), revision: func(context.Context) (int64, error) { return 7, nil },
+		load: func(context.Context) (*config.Snapshot, error) { loads++; return &config.Snapshot{Revision: 7}, nil }}
+	s.refresh(t.Context())
+	first := s.Snapshot()
+	s.CompositeReadinessChanged()
+	s.CompositeReadinessChanged()
+	if len(s.wake) != 1 {
+		t.Fatal("missing wakeup")
+	}
+	s.refresh(t.Context())
+	s.refresh(t.Context())
+	if loads != 2 || s.Snapshot() == first {
+		t.Fatal("expected one rebuild for coalesced readiness changes")
+	}
+}

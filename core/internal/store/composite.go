@@ -9,11 +9,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/bishoku/vmcp/core/internal/composite"
+	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/jackc/pgx/v5"
@@ -224,7 +226,15 @@ func (t *Tx) SaveComposite(ctx context.Context, d CompositeDefinition, match *in
 	if err != nil {
 		return zero, err
 	}
+	data, err := json.Marshal(pins)
+	if err != nil {
+		return zero, err
+	}
 	if match != nil {
+		// Retain grants only for identical implementations, including all conditional edges.
+		if _, err = t.q.Exec(ctx, revokeChangedTools, id, data, v.ID); err != nil {
+			return zero, err
+		}
 		if _, err = t.q.Exec(ctx, "DELETE FROM composite_bindings WHERE upstream_id=$1", id); err != nil {
 			return zero, err
 		}
@@ -232,19 +242,40 @@ func (t *Tx) SaveComposite(ctx context.Context, d CompositeDefinition, match *in
 	if _, err = t.q.Exec(ctx, "INSERT INTO composite_bindings(upstream_id,plugin_id,digest) VALUES($1,$2,decode($3,'hex'))", id, v.ID, v.Digest); err != nil {
 		return zero, err
 	}
-	data, err := json.Marshal(pins)
+	_, err = t.q.Exec(ctx, `INSERT INTO composite_dependencies(upstream_id,tool,dependency,target_id,operation,target_version,target_security_revision,target_epoch,public_digest,internal_digest) SELECT $1,pins.* FROM (`+incomingPins+`) pins`, id, data)
 	if err != nil {
 		return zero, err
 	}
-	_, err = t.q.Exec(ctx, `INSERT INTO composite_dependencies(upstream_id,tool,dependency,target_id,operation,target_version,target_security_revision,target_epoch,public_digest,internal_digest)
- SELECT $1,p.tool,p.dependency,p.target,p.operation,p.version,u.invocation_security_revision,p.epoch,decode(p.public,'hex'),decode(p.internal,'hex')
- FROM jsonb_to_recordset($2::jsonb) AS p(tool text,dependency text,target uuid,operation text,version bigint,epoch uuid,public text,internal text) JOIN upstreams u ON u.id=p.target`, id, data)
-	if err != nil {
+	// Materialize only selected manifest entries for the existing server editor.
+	selected := map[string]bool{}
+	for _, tool := range d.Tools {
+		selected[tool.Name] = true
+	}
+	var catalog []mcp.Tool
+	for _, tool := range v.Tools {
+		if selected[tool.Name] {
+			catalog = append(catalog, mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, OutputSchema: tool.OutputSchema})
+		}
+	}
+	if _, err = t.ReplaceTools(configurationInternal(ctx), d.Slug, catalog, time.Now()); err != nil {
 		return zero, err
 	}
 	t.auditTarget("upstream", d.Slug)
 	return t.Composite(ctx, d.Slug)
 }
+
+const incomingPins = `SELECT p.tool,p.dependency,p.target,p.operation,p.version,u.invocation_security_revision,p.epoch,decode(p.public,'hex') AS public_digest,decode(p.internal,'hex') AS internal_digest
+ FROM jsonb_to_recordset($2::jsonb) AS p(tool text,dependency text,target uuid,operation text,version bigint,epoch uuid,public text,internal text)
+ JOIN upstreams u ON u.id=p.target`
+
+const revokeChangedTools = `WITH incoming AS (` + incomingPins + `),
+ previous AS (SELECT tool,dependency,target_id,operation,target_version,target_security_revision,target_epoch,public_digest,internal_digest
+ FROM composite_dependencies WHERE upstream_id=$1),
+ changed AS ((TABLE previous EXCEPT TABLE incoming) UNION ALL (TABLE incoming EXCEPT TABLE previous))
+ UPDATE tool_grants SET status='revoked',version=version+1,updated_at=now()
+ WHERE upstream_id=$1 AND status IN ('approved','pending')
+ AND (tool_name IN (SELECT tool FROM changed) OR NOT EXISTS
+ (SELECT FROM composite_bindings WHERE upstream_id=$1 AND plugin_id=$3))`
 
 type dependencyPin struct {
 	Tool       string `json:"tool"`

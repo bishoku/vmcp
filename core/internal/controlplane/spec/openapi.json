@@ -941,7 +941,7 @@
       "put": {
         "operationId": "replaceCompositeUpstream",
         "summary": "Replace the complete definition and revalidate every selected tool",
-        "description": "Keep the same slug and owner. Send the definition object from GET with any edits. Omitted tools are removed. Delete through the ordinary upstream endpoint.",
+        "description": "Keep the same slug and owner. Send the definition object from GET with any edits. Omitted tools are removed. Activation is preserved. Changing the package or pinned dependencies revokes affected pending and approved grants. Delete through the ordinary upstream endpoint.",
         "parameters": [
           {
             "name": "If-Match",
@@ -2439,7 +2439,7 @@
         ],
         "operationId": "patchUpstream",
         "summary": "Partially update an upstream (JSON Merge Patch, RFC 7396)",
-        "description": "Only the given fields change. Within `headers`, a `null` value deletes that single header,\nso one secret can be rotated without resending the others.\n",
+        "description": "Only the given fields change. Within `headers`, a `null` value deletes that single header,\nso one secret can be rotated without resending the others.\nComposite REST accepts only `enabled`. Enabling requests publication through the\nselected virtual servers. Discovery requires valid bindings and a ready worker.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
@@ -9206,7 +9206,7 @@
               "local",
               "composite_rest"
             ],
-            "description": "Composite drafts use the dedicated composite endpoints and have no transport."
+            "description": "Composite definitions use the dedicated composite endpoints and have no transport."
           },
           "requestHeaderMappings": {
             "type": "array",

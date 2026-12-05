@@ -138,8 +138,11 @@ function CompositeDetails({ upstream }: { upstream: Upstream }) {
       </Link>
       <h1 className="page-title">{upstream.name}</h1>
       <p>
-        Composite REST draft. These tools are unpublished. Use the management API to edit the
-        mappings.
+        {upstream.enabled
+          ? 'Configured for publication. Each tool requires virtual server selection and a ready worker.'
+          : 'This composite upstream is disabled.'}{' '}
+        Use the management API to edit mappings or change activation. This build has no production
+        WASM worker.
       </p>
       {readError ? (
         <ErrorBox title="Mappings could not be loaded" onRetry={load} busy={loading}>

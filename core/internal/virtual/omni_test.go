@@ -417,3 +417,19 @@ func TestOmniAnonymousPublicationAndFreshAuthorization(t *testing.T) {
 		t.Fatalf("anonymous access survives unpublish: %d", w.Code)
 	}
 }
+
+func TestOmniCatalogFollowsReadinessAtSameRevision(t *testing.T) {
+	h := &Handler{}
+	v := config.VirtualServer{Slug: "vs", OmniEnabled: true, Tools: []config.VirtualTool{{Tool: mcp.Tool{Name: "summary", InputSchema: json.RawMessage(`{"type":"object"}`)}}}}
+	active := &config.Snapshot{Revision: 5, VirtualServers: map[string]config.VirtualServer{"vs": v}}
+	first, err := h.publishedOmni(active)
+	if err != nil || len(first.catalog.Documents) != 1 {
+		t.Fatal("missing publication", err)
+	}
+	v.Tools = nil
+	pending := &config.Snapshot{Revision: 5, VirtualServers: map[string]config.VirtualServer{"vs": v}}
+	next, err := h.publishedOmni(pending)
+	if err != nil || len(next.catalog.Documents) != 0 {
+		t.Fatal("stale publication", err)
+	}
+}

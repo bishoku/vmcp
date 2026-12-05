@@ -44,13 +44,14 @@ function ago(iso: string | null) {
 }
 
 function discoveryOf(u: Upstream) {
-  if (u.kind === 'composite_rest') return 'draft'
+  if (u.kind === 'composite_rest') return u.enabled ? 'configured' : 'draft'
   if (u.kind === 'rest' || u.kind === 'local') return 'ready'
   return u.lastRefreshError ? 'failed' : u.lastRefreshAt ? 'ready' : 'pending'
 }
 
 function DiscoveryStatus({ u }: { u: Upstream }) {
-  if (u.kind === 'composite_rest') return <span>Unpublished draft</span>
+  if (u.kind === 'composite_rest')
+    return <span>{u.enabled ? 'Configured for publication' : 'Unpublished draft'}</span>
   if (u.kind === 'local') return <span>Local tools</span>
   if (u.kind === 'rest')
     return (
@@ -355,6 +356,7 @@ export default function Upstreams() {
           <option value="">All discovery states</option>
           <option value="ready">Snapshot available</option>
           <option value="failed">Refresh failed</option>
+          <option value="configured">Configured for publication</option>
           <option value="draft">Unpublished draft</option>
           <option value="pending">Not refreshed</option>
         </ServerListSelect>

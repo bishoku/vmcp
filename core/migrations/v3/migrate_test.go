@@ -133,7 +133,7 @@ func TestRejectEarlierDevelopmentBaselines(t *testing.T) {
  INSERT INTO vmcp_schema VALUES(true,3,1,2)`); err != nil {
 		t.Fatal(err)
 	}
-	for _, baseline := range []int{2, 3, 4, 5} {
+	for _, baseline := range []int{2, 3, 4, 5, 6} {
 		if _, err := pool.Exec(ctx, "UPDATE vmcp_schema SET baseline=$1", baseline); err != nil {
 			t.Fatal(err)
 		}

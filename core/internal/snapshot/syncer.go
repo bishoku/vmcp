@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
@@ -32,6 +33,8 @@ type Syncer struct {
 
 	// Configure before Start; no background callback may change these fields.
 	MaxAuthorizationAge time.Duration // default 30s; cannot disable freshness
+	CompositeReady      func(composite.Ticket) bool
+	readiness           atomic.Uint64
 	OnChange            func(*config.Snapshot)
 	now                 func() time.Time
 	revision            func(context.Context) (int64, error)
@@ -48,6 +51,7 @@ const DefaultMaxAuthorizationAge = 30 * time.Second
 var ErrAuthorizationStale = errors.New("authorization snapshot is stale or unavailable")
 
 type state struct {
+	readiness        uint64
 	snapshot         *config.Snapshot
 	confirmedAt      time.Time
 	observedRevision int64
@@ -129,11 +133,12 @@ func (s *Syncer) Start(ctx context.Context) error {
 		return errors.New("MaxAuthorizationAge must be positive")
 	}
 	started := s.clock()
-	snap, err := store.LoadSnapshot(ctx, s.Pool, s.Box)
+	generation := s.readiness.Load()
+	snap, err := store.LoadSnapshotForRuntime(ctx, s.Pool, s.Box, nil, s.CompositeReady)
 	if err != nil {
 		return err
 	}
-	s.current.Store(&state{snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
+	s.current.Store(&state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
 	s.Log.Info("snapshot loaded", "revision", snap.Revision,
 		"upstreams", len(snap.Upstreams), "virtual_servers", len(snap.VirtualServers))
 
@@ -143,6 +148,16 @@ func (s *Syncer) Start(ctx context.Context) error {
 	go func() { defer lifecycle.Guard(ctx, "snapshot listener"); s.listen(ctx) }()
 	go func() { defer lifecycle.Guard(ctx, "snapshot refresh"); s.loop(ctx) }()
 	return nil
+}
+
+// CompositeReadinessChanged requests a rebuild even when the database revision
+// is unchanged. Call after changing the local set of acknowledged tickets.
+func (s *Syncer) CompositeReadinessChanged() {
+	s.readiness.Add(1)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Syncer) loop(ctx context.Context) {
@@ -192,8 +207,9 @@ func (s *Syncer) refresh(ctx context.Context) {
 		fail(cur.observedRevision, errors.New("configuration revision moved backwards"))
 		return
 	}
-	if cur != nil && cur.snapshot.Revision == rev {
-		s.current.Store(&state{snapshot: cur.snapshot, confirmedAt: started, observedRevision: rev})
+	generation := s.readiness.Load()
+	if cur != nil && cur.snapshot.Revision == rev && cur.readiness == generation {
+		s.current.Store(&state{readiness: generation, snapshot: cur.snapshot, confirmedAt: started, observedRevision: rev})
 		return
 	}
 	if cur != nil && rev < cur.snapshot.Revision {
@@ -207,7 +223,7 @@ func (s *Syncer) refresh(ctx context.Context) {
 			if cur != nil {
 				previous = cur.snapshot
 			}
-			return store.LoadSnapshotWithPrevious(ctx, s.Pool, s.Box, previous)
+			return store.LoadSnapshotForRuntime(ctx, s.Pool, s.Box, previous, s.CompositeReady)
 		}
 	}
 	ctx, span := otel.Tracer("vmcp/snapshot").Start(ctx, "load configuration snapshot")
@@ -224,7 +240,7 @@ func (s *Syncer) refresh(ctx context.Context) {
 		fail(rev, errors.New("loaded snapshot precedes observed revision"))
 		return
 	}
-	s.current.Store(&state{snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
+	s.current.Store(&state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
 	if s.OnChange != nil {
 		s.OnChange(snap)
 	}

@@ -129,6 +129,12 @@ func LoadSnapshot(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box) (*c
 // decryption still happen before reuse; authorization and revision checks are unchanged.
 // Retention is bounded by the current/previous snapshots, with no global schema cache.
 func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box, previous *config.Snapshot) (*config.Snapshot, error) {
+	return LoadSnapshotForRuntime(ctx, pool, box, previous, nil)
+}
+
+// LoadSnapshotForRuntime admits only acknowledged publications. ready must be
+// a local lookup, without I/O or worker initialization inside this transaction.
+func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box, previous *config.Snapshot, ready func(composite.Ticket) bool) (*config.Snapshot, error) {
 	boxTag := sha256.Sum256([]byte(fmt.Sprintf("%p", box)))
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -147,6 +153,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		return nil, fmt.Errorf("read revision: %w", err)
 	}
 
+	hasComposite := false
 	ownership := newSnapshotOwnership()
 	rows, err := tx.Query(ctx, `
 		SELECT u.id::text, u.slug, u.url, u.fallback_urls, u.transport, u.encrypted_headers,
@@ -217,6 +224,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 			}
 		}
 		snap.Upstreams[u.ID] = u.WithPrecomputedFingerprint()
+		hasComposite = hasComposite || u.Kind == "composite_rest"
 		ownership.addUpstream(u.ID, u.Slug, owner)
 	}
 	rows.Close()
@@ -282,6 +290,16 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		return nil, err
 	}
 
+	if err := loadAuditDomains(ctx, tx, snap); err != nil {
+		return nil, err
+	}
+	var plans candidates
+	if hasComposite {
+		plans, err = loadCompositePlans(ctx, tx, snap)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Tools of a virtual server whose upstream is disabled are skipped.
 	rows, err = tx.Query(ctx, `
 		SELECT vt.virtual_server_id::text, vt.upstream_id::text, vt.tool_name, COALESCE(vt.alias, ''),
@@ -329,6 +347,14 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 			allowed = false
 			reason = "upstream owner approval required"
 		}
+		if up.Kind == "composite_rest" {
+			key := composite.ToolKey{Parent: upID, Name: name}
+			snap.Publications.ByTool[key] = append(snap.Publications.ByTool[key], composite.PublicationKey{Server: vsID, Exposed: tool.Name})
+			if allowed {
+				reason = plans.publish(snap, vs, key, &tool, ready)
+				allowed = reason == ""
+			}
+		}
 		if !allowed {
 			if vs.Blocked == nil {
 				vs.Blocked = map[string]string{}
@@ -347,9 +373,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	if err := loadVirtualCatalog(ctx, tx, snap, idToSlug); err != nil {
 		return nil, err
 	}
-	if err := loadAuditDomains(ctx, tx, snap); err != nil {
-		return nil, err
-	}
+
 	for slug, vs := range snap.VirtualServers {
 		vs = ownership.filterCatalog(vs)
 		snap.VirtualServers[slug] = vs.WithToolIndex().WithGuidance(snap.Upstreams).WithPreparedMetadata()

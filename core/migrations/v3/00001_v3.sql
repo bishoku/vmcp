@@ -16,7 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
-    baseline integer NOT NULL DEFAULT 6 CHECK (baseline = 6),
+    baseline integer NOT NULL DEFAULT 7 CHECK (baseline = 7),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -553,7 +553,7 @@ CREATE TABLE upstreams (
     composite_concurrent integer NOT NULL DEFAULT 8 CHECK (composite_concurrent BETWEEN 1 AND 4096),
     composite_per_minute integer NOT NULL DEFAULT 600 CHECK (composite_per_minute BETWEEN 1 AND 1000000),
     CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text, 'composite_rest'::text]))),
-    CONSTRAINT composite_draft_only CHECK (kind <> 'composite_rest' OR (NOT enabled AND url='' AND transport='none')),
+    CONSTRAINT composite_no_transport CHECK (kind <> 'composite_rest' OR ( url='' AND transport='none')),
     CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])) OR (kind='composite_rest' AND transport='none'))
 );
 

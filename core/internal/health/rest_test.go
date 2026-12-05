@@ -18,7 +18,7 @@ func TestRESTIsNeverAutomaticallyProbed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
 	defer server.Close()
 	up := config.Upstream{Kind: "rest", URL: server.URL, REST: &restapi.Compiled{}}
-	checker := Checker{Snap: restSnapshot{&config.Snapshot{Upstreams: map[string]config.Upstream{"rest": up}}}}
+	checker := Checker{Snap: restSnapshot{&config.Snapshot{Upstreams: map[string]config.Upstream{"rest": up, "composite": {Kind: "composite_rest", URL: server.URL}}}}}
 	checker.CheckOnce(context.Background())
 	if _, _, err := Probe(context.Background(), up); err == nil {
 		t.Fatal("REST probe allowed")

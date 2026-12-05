@@ -226,7 +226,7 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 
 **C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu.
 
-**C1 sonucu.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Sabit eşleme, uygun sahiplik, aynı tenant, aynı snapshot ve iki açık salt okunur beyanı gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Üretimde yayın yükleyici henüz yoktur.
+**C1 sonucu.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Sabit eşleme, uygun sahiplik, aynı tenant, aynı snapshot ve iki açık salt okunur beyanı gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Snapshot yükleyicisi C2’de eklendi. Üretim worker bağlantısı C3 kapsamındadır.
 
 [Adım kaydı](core/internal/audit/step.go) üst operasyonla ilişkilidir. Payload kapalıyken de kabul ve sonuç yazılır. Protokol kanıtı istenirse adımın altında ayrı tutulur. Strict adım kabulü başarısızsa HTTP çıkmaz. İzin çözümleme snapshot üzerindedir. Strict moddaki yeni adım yazıları yalnız composite çağrıya aittir.
 
@@ -241,11 +241,11 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 
 ### C2 durumu — paket kaydı, yönetim API’si ve kalıcı bağlantılar
 
-[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 6’yı kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
+[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 7’yi kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
 
 - `plugin_artifacts` özgün paket baytlarını tenant ve SHA-256 ile tekilleştirir. `plugin_versions` değişmez paket kimliğini, kaynak beyanını, yükleyeni ve değiştirilebilir yönetim ayarlarını taşır. `plugin_changes` her revizyondaki aktör, kapsam ve ayarları aynı transaction içinde saklar. Paket içeriği katalog ve yönetim audit payload'ına girmez.
 - [Admin API](docs/REST-API.md#composite-plugin-catalog-v3-development) yükleme, liste, detay, güncelleme ve geçmişi destekler. Kaynak için kimlik bilgisi içermeyen HTTPS repo URL'si gerekir. Kontrol düzlemi depoya bağlanmaz. C0 ve C1 manifestlerini, WASM biçimini, ABI ve import imzalarını doğrular. Yüklenen modülü başlatmaz. Pooled kullanımında kaynak kontrolü beyanı ve adminin açık durum paylaşımı kabulü gerekir. Bu beyan imzasızdır.
-- Etkin kapsam değişikliği config revizyonunu ilerletir. `settingsRevision` yalnız çalışma ayarları değiştiğinde ilerler ve istenen ayarları gösterir. Worker etkinleştirme onayı C3'te gelecek. Takım referansı varken silme engellenir. [Kapsam kontrolü](core/internal/store/plugins.go) yetkisi önceden doğrulanmış upstream'in güncel sahibini esas alır. Seçim sorgusu yönetim API’sinde çalışır. Mevcut tool çağrıları ve snapshot okumalarına sorgu eklenmedi.
+- Etkin kapsam değişikliği config revizyonunu ilerletir. `settingsRevision` yalnız çalışma ayarları değiştiğinde ilerler ve istenen ayarları gösterir. Worker etkinleştirme onayı C3'te gelecek. Takım referansı varken silme engellenir. [Kapsam kontrolü](core/internal/store/plugins.go) yetkisi önceden doğrulanmış upstream'in güncel sahibini esas alır. Seçim sorgusu yönetim API’sinde çalışır. Mevcut tool çağrılarına sorgu eklenmedi.
 - C0 paketleri katalogda saklanabilir. Mevcut manifest tool şeması taşımadığından tek başına yayın oluşturmaz. CLI ve kontrol düzlemi sözleşmelerinin aynı kaldığı deney doğrulama betiğinde karşılaştırılır.
 
 #### Bir WASM paketinde birden fazla tool
@@ -264,7 +264,7 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 - [Kayıt işlemi](core/internal/store/composite.go) tek transaction içinde upstream kimliğini, seçilen sürümü ve tüm eşlemeleri kaydeder. `composite_bindings` sürüm kimliğini SHA-256 ile birlikte sabitler. `composite_dependencies` her tool ve bağımlılık için hedef UUID, özgün operasyon, sahiplik dönemi, yapılandırma ve güvenlik revizyonları ile dış ve iç sözleşme özetlerini saklar. İç özet API’ye veya audit payload’ına girmez.
 - Her hedefte okuma ve katalog yetkisi gerekir. Hedef kapsamını composite upstream’in sahibi belirler. Seçilen tool’un koşullu dalları dahil tüm bağımlılıkları birer kez bağlanır. GET ve iki ayrı salt okunur sınıflandırması ile kimlik, ek doğrulama ve onay kısıtları [ortak kuralla](core/internal/composite/policy.go) denetlenir.
 - Hedef silme, bağlantı kaldırılana kadar engellenir. Hedef operasyonun düzenlenmesi veya plugin’in kapatılması kaydedilmiş seçimi değiştirmez. Sonraki yayın adımı güncel uygunluğu ve izinleri yeniden doğrulamalıdır. Ayrı bir sağlayıcı onay kaydı oluşturulmaz.
-- `composite_rest` taslağı veritabanında kapalıdır. Etkin snapshot’a girmez. GitOps desteği gelene kadar export ve prune bu kayıtları kapsam dışı bırakır. Önceki geliştirme şemaları için ayrı boş veritabanı gerekir.
+- `composite_rest` taslağı veritabanında kapalıdır. Etkinleştirilene kadar snapshot’a girmez. GitOps desteği gelene kadar export ve prune bu kayıtları kapsam dışı bırakır. Önceki geliştirme şemaları için ayrı boş veritabanı gerekir.
 
 #### Sahiplik ve hedef kotası
 
@@ -282,6 +282,16 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 
 [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) mevcut sıcak REST çağrılarında aynı sayıları doğruladı. Oturumlu ve oturumsuz çağrılar sırasıyla relax modda 1 ve 0, strict metadata kaydında 3 ve 2, strict payload kaydında 5 ve 4 SQL işlemi yapıyor. Bu sayılar çağrı sırasında beklenen işlemleri ölçer. Arka plandaki audit yazımları ve gelecekteki composite çağrılar bu ölçümün dışındadır.
 
-**Sıradaki C2 işleri.** Sabit eşlemeleri snapshot üretimine taşı. Her tool için tüm hedeflerin güncel kapsamını, sözleşmesini, sahiplik dönemini ve revizyonlarını doğrula. Geçersiz yayınları katalogdan çıkar ve ters bağımlılık indeksini oluştur. Yönetim ekranlarında paket yükleme ve eşleme düzenlemeyi tamamla. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
+### C2 snapshot yayını
+
+- Kaydetme işlemi seçilen manifest araçlarını aynı transaction içinde yönetim kataloğuna yazar. `PATCH /upstreams/{slug}` yalnız `enabled` alanını kabul eder. Sanal sunucu seçimi, alias, politika ve sahip onayı mevcut akışı izler. Yeniden kaydetme etkinlik durumunu korur. Paket veya sabit eşleme değişirse etkilenen araçların bekleyen ve onaylı izinleri geri çekilir.
+- [Snapshot yükleyicisi](core/internal/store/snapshot_composite.go) etkin composite varsa iki toplu SELECT çalıştırır. Paket baytlarını okumaz. Aynı hedef operasyonu snapshot başına bir kez hazırlar. Normal çağrı yolunda ek SQL yoktur.
+- Her tool için kapsam, dönem, iki revizyon, iki sözleşme özeti, salt okunurluk, eksiksiz eşleme ve kota doğrulanır. Tek eşleme hatası ilgili tool’u kapatır. Sağlayıcı revizyonları upstream düzeyindedir. Değiştiklerinde o sağlayıcıyı kullanan tüm eşlemeler yeniden incelenir.
+- Ters indeksler paket ve hedef operasyondan kaynak tool’a, oradan sanal sunucu ve alias bilgisine gider. Geçersiz eşlemeler de izlenir. Her revizyonda tutarlı snapshot yeniden kurulur.
+- Geçerli yayın önce bekler. Worker aynı snapshot, dönemler, eşleme, paket ve ayar sürümü için hazır olduğunu bildirdiğinde keşfe açılır. Pod içi hazır durumu değişirse aynı DB revizyonunda yeniden yükleme istenebilir. C3 worker bağlantısına kadar üretimde araçlar bekler. Derlenmiş modülün yeniden kullanımı bu yayın onayından bağımsızdır.
+
+[PostgreSQL 17 entegrasyon testi](core/internal/controlplane/composite_snapshot_test.go) kapalı composite ile 13 SELECT, bir ve iki etkin composite ile 15 SELECT ölçtü. Bunlar snapshot yükleme maliyetidir. [Mevcut çağrı bütçesi](core/internal/e2e/tool_sql_test.go) sıcak oturumlu ve stateless çağrılarda sırasıyla relax için 1/0, strict metadata için 3/2 ve strict payload için 5/4 kaldı. Arka plan audit yazıları bu sayılara dahil değildir.
+
+**Sıradaki C2 işleri.** Yönetim ekranlarında paket yükleme ve eşleme düzenlemeyi tamamla. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

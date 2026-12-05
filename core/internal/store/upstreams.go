@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -486,6 +487,19 @@ func (t *Tx) PatchUpstream(ctx context.Context, slug string, p UpstreamPatch, if
 	cur, err := t.getUpstream(ctx, slug, true)
 	if err != nil {
 		return nil, err
+	}
+	if cur.Kind == "composite_rest" {
+		if p.Enabled == nil || !reflect.DeepEqual(p, UpstreamPatch{Enabled: p.Enabled}) {
+			return nil, invalidPlugin("only enabled can be patched on a composite upstream")
+		}
+		tag, err := t.q.Exec(ctx, `UPDATE upstreams SET enabled=$2,version=version+1,updated_at=now() WHERE id=$1 AND ($3::bigint IS NULL OR version=$3)`, cur.id, *p.Enabled, ifMatch)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, apierror.PreconditionFailed()
+		}
+		return t.GetUpstream(ctx, slug)
 	}
 	in := UpstreamInput{OwnerTeam: p.OwnerTeam, RequestHeaderMappings: cur.RequestHeaderMappings, CallerContext: cur.CallerContext, Kind: cur.Kind, Local: cur.Local, REST: cur.rest, Name: cur.Name, Description: cur.Description, URL: cur.URL, FallbackURLs: cur.FallbackURLs, Transport: cur.Transport, Enabled: cur.Enabled}
 	if p.FallbackURLs != nil {

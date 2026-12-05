@@ -24,6 +24,7 @@ import (
 // The control plane produces it; the data plane swaps it in atomically.
 type Snapshot struct {
 	CompositeTargets   map[string]composite.Target
+	Publications       composite.Catalog
 	CompositeSources   map[string]composite.Source
 	Admission          admission.Settings
 	InvocationSecurity invocation.Settings

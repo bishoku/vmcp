@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"weak"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
@@ -57,19 +58,21 @@ type omniPublishedDocument struct {
 	hash     string
 }
 type omniPublishedCatalog struct {
+	snapshot weak.Pointer[config.Snapshot]
 	catalog  omni.Catalog
 	byServer map[string][]omniPublishedDocument
 }
 
 // Cache only published metadata, never credentials, authorization decisions or schemas.
-// Snapshot revisions are immutable; the normal data path does not use this lock.
+// Worker readiness can change discovery at the same DB revision. Identify the
+// exact snapshot without retaining its credentials after replacement.
 func (h *Handler) publishedOmni(snap *config.Snapshot) (*omniPublishedCatalog, error) {
 	h.omniMu.Lock()
 	defer h.omniMu.Unlock()
-	if h.omniPublished != nil && h.omniPublished.catalog.Revision == snap.Revision {
+	if h.omniPublished != nil && h.omniPublished.snapshot == weak.Make(snap) && h.omniPublished.catalog.Revision == snap.Revision {
 		return h.omniPublished, nil
 	}
-	result := &omniPublishedCatalog{catalog: omni.Catalog{Revision: snap.Revision, Documents: []omni.Document{}}, byServer: map[string][]omniPublishedDocument{}}
+	result := &omniPublishedCatalog{snapshot: weak.Make(snap), catalog: omni.Catalog{Revision: snap.Revision, Documents: []omni.Document{}}, byServer: map[string][]omniPublishedDocument{}}
 	for _, v := range snap.VirtualServers {
 		if !v.OmniEnabled {
 			continue
