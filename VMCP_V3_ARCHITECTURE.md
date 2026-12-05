@@ -344,10 +344,10 @@ ayrı gösteriyor.
 
 ### Ayrı ürün çalışması
 
-Composite REST için operasyon bağlama, hedefler arası veri aktarım izni,
-ara sonuç maskeleme, koşullu ve paralel yürütme, toplam bütçeler ve adım
-görünürlüğü ayrıca tasarlanacak. Yeni upstream türü, plugin çalışma ortamı,
-SDK ve paket dağıtımı bu altyapı değişikliklerinin kapsamı dışında.
+[Composite REST geliştirme planı](COMPOSITE_REST_V3_PLAN.md) bu altyapıyı
+kullanarak virtual server üzerinden bağlı REST operasyonlarının nasıl
+çalıştırılacağını ele alıyor. Paket güveni, kullanım izinleri, adım audit'i,
+SQL bütçeleri ve pilot koşulları öneri aşamasında.
 
 ## Faz 5 backlog — Sürüm öncesi trafik geçişi
 
