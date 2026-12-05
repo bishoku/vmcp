@@ -53,6 +53,7 @@ for (const screen of [
             authorizationRevision: 1,
             readable: {
               ...Object.fromEntries(names.map((n) => [n, true])),
+              plugins: true,
               audit: false,
               admission: false,
             },
