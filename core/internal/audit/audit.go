@@ -199,6 +199,7 @@ func (w *Writer) run(ctx context.Context) {
 		for _, e := range batch {
 			w.pendingBytes.Add(-eventQueueBytes(e))
 		}
+		clear(batch)
 		batch = batch[:0]
 		markedPermanent = false
 		if w.pending.Load() == 0 {
@@ -223,8 +224,7 @@ func (w *Writer) run(ctx context.Context) {
 				logged = true
 			}
 			if !markedPermanent && !transient(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				var pe *pgconn.PgError
-				if errors.As(err, &pe) && (strings.HasPrefix(pe.Code, "22") || strings.HasPrefix(pe.Code, "23")) {
+				if isolateEvent(err) {
 					var kept []Event
 					dropped := 0
 					for _, e := range batch {
@@ -237,7 +237,7 @@ func (w *Writer) run(ctx context.Context) {
 							continue
 						}
 						var spe *pgconn.PgError
-						if errors.As(serr, &spe) && (strings.HasPrefix(spe.Code, "22") || strings.HasPrefix(spe.Code, "23")) {
+						if errors.As(serr, &spe) && invalidEventCode(spe.Code) {
 							w.dead.Add(1)
 							w.dropped.Add(1)
 							w.pendingBytes.Add(-eventQueueBytes(e))
@@ -329,21 +329,19 @@ func nullable(s string) any {
 	return s
 }
 
-func insert(ctx context.Context, pool *pgxpool.Pool, evs []Event) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background())
-	if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit=on`); err != nil {
-		return err
-	}
-	for _, e := range evs {
-		if err := Insert(ctx, tx, e); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
+// The journal trigger enables synchronous commit. Keep the caller's revision
+// (including zero), as in the original per-event Insert path.
+func insert(ctx context.Context, q Sink, evs []Event) error {
+	return appendJournal(ctx, q, evs, false)
+}
+
+func invalidEventCode(code string) bool {
+	return strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23")
+}
+
+func isolateEvent(err error) bool {
+	var pe *pgconn.PgError
+	return errors.Is(err, errBatchReplayConflict) || (errors.As(err, &pe) && invalidEventCode(pe.Code))
 }
 
 // Purge deletes events older than the retention period and returns how many.

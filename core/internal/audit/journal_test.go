@@ -188,3 +188,73 @@ func TestJournalRejectsForgedHistoricalOwner(t *testing.T) {
 		t.Fatal("rewrote historical owner")
 	}
 }
+
+func TestOutcomeHeadroomUnderConcurrentPressure(t *testing.T) {
+	d := &Durable{}
+	const unit = int64(1 << 20)
+	fill := func(stage string, want int64) {
+		t.Helper()
+		results := make(chan bool, 64)
+		for range cap(results) {
+			go func() { results <- d.reserve(stage, unit) }()
+		}
+		var accepted int64
+		for range cap(results) {
+			if <-results {
+				accepted += unit
+			}
+		}
+		if accepted != want {
+			t.Fatalf("%s reserved %d, want %d", stage, accepted, want)
+		}
+	}
+	fill("admission", strictQueueBytes-outcomeReserveBytes)
+	if d.reserve("event", 1) {
+		t.Fatal("standalone event used completion headroom")
+	}
+	fill("outcome", outcomeReserveBytes)
+	if d.reserve("outcome", 1) || d.queuedBytes.Load() != strictQueueBytes {
+		t.Fatal("exceeded total budget")
+	}
+	d.queuedBytes.Add(-strictQueueBytes)
+	if !d.reserve("admission", unit) {
+		t.Fatal("released capacity not reusable")
+	}
+}
+
+func TestSaturatedJournalCanCompleteAdmittedWork(t *testing.T) {
+	pool := batchDatabase(t)
+	d := NewDurable(pool, nil)
+	ctx := t.Context()
+	e, err := d.Admit(ctx, Event{Method: "tools/call"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := strictQueueBytes - outcomeReserveBytes
+	d.queuedBytes.Store(busy)
+	if _, err = d.Admit(ctx, Event{Method: "tools/call"}); err == nil {
+		t.Fatal("new admission consumed reserve")
+	}
+	e.Status = "ok"
+	if err = d.Complete(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if d.queuedBytes.Load() != busy {
+		t.Fatal("reservation leaked")
+	}
+	var n int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM audit_events").Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestQueueAccountsForRetainedBytes(t *testing.T) {
+	e := Event{}
+	base := eventQueueBytes(e)
+	e.Ciphertext = make([]byte, 1, 8192)
+	e.ActorID = "actor"
+	e.ConversationGroupID = "group"
+	if eventQueueBytes(e)-base != 8192+10 {
+		t.Fatal("retained bytes missing from queue accounting")
+	}
+}

@@ -96,7 +96,16 @@ func WithProvider(ctx context.Context, slug string, d AccessDomain) context.Cont
 
 // Account for operation-owned provenance in both bounded writer queues.
 func eventQueueBytes(e Event) int64 {
-	n := int64(len(e.Ciphertext) + 4096)
+	// The fixed allowance covers bookkeeping. Charge variable metadata as
+	// well, including long identity and conversation fields. This is a queue
+	// budget, not a bound on process RSS or the SQL driver's buffers.
+	n := int64(4096 + cap(e.Ciphertext))
+	for _, v := range []string{e.Mode, e.Scope, e.Boundary, e.Direction, e.ParentOperationID, e.PayloadState,
+		e.EventID, e.OperationID, e.RequestID, e.TraceID, e.ActorType, e.ActorID, e.Issuer, e.Action, e.Target,
+		e.Stage, e.VirtualServer, e.AgentKey, e.ClientIP, e.Subject, e.Method, e.Tool, e.Upstream, e.Status, e.Reason,
+		e.ConversationID, e.RootConversationID, e.TurnID, e.ConversationGroupID, e.CorrelationStatus} {
+		n += int64(len(v))
+	}
 	if e.Access != nil {
 		n += int64(len(e.Access.Tenant) + len(e.Access.Origin) + 128 + len(e.Access.Domains)*256)
 	}

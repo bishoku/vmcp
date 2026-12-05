@@ -12,7 +12,15 @@ Outcomes are acknowledged before a normal tool result is returned. Completion us
 
 The external side effect and the audit outcome cannot be atomic. A crash immediately after admission may precede dispatch; a crash after dispatch may follow a successful side effect. Both leave detectable incomplete work. Recovery surfaces the persisted admission; it never automatically replays the tool or fabricates success. Authorization guards still apply before dispatch and retries. A denial after admission receives a denied outcome when persistence is available.
 
-Strict mode has no in-memory admission queue to overflow and no local disk to fill. Database pool exhaustion, database disk-full and durability acknowledgement failure block admission. The PostgreSQL fault-injection test models disk-full with SQLSTATE `53100`; it does not fill a real filesystem. Backup, replication, failover and physical disk-failure exercises remain deployment responsibilities and later operational phases.
+Each strict writer budgets 32 MiB for queued and flushing events together.
+The estimate includes bookkeeping, variable metadata and ciphertext capacity.
+Driver buffers and other process allocations can exceed this budget. New
+admissions and standalone events stop when accepting them would exceed
+28 MiB. Outcomes can use the full budget. The initial 4 MiB of headroom is
+shared. It cannot guarantee space, a database connection or timely commit
+for any particular outcome. Queueing never acknowledges persistence.
+
+There is no local spill file. Database pool exhaustion, database disk-full and durability acknowledgement failure block admission. The PostgreSQL fault-injection test models disk-full with SQLSTATE `53100`; it does not fill a real filesystem. Backup, replication, failover and physical disk-failure exercises remain deployment responsibilities and later operational phases.
 
 ## V3 journal writes
 
@@ -29,6 +37,12 @@ session default is off. The gateway waits for implicit commit, including any
 deferred errors. Inside an administrative transaction the outer commit remains
 the acknowledgement boundary. Admission and outcome still commit separately.
 One client statement can execute multiple database operations and triggers.
+
+The relax writer also submits a group of up to 200 events in one statement.
+Its acknowledgement remains best effort. A conflicting replay within the group
+or a database data or constraint error triggers individual retries to isolate
+invalid records. A full successful group uses one client statement including
+implicit commit, down from 200 appends plus BEGIN, SET LOCAL and COMMIT.
 
 Replay identity covers prepared metadata, ordered domains, ciphertext digest
 and expiry at PostgreSQL timestamp precision. Only the original outcome time

@@ -113,6 +113,8 @@ func (s *journalSQL) dependents(prefix string, rows [][]any, types []string, suf
 	s.WriteString(suffix)
 }
 
+var errBatchReplayConflict = errors.New("conflicting audit event replay in batch")
+
 func journalStatement(events []Event, resolveRevision bool) (string, []any, error) {
 	var s journalSQL
 	var domains, payloads [][]any
@@ -132,7 +134,7 @@ func journalStatement(events []Event, resolveRevision bool) (string, []any, erro
 		}
 		if previous, ok := seen[e.EventID]; ok {
 			if previous != digest {
-				return "", nil, errors.New("conflicting audit event replay in batch")
+				return "", nil, errBatchReplayConflict
 			}
 			continue
 		}

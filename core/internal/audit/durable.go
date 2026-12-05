@@ -151,6 +151,9 @@ type Sink interface {
 }
 
 func transient(err error) bool {
+	if errors.Is(err, errBatchReplayConflict) {
+		return false
+	}
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) {
 		return strings.HasPrefix(pe.Code, "08") || pe.Code == "40001" || pe.Code == "40P01" || pe.Code == "57P01" || pe.Code == "57P02" || pe.Code == "57P03" || pe.Code == "53300"
@@ -193,13 +196,37 @@ func (d *Durable) Stats() Counters {
 	return Counters{Mode: "strict", PendingBytes: d.queuedBytes.Load(), BlockedAdmissions: d.blocked.Load(), FailedWrites: d.failed.Load(), DeadLetters: d.dead.Load()}
 }
 
+const (
+	strictQueueBytes int64 = 32 << 20
+	// Leave room for several large completions when new work fills the queue.
+	// Shared byte headroom does not guarantee capacity for every in-flight call.
+	outcomeReserveBytes int64 = 4 << 20
+)
+
+// Charge queued and currently flushing events against the same limit.
+// Reject without a transient overcharge that could block a racing outcome.
+func (d *Durable) reserve(stage string, size int64) bool {
+	limit := strictQueueBytes
+	if stage != "outcome" {
+		limit -= outcomeReserveBytes
+	}
+	for {
+		used := d.queuedBytes.Load()
+		if size <= 0 || size > limit-used {
+			return false
+		}
+		if d.queuedBytes.CompareAndSwap(used, used+size) {
+			return true
+		}
+	}
+}
+
 func (d *Durable) groupPersist(ctx context.Context, e Event) error {
-	if len(batchFromTest(d)) == 0 && d.Pool == nil {
+	if d.Pool == nil {
 		return Persist(ctx, d.Pool, e)
 	}
 	size := eventQueueBytes(e)
-	if d.queuedBytes.Add(size) > 32<<20 {
-		d.queuedBytes.Add(-size)
+	if !d.reserve(e.Stage, size) {
 		return errors.New("strict audit queue capacity exceeded")
 	}
 	e.RawPayload = nil
@@ -229,8 +256,6 @@ func (d *Durable) groupPersist(ctx context.Context, e Event) error {
 	}
 }
 
-func batchFromTest(*Durable) []*persistReq { return nil }
-
 func (d *Durable) flushPendingBatches() {
 	for {
 		runtime.Gosched()
@@ -243,6 +268,7 @@ func (d *Durable) flushPendingBatches() {
 		n := min(len(d.pendingBatch), 64)
 		batch := make([]*persistReq, n)
 		copy(batch, d.pendingBatch[:n])
+		clear(d.pendingBatch[:n]) // Release completed payload references in the backing array.
 		d.pendingBatch = d.pendingBatch[n:]
 		d.batchMu.Unlock()
 
