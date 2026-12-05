@@ -40,7 +40,6 @@ kubectl wait --for=condition=Ready pod/db --timeout=90s
 for i in {1..60}; do kubectl exec db -- pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
 key=$(openssl rand -base64 32)
 common=(--env=VMCP_MCP_20260728=1 --env="VMCP_MASTER_KEY=$key")
-db='postgres:pod-test@db:5432/vmcp?sslmode=disable'
 run check "$image" "${common[@]}" --env=VMCP_DISPOSABLE_POD_TEST=1 --command -- sh -ec '
   while [ ! -f /package-ready ]; do sleep 1; done
   export POD_IP=$(hostname -i)
@@ -53,13 +52,27 @@ for i in {1..60}; do
   sleep 1
 done
 kubectl logs check | grep -q 'fixture ready'
-for node in fast slow; do
+gateway(){
+  local node=$1 db='postgres:pod-test@db:5432/vmcp?sslmode=disable'
   if [[ $node == slow ]]; then db='lag:lag-test@db:5432/vmcp?sslmode=disable'; fi
   run "$node" "$image" "${common[@]}" --env="VMCP_DATABASE_URL=postgres://$db" \
     --env=VMCP_EGRESS_ALLOW_CIDRS=10.244.0.0/16 --env=VMCP_COMPOSITE_MEMORY_MIB=128 --env=VMCP_COMPOSITE_MIN_IDLE=1 \
     --env=VMCP_REDIS_URL=redis://redis:6379/0 --env=VMCP_AUTH_MAX_STALE=5s --env=VMCP_HEALTH_INTERVAL=0 --command -- /gateway
+}
+for node in fast slow; do
+  gateway "$node"
   kubectl expose pod "$node" --port=8080
 done
+for i in {1..180}; do
+  kubectl logs check | grep -q 'replace fast pod now' && break
+  [[ $(kubectl get pod check -o jsonpath='{.status.phase}') != Failed ]] || exit 1
+  sleep 1
+done
+kubectl logs check | grep -q 'replace fast pod now'
+kubectl delete pod fast --grace-period=1 --timeout=30s
+kubectl exec check -- sh -ec 'until test -f /survived; do sleep 1; done'
+gateway fast
+kubectl exec check -- touch /replaced
 kubectl logs -f check
 kubectl logs check | grep -q -- '--- PASS: TestCompositePods'
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/check --timeout=15s

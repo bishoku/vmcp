@@ -351,4 +351,49 @@ func TestCompositePods(t *testing.T) {
 	setQuota(0, 0)
 	call("slow", true)
 	t.Log("direct and composite calls shared the pod slot in both directions and consumed exactly two shared Redis tokens across pods")
+
+	// Coordinate with the disposable cluster runner. Never retry an ambiguous
+	// operation after the provider has already received it.
+	before := hits.Load()
+	lost := make(chan error, 1)
+	go func() {
+		_, err := clients["fast"].CallTool(ctx, "customer", json.RawMessage(`{"id":"hold"}`))
+		lost <- err
+	}()
+	select {
+	case <-holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider never received interrupted call")
+	}
+	t.Log("replace fast pod now")
+	select {
+	case err := <-lost:
+		if err == nil {
+			t.Fatal("interrupted call succeeded")
+		}
+	case <-time.After(22 * time.Second):
+		t.Fatal("pod loss did not interrupt the call")
+	}
+	call("slow", true)
+	if hits.Load() != before+2 {
+		t.Fatal("unexpected provider replay")
+	}
+	if err := os.WriteFile("/survived", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(45 * time.Second); ; {
+		if _, err := os.Stat("/replaced"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("replacement pod was not created")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	wait("fast", ready)
+	call("fast", true)
+	if hits.Load() != before+3 {
+		t.Fatal("unexpected provider replay after replacement")
+	}
+	t.Log("surviving and replacement gateways served fresh calls without replay")
 }

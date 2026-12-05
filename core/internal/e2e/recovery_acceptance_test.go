@@ -9,14 +9,18 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/testdb"
@@ -106,6 +110,41 @@ func TestLogicalRecoveryAcceptance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Simulate an ambiguous external receipt. Preserve the delivery across
+	// backup and retry with exactly the same idempotency key after restore.
+	var available atomic.Bool
+	ids := make(chan string, 3)
+	sink := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case ids <- r.Header.Get("Idempotency-Key"):
+		default:
+			t.Error("unexpected extra delivery")
+		}
+		if !available.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer sink.Close()
+	sender, err := audit.NewExporter(pool, "recovery", sink.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender.Client = sink.Client()
+	if err := sender.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Persist(ctx, pool, audit.Event{Action: "recovery", Status: "ok", Time: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if more, err := sender.Step(ctx); err != nil || !more || len(ids) != 1 {
+		t.Fatal("expected failed delivery before backup", err)
+	}
+	first := <-ids
+	if first == "" {
+		t.Fatal("missing idempotency key")
+	}
 	backup := filepath.Join(output, "fixture.dump")
 	dump, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -179,12 +218,28 @@ func TestLogicalRecoveryAcceptance(t *testing.T) {
 		t.Fatalf("restored rows: %d", count)
 	}
 	restoreSeconds := time.Since(start).Seconds()
+	available.Store(true)
+	retry, err := audit.NewExporter(restored, "recovery", sink.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry.Client = sink.Client()
+	tag, err := restored.Exec(ctx, "UPDATE audit_deliveries SET next_attempt=now()")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("expected one restored pending delivery", err)
+	}
+	if more, err := retry.Step(ctx); err != nil || !more || len(ids) != 1 || <-ids != first {
+		t.Fatal("retry lost original identity", err)
+	}
+	if more, err := retry.Step(ctx); err != nil || more || len(ids) != 0 {
+		t.Fatal("acknowledged event was replayed", err)
+	}
 	data, err := os.ReadFile(backup)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256(data)
-	result := map[string]any{"kind": "logical backup, not PITR", "fixture_rows": count, "old_and_new_keys_decrypt": true, "wrong_row_and_tenant_rejected": true, "backup_seconds": backupSeconds, "restore_and_decrypt_seconds": restoreSeconds, "backup_sha256": hex.EncodeToString(hash[:]), "backup_bytes": len(data), "production_rpo_rto": "not measured", "application_http_functionality": "not tested"}
+	result := map[string]any{"kind": "logical backup, not PITR", "pending_delivery_retried_with_same_id": true, "fixture_rows": count, "old_and_new_keys_decrypt": true, "wrong_row_and_tenant_rejected": true, "backup_seconds": backupSeconds, "restore_and_decrypt_seconds": restoreSeconds, "backup_sha256": hex.EncodeToString(hash[:]), "backup_bytes": len(data), "production_rpo_rto": "not measured", "application_http_functionality": "not tested"}
 	encoded, _ := json.MarshalIndent(result, "", "  ")
 	if err = os.WriteFile(filepath.Join(output, "recovery.json"), encoded, 0600); err != nil {
 		t.Fatal(err)
