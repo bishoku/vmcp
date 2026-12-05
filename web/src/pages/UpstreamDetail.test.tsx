@@ -465,7 +465,9 @@ test('shows saved composite mappings without opening the connection editor', asy
   expect(screen.getByText(/Review required/)).toBeTruthy()
   expect(screen.getByText('lookup')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
-  expect(screen.queryByRole('button', { name: 'Edit upstream' })).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Edit upstream' })).toBeTruthy()
+  expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
+  expect(screen.queryByText('Authentication, TLS & headers')).toBeNull()
   expect(api.listTools).not.toHaveBeenCalled()
 })
 

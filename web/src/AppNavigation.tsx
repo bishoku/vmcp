@@ -67,6 +67,9 @@ function Brand() {
 }
 
 function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role'] }) {
+  const { pathname } = useLocation()
+  const inPlugins = pathname === '/plugins' || pathname.startsWith('/plugins/')
+  const inSection = (to: string) => inPlugins && to === '/upstreams'
   const paths = [
     '/virtual-servers',
     '/upstreams',
@@ -115,7 +118,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
                 className={({ isActive }) =>
                   clsx(
                     'group relative flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2 text-sm font-medium transition-colors',
-                    isActive
+                    isActive || inSection(to)
                       ? 'border-accent-100 bg-accent-50 text-accent-700 shadow-sm'
                       : 'border-transparent text-ink-muted hover:border-line hover:bg-canvas hover:text-ink',
                   )
@@ -125,7 +128,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
                   <>
                     <Icon aria-hidden="true" className="icon-navigation shrink-0" />
                     <span className="min-w-0 flex-1 truncate">{label}</span>
-                    {isActive && (
+                    {(isActive || inSection(to)) && (
                       <span
                         aria-hidden="true"
                         className="size-1.5 shrink-0 rounded-full bg-accent-500"
@@ -193,7 +196,13 @@ export default function AppNavigation({
   const setOpen = (value: boolean) => setMenu({ key: location.key, open: value })
   const current = groups
     .flatMap((group) => group.items)
-    .find((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`))
+    .find(
+      (item) =>
+        location.pathname === item.to ||
+        location.pathname.startsWith(`${item.to}/`) ||
+        (item.to === '/upstreams' &&
+          (location.pathname === '/plugins' || location.pathname.startsWith('/plugins/'))),
+    )
   useEffect(() => {
     const media = window.matchMedia('(min-width: 768px)')
     const closeOnDesktop = () => {

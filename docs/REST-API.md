@@ -18,8 +18,8 @@ The contract is [`api/openapi.yaml`](https://github.com/bishoku/vmcp/blob/main/a
 Platform administrators can register a CLI package in a fresh v3 installation.
 Open **Upstreams → Manage plugins → Upload plugin**. Select the CLI package,
 provide its HTTPS repository URL and choose tenant or team visibility.
-**Manage version** shows the requested limits, change history and affected
-tools, including virtual server aliases. See [gateway readiness](composite-embedded.md)
+**View version** shows the requested limits, change history and affected
+tools, including virtual server aliases. Use **Edit settings** to change availability or limits. See [gateway readiness](composite-embedded.md)
 for live execution status. GitOps import/export of packages remains pending.
 
 ```sh
@@ -73,8 +73,11 @@ New composite upstreams start disabled. Saving one records the exact package ver
 the selected subset of tools and the REST operation for each logical dependency.
 In **Upstreams → Add composite REST**, choose the owner and version, select
 tools and map every dependency. After saving, enable the upstream and select
-tools on a virtual server. Use **Edit mappings** to review and pin changes.
-**Refresh status** reads configuration again. The equivalent API workflow follows.
+tools on a virtual server. Use **Edit upstream** to review mappings or change
+**Enabled**. Save prompts for confirmation when availability changes. If both
+change, disabling happens before saving mappings and enabling happens afterward.
+Each write checks the saved revision. A partial failure keeps the remaining
+draft and reports which change succeeded. **Refresh** reads configuration again. The equivalent API workflow follows.
 
 1. Call `GET /composite-options?ownerTeam=crm` before creation. Omit the team for
    a tenant-wide composite. Use `GET /upstreams/{slug}/plugin-options` when editing.

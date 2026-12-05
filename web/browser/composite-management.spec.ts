@@ -13,6 +13,13 @@ test('upload a package, bind its tool, save and request publication', async ({ p
   }
   const plugin = {
     id: 'package-id',
+    uploadedBy: { id: 'admin' },
+    uploadedAt: '2026-01-01',
+    revision: 1,
+    settingsRevision: 1,
+    repository: 'https://git.example/team/repo',
+    abi: 'c1',
+    bindingEligible: true,
     name: 'accounts',
     version: '1.0',
     sha256: '1'.repeat(64),
@@ -96,8 +103,9 @@ test('upload a package, bind its tool, save and request publication', async ({ p
   await page.getByLabel('Admin token').fill('test-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByRole('link', { name: 'Manage plugins' }).click()
-  await page.getByRole('button', { name: 'Upload plugin' }).click()
+  await page.getByRole('link', { name: 'Upload plugin' }).click()
   await page.getByLabel('Repository URL').fill('https://git.example/team/repo')
+  await page.getByText(/Execution limits and instance pool/).click()
   await page.getByLabel('Use the gateway minimum idle setting').uncheck()
   await page.getByLabel('Minimum idle instances').fill('2')
   await expect(page.getByText(/Warm target: 128 MiB/)).toBeVisible()
@@ -107,17 +115,32 @@ test('upload a package, bind its tool, save and request publication', async ({ p
     buffer: Buffer.from('test fixture'),
   })
   await page.getByRole('button', { name: 'Upload package' }).click()
-  await expect(page.getByText('accounts 1.0 saved.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'accounts · 1.0' })).toBeVisible()
+  await expect(page).toHaveURL(/plugins\/versions\/package-id$/)
+  await page.getByRole('link', { name: 'Edit settings' }).click()
+  await expect(page).toHaveURL(/package-id\/edit$/)
+  await page.getByLabel('Memory (MiB)', { exact: true }).fill('128')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page.getByLabel('Memory (MiB)', { exact: true })).toHaveValue('128')
+  await page.getByRole('link', { name: 'Back to version' }).click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByRole('link', { name: 'All plugin versions' }).click()
   await page.getByRole('link', { name: 'Back to upstreams' }).click()
   await page.getByRole('link', { name: 'Add composite REST' }).click()
   await page.getByLabel('Identifier', { exact: true }).fill('summary')
   await page.getByLabel('Name', { exact: true }).fill('Summary')
-  await page.getByLabel('Plugin version').selectOption(plugin.id)
+  await page.getByRole('combobox', { name: 'Plugin version' }).selectOption(plugin.id)
   await page.getByRole('checkbox', { name: 'lookup' }).check()
   await page.getByLabel('REST upstream for customer').selectOption('source')
   await page.getByLabel('Operation for customer').selectOption('find')
-  await page.getByRole('button', { name: 'Create composite' }).click()
-  await page.getByRole('button', { name: 'Enable upstream' }).click()
-  await expect(page.getByText(/Publication requested/)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Disable upstream' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByRole('switch', { name: 'Enabled' }).check()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Enable upstream', exact: true })).toBeVisible()
+  expect(enabled).toBe(false)
+  await page.getByRole('button', { name: 'Enable upstream', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Edit upstream' })).toBeVisible()
+  expect(enabled).toBe(true)
 })

@@ -385,6 +385,10 @@ Relax modda her bağımlılık çağrısı ayrı bir işlem kimliğiyle iki olay
 - Relax modda süreç hazırlık sırasında ölürse başlangıç henüz kuyruğa girmemiş olabilir. Yanıt geldikten sonra adım tamamlanmadan süreç ölürse ayrı HTTP sonuç kanıtı yoktur. Strict modun kalıcı kabul ve bağımsız protokol kayıtları korunur.
 - Yönetim ekranı yalnızca yüklenmiş ve görünür olayları işlem ve üst işlem kimlikleriyle ilişkilendirir. Eski kayıtlar dönüştürülmez. Zaman çizelgesi kabul ile sonuç arasındaki duvar saati farkını mikrosaniye çözünürlüğünde gösterir. HTTP aralığı monotonic saatle ölçülür. Eksik çiftler tek nokta olarak görünür. Farklı makinelerin saat sapması sıralamayı etkileyebilir. Gövdeler seçimden sonra açık istekle yüklenir. Harici trace deposu gerekmez.
 
+## Composite yönetim ekranları
+
+Plugin listesi, yükleme, sürüm özeti ve ayarlar ayrı adresler kullanır. Liste filtreleri URL içinde korunur. Sürüm özeti araçları, kullanım yerlerini, limitleri ve geçmişi gösterir. Composite upstream diğer upstream türleriyle aynı başlığı ve taslak kaydetme çubuğunu kullanır. Durum değişikliği kayıtta onay ister. Kapatma önce, açma eşlemelerden sonra uygulanır. İki ayrı yazma işlemi aynı transaction içinde değildir. Kısmi başarıda son kayıtlı revizyonla devam edilir. Bu değişiklikler yönetim ekranıyla sınırlıdır.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.

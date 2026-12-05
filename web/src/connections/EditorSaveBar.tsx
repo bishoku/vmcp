@@ -9,6 +9,7 @@ export default function EditorSaveBar({
   onSave,
   onCancel,
   busyLabel = 'Saving…',
+  saveLabel = 'Save',
 }: {
   status: string
   detail: string
@@ -17,6 +18,7 @@ export default function EditorSaveBar({
   onSave: () => void
   onCancel: () => void
   busyLabel?: string
+  saveLabel?: string
 }) {
   return (
     <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 surface-card panel-inset py-4 shadow-floating">
@@ -38,7 +40,7 @@ export default function EditorSaveBar({
           onClick={onSave}
         >
           <Save aria-hidden="true" className="icon-inline" />
-          Save
+          {saveLabel}
         </Button>
       </div>
     </div>

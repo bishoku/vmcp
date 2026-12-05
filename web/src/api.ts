@@ -286,7 +286,13 @@ export interface PluginChange {
   revision: number
   changedAt: string
   actor: { id: string }
-  configuration: unknown
+  configuration: {
+    teamId?: string
+    scope: string
+    enabled: boolean
+    settings: PluginSettings
+    settingsRevision: number
+  }
 }
 export interface CompositeOptions {
   items: PluginOption[]

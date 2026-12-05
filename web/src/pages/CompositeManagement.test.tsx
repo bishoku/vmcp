@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { render as renderEditor, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { render } from '../test-utils'
@@ -92,10 +92,11 @@ test('admin can upload a team package with explicit limits', async () => {
       <Plugins />
     </MemoryRouter>,
   )
-  await screen.findByText('Manage version')
+  await screen.findByText('View version')
   fireEvent.click(screen.getByText('Upload plugin'))
   change(screen.getByLabelText('Repository URL'), plugin.repository)
-  change(screen.getByLabelText(/Owner scope/), 'crm')
+  change(screen.getByLabelText('Available to'), 'crm')
+  fireEvent.click(screen.getByText(/Execution limits and instance pool/))
   change(screen.getByLabelText('Memory (MiB)'), '32')
   const file = new File(['binary'], 'test.vmcp')
   fireEvent.change(screen.getByLabelText(/CLI package \(/), { target: { files: [file] } })
@@ -118,8 +119,10 @@ test('pool overrides distinguish explicit zero from inheritance and survive conf
       <Plugins />
     </MemoryRouter>,
   )
-  fireEvent.click(await screen.findByText('Manage version'))
+  fireEvent.click(await screen.findByText('View version'))
   expect(screen.getByText(/sales \/ customer/)).toBeTruthy()
+  expect(screen.queryByLabelText('Memory (MiB)')).toBeNull()
+  fireEvent.click(screen.getByText('Edit settings'))
   expect(screen.queryByLabelText(/Instance mode/)).toBeNull()
   const inherit = screen.getByLabelText(/Use the gateway minimum/)
   fireEvent.click(inherit)
@@ -169,13 +172,13 @@ test('the same dependency can select different operations per tool, and scope ch
   await screen.findByText(/customers · 1.2/)
   change(screen.getByLabelText('Identifier'), 'summary')
   change(screen.getByLabelText('Name'), 'Summary')
-  change(screen.getByLabelText(/Plugin version/), 'id')
+  change(screen.getByRole('combobox', { name: 'Plugin version' }), 'id')
   for (const name of ['account', 'overview']) fireEvent.click(screen.getByLabelText(name))
   for (const select of screen.getAllByLabelText(/REST upstream for/)) change(select, 'crm')
   change(screen.getAllByLabelText(/Operation for/)[0], 'first')
-  expect(screen.getByText('Create composite')).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
   change(screen.getAllByLabelText(/Operation for/)[1], 'second')
-  fireEvent.click(screen.getByText('Create composite'))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('Review mappings')
   expect(save.mock.calls[0][0].tools.map((t) => t.bindings[0].operation)).toEqual([
     'first',
@@ -206,14 +209,104 @@ test('review identifies stale operations and aliases, activation and replacement
   )
   await screen.findByText('Provider configuration changed')
   expect(screen.getByText('sales / customer')).toBeTruthy()
-  fireEvent.click(screen.getByText('Enable upstream'))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  fireEvent.click(await screen.findByText('Edit upstream'))
+  const toggle = screen.getByRole('switch', { name: 'Enabled' })
+  fireEvent.click(toggle)
+  expect(patch).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(confirm).toHaveBeenCalled())
+  expect(patch).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('Activation conflict')
   expect(patch).toHaveBeenCalledWith('summary', { enabled: true }, 7)
-  fireEvent.click(screen.getByText('Edit mappings'))
+  fireEvent.click(toggle)
   await screen.findByText('removed (unavailable)')
-  expect(screen.getByText('Save and pin mappings')).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
   change(screen.getByLabelText(/Operation for/), 'first')
-  fireEvent.click(screen.getByText('Save and pin mappings'))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('Mapping conflict')
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ slug: 'summary' }), 7)
+})
+
+test('version links preserve inventory filters and missing versions never open the uploader', async () => {
+  const first = render(
+    <MemoryRouter initialEntries={['/plugins?q=customers&status=enabled']}>
+      <Plugins />
+    </MemoryRouter>,
+  )
+  const link = await screen.findByRole('link', { name: 'View customers 1.2' })
+  expect(link.getAttribute('href')).toBe('/plugins/versions/id?q=customers&status=enabled')
+  fireEvent.click(link)
+  expect(screen.getByRole('link', { name: 'Edit settings' }).getAttribute('href')).toContain(
+    '/versions/id/edit',
+  )
+  fireEvent.click(screen.getByText('All plugin versions'))
+  expect(screen.getByLabelText('Search versions')).toHaveProperty('value', 'customers')
+  first.unmount()
+  render(
+    <MemoryRouter initialEntries={['/plugins/versions/missing/edit']}>
+      <Plugins />
+    </MemoryRouter>,
+  )
+  await screen.findByText(/This version is unavailable/)
+  expect(screen.queryByLabelText('Repository URL')).toBeNull()
+})
+
+test('disabling is confirmed and saved first, a failed mapping can retry with the new revision', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  const patch = vi
+    .spyOn(api, 'patchUpstream')
+    .mockResolvedValue({ ...upstream, enabled: false, version: 8 })
+  const save = vi.spyOn(api, 'saveComposite').mockRejectedValue(new Error('Mapping conflict'))
+  const initial = { ...saved, enabled: true }
+  const partial = vi.fn()
+  const view = (d: CompositeDraft) => (
+    <MemoryRouter>
+      <CompositeEditor saved={d} canToggle onPartial={partial} />
+    </MemoryRouter>
+  )
+  const { rerender } = renderEditor(view(initial))
+  await screen.findByText('removed (unavailable)')
+  change(screen.getByLabelText(/Operation for/), 'first')
+  fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+  const submit = screen.getByRole('button', { name: 'Save' })
+  fireEvent.click(submit)
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+  expect(patch).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(submit)
+  await screen.findByText('Availability saved. Mapping conflict')
+  expect(patch).toHaveBeenCalledWith('summary', { enabled: false }, 7)
+  expect(save).toHaveBeenCalledWith(expect.anything(), 8)
+  rerender(view(partial.mock.calls[0][0]))
+  fireEvent.click(submit)
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  expect(save).toHaveBeenLastCalledWith(expect.anything(), 8)
+  expect(patch).toHaveBeenCalledTimes(1)
+})
+
+test('activation failure keeps saved mappings and retries only activation', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const patch = vi.spyOn(api, 'patchUpstream').mockRejectedValue(new Error('Activation conflict'))
+  const next = { ...saved, version: 8, needsReview: false }
+  const save = vi.spyOn(api, 'saveComposite').mockResolvedValue(next)
+  const partial = vi.fn()
+  const view = (d: CompositeDraft) => (
+    <MemoryRouter>
+      <CompositeEditor saved={d} canToggle onPartial={partial} />
+    </MemoryRouter>
+  )
+  const { rerender } = renderEditor(view(saved))
+  await screen.findByText('removed (unavailable)')
+  change(screen.getByLabelText(/Operation for/), 'first')
+  fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+  const submit = screen.getByRole('button', { name: 'Save' })
+  fireEvent.click(submit)
+  await screen.findByText('Mappings saved. Activation conflict')
+  expect(patch).toHaveBeenCalledWith('summary', { enabled: true }, 8)
+  rerender(view(partial.mock.calls[0][0]))
+  fireEvent.click(submit)
+  await waitFor(() => expect(patch).toHaveBeenCalledTimes(2))
+  expect(save).toHaveBeenCalledTimes(1)
 })

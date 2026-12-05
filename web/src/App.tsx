@@ -167,7 +167,7 @@ function Application() {
               ) : (
                 <Routes>
                   <Route
-                    path="/plugins"
+                    path="/plugins/*"
                     element={
                       <ConfigurationRoute>
                         <Plugins />

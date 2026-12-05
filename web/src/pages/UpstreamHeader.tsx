@@ -1,0 +1,75 @@
+import type { ReactNode } from 'react'
+import { ChevronRight, Layers3, Pencil } from 'lucide-react'
+import { TagBadge } from '../Badge'
+import { Pill } from '../ui'
+import { primary } from '../styles'
+export default function UpstreamHeader({
+  slug,
+  title,
+  description,
+  version,
+  enabled,
+  editing,
+  canEdit,
+  onEdit,
+  close,
+  actions,
+  busy,
+}: {
+  slug?: string
+  title: string
+  description: string
+  version?: number
+  enabled: boolean
+  editing: boolean
+  canEdit: boolean
+  onEdit?: () => void
+  close: () => void
+  actions?: ReactNode
+  busy?: boolean
+}) {
+  return (
+    <header className="layout-stack">
+      <div className="flex items-center gap-2 text-xs text-ink-muted">
+        <button className="hover:text-accent-700" type="button" disabled={busy} onClick={close}>
+          Back to upstreams
+        </button>
+        <ChevronRight aria-hidden="true" className="icon-inline" />
+        <span className="break-all font-mono">{slug || 'new'}</span>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-5">
+        <div className="flex min-w-0 flex-[1_1_280px] items-start gap-4">
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-accent-500/15 bg-accent-50 text-accent-700">
+            <Layers3 aria-hidden="true" className="icon-hero" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="page-title break-words">{title}</h1>
+              <Pill status={enabled ? 'enabled' : 'disabled'} />
+              {version != null && <TagBadge label={`v${version}`} />}
+            </div>
+            <p className="page-description mt-1.5 max-w-2xl text-sm text-ink-muted">
+              {description}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {actions}
+          {!editing && canEdit && onEdit && (
+            <button className={primary} type="button" disabled={busy} onClick={onEdit}>
+              <Pencil aria-hidden="true" className="icon-inline" />
+              Edit upstream
+            </button>
+          )}
+        </div>
+      </div>
+      <p role="status" className="text-xs text-ink-muted">
+        {editing
+          ? 'Editing configuration. Changes apply only after Save.'
+          : canEdit
+            ? 'Read-only configuration. Choose Edit to make changes.'
+            : 'Read-only configuration. Editor access is required to make changes.'}
+      </p>
+    </header>
+  )
+}

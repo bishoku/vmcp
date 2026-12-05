@@ -128,7 +128,9 @@ Varsayılan derleyici TinyGo. Son komut yükleyeceğin dosyayı doğrudan sınar
 4. İlk denemede varsayılanları koru. `overview` en fazla dört REST çağrısı
    yapar ve iki çağrıyı paralel çalıştırır. Bellek tavanı 64 MiB, sıcak
    instance hedefi gateway'den devralındığında bu ortamda 1'dir.
-5. Kaydet. Paket yüklemek tek başına tool yayınlamaz.
+5. **Upload package** ile yükle. Sürüm detayında tool ve bağımlılıkları kontrol et.
+   Daha sonra **View version → Edit settings** üzerinden erişimi ve limitleri
+   değiştirebilirsin. Paket yüklemek tek başına tool yayınlamaz.
 
 ## 5. Composite upstream ve virtual server
 
@@ -143,7 +145,8 @@ Yüklediğin sürümü ve iki tool'u seç. Aynı isimli bağımlılığı her to
 | overview | payments | billing | payments | JSON sayı |
 | overview | risk | billing | risk | JSON metin |
 
-Kaydet ve composite upstream'i etkinleştir. Virtual server'a `account` ve
+**Save** ile kaydet. Yeni upstream devre dışı başlar. Detay ekranında
+**Edit upstream → Enabled → Save** ile etkinleştir ve onayla. Virtual server'a `account` ve
 `overview` ekle. İsim çakışırsa alias kullan. Virtual server'ı kaydet ve
 etkinleştir. Kimlik doğrulaması açıksa bu sunucuya yetkili bir agent key oluştur.
 İlk hazırlık sırasında tool kısa süre görünmeyebilir. [Gateway durumunda](http://127.0.0.1:18080/readyz)
