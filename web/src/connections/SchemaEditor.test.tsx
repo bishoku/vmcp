@@ -36,6 +36,7 @@ function Draft({ initial }: { initial?: Schema }) {
 }
 const open = () => fireEvent.click(screen.getByRole('button', { name: 'Edit response schema' }))
 async function generate(example: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Example JSON' }))
   fireEvent.change(screen.getByLabelText('Response example JSON'), { target: { value: example } })
   fireEvent.click(screen.getByRole('button', { name: 'Generate response schema' }))
   await screen.findByRole('button', { name: 'Expand all fields' })
@@ -85,6 +86,7 @@ test('merged example mismatches are visible; nullable field fixes response valid
 test('invalid examples and oversized schemas cannot replace the draft', async () => {
   render(<Draft initial={{ type: 'object' }} />)
   open()
+  fireEvent.click(screen.getByRole('button', { name: 'Example JSON' }))
   fireEvent.change(screen.getByLabelText('Response example JSON'), { target: { value: '{' } })
   fireEvent.click(screen.getByRole('button', { name: 'Generate response schema' }))
   await screen.findByText('Enter valid JSON.')
@@ -150,6 +152,7 @@ test('replacement requires confirmation and removes stale imported constraints',
     />,
   )
   open()
+  fireEvent.click(screen.getByRole('button', { name: 'Example JSON' }))
   fireEvent.change(screen.getByLabelText('Schema generation mode'), {
     target: { value: 'replace' },
   })
@@ -161,4 +164,36 @@ test('replacement requires confirmation and removes stale imported constraints',
     type: 'object',
     properties: { current: { type: 'integer' } },
   })
+})
+
+test('existing schemas open in Fields and a typed required field survives Apply', async () => {
+  render(<Draft initial={{ type: 'object' }} />)
+  open()
+  fireEvent.change(screen.getByLabelText('New field name'), { target: { value: 'amount' } })
+  fireEvent.change(screen.getByLabelText('New field type'), { target: { value: 'number' } })
+  fireEvent.click(screen.getByLabelText('New field required'))
+  fireEvent.click(screen.getByRole('button', { name: 'Add field' }))
+  expect(screen.getByLabelText('Response.amount type')).toHaveProperty('value', 'number')
+  fireEvent.change(screen.getByLabelText('New field name'), { target: { value: 'amount' } })
+  expect(screen.getByRole('button', { name: 'Add field' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByLabelText('New field name'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply schema' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(JSON.parse(screen.getByTestId('schema').textContent!)).toEqual({
+    type: 'object',
+    properties: { amount: { type: 'number' } },
+    required: ['amount'],
+  })
+})
+
+test('applying an example alone keeps the draft open until a schema is defined', async () => {
+  render(<Draft />)
+  open()
+  fireEvent.change(screen.getByLabelText('Response example JSON'), {
+    target: { value: '{"id":1}' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply schema' }))
+  await screen.findByText(/Generate a schema from the example/)
+  expect(screen.getByLabelText('Response example JSON')).toHaveProperty('value', '{"id":1}')
+  expect(api.validateRESTSchemas).not.toHaveBeenCalled()
 })

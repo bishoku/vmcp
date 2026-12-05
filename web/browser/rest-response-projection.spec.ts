@@ -71,7 +71,7 @@ for (const fixture of fixtures.slice(0, 2))
           .click()
         await operation.getByRole('button', { name: 'Edit response schema', exact: true }).click()
         const schema = page.getByRole('dialog', { name: 'Response schema', exact: true })
-        await schema.getByRole('button', { name: 'Fields', exact: true }).click()
+        await schema.getByRole('button', { name: 'Returned fields', exact: true }).click()
         return { operation, schema }
       }
       await page.goto('/upstreams/nested-rest')

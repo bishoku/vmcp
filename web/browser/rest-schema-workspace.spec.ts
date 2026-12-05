@@ -78,6 +78,7 @@ for (const width of [390, 1440])
     await expect(schema).not.toBeVisible()
     await expect(operation).toBeVisible()
     await operation.getByRole('button', { name: 'Edit response schema', exact: true }).click()
+    await schema.getByRole('button', { name: 'Example JSON' }).click()
     await schema
       .getByLabel('Response example JSON', { exact: true })
       .fill('{"record149":{"amount":null}}')

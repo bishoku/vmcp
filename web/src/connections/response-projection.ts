@@ -149,10 +149,37 @@ export function displayPath(schema: unknown, path: FieldPath): string {
       display += '[]'
       current = projectionObject(current).items
     }
-    display += /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
-      ? `${display ? '.' : ''}${name}`
-      : `[${JSON.stringify(name)}]`
+    display = appendName(display, name)
     current = projectionObject(projectionObject(current).properties)[name]
   }
   return display
+}
+
+function appendName(display: string, name: string) {
+  return (
+    display +
+    (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+      ? `${display ? '.' : ''}${name}`
+      : `[${JSON.stringify(name)}]`)
+  )
+}
+
+// Keep ancestors visible when a nested path (including array notation) matches.
+export function matchesField(value: unknown, path: string, query: string, depth = 0): boolean {
+  if (!query) return true
+  if (depth > 64) return false
+  const node = projectionObject(value)
+  if (
+    [path, node.description, node.type].some((v) =>
+      String(v ?? '')
+        .toLowerCase()
+        .includes(query),
+    )
+  )
+    return true
+  if (containerType(node) === 'array')
+    return matchesField(node.items, path + '[]', query, depth + 1)
+  return Object.entries(projectionObject(node.properties)).some(([name, child]) =>
+    matchesField(child, appendName(path, name), query, depth + 1),
+  )
 }

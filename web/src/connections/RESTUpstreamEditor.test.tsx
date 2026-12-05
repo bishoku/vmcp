@@ -180,6 +180,8 @@ test('response schema and projection are applied together', async () => {
     target: { value: '{"id":1,"secret":"hidden"}' },
   })
   fireEvent.click(schema.getByRole('button', { name: 'Generate response schema' }))
+  await schema.findByRole('button', { name: 'Expand all fields' })
+  fireEvent.click(schema.getByRole('button', { name: 'Returned fields' }))
   await schema.findByRole('button', { name: 'Selected fields only' })
   fireEvent.click(schema.getByRole('button', { name: 'Selected fields only' }))
   fireEvent.click(schema.getByLabelText('Return field secret'))
@@ -487,4 +489,22 @@ test('root array argument is editable and must not shadow a path parameter', asy
   expect(
     JSON.parse(screen.getByTestId('rest-draft').textContent!).operations[0].bodyArgumentName,
   ).toBe('items')
+})
+
+test('parameter filters keep edits visible and adding clears filters', () => {
+  render(<Draft />)
+  const editor = edit()
+  const add = () => fireEvent.click(editor.getByRole('button', { name: 'Add query parameter' }))
+  fireEvent.click(editor.getByRole('button', { name: 'Parameters (0)' }))
+  add()
+  const filter = editor.getByLabelText('Filter parameters')
+  fireEvent.change(filter, { target: { value: 'issues' } })
+  fireEvent.change(editor.getByLabelText('Parameter 1 name'), { target: { value: 'limit' } })
+  expect(editor.getByRole('group', { name: 'Parameter 1' })).toBeTruthy()
+  fireEvent.change(filter, { target: { value: 'path' } })
+  expect(editor.queryByRole('group', { name: 'Parameter 1' })).toBeNull()
+  add()
+  expect(filter).toHaveProperty('value', 'all')
+  expect(editor.getByLabelText('Parameter 1 name')).toHaveProperty('value', 'limit')
+  expect(document.activeElement).toBe(editor.getByLabelText('Parameter 2 name'))
 })

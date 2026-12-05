@@ -401,6 +401,8 @@ REST listesi ile sanal sunucunun seçili araçları ve kayıtlı yetenekleri, y�
 
 Sanal sunucuda araç düzenlemeleri kaynak ve araç kimliğiyle eşleşir. Filtreler ve sayfalama kaydedilen seçimi daraltmaz. Filtreler temizlendiğinde sürükleme veya sıra numarasıyla taşıma kullanılabilir. Kayıtlı yetenekler görünümü keşif, açıklama değişikliği ve onay durumlarını gösterir. Çalışma anındaki erişim denetimi değişmez.
 
+Operasyon düzenleyicisinde parametre filtreleri yalnızca görünümü değiştirir. İstek ve yanıt şemaları örnek JSON, alan ağacı veya JSON Schema üzerinden düzenlenebilir. Yanıtta araca dönecek alanlar ayrı seçilir. Önizleme mevcut alan seçimi kurallarını kullanır. Son seçimin kaldırılması kendiliğinden tam yanıta geçmez. Şema değişiklikleri önce operasyon taslağına uygulanır ve upstream kaydedildiğinde yayımlanır. Bu düzenlemeler çağrı yoluna SQL erişimi eklemez.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.
