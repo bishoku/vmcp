@@ -1,6 +1,6 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5’in kalan işleri sürüm öncesine ertelendi. Güncel çalışma Composite REST hazırlığı. İlk referans `e492bec` (P2-A).
+**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5’in kalan işleri sürüm öncesine ertelendi. Güncel çalışma çağrı altyapısının sadeleştirilmesi. İlk referans `e492bec` (P2-A).
 [Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
 [okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
 
@@ -18,7 +18,7 @@ Faz 2 bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile ba
 
 Bir tool çağrısının beklediği veritabanı işini azaltırken hangi işlemin, kimin adına, hangi yetki ve konfigürasyonla kabul edildiğini ve nasıl sonuçlandığını kanıtlayabilmeliyiz. Operatör bir kesintiden sonra sonucu bilinmeyen işlemleri bulabilmeli. Geçmiş erişim sınırları ekip değişikliklerinden etkilenmemeli.
 
-Öneri PostgreSQL üzerinde yalnızca ekleme yapılan bir audit günlüğü, toplu kalıcı yazım ve ayrı okuma modelleridir. Major sürüm veri modelini değiştirmeye izin verir. Mevcut güvenlik garantileri ve geçmiş kanıtlar geçişin kabul koşullarıdır. Composite REST hazırlığı ayrı bir çalışma alanıdır. Agent erişimi virtual server üzerinden devam eder.
+Öneri PostgreSQL üzerinde yalnızca ekleme yapılan bir audit günlüğü, toplu kalıcı yazım ve ayrı okuma modelleridir. Major sürüm veri modelini değiştirmeye izin verir. Mevcut güvenlik garantileri ve geçmiş kanıtlar geçişin kabul koşullarıdır. Agent erişimi virtual server üzerinden devam eder.
 
 ## Neden değiştiriyoruz?
 
@@ -262,7 +262,7 @@ aynı senaryoda doğruluyor. PostgreSQL yedeği teslim durumunu da içeriyor.
 
 ### Faz 4 backlog
 
-Bu işler Composite REST hazırlığını engellemiyor. Faz 6 sürüm değerlendirmesinde
+Bu işler çağrı altyapısındaki iyileştirmeleri engellemiyor. Faz 6 sürüm değerlendirmesinde
 yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
 
 - [ ] **B4.1 — Büyük günlüklerde sorgu maliyeti.** Hedef hacimde eksik
@@ -278,12 +278,10 @@ yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
   kaybını ve dönüş süresini önceden belirlenen hedeflerle karşılaştır.
   PostgreSQL yedek testi bu senaryoyu kapsamıyor.
 
-## Composite REST öncesi önerilen sıra
+## Çağrı altyapısı
 
-P0 mevcut çağrı yoluna uygulandı. P1 tasarım önerisidir. Aktif ürün yolu virtual server üzerinden
-`tools/call` olarak kalır. Bir kez çözülen dış tool kendi izinli REST
-bağımlılıklarını aynı çağrı içinde kullanır. Yeni giriş kanalı, dahili HTTP
-döngüsü veya alt operasyonları agent kataloğuna ekleme gereği yoktur.
+P0 ve P1 mevcut virtual server, REST, MCP ve yönetim akışlarını kapsıyor.
+Agent erişimi virtual server üzerinden devam ediyor.
 
 ### P0 — Yetki, oturum ve hedef hazırlığı
 
@@ -304,41 +302,52 @@ döngüsü veya alt operasyonları agent kataloğuna ekleme gereği yoktur.
    kullanıyor. Hedef çağrısı üst süre sınırına ve iptaline uyuyor.
    [runREST](core/internal/virtual/rest_execution.go) sağlayıcıyı hedef
    üzerinden belirliyor. Kimlik doğrulanmış çağırandan geliyor. Mevcut PII
-   kontrolleri tool sınırında kalıyor. Plugin'e aktarılacak ara değerlerin
-   ayrıca denetlenmesi P1 kapsamında.
+   kontrolleri tool sınırında kalıyor.
 
 [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) normal REST ve MCP
 çağrılarında mevcut sınırları koruyor. Isınmış agent key çağrısında relax
 için ön planda oturumlu 1, stateless 0 SQL var. Arka plan audit yazımları
 ayrı. Strict REST metadata için 3/2, içerik açıkken 5/4 SQL ölçüldü.
 Uzun çağrılarda süre dolumu, yeniden bağlantı, tekrar deneme ve JWT iptal
-sorguları ek okuma gerektirebilir. Bu sayılar composite alt adımlarının
-kalıcı audit maliyetini kapsamıyor.
+sorguları ek okuma gerektirebilir.
 
-### P1 — Plugin öncesi sözleşme ve küçük doğrulama
+### P1 — Bağımlılıklar, yetki kuralları ve işlem kayıtları
 
-- Snapshot hazırlanırken izinli bağımlılığı upstream kimliği, operasyon adı
-  ve beklenen girdi/projeksiyon sözleşmesiyle çöz. Şema veya yetki değişince
-  eski bağlamayı sessizce kullanma. Gizli ayar içeren REST kaynak hash'ini
-  yayınlanabilir sözleşme kimliği olarak kullanma.
-- Yayınlanan üst tool yetkisi, hedef sahibinin açık kullanım izni ve hedefin
-  çağrı politikası birlikte gerekli. İlk sürümde açıkça salt okunur REST
-  operasyonlarıyla sınırla. Etkileşimli alt onay isteyen hedefi reddet.
-  İzinli alan aktarımını iki hedef arasında da denetle. Plugin URL, ham
-  kimlik bilgisi ya da serbest header seçemez.
-- [Observe](core/internal/audit/runtime.go) bugün upstream içerik yakalama
-  kapalıyken alt olay üretmiyor. Composite adımının metadata kaydını içerikten
-  bağımsız tanımla. Üst işlem, adım, gerçek sağlayıcı ve sonuç ilişkilensin.
-  Aynı HTTP denemesini iki kez yazma. Strict kalıcılık maliyetini açıkça ölç.
-  Relax altında içerik atlandığında neden görünür kalsın. Normal REST için
-  yeni zorunlu kayıt ekleme.
-- Sadece testte iki sahte hedefle sıralı, paralel ve koşullu akış çalıştır.
-  Toplam süre, çağrı sayısı, eşzamanlılık ve veri boyutunu sınırla. Güvenlik
-  ihlali zorunlu duruş olsun. Bu deney için üretimde ikinci bir motor açma.
+- **Yayın yetkisi.** Snapshot yükleyicisi güncel ekip sahipliğini upstream
+  ve proje ile birlikte okuyor. Tool izni, virtual server kimliği, upstream
+  kimliği ve orijinal operasyon adı üzerinden eşleşiyor. Alias değişikliği
+  izni taşımıyor. Bir tool için verilen izin aynı upstream'in diğer
+  tool'larını, katalog nesnelerini veya talimatlarını açmıyor. Tarihsel audit
+  erişimi ayrı kalıyor. Tool indeksi filtrelemeden sonra bir kez kuruluyor.
+- **Çağrı yetkisi.** [Yetki planı](core/internal/invocation/plan.go) her
+  snapshot için üst kural ile operasyon kuralını birleştiriyor. Katalog,
+  SSE ön kontrolü ve çağrı aynı kurala bakıyor. Salt okunur sınıflandırması
+  işletmecinin kuralından geliyor. Kimlik servisi ilk sırada çalışıyor.
+  Aynı servis onay da veriyorsa her aşamada bir kez çağrılıyor. Diğer
+  servisler ham caller context almıyor. Kullanıcı kimliği, step-up, onay
+  kararı ve tekrar koruması her çağrıda değerlendiriliyor.
+- **REST hazırlığı.** Kaynak doğrulandıktan sonra tenant, URL, header ve
+  kaynak özeti değişmemişse derlenen REST tanımı korunuyor. Yetki planı
+  yine yenileniyor. [İstek hazırlığı](core/internal/restapi/execute.go)
+  operasyonu bir kez seçiyor. Önizleme ve audit, doğrulanmış gövdeyi
+  HTTP akışından geri okumadan kullanıyor.
+- **İşlem kaydı.** [Ortak audit yaşam döngüsü](core/internal/audit/observation.go)
+  her gerçek protokol denemesine ayrı işlem kimliği veriyor. Üst işlem,
+  sağlayıcı ve politika revizyonu korunuyor. REST durum kodunu doğrudan
+  bildiriyor. MCP kendi sonucunu aynı modele çeviriyor. İlgili kapsamda
+  iki yön de kapalıysa ek kayıt veya payload hazırlığı yok. Tek yön açıkken
+  kabul ve sonuç birlikte kalıyor. Yeni zorunlu SQL yazımı eklenmedi.
 
-WASM/ABI, SDK, imzalı paket dağıtımı, digest sabitleme, iptal, yeni upstream
-türü ve yönetim ekranları özellik geliştirmesine aittir. Bu hazırlık tek
-başına v3.0.0 için plugin yayın taahhüdü oluşturmaz.
+[Ölçümler ve tekrar çalıştırma](benchmark/audit/INVOCATION.md) snapshot
+yenileme maliyetini, çağrı başına SQL sınırlarını ve yerel mikro ölçümleri
+ayrı gösteriyor.
+
+### Ayrı ürün çalışması
+
+Composite REST için operasyon bağlama, hedefler arası veri aktarım izni,
+ara sonuç maskeleme, koşullu ve paralel yürütme, toplam bütçeler ve adım
+görünürlüğü ayrıca tasarlanacak. Yeni upstream türü, plugin çalışma ortamı,
+SDK ve paket dağıtımı bu altyapı değişikliklerinin kapsamı dışında.
 
 ## Faz 5 backlog — Sürüm öncesi trafik geçişi
 
