@@ -1,6 +1,6 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — Faz 4 başladı. İlk referans `e492bec` (P2-A).
+**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5 başladı. İlk referans `e492bec` (P2-A).
 [Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
 [okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
 
@@ -122,7 +122,7 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | 1. Sözleşme ve referans ölçümü | [Karar ve güvenlik sözleşmesi](maintainer/V3_AUDIT_BASELINE.md), [tekrarlanabilir benchmark](benchmark/audit/README.md). Küçük/büyük içerik, uzak DB gecikmesi, sabit trafik, yük, SQL, WAL, alan ve hata ölçümleri. Mevcut garanti ve belirsizlikler kayıtlı. |
 | 2. Temiz kurulum ve journal | Şema, yazıcı ve okuma yetkisi prototipi. Replay, tenant izolasyonu, erişim transferi, şifreleme ve crash testleri geçmeden varsayılan yapılmaz. |
 | 3. Sıcak yol | Aynı güvenlik sınırında atomik batch, havuz ve backpressure. Eşdeğerliği kanıtlanan yazımlar gruplanır. Faz 1 ile aynı yükte karşılaştırılır. |
-| 4. Okuma ve işletim | Audit ekranları, arama, korelasyon, export, makbuzlar, legal hold, retention, anahtar rotasyonu ve arşiv. Gecikme ve yeniden oluşturma tatbikatı. |
+| 4. Okuma ve işletim | Audit ekranları, arama, korelasyon, export, makbuzlar, legal hold, retention, anahtar rotasyonu ve PostgreSQL yedeğinden dönüş. İlave ölçümler ve harici arşiv tatbikatı aşağıdaki backlog’da. |
 | 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
 | 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
@@ -260,14 +260,36 @@ Gövde başka bir tenant'a aitse okuma ve teslim engelleniyor.
 saklama korumasını, anahtar rotasyonunu, yetki iptalini ve yeniden teslimi
 aynı senaryoda doğruluyor. PostgreSQL yedeği teslim durumunu da içeriyor.
 
-### Faz 4 kalan işler
+### Faz 4 backlog
 
-1. Eksik sonuç ve uzun konuşma sorgularının maliyetini hedef hacimde ölç.
-   Yazıcı gecikmesini, gönderilemeyen istekleri ve audit kaybını ayrı izle.
-2. Birden çok düğümde sürekli yazım, geç commit, saklama ve exporter
-   kesintisini birlikte yük altında sına. Birikimin erime süresini ölç.
-3. Harici değiştirilemez arşivden yeniden oluşturmayı, bütünlük kontrolünü
-   ve hedef ortamda kabul edilebilir veri kaybı ve dönüş süresini doğrula.
+Bu işler Faz 5’e geçişi engellemiyor. Faz 6 sürüm değerlendirmesinde
+yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
+
+- [ ] **B4.1 — Büyük günlüklerde sorgu maliyeti.** Hedef hacimde eksik
+  sonuçları ve uzun konuşmaları ölç. Okuma ve eşzamanlı yazma için p95/p99,
+  taranan satır ve SQL sayılarını karşılaştır. Gönderilemeyen istekleri
+  audit kaybından ayrı raporla.
+- [ ] **B4.2 — Kesinti sonrası teslimat.** Birden çok düğüm yazarken
+  exporter'ı durdurup yeniden başlat. Geç commit ve saklama temizliğini
+  aynı yükte çalıştır. Beklenen olay kimliklerini makbuzlarla karşılaştır,
+  kayıp ve tekrarları say, birikimin erime süresini kaydet.
+- [ ] **B4.3 — Harici arşivden kurtarma.** Değiştirilemez arşivden izole
+  ortama dön. Bütünlüğü ve eksik kayıtların tespitini doğrula. Ölçülen veri
+  kaybını ve dönüş süresini önceden belirlenen hedeflerle karşılaştır.
+  PostgreSQL yedek testi bu senaryoyu kapsamıyor.
+
+## Faz 5 ilerlemesi
+
+[Kurulum komutunu](core/cmd/migrate/main_test.go) boş PostgreSQL 17
+veritabanında sınadık. Aynı hedefte tekrar kurulum başarılı oldu. Yanlış
+tenant ile deneme reddedildi. İki durumda da tenant kimliği ve örnek audit
+kaydı korundu. Tam ve kısmi v2 kurulumlarını reddetme ve başarısız kurulumu
+yeniden deneme dahil seçili testler iki kez `-race` ile geçti.
+
+Sırada [trafik geçişi](docs/Deployment.md#v3-installation-boundary) öncesinde
+v3 yapılandırmasını, izinleri ve audit teslimini doğrulamak var. Ardından
+ayrı v2 ve v3 ortamlarında geçiş ve geri dönüş tatbikatında bekleyen işleri,
+yinelenen dış etkileri ve iki tarafta korunan kanıtları kontrol edeceğiz.
 
 ## Geliştirme akışı
 
