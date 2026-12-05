@@ -31,6 +31,18 @@ func measureJournalLayout(t *testing.T, e *env) {
 			t.Fatal(err)
 		}
 	}
+	// Optimistic bound before charging a shared row, its key, index and joins.
+	// Count only identical identity snapshots within the same operation.
+	var repeated float64
+	scan(`WITH groups AS (
+ SELECT count(*) n, sum(pg_column_size(actor_type)+coalesce(pg_column_size(actor_id),0)+
+ coalesce(pg_column_size(issuer),0)+coalesce(pg_column_size(subject),0)+
+ coalesce(pg_column_size(agent_key),0)+coalesce(pg_column_size(client_ip),0)+
+ pg_column_size(tenant_id)) bytes
+ FROM audit_events WHERE operation_id IS NOT NULL
+ GROUP BY operation_id,actor_type,actor_id,issuer,subject,agent_key,client_ip,tenant_id
+ ) SELECT coalesce(sum(bytes*(n-1)/n)::float8/nullif(sum(n),0),0) FROM groups`, &repeated)
+	t.Logf("LAYOUT repeated identity upper bound %.2f bytes/event before shared storage", repeated)
 	var original, packed, coded string
 	var columns, texts int
 	// Pin the Phase 2 order so this comparison remains reproducible after packing.

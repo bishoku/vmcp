@@ -132,14 +132,30 @@ Strict yazıcıda sonuçlar için 32 MiB bütçenin son 4 MiB bölümünü ayır
 Bu ilk değer yük altında doğrulanmalı. Relax yazıcı başarılı bir grubu tek
 SQL ifadesiyle kaydediyor. Kabul ve sonuç için ayrı kalıcılık sınırları sürüyor.
 
-Yerel doğrulamada PostgreSQL ve Redis ile Go race testleri, SQL bütçeleri ve
-auditbench etiketli go vet geçti. Kuyruk, replay ve export odaklı testler altı
-kez geçti. Kafka, RabbitMQ, WireMock ve sabitlenmiş web SDK bağımlılıkları
-olmadığı için altı entegrasyon testi atlandı.
+Yerel doğrulamada PostgreSQL ve Redis ile Go race testleri, SDK uyumluluk
+matrisi, SQL bütçeleri ve auditbench etiketli go vet geçti. Kritik testler dört
+kez tekrarlandı. Helm testleri, Compose doğrulaması, web biçim kontrolleri,
+lint, build ve 34 audit arayüz testi geçti. Kafka, RabbitMQ ve WireMock
+gerektiren beş test atlandı. Doygunluk deneyindeki kayıp aşağıda ayrıca kayıtlı.
 
-Faz açık. Sırada havuz rekabeti, kuyruk bekleme süresi, tenant kaynak paylaşımı,
-uzak PostgreSQL ve sürekli büyük içerik yükü var. Havuz ayırma kararını
-gecikme, reddedilen kabul ve eksik sonuç ölçümlerine göre vereceğiz.
+[Faz 3 sıcak yol sonuçları](benchmark/audit/PHASE3.md) varsayılan mod,
+havuz izolasyonu, kuyruk baskısı, içerik sıkıştırması ve ortak metadata
+kararlarını kapsar. Her iki düzlemde varsayılan artık **relax**. Açık politika
+önceliklidir. Kalıcı kabul ve yönetim değişikliğiyle atomik audit gereken
+kurulumlar strict seçmelidir. Relax modunda kuyruk dolması veya süreç kaybı
+audit boşluklarına yol açabilir.
+
+Genel bağlantı bütçesinden isteğe bağlı olarak bir veya iki bağlantı ayrılabilir.
+Strict yeni kabul için kapasite yoksa hemen reddeder. Relax büyük grupları
+yaklaşık 2 MiB'de yazar. Büyük maskelenmiş gövdeler küçülüyorsa şifreleme
+öncesi Zstandard ile sıkıştırılır. Ortak kimlik tablosu şimdilik eklenmedi.
+
+**Açık yük riski.** Zor sıkıştırılan büyük içerikte sekiz istemcili doygunluk
+testinde relax 2794 olay kaybetti. Aynı testte strict kanıtları korudu.
+Bu sınır sürüm değerlendirmesinde görünür kalmalı.
+
+Faz açık. Uzak PostgreSQL, uzun süreli doygunluk, gerçekçi kimlik ve içerik
+dağılımları, çok node ve işletim eşikleri ayrıca doğrulanmalı.
 
 ## Geliştirme akışı
 

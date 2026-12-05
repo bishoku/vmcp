@@ -1,4 +1,6 @@
-# Strict audit reference workload
+# Audit reference workload
+
+See [Phase 3 hot path and overload results](PHASE3.md). The benchmark defaults to strict for historical comparisons. The product defaults to relax.
 
 See the [Phase 2 journal comparison](JOURNAL.md) and the [Phase 3 column and workload measurements](COLUMNS.md) for the v3 results.
 
@@ -6,6 +8,7 @@ Run from the repository root with Docker, Bash and the Go version in core/go.mod
 
 ```sh
 scripts/benchmark-audit.sh
+VMCP_AUDIT_BENCH_MODE=relax scripts/benchmark-audit.sh '^(session|stateless|fixed|large-random-fixed)$'
 VMCP_AUDIT_BENCH_SECONDS=20 scripts/benchmark-audit.sh '^fixed$'
 scripts/benchmark-audit.sh '^(session|stateless)(-capture)?$'
 ```
@@ -23,7 +26,7 @@ loopback REST fixture with a pinned snapshot, one agent key per worker and a
 64-connection request pool. Initialization and one warmup per client precede
 measurement. Metadata remains enabled throughout. Capture enables both directions
 at both scopes with a 1 MiB limit. The response field is 16 bytes except for
-large (128 KiB repeated ASCII, eight workers, capture enabled). It appears in
+the large profiles (128 KiB, eight workers, capture enabled). Large repeats ASCII. Large-random uses base64 random bytes and large-random-fixed schedules that workload at 100 calls/s. It appears in
 both structured and text output. This is a synthetic content distribution.
 
 Single-worker profiles use sessions unless named stateless. Concurrent profiles
@@ -31,7 +34,7 @@ use 64 session workers. These closed loops wait for each response. Delayed adds
 2 ms per client database socket write, including connection setup. It approximates
 sensitivity to network costs. Fixed schedules 1,200 arrivals/s with capture,
 64 session workers and 128 waiting slots. Latency starts at scheduled arrival
-and throughput includes drain. An overflow counts as a drop and fails the run.
+and throughput includes completion of scheduled calls. Relax measures the subsequent journal drain separately in DrainMS. SQL and storage include that drain. AuditDropped counts lost events and fails the run. QueueMeanMS measures strict wait before batch execution. An overflow counts as a drop and fails the run.
 
 ## Reading the output
 

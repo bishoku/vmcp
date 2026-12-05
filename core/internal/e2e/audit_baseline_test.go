@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -66,6 +68,8 @@ func TestAuditBaseline(t *testing.T) {
 		{"concurrent", false, false, 64, 16, 0, 0},
 		{"concurrent-capture", false, true, 64, 16, 0, 0},
 		{"large", false, true, 8, 128 << 10, 0, 0},
+		{"large-random", false, true, 8, 128 << 10, 0, 0},
+		{"large-random-fixed", false, true, 8, 128 << 10, 0, 100},
 		{"delayed", false, false, 1, 16, 2, 0},
 		{"delayed-capture", false, true, 1, 16, 2, 0},
 		{"fixed", false, true, 64, 16, 0, 1200},
@@ -83,6 +87,13 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	e := setup(t)
 	var dispatches atomic.Int64
 	data := strings.Repeat("x", p.ResponseFieldBytes)
+	if strings.HasPrefix(p.Name, "large-random") {
+		raw := make([]byte, p.ResponseFieldBytes*3/4)
+		if _, err := rand.Read(raw); err != nil {
+			t.Fatal(err)
+		}
+		data = base64.RawStdEncoding.EncodeToString(raw)
+	}
 	body := []byte(`{"data":"` + data + `"}`)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		dispatches.Add(1)
@@ -111,7 +122,14 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap.Audit.Mode = "strict"
+	mode := os.Getenv("VMCP_AUDIT_BENCH_MODE")
+	if mode == "" {
+		mode = "strict"
+	}
+	if mode != "strict" && mode != "relax" {
+		t.Fatal("invalid benchmark mode")
+	}
+	snap.Audit.Mode = mode
 	// The virtual response includes both text and structured content.
 	snap.Audit.MaxPayloadBytes = 1 << 20
 	for _, scope := range []string{"virtual", "upstream"} {
@@ -170,10 +188,30 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 		}
 		clients[i] = c
 	}
+	drain := func() {
+		deadline := time.Now().Add(15 * time.Second)
+		for recorder.Stats().Pending != 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if s := recorder.Stats(); s.Pending != 0 || s.Dropped != 0 || s.FailedWrites != 0 {
+			t.Errorf("journal did not drain cleanly: %+v", s)
+		}
+	}
+	drain()
+	initial := recorder.Stats()
 	before := auditStorage(t, e)
 	stats := pool.Stat()
 	q, w, l, d := queries.queries.Load(), writes.Load(), tracked.loads.Load(), dispatches.Load()
 	r := runAuditLoad(clients, invoke, seconds, p.TargetRPS)
+	drainStart := time.Now()
+	drain()
+	r.DrainMS = float64(time.Since(drainStart)) / 1e6
+	r.Mode = mode
+	r.AuditDropped = recorder.Stats().Dropped
+	final := recorder.Stats()
+	if n := final.Dequeued - initial.Dequeued; n > 0 {
+		r.QueueMeanMS = float64(final.QueueWaitNanos-initial.QueueWaitNanos) / 1e6 / float64(n)
+	}
 	end := pool.Stat()
 	r.SQL = queries.queries.Load() - q
 	r.Writes = writes.Load() - w
@@ -203,6 +241,9 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 }
 
 type auditMeasurement struct {
+	AuditDropped                                                               int64
+	Mode                                                                       string
+	DrainMS, QueueMeanMS                                                       float64
 	Profile                                                                    auditProfile
 	Postgres                                                                   string
 	Seconds, Success, Failed, Dropped                                          int
