@@ -99,3 +99,89 @@ response streaming limits, concurrent tenant fairness and mixed gateway traffic
 on deployment hardware. Define acceptable overhead first. Compare a constrained
 worker if in-process isolation or resource bounds are insufficient. Keep the
 production feature disabled until those decisions and C1 authorization tests.
+
+## Allocation and instance lifecycle follow-up
+
+The original allocation profile attributed roughly 90% of sampled bytes to
+linear memory creation and growth. Instantiating thousands of Go data segments
+accounted for much of the remainder. We changed three independent things.
+
+1. The host still creates a reactor per top-level invocation. It leases private
+   backing storage through wazero's experimental allocator. After guest return
+   and module close it clears the entire exposed prefix before offering storage
+   to another invocation. Growth preserves the current invocation's bytes.
+   Memory never shrinks. The process keeps at most four idle buffers of at most
+   16 MiB each. This bounds idle retention only. Cold calls, bursts and larger
+   modules can still allocate significantly more. Recheck lifecycle assumptions
+   on runtime upgrades. Shared WASM memory is outside C0.
+2. The CLI merges eligible disjoint active data segments at build time. The
+   original Go example had 41,642 segments. The package grew from 5.95 to
+   6.52 MB including the SDK change. Uploaded bytes are never rewritten.
+3. The SDK serializes its scratch buffer, copies only the returned bytes and
+   clears the reply. This removes a 256 KiB guest allocation per exchange.
+   The old SDK trapped during the 500-call live reuse benchmark. The new one
+   completed a separate 10,000-call serial run.
+
+### Lifecycle comparison
+
+Same machine and mock workload as above. Medians of three 500-call serial runs
+after warm-up, GOMAXPROCS=1. Allocation is cumulative Go allocation per call.
+The old package came from vmcp-tools commit 5634276.
+
+| Package and lifecycle | Mean time per call | Bytes per call | Allocations |
+|---|---:|---:|---:|
+| Original, fresh | 2.983 ms | 19,423,823 | 49,245 |
+| Original, fresh with cleared storage | 2.058 ms | 1,622,467 | 49,241 |
+| Merged segments, previous SDK, cleared storage | 1.144 ms | 289,990 | 7,602 |
+| Updated SDK and CLI, fresh without storage reuse | 1.340 ms | 7,818,499 | 7,605 |
+| **Updated SDK and CLI, fresh with cleared storage** | **1.098 ms** | **290,030** | **7,605** |
+| Updated SDK and CLI, same live reactor, test only | 0.141 ms | 30,216 | 145 |
+
+The live result amortizes initialization and memory growth over the run.
+At 10,000 calls it measured 0.143 ms and 9,675 B per call. This changes
+semantics. TestLiveReuseCarriesState demonstrates that a second caller can
+retrieve a previous input through guest globals even with serialized access
+and a new host context. The same probe sees clean state with recycled storage.
+
+A stateless SDK convention, cleanup hook or forced guest GC can help cooperative
+authors. None can enforce erasure of plugin globals, reachable heap objects,
+library caches, deferred work, mutable WASM globals or tables. A guest can
+also bypass the SDK. A per-team pool still mixes callers and changing grants.
+Even per-user pools need rules for revocation, stale state, memory growth,
+traps, cancellation and eviction. Keep live reuse confined to the benchmark.
+A future alternative is a runtime-enforced pristine snapshot or a fresh worker
+cloned from a clean template. Verify full guest and host state restoration,
+including grown memory and pending work, before treating either as equivalent.
+
+### Four-core scheduling and GC sample
+
+Separate processes, GOMAXPROCS=4, 2,000 invocations after warm-up, one local
+run per mode. RSS includes module compilation and process overhead. GC counts
+cover the timed workload. A lightweight native mock runs on a 1 ms ticker.
+Its latency measures execution after scheduling, excluding missed ticks.
+There is no production gateway or network in this test.
+
+| Mode | Calls/s | Guest p99 | GC cycles | GC pauses total | Peak RSS | Native mock p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| Native mock alone | — | — | 0 | 0 | 77 MiB | 44 µs |
+| Original, 4 workers | 1,064 | 5.31 ms | 852 | 69.5 ms | 196 MiB | 1.98 ms |
+| Updated, 4 workers | 3,402 | 1.60 ms | 18 | 1.58 ms | 107 MiB | 1.27 ms |
+| Updated, 2 workers | 1,647 | 1.71 ms | 30 | 1.97 ms | 92 MiB | 27 µs |
+
+The optimized four-worker process used 3.03 user and 0.02 system CPU seconds
+including startup, compared with 6.89 and 0.56 originally. Saturation still
+delays unrelated work. Test a node-wide guest concurrency cap independently
+of per-invocation REST parallelism. Repeat on deployment hardware with real
+gateway traffic, steady arrivals, oversized guests and cancellation storms.
+The short synthetic run does not establish production capacity or a safe quota.
+
+To repeat, set VMCP_C0_PACKAGE as above. Use the original package for baseline
+and the new package for the other modes. Building with --raw today disables
+segment merging but still uses the updated SDK.
+
+```sh
+go test -run '^$' -bench Lifecycle -cpu 1 -benchtime 500x -count 3 .
+go test -c -o /tmp/vmcp-c0-load.test .
+# Choose native, baseline, optimized or headroom. On macOS time -l reports RSS.
+GOMAXPROCS=4 VMCP_C0_LOAD=optimized /usr/bin/time -l /tmp/vmcp-c0-load.test -test.run '^TestLoad$' -test.v
+```

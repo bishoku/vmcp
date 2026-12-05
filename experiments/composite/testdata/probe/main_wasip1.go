@@ -7,6 +7,7 @@ func main() {}
 //go:wasmimport vmcp_c0 exchange
 func exchange(op uint32, p *byte, n uint32, out *byte, capacity uint32) int32
 
+var saved [64]byte
 var previous byte
 var blocks [][]byte
 
@@ -17,6 +18,15 @@ func run() {
 		return
 	}
 	switch input[1] {
+	case 'w':
+		saved = input
+	case 'r':
+		if saved[0] != 0 {
+			exchange(2, &saved[0], uint32(len(`"write-A"`)), nil, 0)
+			return
+		}
+		exchange(2, &input[0], uint32(len(`"read-B"`)), nil, 0)
+		return
 	case 's':
 		for {
 		}

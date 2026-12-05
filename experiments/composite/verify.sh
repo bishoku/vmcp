@@ -12,7 +12,10 @@ trap 'rm -rf "$tmp"' EXIT
  go mod edit -replace="github.com/bishoku/vmcp-tools=$tools"
  go mod tidy
  "$tmp/cli" test
+ "$tmp/cli" build --raw
+ mv plugin.vmcp raw.vmcp
  "$tmp/cli" build
  "$tmp/cli" validate plugin.vmcp
 )
+VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .
 VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -v ./...

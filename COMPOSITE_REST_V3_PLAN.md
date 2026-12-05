@@ -74,6 +74,16 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 - Aynı sahte servislerle doğrudan Go referansı, gömülü WASM ve gerekirse ayrı worker karşılaştırılır. Soğuk derleme, sıcak instance açılışı, p95/p99 ek süre, RSS, throughput ve eşzamanlı normal tool gecikmesi ayrı raporlanır.
 - Sonsuz döngü, bellek büyümesi, bozuk pointer, büyük batch, iptal ve tenant'lar arası kalıntı test edilir. Ölçümden önce pilot donanımı, trafik ve kabul edilebilir ek gecikme/bellek sınırı kaydedilir. İptalde kaynaklar geri alınamıyorsa veya gateway sınırları korunamıyorsa gömülü seçenek elenir. Ağsız, işletim sistemi kotalı worker aynı sınırlı host API'sini kullanır. İki seçenek de başarısızsa yayın durur.
 
+### C0 sonucu ve instance kararı
+
+İzolasyon gereksinimi her üst çağrının temiz durumla başlamasıdır. Aynı üst çağrıdaki sıralı ve paralel adımlar aynı guest durumunu kullanabilir. Derlenmiş kod paylaşılır. Bugünkü prototip her üst çağrıya yeni instance verir ve kapanıştan sonra sıfırlanmış bellek tamponlarını sınırlı sayıda saklar.
+
+[Karşılaştırma ve sızıntı testi](experiments/composite/README.md) dört sahte hedefli örnekte sıcak çağrı tahsisinin 18,5 MiB'dan 283 KiB'a indiğini gösterdi. SDK ve CLI değişikliklerinden yararlanmak için paket yeniden derlenir. Soğuk çağrı, büyük paket ve ani yük ayrı ölçülmelidir.
+
+Canlı instance paylaşımı daha hızlı. Ancak aynı instance ile yapılan testte ikinci çağrı ilk çağrının girdisini geri alabildi. SDK kendi tamponunu temizleyebilir. Plugin'in veya kütüphanelerinin tuttuğu global değerleri, erişilebilir nesneleri ve bekleyen işleri güvenilir biçimde silemez. Takıma özel havuz da farklı kullanıcıların verilerini karıştırabilir. İlk sürümde canlı paylaşım seçeneği açmayalım. Daha düşük gecikme gerekirse host tarafından doğrulanabilir tam durum geri yüklemeyi ayrıca deneyelim.
+
+Dört eşzamanlı guest yerel deneyde diğer Go işlerini geciktirdi. C0'ın sonraki kararı için pod genelinde eşzamanlı guest sayısını sınırlayarak gerçek normal tool trafiğiyle karışık yük ölçülmeli. Bu sınır tek çağrıdaki paralel REST sınırından bağımsızdır. CPU ve izolasyon hedefleri sağlanmazsa ayrı worker seçeneği değerlendirilir.
+
 ## Admin ekranı ve kullanım kapsamı
 
 1. Admin **Plugin'ler → Yükle** ekranında paket dosyası, zorunlu kaynak repo URL'si ve kapsam seçer. Takım kapsamı seçilirse takım da zorunludur. Tenant mevcut yönetim bağlamından gelir. Ad, sürüm ve tool listesi manifestten okunur. Admin önerilen limitleri kabul edebilir veya aynı ekranda değiştirebilir.

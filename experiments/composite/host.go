@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/bishoku/vmcp/experiments/composite/contract"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 type Limits struct {
@@ -25,6 +26,7 @@ type Host struct {
 	compiled wazero.CompiledModule
 	limits   Limits
 	allowed  map[string]bool
+	idle     chan []byte
 }
 
 func New(ctx context.Context, p contract.Package, l Limits) (*Host, error) {
@@ -32,7 +34,7 @@ func New(ctx context.Context, p contract.Package, l Limits) (*Host, error) {
 		return nil, errors.New("invalid experiment limits")
 	}
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(l.MemoryMiB*16).WithCloseOnContextDone(true))
-	h := &Host{r: r, limits: l, allowed: map[string]bool{}}
+	h := &Host{idle: idleMemory, r: r, limits: l, allowed: map[string]bool{}}
 	for _, n := range p.Manifest.Dependencies {
 		h.allowed[n] = true
 	}
@@ -74,7 +76,13 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 	s := &invocation{h: h, input: input, target: target}
 	ctx = context.WithValue(ctx, key{}, s)
 	// Anonymous fresh reactor, empty WASI environment, no mounted filesystem.
-	m, err := h.r.InstantiateModule(ctx, h.compiled, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
+	initCtx := ctx
+	if h.idle != nil {
+		lease := &memoryLease{pool: h.idle}
+		defer lease.release()
+		initCtx = lease.bind(ctx)
+	}
+	m, err := h.r.InstantiateModule(initCtx, h.compiled, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
 	if err != nil {
 		return nil, err
 	}
