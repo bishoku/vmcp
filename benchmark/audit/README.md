@@ -1,5 +1,7 @@
 # Audit reference workload
 
+See [Phase 4 audit reads and concurrent write costs](PHASE4.md).
+
 See the [strict comparison and PostgreSQL execution counts](PHASE3_COMPARISON.md).
 
 See [Phase 3 hot path and overload results](PHASE3.md). The benchmark defaults to strict for historical comparisons. The product defaults to relax.

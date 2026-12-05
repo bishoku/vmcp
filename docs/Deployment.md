@@ -106,6 +106,12 @@ baseline marker. A database created by an earlier development build may still
 report revision 1. If the baseline check fails, retain it with matching binaries
 and provision another empty database. Never edit the marker or mix builds.
 
+Compatible index changes also live in the initial SQL until v3 ships. An
+existing development database can pass the baseline check while lacking
+the complementary index for non-lifecycle operation facts. Activity and linked audit reads can then
+scan large parts of the journal. Use a separate fresh database to evaluate
+[Phase 4 read performance](../benchmark/audit/PHASE4.md). Preserve prior evidence.
+
 The installer serializes concurrent starts and commits the schema, defaults
 and independent v3 revision together. Repeating it on a current v3 database
 preserves existing records. Subsequent updates use only the v3 revision sequence.

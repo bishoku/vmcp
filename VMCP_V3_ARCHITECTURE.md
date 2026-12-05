@@ -1,8 +1,8 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — Faz 3 yazıcı değişiklikleri ve yerel karşılaştırma tamamlandı. Sonraki
-geliştirme alanı Faz 4 okuma ve işletim çalışmaları. İlk referans `e492bec` (P2-A). Güncel
-sonuçlar [Faz 3 değerlendirmesinde](#faz-3-yerel-çıkış-değerlendirmesi).
+**Durum** — Faz 4 başladı. İlk referans `e492bec` (P2-A).
+[Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
+[okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
 
 [Faz 1 takibi](https://github.com/bishoku/vmcp/issues/180) · [Referans sonuçlar](benchmark/audit/README.md) · [Kabul koşulları](maintainer/V3_AUDIT_BASELINE.md)
 
@@ -208,11 +208,45 @@ Gerçekçi kimlik ve içerik dağılımları, uzak PostgreSQL, çok düğüm,
 uzun doygunluk, arıza tatbikatları ve alarm eşiklerinin kalibrasyonu sürüm
 öncesinde açık. Yerel sonuçlar üretim kapasitesi taahhüdü vermiyor.
 
-### Faz 4 başlangıç sırası
+## Faz 4 ilerlemesi
 
-1. Büyük bir günlükte liste, filtre, sayfalama ve ilişkili işlem sorgularının
-   SQL sayısını, sorgu planlarını ve p95/p99 değerlerini ölç. Eşzamanlı yazıcı
-   gecikmesini de kaydet. İndeks kararında yazım ve WAL maliyetini hesaba kat.
+İlk adımda olay ve konuşma listelerini, sayfalamayı, aktivite filtresini ve
+ilişkili işlem sorgusunu ele aldık. [Ölçüm raporu](benchmark/audit/PHASE4.md)
+100 bin ve 1 milyon olaylık sorgu planlarını, gecikmeleri, eşzamanlı yazımı
+ve indeks maliyetini karşılaştırıyor.
+
+Bir milyon olaylık yerel deneyde 10 kayıtlık ilk sayfanın p95 süresi
+0,78 ms, ilişkili işlemin 0,55 ms, konuşma özetinin 2,21 ms oldu.
+Ölçüm okuma katmanını kapsıyor. HTTP ve istek yetkilendirmesi ayrıca
+maliyet getiriyor. Veri dağılımı düzenli ve okuyucu tenant genelinde yetkili.
+
+- Olay sayfası ve kaydın tarihsel erişim bilgisi aynı SQL sorgusundan geliyor.
+  API her kayıt için yetkileri yine kontrol ediyor. Erişim alanları ve şifreli
+  gövde liste yanıtına girmiyor. Isınmış kontrol API testinde olay listesi
+  9 komuttan 8'e indi. Konuşma listesi 8'de kaldı. Tool çağrısına SQL eklenmedi.
+- Konuşma sırasını filtreye uyan son görünür kayıt belirliyor. Sayfa imleci
+  eski kayıtları toplamlardan çıkarmıyor. Kimlik göstermek için gruptaki
+  bütün eşleşmelerde yetki gerekiyor.
+- Üst işlem, alt işlem ve eksik sonuç sorguları tenant sınırını da kontrol
+  ediyor. Başka bir tenant'ın eski kaydı yerel işlemin sınıfını veya sonucunu
+  değiştiremiyor.
+- İlk v3 SQL dosyasında kabul ve sonuç indeksini koruduk. İşlem kimliği
+  taşıyan diğer olaylar için ayrı bir kısmi indeks ekledik. Normal kabul ve
+  sonuç yazımları bu indekse satır eklemiyor. Daha geniş tek indeks adayını
+  alan maliyeti ve değişken yazım gecikmesi nedeniyle çıkardık. Eski geliştirme
+  veritabanına otomatik uygulanmıyor. Özellikle aktivite sorgularının yeni
+  indeksi kullanabilmesi için ölçümlerde boş veritabanından kurulum yapın.
+
+Son sabit yük karşılaştırmasında her sürüm üç koşuda toplam 54.000 çağrıyı
+eksiksiz tamamladı. Çağrı başına medyan WAL yaklaşık %0,18 arttı. Bu yükte
+yeni kısmi indekse kayıt düşmüyor. Yönetim değişikliklerinin yoğun olduğu
+kurulumlarda indeks boyutu ayrıca ölçülmeli.
+
+### Faz 4 kalan işler
+
+1. Seyrek yetkiler, uzun konuşmalar, zaman filtreleri ve eksik işlem
+   sorgularını ölç. Sabit yükte gözlenen yazıcı gecikme dalgalanmasını
+   hedef ortamda doğrula. Gönderilemeyen isteklerle audit kaybını ayrı izle.
 2. Ekip devri, yetki iptali ve eksik erişim bağlamında liste, detay, gövde ve
    dışa aktarma görünürlüğünü karşılaştır. Gövde atlama ve süre dolumunu ayır.
 3. Devam eden yazımlar altında geç commit, export makbuzları, legal hold,
