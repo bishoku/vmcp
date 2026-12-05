@@ -117,3 +117,40 @@ age of the oldest pending event. The supplied rules use five-minute increases.
 
 Tune thresholds against sustained deployment traffic. Process counters reset
 on restart and cannot establish completeness.
+
+## Export isolation and recovery drill
+
+Export uses the configured consumer's deployment permission independently
+of interactive reader assignments. Enqueue and lease selection both restrict
+events to the deployment tenant. Investigate any old foreign receipts
+separately. The worker leaves them untouched. A payload tenant mismatch
+blocks delivery and returns 404 to the interactive reader. A missing body
+after capture can indicate expiry. An explicit overload omission remains
+visible in the event metadata.
+
+Disabling payload export blocks subsequent claims from sending a saved
+body. Creating a new encrypted snapshot also checks the current grant and
+lease. Already authorized network sends can finish. Stop workers and drain
+in-flight requests when an immediate cutoff is needed. A lost acknowledgement
+can cause duplicate delivery. Deduplicate by event ID at the destination.
+
+Run the following from `core` only against a disposable local PostgreSQL
+container. Point `VMCP_TEST_DATABASE_URL` at that same instance. Its local
+postgres user must be able to dump and restore the generated test databases.
+
+```sh
+VMCP_TEST_PG_CONTAINER=my-test-postgres go test -race -tags auditbench -count=1 -v -run '^TestAuditLogicalRestore$' ./cmd/rotate-secrets
+```
+
+The drill pauses delivery before acknowledgement, adds a hold, appends an
+event, rotates keys and simulates a lost acknowledgement. It pipes a logical
+dump through memory into a second test database. After schema validation the
+new key must open the retained payload. The test releases the hold, expires
+the body, checks revocation, then verifies byte-identical retry, receipt
+cleanup and delivery of the additional event. Keep recovery keys for older
+backups. Restoring a backup can also restore old grants. Reconcile permissions
+and destination settings before enabling workers.
+
+This small deterministic drill uses an in-process receiver. Separately test
+external archive reconstruction, destination deduplication and recovery
+time with realistic backlog and concurrent writes.

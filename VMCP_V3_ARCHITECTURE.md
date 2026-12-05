@@ -242,16 +242,32 @@ eksiksiz tamamladı. Çağrı başına medyan WAL yaklaşık %0,18 arttı. Bu y�
 yeni kısmi indekse kayıt düşmüyor. Yönetim değişikliklerinin yoğun olduğu
 kurulumlarda indeks boyutu ayrıca ölçülmeli.
 
+### Faz 4 ikinci ölçüm ve kurtarma
+
+99.998 olayın yalnızca en eski 18'ini görebilen ekip için liste medyanı
+95,23 ms'den 4,51 ms'ye indi. Önce eşleşen adayları buluyoruz. Kayıtta
+yetkinin kapsamadığı tek bir tüketici veya hedef varsa kaydı eliyoruz.
+50 bin olaylık tek konuşmayı kimliğiyle özetleme medyanı 482,69 ms'den
+60,88 ms'ye indi. Eksik işlemleri bulmak hâlâ geniş tarama gerektirebiliyor.
+Bu değişiklikler yazma yoluna sorgu veya indeks eklemiyor.
+
+Ekip devri ve yetki iptalinde geçmiş erişim bağlamını liste, detay ve
+gövde üzerinden sınadık. Dışa aktarma ayrı bir servis yetkisi kullanıyor.
+Kuyruğa alma ve teslim için seçme sırasında kurulumun tenant sınırı uygulanıyor.
+Gövde başka bir tenant'a aitse okuma ve teslim engelleniyor.
+
+[Yedekten dönüş testi](docs/AUDIT_OPERATIONS.md) teslim onayı kaybolduğunda
+saklama korumasını, anahtar rotasyonunu, yetki iptalini ve yeniden teslimi
+aynı senaryoda doğruluyor. PostgreSQL yedeği teslim durumunu da içeriyor.
+
 ### Faz 4 kalan işler
 
-1. Seyrek yetkiler, uzun konuşmalar, zaman filtreleri ve eksik işlem
-   sorgularını ölç. Sabit yükte gözlenen yazıcı gecikme dalgalanmasını
-   hedef ortamda doğrula. Gönderilemeyen isteklerle audit kaybını ayrı izle.
-2. Ekip devri, yetki iptali ve eksik erişim bağlamında liste, detay, gövde ve
-   dışa aktarma görünürlüğünü karşılaştır. Gövde atlama ve süre dolumunu ayır.
-3. Devam eden yazımlar altında geç commit, export makbuzları, legal hold,
-   saklama ve anahtar rotasyonunu birlikte sına. Arşivden yeniden oluşturmayı
-   ve gecikme sınırlarını doğrula.
+1. Eksik sonuç ve uzun konuşma sorgularının maliyetini hedef hacimde ölç.
+   Yazıcı gecikmesini, gönderilemeyen istekleri ve audit kaybını ayrı izle.
+2. Birden çok düğümde sürekli yazım, geç commit, saklama ve exporter
+   kesintisini birlikte yük altında sına. Birikimin erime süresini ölç.
+3. Harici değiştirilemez arşivden yeniden oluşturmayı, bütünlük kontrolünü
+   ve hedef ortamda kabul edilebilir veri kaybı ve dönüş süresini doğrula.
 
 ## Geliştirme akışı
 
