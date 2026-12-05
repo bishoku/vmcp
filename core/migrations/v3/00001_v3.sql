@@ -16,7 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
-    baseline integer NOT NULL DEFAULT 8 CHECK (baseline = 8),
+    baseline integer NOT NULL DEFAULT 9 CHECK (baseline = 9),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -116,6 +116,7 @@ CREATE TABLE audit_events (
     config_revision bigint DEFAULT 0 NOT NULL,
     policy_revision bigint DEFAULT 0 NOT NULL,
     ts timestamp with time zone DEFAULT now() NOT NULL,
+    step_detail jsonb,
     duration_ms integer DEFAULT 0 NOT NULL,
     redactions integer DEFAULT 0 NOT NULL,
     schema_version integer DEFAULT 1 NOT NULL,

@@ -37,7 +37,7 @@ Upload rejects legacy c0, unchecked packages and missing or incompatible reset
 exports. Existing checked c1 artifacts with the reset export need no rebuild.
 The CLI mock and gateway also exercise reset on a disposable instance.
 
-The pre-release schema now uses baseline 8. Preserve older development
+The pre-release schema now uses baseline 9. Preserve older development
 databases and install in a separate empty database. The migrator rejects
 incompatible baselines without modifying them. Review each version for safe
 reuse before uploading it again.

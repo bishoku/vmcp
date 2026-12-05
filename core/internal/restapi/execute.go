@@ -214,7 +214,16 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 	}
 	var observed responseObservation
 	if attempt != nil {
-		defer func() { result, executionErr = observed.finish(ctx, attempt.Complete, result, executionErr) }()
+		defer func() {
+			attempt.EndHTTP()
+			if !attempt.WantsResponse() {
+				if err := attempt.Complete(ctx, audit.ProtocolOutcome{HTTPStatus: observed.status}, nil, executionErr); err != nil {
+					result, executionErr = OperationResult{}, err
+				}
+				return
+			}
+			result, executionErr = observed.finish(ctx, attempt.Complete, result, executionErr)
+		}()
 	}
 	var tokenSource *oauthtoken.Source
 	var token string
@@ -242,6 +251,7 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 			return OperationResult{}, err
 		}
 	}
+	attempt.StartHTTP()
 	resp, err := client.Do(req)
 	if err != nil {
 		return OperationResult{}, &ExecutionError{Stage: "request", cause: err}
@@ -253,13 +263,14 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 		tokenSource.Invalidate(token)
 	} // Never replay an operation, including after token renewal.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 || (len(op.Definition.SuccessStatuses) > 0 && !slices.Contains(op.Definition.SuccessStatuses, resp.StatusCode)) {
-		if attempt != nil {
+		if attempt != nil && attempt.WantsResponse() {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 			observed.body = body
 		}
 		return failure(fmt.Sprintf("REST service returned HTTP %d", resp.StatusCode)), nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
+	attempt.EndHTTP()
 	if err != nil || len(raw) > MaxResponseBytes {
 		return failure("REST response exceeded the size limit or could not be read; operation may have completed"), nil
 	}

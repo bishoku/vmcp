@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/bishoku/vmcp/core/internal/correlation"
 )
@@ -26,32 +27,33 @@ type AuditEvent struct {
 	PayloadStoredBytes   int     `json:"payloadStoredBytes"`
 	PayloadRedactions    int     `json:"payloadRedactions"`
 
-	TenantID      string    `json:"tenantId"`
-	EventID       string    `json:"eventId"`
-	OperationID   *string   `json:"operationId"`
-	RequestID     *string   `json:"requestId"`
-	TraceID       string    `json:"traceId"`
-	SchemaVersion int       `json:"schemaVersion"`
-	ActorType     string    `json:"actorType"`
-	ActorID       string    `json:"actorId"`
-	Issuer        string    `json:"issuer"`
-	Action        string    `json:"action"`
-	Target        string    `json:"target"`
-	Revision      int64     `json:"configRevision"`
-	Stage         string    `json:"stage"`
-	ID            int64     `json:"id"`
-	Time          time.Time `json:"time"`
-	VirtualServer string    `json:"virtualServer"`
-	AgentKey      *string   `json:"agentKey"`
-	ClientIP      *string   `json:"clientIp"`
-	Method        string    `json:"method"`
-	Subject       *string   `json:"subject"`
-	Tool          *string   `json:"tool"`
-	Upstream      *string   `json:"upstream"`
-	Status        string    `json:"status"`
-	Reason        *string   `json:"reason"`
-	DurationMS    int       `json:"durationMs"`
-	Redactions    int       `json:"redactions"`
+	TenantID      string            `json:"tenantId"`
+	EventID       string            `json:"eventId"`
+	OperationID   *string           `json:"operationId"`
+	RequestID     *string           `json:"requestId"`
+	TraceID       string            `json:"traceId"`
+	SchemaVersion int               `json:"schemaVersion"`
+	ActorType     string            `json:"actorType"`
+	ActorID       string            `json:"actorId"`
+	Issuer        string            `json:"issuer"`
+	Action        string            `json:"action"`
+	Target        string            `json:"target"`
+	Revision      int64             `json:"configRevision"`
+	Stage         string            `json:"stage"`
+	ID            int64             `json:"id"`
+	Time          time.Time         `json:"time"`
+	VirtualServer string            `json:"virtualServer"`
+	AgentKey      *string           `json:"agentKey"`
+	ClientIP      *string           `json:"clientIp"`
+	Method        string            `json:"method"`
+	Subject       *string           `json:"subject"`
+	Tool          *string           `json:"tool"`
+	Upstream      *string           `json:"upstream"`
+	Status        string            `json:"status"`
+	Reason        *string           `json:"reason"`
+	Step          *audit.StepDetail `json:"step,omitempty"`
+	DurationMS    int               `json:"durationMs"`
+	Redactions    int               `json:"redactions"`
 }
 
 // AuditFilter narrows ListAudit. Zero values mean "any".
@@ -71,7 +73,7 @@ func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEv
 	q := `SELECT tenant_id,event_id::text,operation_id::text,request_id::text,trace_id,
  schema_version,actor_type,actor_id,issuer,action,target,config_revision,stage,id,ts,
  virtual_server,agent_key,client_ip,method,subject,tool,upstream,status,reason,
- duration_ms,redactions,audit_mode,policy_revision,scope,boundary,direction,
+ step_detail,duration_ms,redactions,audit_mode,policy_revision,scope,boundary,direction,
  parent_operation_id::text,payload_state,payload_original_bytes,payload_stored_bytes,
  payload_redactions,conversation_id,root_conversation_id,turn_id,conversation_group_id,
  correlation_status,access_class,` + auditDomainsSQL + ` FROM audit_events`
@@ -92,7 +94,7 @@ func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEv
 			&e.TenantID, &e.EventID, &e.OperationID, &e.RequestID, &e.TraceID,
 			&e.SchemaVersion, &e.ActorType, &e.ActorID, &e.Issuer, &e.Action, &e.Target, &e.Revision, &e.Stage, &e.ID, &e.Time,
 			&e.VirtualServer, &e.AgentKey, &e.ClientIP, &e.Method, &e.Subject, &e.Tool, &e.Upstream, &e.Status, &e.Reason,
-			&e.DurationMS, &e.Redactions, &e.Mode, &e.PolicyRevision, &e.Scope, &e.Boundary, &e.Direction,
+			&e.Step, &e.DurationMS, &e.Redactions, &e.Mode, &e.PolicyRevision, &e.Scope, &e.Boundary, &e.Direction,
 			&e.ParentOperationID, &e.PayloadState, &e.PayloadOriginalBytes, &e.PayloadStoredBytes,
 			&e.PayloadRedactions, &e.ConversationID, &e.RootConversationID, &e.TurnID, &e.ConversationGroupID,
 			&e.CorrelationStatus, &e.Access.Classification, &e.Access.Domains,

@@ -28,7 +28,7 @@ import (
 func TestSinglePublication(t *testing.T) {
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	for _, tc := range []string{
-		"ok", "strict", "relax", "capture", "audit failure",
+		"ok", "strict", "relax", "relax capture", "relax quota", "capture", "audit failure",
 		"missing source", "missing target", "other team", "other revision", "other digest", "other server", "old snapshot", "changed binding", "other tenant", "wrong name",
 		"policy veto", "write", "post", "protected", "bad response", "revoked", "contract drift",
 		"masked child", "masked argument", "masked output", "missing output schema",
@@ -194,11 +194,11 @@ func TestSinglePublication(t *testing.T) {
 			if hidden != nil && hidden.Error == nil {
 				t.Fatal("hidden operation directly accessible")
 			}
-			success := tc == "ok" || tc == "strict" || tc == "relax" || tc == "capture"
-			if (success && tc != "ok") || tc == "audit failure" || tc == "audit quota" {
+			success := tc == "ok" || tc == "strict" || tc == "relax" || tc == "capture" || tc == "relax capture"
+			if (success && tc != "ok") || tc == "audit failure" || tc == "audit quota" || tc == "relax quota" || tc == "reply budget" {
 				installStepJournal(t, h, s, tc)
 			}
-			if tc == "quota" || tc == "audit quota" {
+			if tc == "quota" || tc == "audit quota" || tc == "relax quota" {
 				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, child.RESTQuota)
 				if err != nil {
 					t.Fatal(err)
@@ -218,7 +218,7 @@ func TestSinglePublication(t *testing.T) {
 					status = http.StatusConflict
 				case "no limiter":
 					status = http.StatusServiceUnavailable
-				case "quota", "audit quota":
+				case "quota", "audit quota", "relax quota":
 					status = http.StatusTooManyRequests
 					if resp.Header.Get("Retry-After") == "" {
 						t.Error("missing retry hint")
@@ -261,6 +261,10 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 	if quota {
 		mode = "strict"
 	}
+	if mode == "relax quota" {
+		quota = true
+		mode = "relax"
+	}
 	reject := mode == "audit failure"
 	if reject {
 		mode = "strict"
@@ -271,6 +275,12 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 	capture := mode == "capture"
 	if capture {
 		mode = "strict"
+	}
+	failedAfterHTTP := mode == "reply budget"
+	mergedCapture := mode == "relax capture" || failedAfterHTTP
+	if mergedCapture {
+		mode = "relax"
+		capture = true
 	}
 	s.Audit.Scopes["upstream"] = audit.Capture{Request: capture || quota, Response: capture || quota}
 	writer, cancel := context.WithCancel(ctx)
@@ -287,7 +297,20 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 			}
 			return
 		}
+		if failedAfterHTTP {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE stage='outcome' AND status='error' AND step_detail->>'httpStatus'='200' AND step_detail->>'failedAt'='budget' AND payload_state='captured'`).Scan(&n); err != nil || n != 1 {
+				t.Errorf("post-HTTP failure evidence %d err %v", n, err)
+			}
+			return
+		}
 		if quota {
+			if mode == "relax" {
+				var n int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action='composite/step' AND step_detail->>'dispatched'='false' AND payload_state='empty'`).Scan(&n); err != nil || n != 2 {
+					t.Errorf("pre-dispatch metadata %d err %v", n, err)
+				}
+			}
 			var denied, attempts int
 			err := pool.QueryRow(ctx, `SELECT count(distinct s.event_id),count(a.event_id)
  FROM audit_events s JOIN audit_events v ON v.operation_id=s.parent_operation_id AND v.stage='outcome' AND v.status='denied'
@@ -298,12 +321,19 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 			}
 			return
 		}
+		if mode == "relax" {
+			var total, payloads, measured int
+			err := pool.QueryRow(ctx, `SELECT count(*),count(p.event_id) FILTER(WHERE s.scope='upstream'),count(*) FILTER(WHERE s.stage='outcome' AND s.step_detail->>'httpStatus'='200' AND s.step_detail->>'dispatched'='true' AND s.step_detail->>'method'='GET' AND (s.step_detail->>'durationUs')::int>0) FROM audit_events s LEFT JOIN audit_payloads p USING(event_id)`).Scan(&total, &payloads, &measured)
+			if err != nil || total != 4 || measured != 1 || payloads != map[bool]int{true: 2}[mergedCapture] {
+				t.Errorf("merged total %d payloads %d measured %d err %v", total, payloads, measured, err)
+			}
+		}
 		var steps, attempts int
 		err := pool.QueryRow(ctx, `SELECT count(distinct s.event_id),count(a.event_id)
  FROM audit_events s JOIN audit_events v ON v.operation_id=s.parent_operation_id AND v.request_id=s.request_id AND v.stage='outcome' AND v.status='ok'
  LEFT JOIN audit_events a ON a.parent_operation_id=s.operation_id AND a.method='GET' AND a.stage='outcome' AND s.stage='outcome'
  WHERE s.action='composite/step' AND s.upstream='accounts' AND s.tool='lookup' AND s.audit_mode=$1 AND (s.stage='admission' OR (s.stage='outcome' AND s.status='ok'))`, mode).Scan(&steps, &attempts)
-		if err != nil || steps != 2 || attempts != map[bool]int{true: 1, false: 0}[capture] {
+		if err != nil || steps != 2 || attempts != map[bool]int{true: 1, false: 0}[capture && !mergedCapture] {
 			t.Errorf("step events %d attempts %d err %v", steps, attempts, err)
 		}
 	})

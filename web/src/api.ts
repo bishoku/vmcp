@@ -564,6 +564,14 @@ export interface AuditEvent {
   status: 'started' | 'ok' | 'tool_error' | 'error' | 'denied'
   reason?: string | null
   durationMs: number
+  step?: {
+    method?: string
+    dispatched: boolean
+    offsetUs?: number
+    durationUs?: number
+    httpStatus?: number
+    failedAt?: string
+  }
   redactions?: number
 }
 export interface AuditQuery {

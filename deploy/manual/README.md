@@ -175,6 +175,13 @@ cd $HOME/devel/vmcp/deploy/manual
 docker compose logs -f customers billing
 ```
 
+**Audit Log → Virtual MCP calls → Details** ekranında zaman çizelgesini aç.
+Relax modda `overview` için A girdisi üç bağımlılık çalıştırır ve toplam dört
+işlem, sekiz audit olayı üretir. Mor çubuk kabul ile sonuç arasını, yeşil
+çubuk HTTP süresini gösterir. Bir satır seçerek ayrıntıları ve yetkin varsa
+kaydedilmiş gövdeleri inceleyebilirsin. Eski kayıtlar ve protokol yakalayan
+strict çağrılar ayrı HTTP satırları gösterir.
+
 [Gateway metriklerinde](http://127.0.0.1:18080/metrics) ilk çağrıdan sonra
 `vmcp_wasm_invoke_seconds` ve `vmcp_wasm_rest_wait_seconds` histogramlarını,
 yayın hazırlanırken `vmcp_wasm_prepare_seconds` histogramını incele.

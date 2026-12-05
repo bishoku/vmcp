@@ -324,8 +324,7 @@ sorguları ek okuma gerektirebilir.
   SSE ön kontrolü ve çağrı aynı kurala bakıyor. Salt okunur sınıflandırması
   önce tool, ardından upstream kuralından geliyor. İkisi de boşsa snapshot
   REST operasyonundaki seçimi kullanıyor. Composite için GET ve operasyon
-  işareti her durumda zorunlu. Ek SQL yok. Audit ekranı mantıksal adımı ve
-  HTTP denemesini ayrı gösteriyor. Adım yalnızca metadata taşıyor. Kimlik servisi ilk sırada çalışıyor.
+  işareti her durumda zorunlu. Ek SQL yok. Kimlik servisi ilk sırada çalışıyor.
   Aynı servis onay da veriyorsa her aşamada bir kez çağrılıyor. Diğer
   servisler ham caller context almıyor. Kullanıcı kimliği, step-up, onay
   kararı ve tekrar koruması her çağrıda değerlendiriliyor.
@@ -370,25 +369,21 @@ tamamla. [Geçiş rehberi](docs/Deployment.md#v3-installation-boundary) geçerli
   Bekleyen işleri ve yinelenen dış etkileri kontrol et. İki taraftaki
   kanıtları, anahtarları ve saklama yükümlülüklerini koru.
 
-## Composite audit kayıtlarını azaltma önerisi
+## Composite audit ve operasyon zaman çizelgesi
 
-Bu bölüm tasarım önerisidir. Mevcut yazıcı her mantıksal adımı ve yakalanan HTTP denemesini ayrı kaydeder. Yönetim ekranı iki seviyeyi ayırır. Aktivite filtresi üst işlem bağlantılarını izler. Geçmiş veriyi dönüştürmek gerekmez.
+Relax modda her bağımlılık çağrısı ayrı bir işlem kimliğiyle iki olay üretir. İstek hazır olduğunda, dış çağrıdan önce kabul kaydı kuyruğa girer. Sonuç maskeleme, bütçe ve çıktı doğrulamasından sonra yazılır. HTTP öncesi ret de kabul ve sonuç üretir. Yakalama kapalıyken gövde serileştirmeden metadata tutulur. Aynı hedefe tekrarlanan çağrılar ve paralel adımlar birbirinden bağımsızdır.
 
-Bir üst çağrı ve üç tek denemeli GET için, iki yönde yakalama açıkken seçenekler aşağıdaki gibidir.
+| Üç GET çalıştıran bir tool | Üst işlem | Üç adım | Ayrı HTTP olayları | Toplam |
+| --- | ---: | ---: | ---: | ---: |
+| Relax | 2 | 6 | 0 | 8 |
+| Strict, protokol yakalama açık | 2 | 6 | 6 | 14 |
+| Strict, protokol yakalama kapalı | 2 | 6 | 0 | 8 |
 
-| Model | Üst işlem | Her bağımlılık | Toplam olay |
-| --- | ---: | ---: | ---: |
-| Mevcut | 2 | 4 | 14 |
-| Ortak başlangıç ve sonuç | 2 | 2 | 8 |
-| HTTP yanıtını adım bitmeden kalıcılaştıran ara seçenek | 2 | 3 | 11 |
-
-Önce relax modda 8 olay hedeflenebilir. Her bağımlılık çağrısına ayrı işlem kimliği verilir. İstek hazır olduğunda tek başlangıç, maskeleme ve çıktı doğrulaması bitince tek sonuç yazılır. Gövdeler mevcut yetki, şifreleme, saklama ve yük altında atlama kurallarına tabidir. Yakalama kapalıysa yalnız metadata kalır. HTTP denemesinin süresi, sonucu ve isteğin gönderilip gönderilmediğine ilişkin bilinen durum adım sonucundan ayrı alanlarda tutulur. HTTP 200 sonrasında maskeleme veya şema doğrulaması başarısız olabilir. Ağ hatasında teslim belirsiz kalabilir.
-
-- Hazırlıkta reddedilen adım için aynı kimlikle başlangıç ve ret sonucu üretilir. HTTP denemesi varmış gibi gösterilmez. Hazırlık sırasında süreç ölürse geciktirilen başlangıç kaybolabilir. Bu pencere kabul edilmeden değişiklik uygulanmaz.
-- Sonuç gelmeyen başlangıç eksik görünür. Birden fazla deneme desteklenirse her ek deneme ayırt edilebilir olmalıdır. Aynı operasyonun iki ayrı çağrısı asla birleştirilmez.
-- Sağlayıcının erişim alanı korunur. Gövdeler üst çağrıya taşınmaz. Eski ve yeni kayıtlar birlikte okunur. Export, eksik işlem filtreleri ve payload izinleri iki biçimle de test edilir.
-- Strict modda dış etkiden önce kalıcı kabul ve HTTP sonucu elde edildiğinde bağımsız kanıt gereksinimi korunmalıdır. Ortak sonuca kadar beklemek yanıt ile adım sonu arasındaki çökmede kanıt kaybettirir. İlk aşamada strict değişmez. Hazırlık öncesi kayıt garantisi de karşılanabiliyorsa 11 olaylık seçenek ayrıca incelenebilir.
-- Birleştirme bellekte yapılır. Sonradan SELECT, UPDATE veya silme gerekmez. Olay sayısı SQL sayısı değildir. Aynı yükte batch sayısı, WAL baytı, kuyruk baskısı, kayıp sayaçları ve gecikme karşılaştırılır. Başlangıç ile sonuç arasında ham gövde tutma süresi ve bellek maliyeti de ölçülür.
+- V3 başlangıç şeması 9, `audit_events.step_detail` alanını ekler. Yalnızca birleşik olaylarda doludur. HTTP yöntemi, gönderim girişimi, başlangıç farkı, süre, varsa yanıt kodu ve hata aşaması saklanır. Gönderim girişimi teslim garantisi vermez. HTTP 200 sonrasında adım başarısız olabilir.
+- Sağlayıcının erişim alanı, yön bazlı gövde izinleri, şifreleme, maskeleme, saklama ve yük altında gövde atlama kuralları korunur. HTTP kodu ve hata aşaması için ayrıntı okuma izni gerekir. Export birleşik olaylarda aynı alanı taşır.
+- Birleştirme çağrı bağlamında yapılır. Ek SELECT veya geçmiş kayda UPDATE yoktur. Satır azalması SQL sayısına birebir yansımaz. Relax yazıcı toplu çalışır.
+- Relax modda süreç hazırlık sırasında ölürse başlangıç henüz kuyruğa girmemiş olabilir. Yanıt geldikten sonra adım tamamlanmadan süreç ölürse ayrı HTTP sonuç kanıtı yoktur. Strict modun kalıcı kabul ve bağımsız protokol kayıtları korunur.
+- Yönetim ekranı yalnızca yüklenmiş ve görünür olayları işlem ve üst işlem kimlikleriyle ilişkilendirir. Eski kayıtlar dönüştürülmez. Zaman çizelgesi kabul ile sonuç arasındaki duvar saati farkını mikrosaniye çözünürlüğünde gösterir. HTTP aralığı monotonic saatle ölçülür. Eksik çiftler tek nokta olarak görünür. Farklı makinelerin saat sapması sıralamayı etkileyebilir. Gövdeler seçimden sonra açık istekle yüklenir. Harici trace deposu gerekmez.
 
 ## Geliştirme akışı
 

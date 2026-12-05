@@ -22,9 +22,9 @@ func visibilityEvent(t *testing.T, a *api, team, direction, stage string) string
 	}
 	if _, err := a.pool.Exec(ctx, `INSERT INTO audit_events
  (event_id,method,status,virtual_server,scope,direction,payload_state,config_revision,access_class,access_origin,
- operation_id,request_id,stage,actor_id,issuer,agent_key,subject,client_ip,reason,target,conversation_id,root_conversation_id,conversation_group_id)
+ operation_id,request_id,stage,actor_id,issuer,agent_key,subject,client_ip,reason,target,conversation_id,root_conversation_id,conversation_group_id,step_detail)
  VALUES($1,'payload-fixture',CASE WHEN $4='admission' THEN 'started' ELSE 'ok' END,'','virtual',$2,'captured',1,'resource','virtual',
- $3,$3,$4,'private-actor','private-issuer','private-key','private-subject','private-ip','private-reason','private-target','one','root','shared-group')`, id, direction, operation, stage); err != nil {
+ $3,$3,$4,'private-actor','private-issuer','private-key','private-subject','private-ip','private-reason','private-target','one','root','shared-group','{"method":"GET","dispatched":true,"httpStatus":403,"failedAt":"dispatch"}')`, id, direction, operation, stage); err != nil {
 		t.Fatal(err)
 	}
 	insertFixturePayload(t, a, id)
@@ -58,6 +58,10 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 		t.Fatal("filter after pagination", page)
 	}
 	first := items[0].(map[string]any)
+	step, ok := first["step"].(map[string]any)
+	if !ok || step["method"] != "GET" || step["httpStatus"] != nil || step["failedAt"] != nil {
+		t.Fatal("step visibility", step)
+	}
 	for _, key := range []string{"Access", "access", "Domains", "domains", "actorId", "issuer", "agentKey", "subject", "clientIp", "reason", "target"} {
 		if _, exists := first[key]; exists {
 			t.Fatal("sensitive metadata delivered", key, first)

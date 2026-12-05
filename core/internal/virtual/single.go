@@ -213,9 +213,10 @@ func validCompositeResult(schema *toolschema.Compiled, raw json.RawMessage) bool
 }
 
 // The logical step always has metadata when journaling is active. Optional
-// protocol evidence is a child of the step and retains its own HTTP outcome.
+// protocol evidence shares the relax lifecycle. Strict keeps a separate child.
 func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, name string, dependency *restapi.PreparedDependency, input json.RawMessage, take func(context.Context, int) error) (out json.RawMessage, err error) {
 	var e audit.Event
+	stage := "dispatch"
 	if runtime, ok := h.Audit.(*audit.Runtime); ok {
 		ctx, e, err = runtime.AdmitStep(ctx, up.Slug, up.AuditDomain, name)
 		if err != nil {
@@ -235,7 +236,7 @@ func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, o
 			}
 			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), audit.WriteTimeout)
 			defer cancel()
-			if failure := runtime.Complete(end, e); failure != nil {
+			if failure := runtime.CompleteStep(end, e, stage); failure != nil {
 				out, err = nil, failure
 			}
 		}()
@@ -257,15 +258,18 @@ func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, o
 	if failed {
 		return nil, errors.New("dependency failed")
 	}
+	stage = "mask"
 	if vs.PII != nil {
 		out, e.Redactions, err = vs.PII.MaskJSON(out)
 		if err != nil {
 			return nil, errors.New("dependency masking failed")
 		}
 	}
+	stage = "budget"
 	if err := take(ctx, len(out)); err != nil {
 		return nil, err
 	}
+	stage = "validation"
 	if err := dependency.ValidateProjected(out); err != nil {
 		return nil, err
 	}

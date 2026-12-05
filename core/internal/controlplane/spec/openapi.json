@@ -11114,6 +11114,35 @@
           "durationMs": {
             "type": "integer"
           },
+          "step": {
+            "type": "object",
+            "description": "Combined relax dependency metadata. Dispatch and timing are final only on outcome. Dispatch does not guarantee delivery.",
+            "required": [
+              "dispatched"
+            ],
+            "properties": {
+              "method": {
+                "type": "string"
+              },
+              "dispatched": {
+                "type": "boolean"
+              },
+              "offsetUs": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "durationUs": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "httpStatus": {
+                "type": "integer"
+              },
+              "failedAt": {
+                "type": "string"
+              }
+            }
+          },
           "redactions": {
             "type": "integer",
             "description": "Number of PII values masked in this call."

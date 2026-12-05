@@ -221,7 +221,7 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 
 **C1 sonucu.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Sabit eşleme, uygun sahiplik, aynı tenant, aynı snapshot ve etkin salt okunur REST sınıflandırması gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Snapshot yükleyicisi C2’de eklendi. Üretim worker bağlantısı C3 kapsamındadır.
 
-[Adım kaydı](core/internal/audit/step.go) üst operasyonla ilişkilidir. Payload kapalıyken de kabul ve sonuç yazılır. Protokol kanıtı istenirse adımın altında ayrı tutulur. Strict adım kabulü başarısızsa HTTP çıkmaz. İzin çözümleme snapshot üzerindedir. Strict moddaki yeni adım yazıları yalnız composite çağrıya aittir.
+[Adım kaydı](core/internal/audit/step.go) üst operasyonla ilişkilidir. Payload kapalıyken de kabul ve sonuç yazılır. Relax modda HTTP kanıtı aynı kabul ve sonuç çiftinde tutulur. Strict modda protokol kanıtı istenirse adımın altında ayrı tutulur. Strict adım kabulü başarısızsa HTTP çıkmaz. İzin çözümleme snapshot üzerindedir. Strict moddaki yeni adım yazıları yalnız composite çağrıya aittir.
 
 PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_test.go) değişmeden geçti. Sıcak oturumlu ve stateless çağrılar sırasıyla relax modunda 1 ve 0, strict metadata ile 3 ve 2, strict protokol kaydıyla 5 ve 4 SQL çalıştırdı. Bu sayılar arka plan toplu yazılarını ve uzun çağrılardaki süreye bağlı oturum yenilemesini içermez.
 

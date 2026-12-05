@@ -12,6 +12,7 @@ import (
 // Observation is one actual protocol attempt. Each retry has its own
 // admission and outcome under the originating operation.
 type Observation struct {
+	step     *relaxedStep
 	runtime  *Runtime
 	admitted Event
 	start    time.Time
@@ -43,6 +44,23 @@ func observationScope(op operationContext) string {
 // evidence. Build params only when needed and never include raw credentials or headers.
 func BeginObservation(ctx context.Context, method string, params func() any) (*Observation, error) {
 	op, _ := ctx.Value(operationKey{}).(operationContext)
+	if step, ok := ctx.Value(stepKey{}).(*relaxedStep); ok {
+		if step.admitted.OperationID != "" {
+			return nil, errors.New("duplicate REST dispatch for composite step")
+		}
+		var raw json.RawMessage
+		if step.base.Policy.Scopes["upstream"].Request {
+			var err error
+			raw, err = json.Marshal(params())
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := step.admit(ctx, op.runtime, method, raw); err != nil {
+			return nil, err
+		}
+		return &Observation{step: step, admitted: step.admitted, runtime: op.runtime}, nil
+	}
 	scope := observationScope(op)
 	if scope == "" {
 		return nil, nil
@@ -91,6 +109,13 @@ func (o *Observation) Complete(ctx context.Context, state ProtocolOutcome, resul
 		} else {
 			e.RawPayload, _ = json.Marshal(map[string]string{"error": "upstream operation failed"})
 		}
+	}
+	if o.step != nil {
+		o.step.detail.HTTPStatus = state.HTTPStatus
+		if o.WantsResponse() {
+			o.step.response = e.RawPayload
+		}
+		return nil
 	}
 	e.DurationMS = int(time.Since(o.start).Milliseconds())
 	completion, cancel := context.WithTimeout(context.WithoutCancel(ctx), WriteTimeout)

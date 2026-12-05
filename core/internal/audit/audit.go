@@ -61,6 +61,7 @@ type Event struct {
 	Upstream   string
 	Status     string // ok | tool_error | error | denied
 	Reason     string
+	Step       *StepDetail
 	DurationMS int
 	Redactions int // PII values masked in this call
 }

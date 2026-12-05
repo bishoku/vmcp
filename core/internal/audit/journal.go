@@ -20,7 +20,7 @@ const insertPrefix = `INSERT INTO audit_events
   audit_mode,policy_revision,scope,boundary,direction,parent_operation_id,
   payload_state,payload_original_bytes,payload_stored_bytes,payload_redactions,conversation_id,root_conversation_id,
   turn_id,conversation_group_id,correlation_status,tenant_id,access_class,access_origin,
-  replay_digest)`
+  step_detail,replay_digest)`
 
 // Distinguish the revision from other numeric fields without coupling
 // fallback resolution to its ordinal position in the INSERT.
@@ -51,7 +51,11 @@ func replayDigest(e Event) ([32]byte, error) {
 	if len(e.Ciphertext) > 0 {
 		expires = e.PayloadExpiresAt.UTC().Truncate(time.Microsecond)
 	}
-	data, err := json.Marshal([]any{"journal-v1", eventValues(e), e.Access, sha256.Sum256(e.Ciphertext), expires})
+	fields := []any{"journal-v1", eventValues(e), e.Access, sha256.Sum256(e.Ciphertext), expires}
+	if e.Step != nil {
+		fields = append(fields, e.Step)
+	}
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -170,6 +174,12 @@ func journalStatement(events []Event, resolveRevision bool) (string, []any, erro
 			}
 		} else {
 			s.WriteString(",DEFAULT,DEFAULT,DEFAULT")
+		}
+		s.WriteByte(',')
+		if e.Step == nil {
+			s.WriteString("NULL")
+		} else {
+			s.bind(e.Step)
 		}
 		s.WriteByte(',')
 		s.bind(digest[:])

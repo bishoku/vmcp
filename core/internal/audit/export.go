@@ -117,7 +117,7 @@ const exportColumns = `id,ts,virtual_server,agent_key,client_ip,method,
   stage,tenant_id,audit_mode,policy_revision,scope,boundary,
   direction,parent_operation_id,payload_state,payload_original_bytes,payload_stored_bytes,payload_redactions,
   conversation_id,root_conversation_id,turn_id,conversation_group_id,correlation_status,access_class,
-  access_origin`
+  access_origin,step_detail`
 
 func (e *Exporter) claimOne(ctx context.Context, lease string) (*exportClaim, error) {
 	claim := &exportClaim{}
@@ -128,7 +128,7 @@ func (e *Exporter) claimOne(ctx context.Context, lease string) (*exportClaim, er
  ORDER BY d.next_attempt,d.event_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED), claimed AS (
  UPDATE audit_deliveries d SET state='leased',lease_token=$2,lease_until=now()+interval '30 seconds',attempts=attempts+1
  FROM candidate c WHERE d.consumer=c.consumer AND d.event_id=c.event_id RETURNING d.event_id,d.attempts,d.envelope)
- SELECT c.event_id::text,a.tenant_id,c.attempts,to_jsonb(a),c.envelope,s.include_payload FROM claimed c JOIN (SELECT `+exportColumns+` FROM audit_events) a ON a.event_id=c.event_id JOIN audit_export_state s ON s.consumer=$1`, e.Consumer, lease).Scan(&claim.id, &claim.tenant, &claim.attempts, &claim.raw, &claim.saved, &claim.include)
+ SELECT c.event_id::text,a.tenant_id,c.attempts,CASE WHEN a.step_detail IS NULL THEN to_jsonb(a)-'step_detail' ELSE to_jsonb(a) END,c.envelope,s.include_payload FROM claimed c JOIN (SELECT `+exportColumns+` FROM audit_events) a ON a.event_id=c.event_id JOIN audit_export_state s ON s.consumer=$1`, e.Consumer, lease).Scan(&claim.id, &claim.tenant, &claim.attempts, &claim.raw, &claim.saved, &claim.include)
 	return claim, err
 }
 func (e *Exporter) Step(ctx context.Context) (bool, error) {

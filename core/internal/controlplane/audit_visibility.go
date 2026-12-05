@@ -84,6 +84,10 @@ func auditWireEvents(events []store.AuditEvent, v payloadPolicy, p *principal) (
 		if !caps.CanReadDetails {
 			delete(wire, "reason")
 			delete(wire, "target")
+			if step, ok := wire["step"].(map[string]any); ok {
+				delete(step, "httpStatus")
+				delete(step, "failedAt")
+			}
 		}
 		wire["capabilities"] = caps
 		out = append(out, wire)
