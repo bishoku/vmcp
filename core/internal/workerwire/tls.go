@@ -44,7 +44,7 @@ func (id Identity) config(server bool) (*tls.Config, error) {
 				}
 			}
 		}
-		return errors.New("unexpected worker protocol or peer")
+		return ErrIdentity
 	}}
 	if server {
 		cfg.ClientAuth = tls.RequireAndVerifyClientCert

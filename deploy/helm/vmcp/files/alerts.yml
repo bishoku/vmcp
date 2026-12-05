@@ -42,3 +42,17 @@ groups:
         for: 30s
         labels: {severity: critical}
         annotations: {summary: "A vMCP plane metrics target cannot be scraped"}
+      - alert: VMCPCompositeWorkerUnavailable
+        expr: (vmcp_composite_worker_up == 0) and (vmcp_composite_configured == 1)
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "The configured composite worker has no fresh successful probe. Check gateway readiness details and mutual TLS."}
+      - alert: VMCPCompositePublicationPending
+        expr: (vmcp_composite_publications_pending > 0) and (vmcp_composite_configured == 1)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Composite publications remain pending. Check pendingReasons and worker capacity on this gateway."}
+      - alert: VMCPCompositeWorkerBusy
+        expr: increase(vmcp_composite_invoke_busy_total[5m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "The composite worker refused calls at capacity. Check active and waiting slots."}

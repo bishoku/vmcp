@@ -5,6 +5,7 @@ package workerclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ type lease struct {
 	until  time.Time
 }
 type Manager struct {
+	observations
 	client *workerwire.Client
 	syncer *snapshot.Syncer
 	wake   chan struct{}
@@ -34,7 +36,11 @@ type Manager struct {
 // Attach before starting the syncer. Its readiness callback must never wait on
 // network I/O, including a slow prepare or a publication being drained.
 func Attach(s *snapshot.Syncer, c *workerwire.Client) *Manager {
-	m := &Manager{client: c, syncer: s, wake: make(chan struct{}, 1), live: map[composite.Ticket]lease{}, retry: map[composite.Ticket]time.Time{}}
+	m := &Manager{
+		observations: observations{refresh: make(chan struct{}, 1), reasons: map[composite.Ticket]string{}},
+		client:       c, syncer: s, wake: make(chan struct{}, 1),
+		live: map[composite.Ticket]lease{}, retry: map[composite.Ticket]time.Time{},
+	}
 	s.CompositeReady = func(t composite.Ticket) bool { return m.Lookup(t) != nil }
 	previous := s.OnChange
 	s.OnChange = func(snap *config.Snapshot) {
@@ -61,12 +67,16 @@ func (m *Manager) Lookup(t composite.Ticket) *workerwire.Remote {
 
 func (m *Manager) Run(ctx context.Context) {
 	defer m.client.Close()
+	monitor, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); m.observe(monitor) }()
+	defer func() { stop(); <-done }()
 	defer func() {
 		drain, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		for t, l := range m.live {
 			m.remove(t)
-			_ = l.remote.Release(drain)
+			m.release(drain, t, l.remote)
 		}
 	}()
 	tick := time.NewTicker(5 * time.Second)
@@ -85,6 +95,13 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+func (m *Manager) release(ctx context.Context, t composite.Ticket, r *workerwire.Remote) {
+	if err := r.Release(ctx); err != nil {
+		m.releaseFailures.Add(1)
+		slog.WarnContext(ctx, "composite release unconfirmed", "server_id", t.Server, "tool", t.Exposed, "revision", t.Revision, "reason", workerwire.Reason(err))
+	}
+}
+
 func (m *Manager) remove(t composite.Ticket) {
 	m.mu.Lock()
 	delete(m.live, t)
@@ -93,7 +110,7 @@ func (m *Manager) remove(t composite.Ticket) {
 }
 func (m *Manager) confirm(t composite.Ticket, r *workerwire.Remote, changed bool) {
 	m.mu.Lock()
-	m.live[t] = lease{r, time.Now().Add(20 * time.Second)}
+	m.live[t] = lease{r, time.Now().Add(freshness)}
 	m.mu.Unlock()
 	if changed {
 		m.syncer.CompositeReadinessChanged()
@@ -109,6 +126,13 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 			desired[p.Ticket] = p
 		}
 	}
+	m.mu.Lock()
+	for t := range m.reasons {
+		if _, ok := desired[t]; !ok {
+			delete(m.reasons, t)
+		}
+	}
+	m.mu.Unlock()
 	for t := range m.retry {
 		if _, ok := desired[t]; !ok {
 			delete(m.retry, t)
@@ -119,9 +143,13 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 		probe, stop := context.WithTimeout(ctx, 2*time.Second)
 		if !wanted {
 			m.remove(t)
-			_ = l.remote.Release(probe)
+			m.release(probe, t, l.remote)
+			m.resample()
 		} else if err := l.remote.Renew(probe); err != nil {
+			m.lost.Add(1)
+			m.reason(t, workerwire.Reason(err))
 			m.remove(t)
+			m.resample()
 			m.retry[t] = time.Now().Add(5 * time.Second)
 		} else {
 			m.confirm(t, l.remote, !time.Now().Before(l.until))
@@ -141,7 +169,11 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 		return strings.Compare(a.Exposed, b.Exposed)
 	})
 	for _, p := range pending {
-		if len(m.live) >= 2 || ctx.Err() != nil {
+		if len(m.live) >= workerwire.PublicationLimit {
+			m.reason(p.Ticket, "capacity")
+			continue
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		current, err := m.syncer.AuthorizedSnapshot()
@@ -149,25 +181,32 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 			return
 		}
 		prepare, stop := context.WithTimeout(ctx, 12*time.Second)
+		m.reason(p.Ticket, "preparing")
+		began := time.Now()
+		m.attempts.Add(1)
 		remote, err := m.prepare(prepare, s, p)
+		elapsed := time.Since(began)
+		m.duration.Add(uint64(elapsed))
+		m.resample()
 		stop()
 		if err != nil {
 			m.retry[p.Ticket] = time.Now().Add(time.Minute)
-			slog.WarnContext(ctx, "composite preparation deferred", "server_id", p.Server, "tool", p.Exposed, "revision", p.Revision, "reason", failure(err))
+			m.failures.Add(1)
+			reason := workerwire.Reason(err)
+			if errors.Is(err, errArtifact) {
+				reason = "artifact"
+			}
+			m.reason(p.Ticket, reason, "duration_ms", elapsed.Milliseconds(), "retry_at", m.retry[p.Ticket])
 			continue
 		}
 		delete(m.retry, p.Ticket)
 		m.confirm(p.Ticket, remote, true)
+		m.reason(p.Ticket, "", "duration_ms", elapsed.Milliseconds())
 	}
 }
 
-func failure(err error) string {
-	switch err {
-	case workerwire.ErrBusy, workerwire.ErrRejected, workerwire.ErrUnavailable, workerwire.ErrProtocol:
-		return err.Error()
-	}
-	return "artifact unavailable or preparation timed out"
-}
+var errArtifact = errors.New("artifact unavailable")
+
 func (m *Manager) prepare(ctx context.Context, s *config.Snapshot, p composite.Plan) (*workerwire.Remote, error) {
 	// Hash stable identity and all pinned revisions. Never send the ticket,
 	// target IDs, schemas from upstreams, or tenant credentials to the worker.
@@ -180,7 +219,10 @@ func (m *Manager) prepare(ctx context.Context, s *config.Snapshot, p composite.P
 	}
 	raw, err := store.WorkerArtifact(ctx, m.syncer.Pool, p.Ticket)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errArtifact
 	}
 	return m.client.Prepare(ctx, workerwire.Spec{Key: workerwire.Digest(identity), Digest: p.Digest, Tool: p.Name, Settings: p.Settings}, raw)
 }

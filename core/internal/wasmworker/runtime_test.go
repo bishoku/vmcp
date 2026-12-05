@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/testworker"
@@ -31,6 +32,12 @@ func TestCLIWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	large := spec
+	large.Key = w.Digest([]byte("over memory"))
+	large.Settings.MemoryMiB = linearMiB
+	if _, err := client.Prepare(ctx, large, raw); !errors.Is(err, w.ErrBusy) || w.Reason(err) != "memory" {
+		t.Fatal("expected memory rejection", err)
+	}
 	spec.Key = w.Digest([]byte("two"))
 	spec.Tool = "overview"
 
@@ -49,10 +56,8 @@ func TestCLIWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.mu.Lock()
-	shared := len(runtime.modules) == 1 && runtime.count == 2 && runtime.reserved == 128
-	runtime.mu.Unlock()
-	if !shared {
+	sample, err := client.Capacity(ctx)
+	if err != nil || sample.Modules != 1 || sample.Publications != 2 || sample.ReservedMiB != 128 {
 		t.Fatal("expected one compiled module and two independent reservations")
 	}
 	spec.Key = w.Digest([]byte("three"))
@@ -82,6 +87,10 @@ func TestCLIWorker(t *testing.T) {
 			t.Fatal("overview", string(out), groups, err)
 		}
 	}
+	sample, err = client.Capacity(ctx)
+	if err != nil || sample.InitFailures+sample.ExecutionFailures+sample.OutputFailures != 0 {
+		t.Fatal(sample, err)
+	}
 	for _, r := range []*w.Remote{first, second} {
 		if err := r.Release(ctx); err != nil {
 			t.Fatal(err)
@@ -91,5 +100,23 @@ func TestCLIWorker(t *testing.T) {
 	defer runtime.mu.Unlock()
 	if len(runtime.modules) != 0 || runtime.count != 0 || runtime.reserved != 0 {
 		t.Fatal("resources retained")
+	}
+}
+
+// Sampling uses neither the compilation lock nor an invocation slot.
+func TestSampleAtCapacity(t *testing.T) {
+	runtime := New()
+	client := testworker.Start(t, runtime)
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	for enter(runtime.admitted) {
+	}
+	for enter(runtime.slots) {
+	}
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	c, err := client.Capacity(ctx)
+	if err != nil || c.Active != active || c.Waiting != waiting || c.ActiveLimit != active || c.WaitingLimit != waiting || c.MemoryMiB != linearMiB {
+		t.Fatal(c, err)
 	}
 }

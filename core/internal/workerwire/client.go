@@ -15,8 +15,9 @@ import (
 )
 
 type Client struct {
-	base string
-	http *http.Client
+	base            string
+	http            *http.Client
+	calls, renewals counters
 }
 type Remote struct {
 	client                *Client
@@ -35,7 +36,7 @@ func NewClient(address string, id Identity) (*Client, error) {
 		return nil, err
 	}
 	tr := &http.Transport{TLSClientConfig: cfg, Protocols: h2(), TLSHandshakeTimeout: 5 * time.Second, IdleConnTimeout: 90 * time.Second, MaxResponseHeaderBytes: 8192, DisableCompression: true}
-	return &Client{"https://" + address, &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{base: "https://" + address, http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 
@@ -56,15 +57,20 @@ func (c *Client) send(ctx context.Context, method, key, receipt, id string, body
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrUnavailable
+		return nil, transportFailure(ctx, err)
 	}
 	if res.StatusCode != 200 && req.Body != nil {
 		_ = req.Body.Close()
 	}
+	if res.StatusCode == 409 && receipt != "" {
+		res.Body.Close()
+		return nil, ErrReceipt
+	}
 	if res.StatusCode == 429 {
+		if res.Header.Get("Vmcp-Capacity") == "memory" {
+			res.Body.Close()
+			return nil, ErrMemory
+		}
 		res.Body.Close()
 		return nil, ErrBusy
 	}
@@ -108,7 +114,12 @@ func (c *Client) Prepare(ctx context.Context, s Spec, raw []byte) (*Remote, erro
 	return &Remote{c, s.Key, res.Header.Get(receiptHeader), s.Settings.Calls, s.Settings.Bytes, s.Settings.TimeoutMS}, nil
 }
 
-func (r *Remote) Renew(ctx context.Context) error   { return r.control(ctx, "renew") }
+func (r *Remote) Renew(ctx context.Context) error {
+	start := time.Now()
+	err := r.control(ctx, "renew")
+	r.client.renewals.record(start, err)
+	return err
+}
 func (r *Remote) Release(ctx context.Context) error { return r.control(ctx, "release") }
 func (r *Remote) control(ctx context.Context, method string) error {
 	ctx, cancel := context.WithTimeout(ctx, maxDuration)
@@ -157,7 +168,9 @@ func receive(ctx context.Context, cancel context.CancelCauseFunc, body io.Reader
 	return ch
 }
 
-func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Batch) (json.RawMessage, error) {
+func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Batch) (result json.RawMessage, failure error) {
+	began := time.Now()
+	defer func() { r.client.calls.record(began, failure) }()
 	b := budget{r.bytes, r.calls}
 	if batch == nil || !b.take(input) {
 		return nil, ErrProtocol

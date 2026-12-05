@@ -47,6 +47,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	if r.URL.Path == prefix+"status" {
+		s.status(w)
+		return
+	}
 	key := r.Header.Get(keyHeader)
 	if !validID(key) {
 		w.WriteHeader(400)
@@ -145,6 +149,9 @@ func (s *service) prepare(w http.ResponseWriter, r *http.Request, key string) {
 	} else {
 		pub, err := s.backend.Open(ctx, spec, raw)
 		if errors.Is(err, ErrBusy) {
+			if errors.Is(err, ErrMemory) {
+				w.Header().Set("Vmcp-Capacity", "memory")
+			}
 			w.WriteHeader(429)
 			return
 		}

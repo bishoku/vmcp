@@ -2,11 +2,16 @@ package controlplane_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +28,26 @@ import (
 	"github.com/bishoku/vmcp/core/internal/workerclient"
 )
 
-func TestCompositeWorker(t *testing.T) {
+func TestCompositeWorker(t *testing.T) { exerciseWorker(t, false) }
+
+// Go caches the process root pool. Use a fresh Linux process so a previous
+// test cannot populate it before the private CA bundle is installed.
+func TestCompositeWorkerSystemRoots(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getenv("VMCP_TEST_PLUGIN") == "" || os.Getenv("VMCP_TEST_DATABASE_URL") == "" {
+		t.Skip("requires Linux, a CLI package and PostgreSQL")
+	}
+	if os.Getenv("VMCP_TEST_ROOT_CHILD") == "1" {
+		exerciseWorker(t, true)
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCompositeWorkerSystemRoots$", "-test.v")
+	cmd.Env = append(os.Environ(), "VMCP_TEST_ROOT_CHILD=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("private system CA: %v\n%s", err, out)
+	}
+}
+
+func exerciseWorker(t *testing.T, systemRoots bool) {
 	path := os.Getenv("VMCP_TEST_PLUGIN")
 	if path == "" {
 		t.Skip("set VMCP_TEST_PLUGIN to the two-tool CLI package")
@@ -32,9 +56,19 @@ func TestCompositeWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ca := newPKI(t, "Internal REST CA")
+	if systemRoots {
+		dir := t.TempDir()
+		bundle := filepath.Join(dir, "roots.pem")
+		if err := os.WriteFile(bundle, []byte(ca.caPEM), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("SSL_CERT_FILE", bundle)
+		t.Setenv("SSL_CERT_DIR", dir)
+	}
 	a := setup(t)
 	orders, payments := make(chan struct{}), make(chan struct{})
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/customer" {
 			if r.URL.Query().Get("account") != "abc" {
@@ -70,6 +104,12 @@ func TestCompositeWorker(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"account":"abc","private":"secret"}`))
 	}))
+	// The upstream CA belongs only to the gateway. The worker connection
+	// uses an unrelated CA and never receives the REST trust bundle.
+
+	_, _, cert := ca.leaf(t, "source", nil, []net.IP{net.ParseIP("127.0.0.1")}, false)
+	source.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	source.StartTLS()
 	defer source.Close()
 	str := map[string]string{"type": "string"}
 	query := func(name string) []any {
@@ -94,7 +134,11 @@ func TestCompositeWorker(t *testing.T) {
 		rules[name] = map[string]bool{"readOnly": true}
 		bindings = append(bindings, store.CompositeBinding{Dependency: name, Upstream: "source", Operation: name})
 	}
-	a.want("POST", "/api/v1/upstreams", map[string]any{"slug": "source", "name": "Source", "kind": "rest", "url": source.URL, "rest": map[string]any{"allowInsecureHttp": true, "operations": ops}}, 201)
+	provider := map[string]any{"slug": "source", "name": "Source", "kind": "rest", "url": source.URL, "rest": map[string]any{"operations": ops}}
+	if !systemRoots {
+		provider["tls"] = map[string]any{"caPem": ca.caPEM}
+	}
+	a.want("POST", "/api/v1/upstreams", provider, 201)
 	security := "/api/v1/upstreams/source/invocation-security"
 	old := a.want("GET", security, nil, 200)
 	a.want("PUT", security, map[string]any{"upstreamId": old["upstreamId"], "revision": old["revision"], "policy": map[string]any{"tools": rules}}, 200)
@@ -129,10 +173,22 @@ func TestCompositeWorker(t *testing.T) {
 		t.Fatalf("expected %d active publications", n)
 	}
 	wait(0)
+	if st := workerclient.Report(s, nil); st.Configured || st.Reasons["disabled"] != 2 || st.Ready != 0 {
+		t.Fatal(st)
+	}
 	done := make(chan struct{})
 	go func() { defer close(done); m.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	wait(2)
+	for end := time.Now().Add(6 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		st := workerclient.Report(s, m)
+		if st.Ready == 2 && st.Pending == 0 && st.Probe == "ok" && st.Capacity != nil && st.Capacity.Modules == 1 && st.Capacity.ReservedMiB == 128 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal(st)
+		}
+	}
 	sessions := virtual.NewManager()
 	defer sessions.Close()
 	rec := audit.NewRuntime(ctx, a.pool, s.Box, slog.Default(), "")
@@ -176,6 +232,11 @@ func TestCompositeWorker(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), `"account":"abc"`) || strings.Contains(string(out), "secret") {
 		t.Fatal(string(out), err)
 	}
+	metrics := map[string]float64{}
+	workerclient.AppendTo(metrics, s, m)
+	if metrics["composite_invoke_ok_total"] != 2 || metrics["composite_prepare_total"] != 2 || metrics["composite_publications_ready"] != 2 {
+		t.Fatal(metrics)
+	}
 	if err := locked.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -196,12 +257,39 @@ func TestCompositeWorker(t *testing.T) {
 			t.Fatal("lost receipt accepted")
 		}
 		wait(1)
+		if st := workerclient.Report(s, m); st.Ready != 1 || st.Reasons["receipt"] != 1 {
+			t.Fatal(st)
+		}
 		wait(2)
+		workerclient.AppendTo(metrics, s, m)
+		if metrics["composite_leases_lost_total"] != 1 || metrics["composite_renew_receipt_total"] != 1 {
+			t.Fatal(metrics)
+		}
 		if fresh := m.Lookup(p.Ticket); fresh == nil || fresh == old {
 			t.Fatal("receipt was not replaced")
 		}
 		if out, err := call(); err != nil || !strings.Contains(string(out), "abc") {
 			t.Fatal(string(out), err)
+		}
+	}
+	// A third mapping exceeds the pilot limit. Regardless of placement order,
+	// the two admitted publications stay ready and the third reports capacity.
+	a.want("POST", "/api/v1/virtual-servers", map[string]any{
+		"slug": "extra", "name": "Extra", "authRequired": false,
+		"tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "extra_account"}},
+	}, 201)
+	for end := time.Now().Add(25 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		st := workerclient.Report(s, m)
+		if st.Ready == 2 && st.Pending == 1 && st.Reasons["capacity"] == 1 {
+			g := map[string]float64{}
+			workerclient.AppendTo(g, s, m)
+			if g["composite_pending_capacity"] != 1 || g["composite_worker_up"] != 1 {
+				t.Fatal(g)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal(st)
 		}
 	}
 	enable(false)

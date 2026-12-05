@@ -1,0 +1,23 @@
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: Only configured gateways alert on worker loss and prolonged pending publications
+    interval: 15s
+    input_series:
+      - {series: 'vmcp_composite_configured{instance="pilot"}', values: '1+0x12'}
+      - {series: 'vmcp_composite_worker_up{instance="pilot"}', values: '0+0x12'}
+      - {series: 'vmcp_composite_publications_pending{instance="pilot"}', values: '2+0x12'}
+      - {series: 'vmcp_composite_configured{instance="disabled"}', values: '0+0x12'}
+      - {series: 'vmcp_composite_worker_up{instance="disabled"}', values: '0+0x12'}
+      - {series: 'vmcp_composite_publications_pending{instance="disabled"}', values: '2+0x12'}
+      - {series: 'vmcp_composite_invoke_busy_total{instance="pilot"}', values: '0 0 1+0x10'}
+    promql_expr_test:
+      - expr: 'count by (instance) (ALERTS{alertname=~"VMCPComposite.*",alertstate="firing"})'
+        eval_time: 15s
+        exp_samples: []
+      - expr: 'count by (instance) (ALERTS{alertname=~"VMCPComposite.*",alertstate="firing"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{instance="pilot"}', value: 2}]
+      - expr: 'count by (instance) (ALERTS{alertname=~"VMCPComposite.*",alertstate="firing"})'
+        eval_time: 3m
+        exp_samples: [{labels: '{instance="pilot"}', value: 3}]

@@ -320,9 +320,16 @@ Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerind
 
 [Composite entegrasyon testi](core/internal/controlplane/composite_worker_test.go) paket tablosu okumaya kilitliyken aynı paketten iki tool çağırır. Bu kontrol paket okumasının çağrı yoluna taşınmasını yakalar. Çok adımlı çağrının toplam audit ve yetki SQL maliyeti ayrıca ölçülecek.
 
+**C3 gözlemlenebilirliği**
+
+- Data-plane `/readyz` yanıtındaki `composite` alanı yerel yayınları, bekleme nedenlerini ve son worker kapasite ölçümünü gösterir. Worker arızası tek başına normal trafiği durdurmaz. Hazırlık onayı ile gözlem örneği birbirinden bağımsızdır.
+- Worker kapasitesi arka planda mTLS üzerinden alınır. Geçersiz veya eski ölçüm gizlenir. Metrikler ve ek hazır durum alanı belleği kullanır. Mevcut temel hazır durum sorguları değişmedi.
+- Grafana ve Prometheus kuralları erişim kaybı, bekleyen yayın ve çağrı reddini izler. Yayın ayrıntıları gateway loglarında kalır. [İşletim kılavuzu](docs/composite-worker.md).
+- Composite REST adımları data-plane üzerinde hedef upstream’in TLS ayarlarıyla çalışır. [Kurum CA kurulumu](docs/Upstream-TLS.md) için Linux sistem deposu ve upstream’e özel CA yolları entegrasyon testine eklendi.
+
 **Sıradaki çalışmalar**
 
-1. Worker kaybı, yeniden başlatma ve çağrı sırasında iptali ayrı süreçlerle sınamak. Hazırlık gecikmesini ve kapasite nedeniyle bekleyen yayınları görünür yapmak.
+1. Worker kaybı, yeniden başlatma ve çağrı sırasında iptali ayrı süreçlerle sınamak. Çoklu pod durumunu yönetim ekranına taşımayı değerlendirmek.
 2. İlgisiz revizyonlarda güvenli yeniden kullanımı, pod yerleşimini ve dağıtımı tamamlamak.
 3. Strict protokol kaydını mantıksal adımla birleştirmeyi değerlendirmek. Çok adımlı SQL bütçesini ölçmek. Gerçek karışık yük altında iki modun gecikmesini, belleği ve normal tool trafiğini karşılaştırmak.
 

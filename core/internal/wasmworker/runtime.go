@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
@@ -20,7 +21,7 @@ import (
 
 // Pilot pod limits. Package settings may narrow these bounds.
 const (
-	maxPublications = 2
+	maxPublications = workerwire.PublicationLimit
 	active          = 1
 	waiting         = 8
 	maxParallel     = 2
@@ -37,11 +38,13 @@ type code struct {
 	refs    int
 }
 type Runtime struct {
-	mu              sync.Mutex // preparation and last-reference release only
-	modules         map[codeKey]*code
-	count, reserved int
-	admitted, slots chan struct{}
-	idle            chan []byte
+	initFailures, executionFailures, outputFailures atomic.Uint64
+	capacity                                        atomic.Pointer[workerwire.Capacity]
+	mu                                              sync.Mutex // preparation and last-reference release only
+	modules                                         map[codeKey]*code
+	count, reserved                                 int
+	admitted, slots                                 chan struct{}
+	idle                                            chan []byte
 }
 
 func New() *Runtime {
@@ -126,8 +129,11 @@ func (w *Runtime) Open(ctx context.Context, s workerwire.Spec, raw []byte) (work
 	key := codeKey{sha256.Sum256(pkg.WASM), s.Settings.MemoryMiB}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.count >= maxPublications || w.reserved+memory > linearMiB {
+	if w.count >= maxPublications {
 		return nil, workerwire.ErrBusy
+	}
+	if w.reserved+memory > linearMiB {
+		return nil, workerwire.ErrMemory
 	}
 	c := w.modules[key]
 	if c == nil {
@@ -142,6 +148,7 @@ func (w *Runtime) Open(ctx context.Context, s workerwire.Spec, raw []byte) (work
 	c.refs++
 	w.count++
 	w.reserved += memory
+	w.publishCapacity()
 	life, cancel := context.WithCancel(context.Background())
 	p := &publication{worker: w, key: key, code: c, memory: memory, settings: s.Settings, tool: toolschema.PluginTool(tool), allowed: map[string]bool{}, life: life, cancel: cancel}
 	for _, name := range tool.Dependencies {
@@ -172,8 +179,30 @@ func (p *publication) Close() error {
 			delete(w.modules, p.key)
 			p.closeErr = p.code.runtime.Close(context.Background())
 		}
+		w.publishCapacity()
 	})
 	return p.closeErr
+}
+
+// Publish immutable accounting under mu. Sampling must never wait for compilation.
+func (w *Runtime) publishCapacity() {
+	w.capacity.Store(&workerwire.Capacity{Publications: w.count, Modules: len(w.modules), ReservedMiB: w.reserved})
+}
+func (w *Runtime) Capacity() workerwire.Capacity {
+	var c workerwire.Capacity
+	if current := w.capacity.Load(); current != nil {
+		c = *current
+	}
+	c.PublicationLimit = maxPublications
+	c.MemoryMiB = linearMiB
+	c.ActiveLimit = active
+	c.WaitingLimit = waiting
+	c.InitFailures = w.initFailures.Load()
+	c.ExecutionFailures = w.executionFailures.Load()
+	c.OutputFailures = w.outputFailures.Load()
+	c.Active = len(w.slots)
+	c.Waiting = min(waiting, max(0, len(w.admitted)-c.Active))
+	return c
 }
 
 func enter(ch chan struct{}) bool {
@@ -254,6 +283,9 @@ func (p *publication) Run(ctx context.Context, input json.RawMessage, batch work
 		// bound exchange and cannot issue a gateway step.
 		m, err := instantiate(initCtx, p.code.runtime, p.code.module)
 		if err != nil {
+			if ctx.Err() == nil {
+				w.initFailures.Add(1)
+			}
 			return nil, workerwire.ErrRejected
 		}
 		instance = &reactor{module: m, run: m.ExportedFunction("vmcp_tool_" + p.tool.Name), born: time.Now()}
@@ -268,7 +300,15 @@ func (p *publication) Run(ctx context.Context, input json.RawMessage, batch work
 	}()
 	instance.uses++
 	out, err := exchange.Execute(exchange.Bind(ctx), instance.run)
-	if err != nil || ctx.Err() != nil || p.life.Err() != nil || instance.module.IsClosed() || p.tool.ValidateOutput(out) != nil {
+	if ctx.Err() != nil || p.life.Err() != nil {
+		return nil, workerwire.ErrRejected
+	}
+	if err != nil || instance.module.IsClosed() {
+		w.executionFailures.Add(1)
+		return nil, workerwire.ErrRejected
+	}
+	if p.tool.ValidateOutput(out) != nil {
+		w.outputFailures.Add(1)
 		return nil, workerwire.ErrRejected
 	}
 	healthy = true

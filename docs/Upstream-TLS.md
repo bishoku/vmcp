@@ -22,6 +22,27 @@ instead of weakening verification:
 
 Applies everywhere vMCP connects: tool discovery, connection tests, health checks and agent sessions.
 
+## Corporate roots and composite REST
+
+A WASM tool requests a named operation. The data-plane opens the HTTPS
+connection using the target REST upstream's TLS settings. The same trust
+rules apply to direct REST calls and composite steps.
+
+- Leave `tls.caPem` empty to use the process system roots. On Linux, mount
+  a PEM bundle and set `SSL_CERT_FILE` before starting the data-plane. Include
+  the normal public roots in the bundle if public services are also used.
+  Roll the pods after rotation because Go caches system roots and HTTP clients.
+  Install the same trust in other processes that independently probe the
+  provider, including the control-plane for connection tests.
+- Prefer trusting the corporate root and serving the leaf plus intermediate
+  chain from the REST service. Installing an intermediate in the root pool
+  makes it a trust anchor. A genuinely self-signed leaf needs explicit trust.
+  For one service, scope that trust to its own `tls.caPem`. Hostname and
+  validity checks still apply.
+- A nonempty upstream `tls.caPem` replaces system trust for that provider.
+  Include every required trust anchor there. The worker's private mTLS
+  channel uses its own configured CA files. Keep REST keys on the gateway.
+
 ## Rules
 
 - **There is no "skip verification" option**, by design.
