@@ -1,5 +1,5 @@
-// Package wasmworker runs previously prepared reactors in a dedicated process.
-// A process owns one Runtime. Guest instances are never shared across publications.
+// Package wasmworker hosts WASM reactors. The pilot worker and the embedded
+// gateway prototype share compilation and per-tool exchange checks.
 package wasmworker
 
 import (
@@ -68,7 +68,7 @@ type publication struct {
 	pool     *pool
 }
 
-func compile(ctx context.Context, p contract.Package, memory int) (*code, error) {
+func compileModule(ctx context.Context, p contract.Package, memory int) (*code, error) {
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(memory*16)).WithCloseOnContextDone(true))
 	success := false
 	defer func() {
@@ -89,17 +89,26 @@ func compile(ctx context.Context, p contract.Package, memory int) (*code, error)
 	if err := contract.CheckWASI(m, r.Module(wasi_snapshot_preview1.ModuleName)); err != nil {
 		return nil, err
 	}
-	// Verify linking and reactor initialization before acknowledging readiness.
-	// Never retain the probe instance or give it a dependency callback.
-	probe, err := instantiate(ctx, r, m)
+	success = true
+	return &code{runtime: r, module: m}, nil
+}
+
+// The pilot probes outside the invocation path. Embedded initialization
+// instead runs inside the shared linear memory budget.
+func compile(ctx context.Context, p contract.Package, memory int) (*code, error) {
+	c, err := compileModule(ctx, p, memory)
 	if err != nil {
 		return nil, err
 	}
-	if err := probe.Close(context.Background()); err != nil {
+	probe, err := instantiate(ctx, c.runtime, c.module)
+	if err == nil {
+		err = probe.Close(context.Background())
+	}
+	if err != nil {
+		c.runtime.Close(context.Background())
 		return nil, err
 	}
-	success = true
-	return &code{runtime: r, module: m}, nil
+	return c, nil
 }
 
 func (w *Runtime) Open(ctx context.Context, s workerwire.Spec, raw []byte) (workerwire.Publication, error) {
@@ -253,21 +262,7 @@ func (p *publication) Run(ctx context.Context, input json.RawMessage, batch work
 	if ctx.Err() != nil || p.life.Err() != nil || batch == nil || len(input) > contract.MaxMessage || len(input) > p.settings.Bytes || toolschema.Compile(p.tool.InputSchema).Validate(input) != nil {
 		return nil, workerwire.ErrRejected
 	}
-	remaining := p.settings.Calls
-	exchange := contract.Exchange{Input: input, Limit: p.settings.Bytes, Batch: func(ctx context.Context, calls []contract.Call) ([]json.RawMessage, error) {
-		if len(calls) == 0 || len(calls) > remaining {
-			return nil, workerwire.ErrRejected
-		}
-		remaining -= len(calls)
-		requests := make([]workerwire.Call, len(calls))
-		for i, c := range calls {
-			if !p.allowed[c.Name] || !json.Valid(c.Args) {
-				return nil, workerwire.ErrRejected
-			}
-			requests[i] = workerwire.Call(c)
-		}
-		return batch(ctx, requests)
-	}}
+	exchange := newExchange(input, batch, p.allowed, p.settings.Calls, p.settings.Bytes)
 	var instance *reactor
 	if p.pool != nil {
 		instance = p.pool.take()
@@ -327,3 +322,21 @@ type reactor struct {
 }
 
 func (r *reactor) close() { _ = r.module.Close(context.Background()) }
+
+func newExchange(input json.RawMessage, batch workerwire.Batch, allowed map[string]bool, callsLimit, bytesLimit int) *contract.Exchange {
+	remaining := callsLimit
+	return &contract.Exchange{Input: input, Limit: bytesLimit, Batch: func(ctx context.Context, calls []contract.Call) ([]json.RawMessage, error) {
+		if len(calls) == 0 || len(calls) > remaining {
+			return nil, workerwire.ErrRejected
+		}
+		remaining -= len(calls)
+		requests := make([]workerwire.Call, len(calls))
+		for i, c := range calls {
+			if !allowed[c.Name] || !json.Valid(c.Args) {
+				return nil, workerwire.ErrRejected
+			}
+			requests[i] = workerwire.Call(c)
+		}
+		return batch(ctx, requests)
+	}}
+}

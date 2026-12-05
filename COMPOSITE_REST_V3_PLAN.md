@@ -1,12 +1,64 @@
 # Composite REST için v3 geliştirme planı
 
-**Durum — C3 pilotu başladı.** Virtual server üzerinden gerçek WASM paketleri çalıştırılabiliyor. Her gateway için ayrı worker açıkça yapılandırılıyor. [Kurulum, limitler ve doğrulama](docs/composite-worker.md). Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
+**Güncel karar — C3/E0.** Wazero doğrudan data-plane içinde çalışacak. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
 
-**C0 çalışma ortamı kararı tamamlandı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu.
+**Bugünkü durum.** [Gömülü yürütücü](core/internal/wasmworker/embedded.go) aynı paketin farklı tool'larını yerel Go callback ile çalıştırıyor. [Havuz](core/internal/wasmpool/pool.go) ve [vmcp-tools](https://github.com/bishoku/vmcp-tools) şablonundaki reset ayrı test edilebiliyor. Canlı virtual server hâlâ [worker pilotunu](docs/composite-worker.md) kullanıyor. E1 geçişi tamamlanana kadar iki üretim modu veya otomatik fallback sunulmayacak.
+
+## Hedef mimari ve işletim
+
+- Virtual server → mevcut yetki ve audit → snapshot'ta hazır yerel yayın → özel kullanıma alınan instance → SDK host callback → mevcut REST executor. Yanıt sırası, maskeleme, adım audit'i ve gönderim öncesi kontrol korunur. Başlamış çağrı yeniden oynatılmaz.
+- Doğrudan ve composite REST aynı hedef kotasını ve önceliği paylaşır. Sabit iki paralel adım sınırı kalkar. Plugin'in çağrı başına süre, toplam adım, paralel adım, byte ve bellek bütçeleri korunur. Tool başına sabit concurrency, ayrı CPU kuyruğu veya continuation protokolü planlanmıyor.
+- Paket yalnızca arka planda doğrulanıp hazırlanır. Aynı WASM özeti ve uyumlu runtime ayarları için pod içinde derlenmiş kod paylaşılır. İlgisiz revizyonlar derleme veya tekrar paket okuması tetiklemez. Çağrı, reset, havuz bakımı ve metrik toplama yeni SQL üretmez.
+- Canlı havuz anahtarı paket kaydı ve sürümü, çalışma ayarları ve güvenlik kapsamını içerir. Tenant, takım, sahiplik dönemi veya veri görünürlüğü farklıysa havuzu ayır. Aynı sınırlar içindeki kardeş tool'lar paylaşabilir. Her çağrı kendi yetkisi, bağımlılık listesi ve callback'i ile çalışır. Kapsam değişiminde eski tanıtıcıyı çek, çağrıları iptal et ve kaynakları boşalt.
+- Yalnız denetlenmiş, durumsuz kaynak profiliyle üretilen paketleri kabul et. CLI kontrolü imza veya bellek izolasyonu sağlamaz. SDK context'i geçersizleştirir. `vmcp_reset() i32` ayrı ve kısa bir sürede, REST yetkisi olmadan SDK tamponunu temizler. Sıfır başarıdır. TinyGo heap'i ve global durumun tamamının silindiği garanti edilmez. Bu güven varsayımı karşılanmıyorsa paketi yayınlama.
+- Ayrı süreç izolasyonu kalkar. OOM, ağır derleme, runtime hataları ve GC diğer gateway trafiğini etkileyebilir. Hazırlığı sınırla, pod kapasitesinde pay bırak, normal trafiği bağımsız izle. Hazır olmayan composite yayınları keşfe açma. Olağan REST/MCP hazırlığını engelleme.
+
+### HikariCP benzeri yaşam döngüsü
+
+1. Gateway varsayılanları ve sıcak plugin için ayarlanabilir `minIdle` ile başla. Önerilen genel başlangıç 0. Değer her pod ve güvenlik havuzu için ayrı uygulanır. Örneğin aynı havuzdaki beş tool için 2 hedefi pod başına iki hazır instance demektir.
+2. Hazırlıkta ve ödünç alındığında eksik sayıyı arka planda tamamla. Boş instance yoksa bütçe dahilinde dinamik oluştur. Aynı instance'a eşzamanlı giriş yok. `minIdle` eşzamanlı çağrı tavanı değildir. Ani yük, başlatma hatası veya yetersiz bellek sırasında geçici açık olabilir.
+3. Dağıtım öncesi tüm havuzlar için `Σ(minIdle × instance bellek tavanı)` hesabını göster. Aktif çağrılar ve sürüm geçişi için ek pay gerekir. Hazır sayısı hedefe ulaşmadan sıcak kabul etme. Sürekli açığı ve nedenini göster. Yeni replika hazırlanırken eski kapasiteyi erken çekme.
+4. Paylaşılan pod bütçesinden instance üst sınırını oluşturma öncesi ayır. Kapanış bitince iade et. Baskı altında önce hedef üzerindeki boş instance'ları geri kazan. Kapasite hâlâ yetersizse ölçülebilir ret ver. Kod, heap ve HTTP tamponlarına ayrıca pay bırak.
+5. Başarılı çağrıda reset çalıştır. Reset hatası veya timeout halinde instance'ı at, tamamlanmış işlemi tekrarlama. Trap, iptal, geçersiz sonuç ve süresi dolan instance da kapanır. Kullanımdaki instance'ı salt yaşı nedeniyle yarıda kesme. Fazla büyümüş belleği havuzda tutma.
+6. `idleTimeout` yalnız hedef üzerindeki boş kapasiteyi azaltır. `maxLifetime`, `maxUses` ve `maxRetainedMemory` hedefteki instance'lar için de geçerli. Örnek deney profili 60 sn boşta kalma, 30 dk ömür, 10.000 kullanım ve 100 ms reset süresi. Bunlar henüz ürün varsayılanı değil.
+
+### Ölçümler ve ölçekleme kararı
+
+Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plugin kırılımında kararlı paket kimliği ve etkin sürüm kullan. Yetki havuzlarını plugin düzeyinde topla. Açıkları havuz bazında hesaplayıp topla, başka bir havuzdaki boş kapasite açığı gizlemesin. İstek, kullanıcı, alias, ham URL, hata metni veya payload etiketi kullanma. Kapanan sürümlerin serilerini kaldır.
+
+| İzlenecek değer | Yorum |
+|---|---|
+| Plugin başına aktif, boş, oluşturulan, hedef ve eksik instance | Ani yükü karşılayacak sıcak kapasite ve yeniden doldurma süresi |
+| Plugin başına toplam, boş ve en büyük doğrusal bellek, ayrılmış üst sınır | İlk ölçüm oluşturma ve iade anındaki son boyuttur. Aktif büyüme gecikebilir. Ölçüm anını belirt. Kod belleğini instance başına yeniden sayma |
+| Oluşturma, yeniden kullanım, reset, süre aşımı, trap, büyük bellek, yaş ve kullanım nedeniyle kapatma sayaçları | Sık oluşturma ve emeklilik döngülerini ayır. Soğuk ve sıcak çağrı sürelerini izle |
+| Hazırlama, checkout, reset, toplam çağrı ve REST bekleme histogramları, kapasite retleri ve başarısız refill | p95/p99 sapmasının kaynağını bul. Servis hatasını kapasite sorunu olarak yorumlama |
+| Pod bütçesi ve rezervasyonu, yüklü modüller, derleme süresi, Go heap/GC, container working set, RSS, OOM ve CPU throttling | Doğrusal bellek RSS değildir. Wazero'nun kesin olarak atfedemediği derlenmiş kod maliyetini plugin başına kesin değer gibi gösterme |
+
+**Yatay büyütme.** Sürekli artan aktif çağrı, CPU doygunluğu, kapasite retleri ve p99 bozulması birlikte görülüyorsa, upstream sağlıklıysa replika ekle. Her replika modül ve sıcak havuzları tekrar yükler. Pod kaybında kalan kapasiteyi ölç.
+
+**Dikey büyütme.** Trafik düşükken bile derlenmiş kod ve sıcak taban bütçeye sığmıyorsa önce gereksiz sıcak kapasiteyi azalt. Gerekirse pod belleğini ve gateway bütçesini birlikte artır. CPU kısıtlamasında request/limit ve GC profilini incele. Yalnız REST beklemesi veya hedef kota reddi artıyorsa önce sağlayıcıyı incele.
+
+**Küçültme ve alarm.** Sürekli açık, ret, reset hatası, yüksek bellek baskısı ve normal tool gecikmesi için dashboard ve süreli alarmlar ekle. Düşük kullanımda replika azaltmadan önce N−1 yükünü ve soğuk başlangıcı doğrula. Eşikler karışık yük testiyle belirlenecek.
+
+### Geliştirme sırası
+
+- **E0 başladı.** Yerel çoklu tool yürütme, bütçeli dinamik havuz, arka planda minIdle, reset, emeklilik ve havuz içi sayaçlar. SDK şablonu ve mock aynı instance'ı ardışık kullanır. Kalan işler arasında havuzlar arası boş kapasite geri kazanımı, hazırlıkta reset doğrulaması ve toplam sıcak bütçenin yönetim ekranına taşınması var. Gateway bütçesini aşan toplam minIdle talebi havuz açılışında reddedilir.
+- **E1.** Gateway snapshot ve dispatch entegrasyonu, kapsam anahtarı, derlenmiş kod paylaşımı, iptal ve atomik değişim. Worker bağlantısı, receipt, lease, ayrı binary ve pilot limitlerini kaldır. Paralellik ayarını REST executor'a doğrudan uygula. SQL regresyonunu paket tablosu kilitli testle de doğrula.
+- **E2.** Tek modeli CLI, kabul doğrulaması, ilk v3 migration, API ve admin ekranına taşı. Kaynak kontrolünü standartlaştır. Eski paketler için yeniden derleme mesajı göster. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle ve yaşam döngüsü ayarlarını göster.
+- **E3.** Plugin metriklerini Prometheus, hazır olma bilgisi ve Grafana'ya bağla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle. Worker'a özgü panelleri kaldır.
+- **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
+
+### E0 yerel doğrulama
+
+Havuz testleri küçük gerçek WASM modülleriyle harici araç olmadan çalışır. İki depoyu birlikte doğrulamak için güncel vmcp-tools şablonunu oluştur, yerel SDK sürümüne bağla ve geçiş süresince `vmcp-tools build --pooled` ile derle. `vmcp-tools mock --package plugin.vmcp` sonrasında core dizininde aşağıdaki komutu çalıştır. Değişken verilmezse iki tool arasında gerçek SDK tekrar kullanım testi atlanır.
+
+```sh
+VMCP_TEST_RESET_PLUGIN=/absolute/path/plugin.vmcp go test -race -count=1 ./internal/wasmpool ./internal/wasmworker
+```
 
 ## Ürün kararı
 
-Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi paket sürümünü seçer, kullanacağı tool’ları işaretler ve her birinin bağımlılıklarını REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. WASM paketlerini ayrı bir worker pod’unda wazero ile çalıştıracağız. Gateway içinde plugin derleme veya yürütme yolu açılmayacak.
+Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi paket sürümünü seçer, kullanacağı tool’ları işaretler ve her birinin bağımlılıklarını REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. Go kaynakları vmcp-tools ile derlenir. Gateway hazır WASM paketini Wazero ile yükler.
 
 Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin `customer_overview` önce CRM'den hesap numarasını alır, siparişler ve ödemeleri paralel sorgular, gecikme varsa risk servisine gider. Sonuç açık sipariş sayısı, gecikmiş tutar ve gerekiyorsa risk bilgisidir. Üç veya dört HTTP isteği yapılır. Başarı ölçütü aynı işi daha az model turu ve daha az veri paylaşımıyla bitirmektir. Backend yükü ayrıca ölçülür.
 
@@ -59,77 +111,17 @@ Yayın sırasında tüm olası dallar kontrol edilir. Eksik koşullu bağımlıl
 | `vmcp-tools` | Go SDK ve CLI birlikte geliştirilir. Proje şablonu, yerel sahte hedefler, örnek plugin, paketleme, sözleşme testleri ve geliştirici dokümantasyonu burada tutulur. |
 | Ekiplerin kendi depoları | Plugin kaynak kodu ve iş kuralları burada yaşar. Yüklemede istenen URL bu depoyu gösterir. |
 
-`init` örnek plugin ve iki senaryolu `mock.json` oluşturur. `test` yerel Go testlerini çalıştırır. `mock` güncel kaynağı geçici olarak derler ve gerçek WASM kodunu çalıştırır. Böylece TinyGo derleme hataları, farklı build tag seçimleri ve örnek girdilerdeki JSON davranışı geliştirme sırasında görülebilir. `build` paketi üretir, `validate` biçimi ve ABI'yi denetler. Yüklenecek dosyanın aynısı `mock --package plugin.vmcp` ile tekrar sınanabilir.
+`init` örnek plugin ve üç senaryolu `mock.json` oluşturur. `test` yerel Go testlerini çalıştırır. `mock` güncel kaynağı geçici olarak derler ve gerçek WASM kodunu çalıştırır. Böylece TinyGo derleme hataları, farklı build tag seçimleri ve örnek girdilerdeki JSON davranışı geliştirme sırasında görülebilir. `build` paketi üretir, `validate` biçimi ve ABI'yi denetler. Yüklenecek dosyanın aynısı `mock --package plugin.vmcp` ile tekrar sınanabilir.
 
-Her senaryo yeni instance kullanır. Sıralı çağrılar ve paralel gruplar için mantıksal ad, argüman ve projekte edilmiş sahte yanıt tanımlanır. Eksik veya beklenmeyen çağrı, trap ve yanlış nihai sonuç testi durdurur. CLI ve worker aynı [WASM mesajlaşma kodunu](experiments/composite/contract/exchange.go) kullanır. Gerçek HTTP eşlemeleri, yetki, audit ve havuzda durum taşınması ayrıca entegrasyon testi gerektirir.
+Reset destekleyen paketlerde senaryolar aynı instance üzerinde sırayla çalışır. Eski paketlerde her senaryo yeni instance kullanır. Sıralı çağrılar ve paralel gruplar için mantıksal ad, argüman ve projekte edilmiş sahte yanıt tanımlanır. Eksik veya beklenmeyen çağrı, trap ve yanlış nihai sonuç testi durdurur. CLI ve runtime aynı [WASM mesajlaşma kodunu](experiments/composite/contract/exchange.go) kullanır. Gerçek HTTP eşlemeleri, yetki, audit ve havuzda durum taşınması ayrıca entegrasyon testi gerektirir.
 
 İlk sürümde CLI için vMCP hesabı, sunucu bağlantısı veya otomatik yayın komutu gerekmez.
 
 SDK ve CLI aynı araç sürümüyle yayınlanabilir. vMCP bağımsız sürümlenir. Uyumluluk paket biçimi ve ABI sürümü üzerinden belirlenir. Araç deposu sözleşmenin sabit bir sürümünü kullanır. İki depo aynı geçerli ve geçersiz örneklerle test edilir. CLI çıktısı değiştirilmeden admin ekranına yüklenebilmelidir. Host desteklemediği sürümü açık hatayla reddeder. vMCP derlemesi araç deposunun yerel kopyasına, SDK da vMCP'nin iç Go paketlerine bağımlı olmaz.
 
-## SDK ve çalışma ortamı deneyi
+## C0 deneylerinin sonucu
 
-Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve `Parallel` ile mantıksal adlara erişir, tipli sonuç veya güvenli hata döndürür. Yerel sahte hedeflerle aynı akış sınanır. Serbest URL, ham header, credential, dosya, ortam, socket, DB ve doğrudan log çıkışı verilmez. Host izinli import'ları ve mesaj sınırlarını denetler.
-
-İlk deneyde Go ile derlenen WASM ve wazero aday. Küçük, sürümlü JSON ABI kullan. Öncelik bloklayan tekil çağrı ve toplu çağrı import'unda. Host toplu işi sınırlar ve sonuçları istek kimliğiyle eşler. Aynı instance'a paralel giriş yapılmaz. İptal veya izolasyon sorunluysa guest'in her turda istek grubu ya da nihai sonuç döndürdüğü modeli karşılaştır. SDK'yı bu deneyden önce sabitleme.
-
-- Derlenmiş modül paylaşılabilir. Varsayılan modda her çağrı temiz instance kullanır. Etkin admin limiti, platform üst sınırı ve kalan çağrı bütçesinin en küçüğü geçerlidir.
-- Host toplam adım, eşzamanlılık, kuyruk, duvar süresi, CPU, bellek, toplam taşınan bayt ve sonuç boyutunu sınırlar. Paralel iş başlamadan bütçeyi atomik ayırır. Tenant ve node kapasitesini de korur.
-### C0 kararı — ayrı WASM worker
-
-[Karışık trafik ve bellek ölçümleri](experiments/composite/MIXED_LOAD.md) sonucunda v3 için **ayrı worker pod'u** seçildi. Hem isolated hem pooled bu sınırda çalışır. Wazero worker içine gömülür. Normal REST ve MCP çağrıları worker'a uğramaz. Composite kapalı kurulumlarda worker gerekmez.
-
-1. Agent aynı virtual server üzerinden çağrı yapar. Gateway kimlik, yetki, üst audit ve kotayı uygular. Snapshot'taki hazır yayın revizyonu için bir worker seçer. Paket çağrı sırasında indirilmez veya derlenmez.
-2. Gateway kimliği doğrulanmış, çift yönlü ve süreli bir iç bağlantı açar. Worker'a izinli girdi ve çağrıya bağlı opak kimlik gider. Worker yalnızca aynı bağlantıda mantıksal ad ve argümanlarla adım isteyebilir. Yeni bir dış endpoint, bağımsız çağıran kimliği veya iç içe MCP çağrısı yoktur.
-3. Gateway her adımda yayın, revizyon, sıra, yetki, veri aktarımı ve bütçeyi kontrol eder. REST, credential, gönderim öncesi kontroller, maskeleme ve kalıcı audit gateway'de kalır. Worker ile yalnızca filtrelenmiş sonuçlar paylaşılır. Son yanıt da gateway tarafından doğrulanır.
-4. Worker veritabanı erişimi veya doğrudan upstream ağı almaz. Paket aktarımı hazırlık aşamasında yetkili iç kanal üzerinden yapılır. Worker digest ve ABI kontrolü yapar. Ağ politikası, servis kimliği, salt okunur dosya sistemi ve pod CPU/bellek sınırları zorunludur.
-5. Kapasite yoksa sınırlı bekleme veya açık ret uygulanır. Worker kaybı, iptal ve revizyon değişiminde akış kapanır. Gönderilmiş işlemler audit'te korunur. Otomatik yeniden yürütme ve gateway içinde yedek çalıştırma yoktur. Sıradan tool'lar çalışmaya devam eder.
-
-**Pilot worker bütçesi** — Bir süreç ve bir ortak [kapasite yöneticisi](experiments/composite/worker.go) kullanılır. Aşağıdaki değerler başlangıç profilidir. Tenant veya plugin yöneticisi pod sınırını yükseltemez.
-
-| Pod başına kaynak | Başlangıç |
-|---|---:|
-| CPU isteği ve sınırı | 1 vCPU |
-| Bellek isteği ve sınırı | 512 MiB |
-| GOMAXPROCS / GOMEMLIMIT | 1 / 320 MiB |
-| Eşzamanlı derleme | 1 |
-| Yüklü yayın | 2 |
-| Toplam rezerve WASM doğrusal belleği | 128 MiB |
-| Etkin üst çağrı / bekleyen | 1 / 8 |
-| Üst çağrı başına paralel REST | 2 |
-
-Bellek rezervasyonu her isolated yayın için etkin slot sayısı, pooled için azami instance sayısı ile yayın bellek limitinin çarpımıdır. Boş havuz da rezervasyon tutar. Bir yayın tamamen kapanınca kapasite iade edilir. Derleme, Go dışı bellek, tamponlar ve pod çalışma maliyetleri ayrıca yer kaplar. GOMEMLIMIT yumuşak hedeftir. Kod paylaşımı aynı artifact için tüketimi azaltıyor. Farklı paketlerde aynı kazanç beklenmediği için pilot limitleri korunuyor.
-
-Kontrol düzlemi yayınları kapasitesi uygun worker'lara yerleştirmeli. Yeni revizyon için geçici ek kapasite veya yeni pod gerekebilir. Sınırlar aşılırsa yayın hazır sayılmaz. Daha yüksek eşzamanlılık için önce yatay ölçekleme uygulanır. Ağ bekleme süresi yüksekse ek slot profili ayrıca ölçülür. Aktif ve bekleyen işler, retler, rezervasyon, gerçek konteyner belleği, CPU kısıtlaması ve kapanış nedeni izlenir.
-
-**Kapsam.** C0'da gerçek normal tool trafiği, ayrı kaynak sınırları ve worker kapasite kodu denendi. Gateway ile worker arasındaki üretim protokolü, yerleştirme, Kubernetes dağıtımı ve uçtan uca composite gecikmesi C3 teslimidir. C1'de aynı adım sözleşmesi test içi sahte worker ile doğrulanır.
-
-### Derlenmiş modül paylaşımı ve TinyGo
-
-Worker, WASM baytlarının SHA-256 özeti ve doğrusal bellek sınırı aynıysa derlenmiş kodu yayınlar arasında paylaşır. ABI ve diğer runtime ayarları C0 boyunca sabittir. Bunlar değişken hale gelirse anahtara eklenir. Her yayının manifesti ve izinleri ayrı doğrulanır. Canlı instance, havuz, hedef yetkisi ve iptal durumu yayına aittir. Son yayın kapandığında derlenmiş modül de bırakılır. Çağrı sırasında hash hesaplanmaz.
-
-TinyGo, `check`, `mock` ve `build` için varsayılandır. TinyGo ve wasm-opt geliştirici ortamında kurulu olmalı. Standart Go için açıkça `--compiler go` seçilir. CLI derleme hatasında kendiliğinden derleyici değiştirmez. Pooled için aynı komuta `--pooled` eklenir. Kaynak kontrolü seçilen derleyicinin bağımlılık grafiğini kullanır. Derleyici değişikliği yeni paket sürümü gerektirir.
-
-[Yedi yayın ölçümünde](experiments/composite/SHARING.md) aynı Go paketiyle konteyner belleği 314 MiB'dan 124 MiB'a indi. Paylaşımlı TinyGo örneği 66 MiB kullandı. Sıcak pooled çağrı süreleri birbirine yakındı. TinyGo'nun avantajı paket boyutu, hazırlık maliyeti ve isolated çağrılarda belirgindi.
-
-### Çalışma modu kararı
-
-İki mod desteklenecek. Her ikisinde de derlenmiş modül paylaşılabilir. Bir üst çağrının sıralı ve paralel adımları aynı guest durumunu kullanır. Host kimliği, yetkiyi, hedefleri, bütçeleri ve audit bağlamını her üst çağrıda yeniden oluşturur.
-
-| | `isolated` | `pooled` |
-|---|---|---|
-| Seçim | Varsayılan, eski C0 paketleriyle uyumlu | Admin açıkça seçer ve çağrılar arasında veri kalabileceğini kabul eder |
-| Instance | Her üst çağrıda yeni, kapanınca bellek tamponu temizlenebilir | Başarılı çağrılardan sonra sınırlı havuza döner. Bir instance aynı anda tek çağrı çalıştırır |
-| Paket | Standart CLI çıktısı veya kontrollü derleme | `vmcp-tools build --pooled` kaynak kontrolü ve işletmecinin koda güvenmesi gerekir |
-| Veri sınırı | Önceki guest durumu taşınmaz | Aynı yayındaki farklı kullanıcıların verisi plugin içinde kalabilir |
-
-**Kullanım kararı.** Kişi bazlı hassas veri, farklı yetki seviyeleri veya gözden geçirilmemiş kod için isolated seçilmeli. Pooled, durum tutmadığı incelenmiş kod ve paylaşım riski kabul edilebilen yayınlar içindir. Bir plugin'in tenant genelinde seçilebilmesi farklı upstream'lerin havuzu paylaşmasına izin vermez. Pooled uyumlu paket isolated çalışabilir. Paket kendi çalışma modunu seçemez.
-
-**CLI ve SDK.** `check` WASI hedefindeki uygulama ve bağımlılık kaynaklarını tarar. Paket değişkeni, init, goroutine, unsafe, doğrudan host import'u, linkname ve desteklenmeyen nesne kodunu reddeder. Standart kütüphane ve SDK güvenilen istisnalardır. SDK çağrı bitince eski context kopyalarını geçersiz kılar. [Sızıntı testi](experiments/composite/memory_test.go) canlı guest'in önceki girdiyi saklayabildiğini gösteriyor. Paket üzerindeki kaynak kontrolü beyanı imzasızdır ve taklit edilebilir. CLI kuralları ve süre sınırları bu riski ortadan kaldırmaz.
-
-**C0 prototipi.** [Pooled host](experiments/composite/pool.go) her oluşturulduğunda bağımsız bir havuz açar. Havuz başlangıçta boştur. Talep geldikçe büyür. Bekleme toplam süreden düşülür. Kuyruk dolduğunda çağrı reddedilir. Trap, iptal, geçersiz sonuç veya hedef hatasında instance atılır. Başarılı instance kullanım veya yaş sınırını doldurmuşsa kapanır. Boştakiler süre dolunca trafik beklemeden kapatılır. Hata sonrası otomatik tekrar veya diğer moda geçiş yoktur.
-
-**C2 ve C3 entegrasyonu.** C2'de admin paket kaydında modu, havuz limitlerini ve değişiklikten etkilenen yayınları görür. Seçim ile risk kabulü audit'e girer. Admin aynı ekranda riski kabul eder. Ayrı bir onay süreci yoktur. Kaynak kontrolü beyanı eksik pakette pooled seçilemez. C3'te her havuz tek tenant, virtual server, composite upstream, özgün tool, paket digest'i, bağlantı, sahiplik, etkin politika ve limit revizyonuna bağlanır. Bu ayrımı üretimde snapshot sağlayacak. Aynı digest tek başına havuz anahtarı olamaz. Yetki daralması, iptal, sürüm değişimi veya isolated moda dönüşte eski havuz yeni iş kabul etmez, sıradakiler ve çalışanlar iptal edilir. Yeni plan hazır değilse yayın kapalı kalır. Çağrı başına SQL eklenmez.
+[İlk karışık yük deneyi](experiments/composite/MIXED_LOAD.md) CPU yoğun guest kodunun normal trafiği etkileyebildiğini gösterdi. Ayrı worker ek CPU aldı ve o deneyde gerçek RPC yoktu. Bu nedenle sonucu eşit kaynakla tekrarlayacağız. [Kod paylaşımı deneyi](experiments/composite/SHARING.md) aynı artifact için fayda gösterdi. 100 farklı plugin ayrıca ölçülecek. [Eski pilot kılavuzu](docs/composite-worker.md) yalnız geçiş öncesi kurulumu anlatır.
 
 ## Admin ekranı ve kullanım kapsamı
 
@@ -163,19 +155,7 @@ Limitler yüklenen kapsamlı paket kaydına aittir. Aynı dosya iki takım için
 | Toplam süre | 2 saniye | Kuyruk, guest ve hedef süreleri dahil. Daha kısa üst süre geçerlidir. |
 | Toplam veri | 1 MiB | Girdi, çift yönlü ara mesajlar ve çıktı birlikte sayılır. Mesaj başına ayrıca platform sınırı vardır. |
 
-Pooled seçilirse admin ayrıca aşağıdaki alanları düzenler. İlk sürümde önceden ısıtma yoktur.
-
-| Havuz alanı | C0 örneği |
-|---|---:|
-| En fazla canlı instance | 1 |
-| Havuz içinde ek bekleme | 0 (ortak worker kuyruğu kullanılır) |
-| Boşta kalma süresi | 60 saniye |
-| En uzun instance ömrü | 30 dakika |
-| Instance başına çağrı sınırı | 10.000 |
-
-Bunlar deney değerleridir. Ürün varsayılanları yük testinden sonra seçilir. UI birim, izin verilen aralık ve varsayılanı gösterir. API aynı kuralları zorlar. Negatif, taşan veya çelişen değer reddedilir. Sıfıra yalnızca bekleme kuyruğunu kapatırken izin verilir. Platformun CPU, toplam eşzamanlılık ve süreç bellek korumaları admin ayarlarının dışında kalır.
-
-C3 pilotunda kaynak limitleri yayın hazırlanırken sabitlenir. Ayar değişikliği yeni revizyonun hazırlanmasını tetikler. Yeni değerler worker onayından sonra geçerli olur. Yönetim ekranı istenen değerleri gösterir. Pod başına etkin revizyon ve audit görünürlüğü ayrıca tamamlanmalıdır.
+Havuz ayarları üstteki yaşam döngüsünü izler. Tablodaki C0 değerleri pilot örnekleridir. Pilotun iki paralel adım sınırı kaldırılacak.
 
 Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Kademeli dağıtımda iki pod farklı revizyonlardayken iptal ve yakınsama ayrıca sınanmalıdır.
 
@@ -212,7 +192,9 @@ Varsayılan relax modda önce metadata korunur. Yükte bırakılan payload neden
 - Relax arka plan yazıları, WAL, kuyruk yaşı, kayıp, pool beklemesi, node revizyon yenilemesi ve snapshot yükü ayrı raporlanır. Composite olmayan mevcut iki snapshot fixture'ında 13 SELECT korunur. Composite konfigürasyonu varsa toplu yükle, bağımlılık sayısıyla sorgu sayısı artmasın.
 - [Bütçe testlerine](core/internal/e2e/tool_sql_test.go) 1, 3, 4 ve limit kadar adım, paralel akış, payload açık/kapalı ve iki audit modu ekle. Gerçek PostgreSQL ile SQL ve bağlantı edinimini say. Süre aşan ve reddedilen akışlar için ayrı beklenti yaz.
 
-## Geliştirme sırası ve çıkış koşulları
+## Tarihçe — C0–C3 pilotu ve o dönemin çıkış koşulları
+
+Aşağıdaki worker ve iki mod kararlarının yerini yukarıdaki E0–E4 planı aldı.
 
 vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç deposunda yürütülür. Aşamalar ayrı issue gerektirmez. Özellik varsayılan kapalı kalır. Ara aşamalarda üretime açık geçici yürütme yolu eklenmez.
 
@@ -341,10 +323,6 @@ Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerind
 - Bağlantı geri geldiğinde hâlâ istenen yayının aynı makbuzu doğrulanırsa paket okunmadan yeni yerel tanıtıcı oluşturulur. `vmcp_composite_leases_recovered_total` bu dönüşleri sayar. Worker makbuzu kaybettiyse hazırlık arka planda tekrarlanır. Tool çağrı yoluna SQL eklenmez.
 - Ayrı worker süreciyle aktif ve kuyruktaki çağrılar, bağlantının kapanması, tek yönde sessiz veri kaybı ve trafiksiz yeniden başlatma sınanır. Süreler ve işletim ayrıntıları [worker kılavuzunda](docs/composite-worker.md).
 
-**Sıradaki çalışmalar**
+**Devam planı** üstteki E0–E4 sırasıdır. Çok adımlı SQL bütçesi ve strict protokol kaydının mantıksal adımla birleştirilmesi de izlenecek.
 
-1. Çoklu pod durumunu yönetim ekranına taşımayı değerlendirmek.
-2. Pod yerleşimini ve dağıtımı tamamlamak.
-3. Strict protokol kaydını mantıksal adımla birleştirmeyi değerlendirmek. Çok adımlı SQL bütçesini ölçmek. Gerçek karışık yük altında iki modun gecikmesini, belleği ve normal tool trafiğini karşılaştırmak.
-
-**Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.
+**Yayın kararı** — Aynı müşteri özetini ayrı tool’larla alan agent’a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özelliği açma. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.
