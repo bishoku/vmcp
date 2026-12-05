@@ -102,25 +102,9 @@ must stop installation. The chart itself does not install an admission controlle
 or enforce signatures inside the cluster; organizations can additionally enforce
 this identity with their existing image admission policy.
 
-## v2 authorization transition
+## V3 configuration
 
-v2.0.0 requires explicit control-plane permissions and new browser sign-in.
-Before upgrading a v1 installation, follow the [v2 release migration checklist](../release-notes/v2.0.0.md#installation-and-upgrade), including migrations 36–42,
-bootstrap recovery, role assignments and the tested database restore plan.
-Do not assume coarse roles or a mixed-version rolling deployment remain compatible.
-
-## v2.0.1 invocation security transition
-
-Upgrading from v2.0.0 adds migrations 43–44. The removed `VMCP_APPROVAL_URL`
-setting prevents data-plane startup; removing it alone does not recreate approval
-protection. Follow the [v2.0.1 upgrade checklist](../release-notes/v2.0.1.md#upgrade-from-v200)
-to configure replacement policies before reopening protected traffic. Custom roles
-need explicit invocation-security permissions. The source-built security demo is
-separate from the packaged production release.
-
-## v2.1.0 upstream-owned invocation security
-
-Migration 45 adds upstream policy revisions and scoped read/manage permissions.
-Existing verification and approval services are preserved as shared services.
-Review the [v2.1.0 upgrade checklist](../release-notes/v2.1.0.md#upgrade-from-v201)
-before assigning the new permissions to upstream owner teams.
+Use the [fresh installation procedure](Deployment.md#v3-installation-boundary).
+Recreate permissions and invocation policies before opening traffic. See the
+[embedded gateway guide](composite-embedded.md) to opt into Composite REST.
+Earlier version-specific upgrade instructions remain in their release notes.

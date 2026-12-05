@@ -43,6 +43,8 @@ runtime:
   agentOIDC: {issuer: "", discoveryURL: "", audience: "", algorithms: [RS256, ES256]}
   auditRetentionDays: 90
   auditMode: relax
+  # Per gateway pod. Zero disables embedded execution. Reserve additional RSS headroom.
+  composite: {memoryMiB: 0, minIdle: 0}
   authorizationMaxStale: 30s
   drainTimeout: 75s
 # Shared defaults can be overridden independently on each component.

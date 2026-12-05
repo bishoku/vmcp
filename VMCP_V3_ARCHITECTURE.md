@@ -1,6 +1,6 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — V3.0.0 kapsamı sabitlendi. [R0 yayın hazırlığı](#v300-kapsamı-ve-yayın-planı) sürüyor.
+**Durum** — V3.0.0 kapsamı sabitlendi. [R0–R5 yayın hazırlığı](#v300-kapsamı-ve-yayın-planı) sürüyor.
 İlk referans `e492bec` (P2-A).
 [Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
 [okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
@@ -442,10 +442,7 @@ girer. Güvenlik, veri bütünlüğü veya SQL bütçesi regresyonu açıkken ya
 - Yalıtılmış cluster gerektiren testi ayrı derle. İki pod testinde açık başarı
   kaydı ve başarılı pod çıkışı ara. Bu iş, SDK ve Linux işi birlikte mevcut
   zorunlu `core` kontrolünü belirler. Eksik iş kanıtı release için kullanılamaz.
-- R0 ile R1 arasındaki bağımlılık açık. vmcp-tools şu anda private. R1'de
-  herkese açıldığında CI'a sabitlenen commit de erişilebilir olmalı. Fork
-  PR'larına özel anahtar verilmez. R1'e yerel R0 doğrulamasından sonra
-  başlayabiliriz. Depo açıldıktan sonra R0'ın GitHub kontrolünü tamamlarız.
+- SDK artık herkese açık. Fork PR'larına özel erişim anahtarı verilmez.
 - 5 Aralık yerel doğrulamasında vMCP `5f12a77` üzerine R0 değişiklikleri
   ve vmcp-tools `f3dd82f` kullanıldı. TinyGo 0.45.0 ve Binaryen 134.a ile
   üretilen paket mock kontrollerini geçti. Linux arm64, Go 1.27.4, PostgreSQL
@@ -455,6 +452,17 @@ girer. Güvenlik, veri bütünlüğü veya SQL bütçesi regresyonu açıkken ya
   gateway ile iptal, toparlanma ve ortak kota testi geçti.
 - Yerel komutlar [geliştirme rehberinde](maintainer/Development.md).
   Gerçek GitHub çalışması başarılı olana kadar R0 açık kalır.
+
+### R1 — SDK ve CLI yayın adayı
+
+[vmcp-tools #2](https://github.com/bishoku/vmcp-tools/pull/2) üzerinde
+Apache 2.0 lisansı, NOTICE, sürüm notları, kurulum provası ve CI hazırlandı.
+Gateway doğrulaması `08ec39d749adf10c400a5f553f93597265eadb91` sürümüne
+sabitlendi. Temiz modül önbelleğiyle public commit indirildi. Yerel replace
+olmadan init, tidy, verify, test, check, mock, build, validate ve yükleme
+paketiyle mock geçti. Ayrı geçici dosya proxy'si v1.0.0 etiketli kurulumu
+taklit etti. Gerçek etiket yayımlanmadı. Onaylı merge ve yayından sonra
+gerçek etiketle kurulumu yinele ve gateway referansını gözden geçir.
 
 ### Sonraki sürümlere ayrılan işler
 

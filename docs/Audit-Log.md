@@ -208,10 +208,7 @@ keyring/tenant configuration; metadata-only exporters can continue without a key
 Run the updated `deploy/postgres/audit-roles.sql` grants for the additional tables.
 The secret rotation command includes payloads and pending export snapshots.
 
-Apply migration 29 and role grants before deploying the new binaries. Keep capture
-disabled until every writer/exporter is updated; older writers do not implement
-these policies. Rollback drops payloads, settings and frozen envelopes: archive
-and coordinate a maintenance window before downgrading.
+Verify writer and exporter permissions before enabling capture. Preserve payloads, settings and frozen envelopes with the database and keys.
 
 The audit detail view opens in a wide modal (full screen on mobile). Select a
 logical operation step to inspect its request and response side by side. The

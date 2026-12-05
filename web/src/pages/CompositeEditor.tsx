@@ -170,7 +170,7 @@ export function CompositeEditor({
     (writeMappings || activationChanged)
   const impact = activationChanged
     ? enabled
-      ? 'Enabling allows selected tools to become available after gateway preparation.'
+      ? 'Each gateway must have a positive VMCP_COMPOSITE_MEMORY_MIB budget and prepare the selected tools before serving them.'
       : 'Disabling withdraws this upstream’s tools from virtual servers.'
     : ''
   const detail =
@@ -669,6 +669,14 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
                 </DetailRow>
                 <DetailRow label="Enabled">{enabled ? 'Yes' : 'No'}</DetailRow>
               </dl>
+              {enabled && (
+                <p className="panel-body text-xs text-ink-muted">
+                  If a published tool is missing, check the composite section of{' '}
+                  <code>/readyz</code> on each gateway. A zero{' '}
+                  <code>VMCP_COMPOSITE_MEMORY_MIB</code> budget disables execution. Restart the
+                  gateway after changing its budget.
+                </p>
+              )}
               <details className="panel-body text-xs">
                 <summary className="cursor-pointer text-accent-700">Package identifiers</summary>
                 <dl className="divide-y divide-line">

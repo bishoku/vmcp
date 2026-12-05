@@ -1,0 +1,7 @@
+# Overlay on production.yaml for trusted packages. Size from measured pod RSS.
+runtime:
+  composite: {memoryMiB: 256, minIdle: 0}
+dataPlane:
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "2", memory: 1Gi}

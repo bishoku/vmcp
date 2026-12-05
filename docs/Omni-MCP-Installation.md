@@ -1,21 +1,15 @@
 # Install Omni MCP without Helm
 
 Omni MCP is an optional third process, alongside the control plane and data plane.
-Use matching **v1.2.2** binaries/images for all three. The new image is
-`barishoku/vmcp-omni-mcp:v1.2.2` (linux/amd64 and linux/arm64); pin the release
-manifest's digest in production. Existing vMCP endpoints continue to work.
-See [Omni behavior and security](Omni-MCP.md) before publishing tools.
+Use the same v3 release for all components. Pin the published image digest
+in production. See [Omni behavior and security](Omni-MCP.md).
 
-## Upgrade an existing installation
+## Enable Omni in v3
 
-1. Back up PostgreSQL and retain the existing master encryption key.
-2. Apply migrations using the v1.2.2 `migrate` binary/image and the migration DB
-   credential. Migration 34 adds `omni_enabled DEFAULT false`; migration 33 adds
-   teams/projects if upgrading from before v1.1.0. Never run a second migration
-   job concurrently. Existing control-plane automatic migration is also supported.
-3. Upgrade control plane, data plane and web to v1.2.2. Set
-   `VMCP_SKIP_MIGRATIONS=true` on the control plane if a separate migration job
-   applied the schema. Keep existing DB, master key, OAuth, Redis and audit settings.
+1. Follow the [fresh installation procedure](Deployment.md#v3-installation-boundary).
+2. Run the matching migration job once. If it owns installation, set
+   `VMCP_SKIP_MIGRATIONS=true` on the control plane.
+3. Configure the control plane, data plane and web for that installation.
 4. Generate a new internal Omni secret (`openssl rand -hex 32`) and distribute it
    to all three services using your secret manager. Restart them with the settings
    below, then start Omni. This is not an agent API key.
@@ -117,7 +111,7 @@ docker run -d --name vmcp-omni --restart unless-stopped \
   --env-file ./omni.env --read-only --cap-drop ALL \
   --security-opt no-new-privileges --memory 1g --cpus 2 \
   -p 127.0.0.1:8090:8090 \
-  barishoku/vmcp-omni-mcp:v1.2.2
+  "${VMCP_OMNI_IMAGE:?set the matching v3 image and digest}"
 curl --fail http://127.0.0.1:8090/readyz
 ```
 
@@ -129,8 +123,8 @@ provider requests. Each replica has its own index and search quota.
 
 ### Local Docker Compose
 
-The repository overlay builds the current source. Checkout the v1.2.2 tag to
-reproduce the release; these development Compose files are not a hardened
+The repository overlay builds the current source. Check out the matching v3 tag to
+reproduce a release. These development Compose files are not a hardened
 production database/proxy installation.
 
 ```sh

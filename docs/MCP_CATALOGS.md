@@ -2,8 +2,7 @@
 
 The 2025-06-18 gateway exposes explicitly selected resources, URI templates and
 prompts. Tool selection grants no resource or prompt access. The implementation
-is in `core/internal/virtual/catalog.go`, `config/catalog.go`, `store/catalog.go`
-and migration 20. Protocol reference:
+is in `core/internal/virtual/catalog.go`, `config/catalog.go`, and `store/catalog.go`. Protocol reference:
 [resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources),
 [prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts),
 [completion](https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/completion).

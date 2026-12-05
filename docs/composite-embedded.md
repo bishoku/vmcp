@@ -7,7 +7,23 @@ gateway execution option. The external binary and protocol have been removed.
 For a local console, gateway, MCP fixture and two REST services, follow the
 [manual test and WASM guide](../deploy/manual/README.md).
 
-## Enable a development gateway
+## Enable Composite REST
+
+Only enable trusted packages. For Compose set `VMCP_COMPOSITE_MEMORY_MIB`
+and optionally `VMCP_COMPOSITE_MIN_IDLE`, then recreate the data plane.
+For Helm, overlay `examples/composite.yaml` on production values or set
+`runtime.composite.memoryMiB` and `runtime.composite.minIdle`. Existing raw
+environment overrides work with the default zero chart values. Remove them
+before setting a nonzero chart value. For Kustomize patch the same two
+environment variables on the data-plane Deployment. Roll all replicas.
+
+Check the private `/readyz` composite section per pod. A healthy gateway
+can still have pending tools. Compare preparation failures, idle deficits,
+reserved memory and container RSS using [pool metrics](OBSERVABILITY.md#embedded-wasm-pools).
+Increase the pod limit if a single pod cannot fit its warm targets. Add replicas
+for sustained concurrent demand only after allowing for repeated warm pools
+and shared provider quotas. Test certificate trust on each replica.
+
 
 Remove `VMCP_COMPOSITE_WORKER_ADDR` before starting the gateway. A non-empty
 legacy address fails startup with migration guidance. Remove unused worker
@@ -139,7 +155,7 @@ alongside reserved bytes and active instances by version.
 
 Inspect the private `/readyz` composite section on each gateway. A pending
 composite publication does not make ordinary tools unavailable. Check
-`pendingReasons` for disabled execution, missing reuse approval, stale snapshot,
+`pendingReasons` for disabled execution, stale snapshot,
 package or reset rejection, preparation timeout, artifact access or capacity.
 The management catalog describes desired state. MCP discovery reflects local
 readiness. Use the [OpenTelemetry pool metrics](OBSERVABILITY.md#embedded-wasm-pools)

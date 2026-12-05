@@ -33,6 +33,8 @@ All configuration is through environment variables. Durations use Go syntax (`30
 |---|---|---|
 | `VMCP_AUDIT_MODE` | `relax` | Both planes queue audit asynchronously by default. Records can be lost. Use `strict` for durable admission and atomic configuration audit. Explicit stored policy overrides the environment. `best_effort` aliases `relax`. |
 | `VMCP_DB_AUDIT_CONNS` | `0` | Data plane only. Share the pool at zero, or reserve 1–2 connections within the existing maximum for journal writes. Leave at least two general connections. |
+| `VMCP_COMPOSITE_MEMORY_MIB` | `0` | Per-gateway WASM linear memory budget in MiB. Zero disables execution. See [pool sizing](composite-embedded.md). |
+| `VMCP_COMPOSITE_MIN_IDLE` | `0` | Default warm instances per eligible pool. A positive target needs a positive memory budget. Restart gateways after changing either variable. |
 | `VMCP_AUTH_MAX_STALE` | `30s` | Maximum age of successfully confirmed authorization configuration; positive Go duration. Stale MCP requests return 503 |
 | `VMCP_DP_ADDR` | `:8080` | Listen address |
 | `VMCP_ALLOWED_ORIGINS` | empty | Comma-separated exact browser origins for MCP POST/GET/DELETE, e.g. `https://agent.example`; no paths. Empty denies all supplied Origins. Native clients may omit Origin |
@@ -62,7 +64,7 @@ Set the same egress policy on both services and restart after changes. See [MCP 
 
 ## Audit durability
 
-Data-plane `/audit-status` and authenticated control-plane `/api/v1/audit-status` expose failure counters and incomplete operations. Read [Audit durability](AUDIT_DURABILITY.md) before choosing best-effort mode or rolling back migration 18.
+Data-plane `/audit-status` and authenticated control-plane `/api/v1/audit-status` expose failure counters and incomplete operations. Read [Audit durability](AUDIT_DURABILITY.md) before choosing relax or strict mode.
 
 ### Resource and drain limits
 
@@ -91,9 +93,7 @@ resolver when available. Each replica has an independent budget, so replicas and
 rolling surge increase aggregate capacity. These are overload guards, not global
 quotas. PostgreSQL retains operation IDs, fencing, leases, replay and durable audit,
 but no capacity count or capacity advisory lock. Redis is not required for admission.
-During a mixed-version rollout old pods retain the old DB gate; complete the rollout
-before comparing costs. Rolling back restores the old gate; retain migration 46
-while any new pods are running. Session cache capacity remains fixed at 10,000.
+Session cache capacity remains fixed at 10,000.
 Request bodies and JSON response writes have ten-second deadlines.
 Upstream JSON responses and assembled SSE data frames are limited to 10 MiB;
 discovery stops at 100 pages or 10,000 tools and rejects repeated/oversized

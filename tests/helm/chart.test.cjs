@@ -180,3 +180,19 @@ test('both planes inherit relax and accept an explicit strict override',()=>{
   assert.deepEqual(modes,[mode,mode]);
  }
 });
+
+test('composite budgets are opt-in, gateway-only and unambiguous',()=>{
+ const budget='VMCP_COMPOSITE_MEMORY_MIB',idle='VMCP_COMPOSITE_MIN_IDLE';
+ const settings=docs=>deployments(docs).flatMap(d=>env(d).filter(e=>[budget,idle].includes(e.name)).map(e=>{
+  assert.ok(d.metadata.name.endsWith('data-plane'));
+  return [e.name,e.value];
+ }));
+ assert.deepEqual(settings(render()),[[budget,'0'],[idle,'0']]);
+ assert.deepEqual(settings(render({},['-f',chart+'/examples/composite.yaml'])),[[budget,'256'],[idle,'0']]);
+ const runtime={composite:{memoryMiB:512,minIdle:1}};
+ assert.deepEqual(settings(render({runtime})),[[budget,'512'],[idle,'1']]);
+ const dataPlane={env:{[budget]:'128'}};
+ assert.deepEqual(settings(render({dataPlane})),[[budget,'128']]);
+ render({runtime,dataPlane},[],false);
+ for(const composite of [{minIdle:1},{memoryMiB:-1},{memoryMiB:1.5},{minIdle:-1}])render({runtime:{composite}},[],false);
+});

@@ -272,8 +272,7 @@ The source limit is 5 MiB, with at most 1,000 source operations and an 8 MiB pre
 REST configurations can contain up to 12 MiB. When using an external ingress or gateway, allow the JSON-wrapped import request through to the web proxy (32 MiB transport budget). Nesting and reference expansion are bounded. Multiple YAML documents, aliases,
 custom tags and duplicate keys are rejected. The importer never fetches a URL or
 reads referenced files. Existing REST save-time validation and all runtime security
-controls still apply to imported operations. No additional database migration is
-needed beyond REST upstream migration 28.
+controls still apply to imported operations.
 
 For repeatable transfers between environments, **Export operations** writes a versioned JSON file containing tool names, descriptions, parameters, schemas, response projections and catalog settings. On the destination REST upstream choose **Import operations file**, review additions and updates, apply to the draft and save. Matching uses the tool name. Destination-only tools and operation headers are retained. Connection URL, auth, TLS and upstream settings stay local. A rename creates a new tool. Review literal defaults and schemas for environment-specific values before sharing the file.
 
@@ -719,10 +718,7 @@ REST request previews show placeholders for mapped headers. Administrative
 execution tests do not forward the administrator's headers; required mappings
 must be tested through an actual MCP tool call.
 
-Deploy migration **31** before starting the updated control/data plane, and update
-all nodes before enabling mappings. Existing upstreams default to an empty list.
-Rolling migration 31 back removes the rules, so disable mappings before reverting
-to an older application version.
+New upstreams start with no request header mappings.
 
 ### Editing upstream configuration
 

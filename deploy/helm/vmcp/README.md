@@ -395,3 +395,12 @@ v1.2.2 or later.
 ## Invocation security protocol lab
 
 Run `./deploy/helm/vmcp/quickstart.sh --security-demo` from a source checkout for an isolated Docker Compose lab with Keycloak OTP, an approval service and a browser MCP client supporting both OAuth-user and shared-application/caller-context identity modes. See [Invocation security](../../../docs/Invocation-Security.md) for setup and scenarios. This option does not modify a Helm installation.
+
+## Composite REST in v3
+
+Execution defaults to disabled. For reviewed packages overlay
+`examples/composite.yaml` on production values. Budget WASM linear memory
+per replica with `runtime.composite.memoryMiB` and set the default warm
+target with `runtime.composite.minIdle`. Allow extra container memory for
+compiled modules, Go and normal gateway traffic. Check each replica after
+rollout. See [gateway operation](../../../docs/composite-embedded.md).

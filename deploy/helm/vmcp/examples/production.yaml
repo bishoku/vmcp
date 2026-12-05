@@ -18,6 +18,8 @@ database:
 rateLimit:
   redisURL: {existingSecret: vmcp-redis, key: url}
 runtime:
+  # Opt in only for reviewed plugins. See composite.yaml for a sized example.
+  composite: {memoryMiB: 0, minIdle: 0}
   publicGatewayURL: https://mcp.example.com
   allowedOrigins: [https://console.example.com]
   # Set only the actual trusted ingress/proxy CIDRs.
