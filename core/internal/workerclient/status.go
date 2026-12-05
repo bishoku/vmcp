@@ -22,9 +22,9 @@ type observations struct {
 	latest  atomic.Pointer[sample]
 	refresh chan struct{}
 	// Protected by Manager.mu. Never hold the lock across a probe or prepare.
-	reasons                                   map[composite.Ticket]string
-	attempts, failures, lost, releaseFailures atomic.Uint64
-	duration                                  atomic.Uint64
+	reasons                                              map[composite.Ticket]string
+	attempts, failures, lost, releaseFailures, recovered atomic.Uint64
+	duration                                             atomic.Uint64
 }
 
 func (m *Manager) observe(ctx context.Context) {
@@ -128,7 +128,7 @@ func Report(s *snapshot.Syncer, m *Manager) Status {
 		var pending string
 		if m != nil {
 			m.mu.RLock()
-			l, pending = m.live[t], m.reasons[t]
+			l, pending = m.leases[t], m.reasons[t]
 			m.mu.RUnlock()
 		}
 		reason := "waiting"
@@ -137,7 +137,7 @@ func Report(s *snapshot.Syncer, m *Manager) Status {
 			reason = "disabled"
 		case !current:
 			reason = "snapshot"
-		case l.remote != nil:
+		case l.remote != nil && !l.suspended:
 			if !now.Before(l.until) {
 				reason = "expired"
 			} else if active {
@@ -205,6 +205,7 @@ func AppendTo(g map[string]float64, s *snapshot.Syncer, m *Manager) {
 	g["composite_prepare_total"] = float64(m.attempts.Load())
 	g["composite_prepare_failed_total"] = float64(m.failures.Load())
 	g["composite_prepare_seconds_total"] = float64(m.duration.Load()) / float64(time.Second)
+	g["composite_leases_recovered_total"] = float64(m.recovered.Load())
 	g["composite_release_failed_total"] = float64(m.releaseFailures.Load())
 	g["composite_leases_lost_total"] = float64(m.lost.Load())
 	m.client.AppendTo(g)

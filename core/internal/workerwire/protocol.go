@@ -103,7 +103,10 @@ func readFrame(r io.Reader) (frame, error) {
 	}
 	f := frame{h[0], binary.BigEndian.Uint32(h[1:5]), make([]byte, n)}
 	if _, err := io.ReadFull(r, f.data); err != nil {
-		return frame{}, ErrProtocol
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return frame{}, err
 	}
 	return f, nil
 }

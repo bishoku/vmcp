@@ -335,9 +335,15 @@ Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerind
 - Paket okuması ve devam eden çağrıların gönderim kontrolleri güncel genel revizyona bağlıdır. Çağrı sırasında revizyon değişirse işlem yine kesilebilir. Yeni çağrılar yeni planı kullanır.
 - Entegrasyon testi paket tablosu kilitliyken bağımsız upstream ekler ve sağlayıcı kotasını değiştirir. İki yayın aynı worker onayıyla çalışır. Ayar değişikliği eski onayları düşürür. Kapasite doluyken eklenen üçüncü yayın bekler.
 
+**Worker kaybı ve geri dönüş (C3)**
+
+- Yenileme başarısız olduğunda gateway yayını keşiften çeker, eski çağrı tanıtıcısını kapatır ve çalışan REST isteklerini iptal eder. Kesilen çağrı otomatik tekrarlanmaz. Sağlayıcı işlemi tamamlamış olabilir. Gateway bu belirsizliği 503 yanıtında ve audit kaydında belirtir.
+- Bağlantı geri geldiğinde hâlâ istenen yayının aynı makbuzu doğrulanırsa paket okunmadan yeni yerel tanıtıcı oluşturulur. `vmcp_composite_leases_recovered_total` bu dönüşleri sayar. Worker makbuzu kaybettiyse hazırlık arka planda tekrarlanır. Tool çağrı yoluna SQL eklenmez.
+- Ayrı worker süreciyle aktif ve kuyruktaki çağrılar, bağlantının kapanması, tek yönde sessiz veri kaybı ve trafiksiz yeniden başlatma sınanır. Süreler ve işletim ayrıntıları [worker kılavuzunda](docs/composite-worker.md).
+
 **Sıradaki çalışmalar**
 
-1. Worker kaybı, yeniden başlatma ve çağrı sırasında iptali ayrı süreçlerle sınamak. Çoklu pod durumunu yönetim ekranına taşımayı değerlendirmek.
+1. Çoklu pod durumunu yönetim ekranına taşımayı değerlendirmek.
 2. Pod yerleşimini ve dağıtımı tamamlamak.
 3. Strict protokol kaydını mantıksal adımla birleştirmeyi değerlendirmek. Çok adımlı SQL bütçesini ölçmek. Gerçek karışık yük altında iki modun gecikmesini, belleği ve normal tool trafiğini karşılaştırmak.
 

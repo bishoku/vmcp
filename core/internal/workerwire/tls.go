@@ -57,6 +57,12 @@ func (id Identity) config(server bool) (*tls.Config, error) {
 }
 func h2() *http.Protocols { p := new(http.Protocols); p.SetHTTP2(true); return p }
 
+// Bound half-open connections even when TCP never reports a reset. These
+// timers apply only to the private worker link and do not extend call deadlines.
+func linkTimeouts() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 3 * time.Second, WriteByteTimeout: 5 * time.Second}
+}
+
 func NewServer(addr string, id Identity, backend Backend) (*http.Server, error) {
 	cfg, err := id.config(true)
 	if err != nil {
@@ -65,5 +71,5 @@ func NewServer(addr string, id Identity, backend Backend) (*http.Server, error) 
 	if backend == nil {
 		return nil, ErrUnavailable
 	}
-	return &http.Server{Addr: addr, Protocols: h2(), TLSConfig: cfg, Handler: &service{backend: backend, streams: make(chan struct{}, 9), preparing: make(chan struct{}, 1)}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 8192}, nil
+	return &http.Server{Addr: addr, Protocols: h2(), HTTP2: linkTimeouts(), TLSConfig: cfg, Handler: &service{backend: backend, streams: make(chan struct{}, 9), preparing: make(chan struct{}, 1)}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 8192}, nil
 }

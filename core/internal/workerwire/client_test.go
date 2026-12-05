@@ -189,3 +189,45 @@ func TestRetiredDuringStep(t *testing.T) {
 		t.Fatal("expected interrupted step", err)
 	}
 }
+
+func TestRetirementCancelsCallbackAndFencesOldHandle(t *testing.T) {
+	client := testworker.Start(t, fake(roundtrip))
+	r, err := client.Prepare(t.Context(), spec(), artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Invoke(t.Context(), []byte("{}"), func(ctx context.Context, _ []w.Call) ([]json.RawMessage, error) {
+		r.Retire()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+			t.Fatal("callback not canceled")
+			return nil, nil
+		}
+	})
+	if !errors.Is(err, w.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	fresh, err := r.Recover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Invoke(t.Context(), []byte("{}"), echo); !errors.Is(err, w.ErrUnavailable) {
+		t.Fatal("retired handle revived", err)
+	}
+	if _, err := fresh.Invoke(t.Context(), []byte("{}"), echo); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.Invoke(t.Context(), []byte("{}"), echo); !errors.Is(err, w.ErrReceipt) {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.Recheck():
+	default:
+		t.Fatal("lost receipt did not request verification")
+	}
+}

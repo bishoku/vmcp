@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,9 +19,12 @@ type Client struct {
 	base            string
 	http            *http.Client
 	calls, renewals counters
+	recheck         chan struct{}
 }
 type Remote struct {
 	client                *Client
+	life                  context.Context
+	retire                context.CancelFunc
 	key, receipt          string
 	calls, bytes, timeout int
 }
@@ -35,8 +39,8 @@ func NewClient(address string, id Identity) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{TLSClientConfig: cfg, Protocols: h2(), TLSHandshakeTimeout: 5 * time.Second, IdleConnTimeout: 90 * time.Second, MaxResponseHeaderBytes: 8192, DisableCompression: true}
-	return &Client{base: "https://" + address, http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	tr := &http.Transport{TLSClientConfig: cfg, Protocols: h2(), HTTP2: linkTimeouts(), TLSHandshakeTimeout: 5 * time.Second, IdleConnTimeout: 90 * time.Second, MaxResponseHeaderBytes: 8192, DisableCompression: true}
+	return &Client{recheck: make(chan struct{}, 1), base: "https://" + address, http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 
@@ -111,7 +115,26 @@ func (c *Client) Prepare(ctx context.Context, s Spec, raw []byte) (*Remote, erro
 		return nil, err
 	}
 	res.Body.Close()
-	return &Remote{c, s.Key, res.Header.Get(receiptHeader), s.Settings.Calls, s.Settings.Bytes, s.Settings.TimeoutMS}, nil
+	r := &Remote{client: c, key: s.Key, receipt: res.Header.Get(receiptHeader), calls: s.Settings.Calls, bytes: s.Settings.Bytes, timeout: s.Settings.TimeoutMS}
+	return r.fresh(), nil
+}
+
+// Recheck coalesces transport failures. Only background renewal decides
+// whether to withdraw a publication. Never replay a failed invocation.
+func (c *Client) Recheck() <-chan struct{} { return c.recheck }
+
+// Retire permanently disables this local handle, including blocked callbacks.
+// The opaque receipt can still be checked or released over the control channel.
+func (r *Remote) Retire() { r.retire() }
+func (r Remote) fresh() *Remote {
+	r.life, r.retire = context.WithCancel(context.Background())
+	return &r
+}
+func (r *Remote) Recover(ctx context.Context) (*Remote, error) {
+	if err := r.Renew(ctx); err != nil {
+		return nil, err
+	}
+	return r.fresh(), nil
 }
 
 func (r *Remote) Renew(ctx context.Context) error {
@@ -139,6 +162,10 @@ func receive(ctx context.Context, cancel context.CancelCauseFunc, body io.Reader
 		defer close(ch)
 		for seq := uint32(1); ; seq++ {
 			f, err := readFrame(body)
+			if err != nil && !errors.Is(err, ErrProtocol) && !errors.Is(err, io.EOF) {
+				cancel(ErrUnavailable)
+				return
+			}
 			if err != nil || f.seq != seq || !waiting.CompareAndSwap(true, false) {
 				cancel(ErrProtocol)
 				return
@@ -146,7 +173,12 @@ func receive(ctx context.Context, cancel context.CancelCauseFunc, body io.Reader
 			switch f.kind {
 			case finish:
 				var extra [1]byte
-				if n, err := io.ReadFull(body, extra[:]); n != 0 || err != io.EOF {
+				n, err := io.ReadFull(body, extra[:])
+				if n == 0 && err != io.EOF {
+					cancel(ErrUnavailable)
+					return
+				}
+				if n != 0 {
 					cancel(ErrProtocol)
 					return
 				}
@@ -170,7 +202,18 @@ func receive(ctx context.Context, cancel context.CancelCauseFunc, body io.Reader
 
 func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Batch) (result json.RawMessage, failure error) {
 	began := time.Now()
-	defer func() { r.client.calls.record(began, failure) }()
+	defer func() {
+		r.client.calls.record(began, failure)
+		if errors.Is(failure, ErrUnavailable) && r.life.Err() == nil {
+			select {
+			case r.client.recheck <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	if r.life.Err() != nil {
+		return nil, ErrUnavailable
+	}
 	b := budget{r.bytes, r.calls}
 	if batch == nil || !b.take(input) {
 		return nil, ErrProtocol
@@ -179,6 +222,11 @@ func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Bat
 	defer stop()
 	ctx, cancel := context.WithCancelCause(deadline)
 	defer cancel(nil)
+	detach := context.AfterFunc(r.life, func() { cancel(ErrUnavailable) })
+	defer detach()
+	if r.life.Err() != nil {
+		return nil, ErrUnavailable
+	}
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	defer writer.Close()
@@ -193,6 +241,9 @@ func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Bat
 		io.Closer
 	}{io.MultiReader(&first, reader), reader})
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return nil, cause
+		}
 		return nil, err
 	}
 	// HTTP/2 response Close waits for the request writer. End the pipe first,
@@ -227,6 +278,9 @@ func (r *Remote) Invoke(parent context.Context, input json.RawMessage, batch Bat
 		}
 		waiting.Store(true)
 		if writeFrame(writer, frame{answers, f.seq, raw}) != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				return nil, cause
+			}
 			return nil, ErrUnavailable
 		}
 	}

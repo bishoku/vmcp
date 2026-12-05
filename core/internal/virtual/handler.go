@@ -631,11 +631,15 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
 		}
 		if errors.Is(err, workerwire.ErrBusy) || errors.Is(err, workerwire.ErrUnavailable) {
-			if !finish("error", "composite worker unavailable") {
+			reason := "composite worker unavailable"
+			if errors.Is(err, errCompositeInterrupted) {
+				reason = errCompositeInterrupted.Error()
+			}
+			if !finish("error", reason) {
 				http.Error(w, "audit outcome unavailable", 503)
 				return
 			}
-			writeMessage(w, 503, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "composite worker unavailable"))
+			writeMessage(w, 503, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, reason))
 			return
 		}
 	} else {

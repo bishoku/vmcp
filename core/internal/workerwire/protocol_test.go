@@ -51,3 +51,21 @@ func TestBounds(t *testing.T) {
 		t.Fatal("cumulative byte limit")
 	}
 }
+
+func TestTruncatedStreamCannotReturnPartialResult(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeFrame(&buf, frame{finish, 1, []byte(`{"ok":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n < buf.Len(); n++ {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		var waiting atomic.Bool
+		waiting.Store(true)
+		_, ok := <-receive(ctx, cancel, bytes.NewReader(buf.Bytes()[:n]), &waiting)
+		cause := context.Cause(ctx)
+		cancel(nil)
+		if ok || !errors.Is(cause, ErrUnavailable) {
+			t.Fatalf("cut at %d: %v", n, cause)
+		}
+	}
+}

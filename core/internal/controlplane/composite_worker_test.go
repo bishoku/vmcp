@@ -31,7 +31,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/workerwire"
 )
 
-func TestCompositeWorker(t *testing.T) { exerciseWorker(t, false) }
+func TestCompositeWorker(t *testing.T) { exerciseWorker(t, false, nil) }
 
 // Go caches the process root pool. Use a fresh Linux process so a previous
 // test cannot populate it before the private CA bundle is installed.
@@ -40,7 +40,7 @@ func TestCompositeWorkerSystemRoots(t *testing.T) {
 		t.Skip("requires Linux, a CLI package and PostgreSQL")
 	}
 	if os.Getenv("VMCP_TEST_ROOT_CHILD") == "1" {
-		exerciseWorker(t, true)
+		exerciseWorker(t, true, nil)
 		return
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCompositeWorkerSystemRoots$", "-test.v")
@@ -50,7 +50,7 @@ func TestCompositeWorkerSystemRoots(t *testing.T) {
 	}
 }
 
-func exerciseWorker(t *testing.T, systemRoots bool) {
+func exerciseWorker(t *testing.T, systemRoots bool, failures *interruptedREST) {
 	path := os.Getenv("VMCP_TEST_PLUGIN")
 	if path == "" {
 		t.Skip("set VMCP_TEST_PLUGIN to the two-tool CLI package")
@@ -72,6 +72,9 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 	a := setup(t)
 	orders, payments := make(chan struct{}), make(chan struct{})
 	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failures != nil && failures.serve(r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/customer" {
 			if r.URL.Query().Get("account") != "abc" {
@@ -146,6 +149,19 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 	old := a.want("GET", security, nil, 200)
 	a.want("PUT", security, map[string]any{"upstreamId": old["upstreamId"], "revision": old["revision"], "policy": map[string]any{"tools": rules}}, 200)
 	v := upload(t, a, token, tenantUpload, raw, 201)
+	if failures != nil {
+		cfg := v.Configuration
+		cfg.Settings.TimeoutMS = 20000
+		if v.SourceCheck == "go-stateless-c0" {
+			cfg.Settings.Mode = "pooled"
+			cfg.Settings.AcceptSharedState = true
+			cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
+		}
+		if code, _, out := a.do("PUT", "/api/v1/plugins/"+v.ID, cfg, map[string]string{"If-Match": `"1"`}); code != 200 {
+			t.Fatal(code, out)
+		}
+		a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "ordinary", "name": "Ordinary", "authRequired": false, "tools": []map[string]string{{"upstream": "source", "tool": "first", "alias": "customer"}}}, 201)
+	}
 	d := draft(v.ID)
 	d.Tools[1].Bindings = bindings
 	a.want("POST", composites, d, 201)
@@ -161,7 +177,15 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &snapshot.Syncer{Pool: a.pool, Box: a.control.Store.Box, Log: slog.Default(), PollInterval: 100 * time.Millisecond}
-	m := workerclient.Attach(s, testworker.Start(t, wasmworker.New()))
+	var process *faultWorker
+	var transport *workerwire.Client
+	if failures != nil {
+		process = startFaultWorker(t)
+		transport = process.client
+	} else {
+		transport = testworker.Start(t, wasmworker.New())
+	}
+	m := workerclient.Attach(s, transport)
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +237,10 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 	tools, err := client.ListTools(ctx)
 	if err != nil || len(tools) != 2 {
 		t.Fatal(tools, err)
+	}
+	if failures != nil {
+		failures.exercise(t, a, process, s, m, client, server.URL)
+		return
 	}
 	// Prevent all artifact reads while both warm tools run. Any lazy package
 	// lookup would block and fail the invocation deadline.

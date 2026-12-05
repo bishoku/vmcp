@@ -20,11 +20,13 @@ import (
 )
 
 type lease struct {
-	remote *workerwire.Remote
-	until  time.Time
+	remote    *workerwire.Remote
+	until     time.Time
+	suspended bool
 }
 type backoff struct {
-	until time.Time
+	until     time.Time
+	transport bool
 	// An artifact read is fenced by the transaction revision. A concurrent
 	// edit may invalidate that read even when the publication did not change.
 	artifactRevision int64
@@ -35,7 +37,7 @@ type Manager struct {
 	syncer *snapshot.Syncer
 	wake   chan struct{}
 	mu     sync.RWMutex
-	live   map[composite.Ticket]lease
+	leases map[composite.Ticket]lease
 	retry  map[composite.Ticket]backoff
 }
 
@@ -45,7 +47,7 @@ func Attach(s *snapshot.Syncer, c *workerwire.Client) *Manager {
 	m := &Manager{
 		observations: observations{refresh: make(chan struct{}, 1), reasons: map[composite.Ticket]string{}},
 		client:       c, syncer: s, wake: make(chan struct{}, 1),
-		live: map[composite.Ticket]lease{}, retry: map[composite.Ticket]backoff{},
+		leases: map[composite.Ticket]lease{}, retry: map[composite.Ticket]backoff{},
 	}
 	s.CompositeReady = func(t composite.Ticket) bool { return m.acknowledged(t) != nil }
 	previous := s.OnChange
@@ -77,9 +79,9 @@ func (m *Manager) Lookup(t composite.Ticket) *workerwire.Remote {
 
 func (m *Manager) acknowledged(t composite.Ticket) *workerwire.Remote {
 	m.mu.RLock()
-	l := m.live[t]
+	l := m.leases[t]
 	m.mu.RUnlock()
-	if !time.Now().Before(l.until) {
+	if l.suspended || !time.Now().Before(l.until) {
 		return nil
 	}
 	return l.remote
@@ -94,7 +96,7 @@ func (m *Manager) Run(ctx context.Context) {
 	defer func() {
 		drain, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		for t, l := range m.live {
+		for t, l := range m.leases {
 			m.remove(t)
 			m.release(drain, t, l.remote)
 		}
@@ -108,6 +110,8 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-m.wake:
 		case <-tick.C:
+			renew = true
+		case <-m.client.Recheck():
 			renew = true
 		}
 		s, err := m.syncer.AuthorizedSnapshot()
@@ -126,15 +130,56 @@ func (m *Manager) release(ctx context.Context, t composite.Ticket, r *workerwire
 
 func (m *Manager) remove(t composite.Ticket) {
 	m.mu.Lock()
-	delete(m.live, t)
+	r := m.leases[t].remote
+	delete(m.leases, t)
 	m.mu.Unlock()
+	r.Retire()
 }
 func (m *Manager) confirm(t composite.Ticket, r *workerwire.Remote, changed bool) {
 	m.mu.Lock()
-	m.live[t] = lease{r, time.Now().Add(freshness)}
+	m.leases[t] = lease{remote: r, until: time.Now().Add(freshness)}
 	m.mu.Unlock()
 	if changed {
 		m.syncer.CompositeReadinessChanged()
+	}
+}
+
+// An uncertain receipt reserves its slot, but never grants dispatch. A
+// successful renewal after suspension creates a fresh local handle so old
+// streams cannot resume. Only a definite receipt mismatch needs the package.
+func (m *Manager) checkLease(ctx context.Context, t composite.Ticket, l lease) {
+	r := l.remote
+	var err error
+	if l.suspended {
+		r, err = l.remote.Recover(ctx)
+	} else {
+		err = r.Renew(ctx)
+	}
+	if err == nil {
+		m.confirm(t, r, l.suspended || !time.Now().Before(l.until))
+		if l.suspended {
+			m.recovered.Add(1)
+			m.reason(t, "", "recovered", true)
+			m.resample()
+		}
+		return
+	}
+	m.reason(t, workerwire.Reason(err))
+	if errors.Is(err, workerwire.ErrReceipt) {
+		m.remove(t)
+		if !l.suspended {
+			m.retry[t] = backoff{until: time.Now().Add(5 * time.Second)}
+		}
+	} else if !l.suspended {
+		m.mu.Lock()
+		m.leases[t] = lease{remote: l.remote, suspended: true}
+		m.mu.Unlock()
+		l.remote.Retire()
+	}
+	if !l.suspended {
+		m.lost.Add(1)
+		m.syncer.CompositeReadinessChanged()
+		m.resample()
 	}
 }
 
@@ -159,9 +204,9 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot, renew bool)
 			delete(m.retry, t)
 		}
 	}
-	for t, l := range m.live {
+	for t, l := range m.leases {
 		_, wanted := desired[t]
-		if wanted && !renew && time.Now().Before(l.until) {
+		if wanted && !renew && (l.suspended || time.Now().Before(l.until)) {
 			continue
 		}
 		probe, stop := context.WithTimeout(ctx, 2*time.Second)
@@ -169,23 +214,27 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot, renew bool)
 			m.remove(t)
 			m.release(probe, t, l.remote)
 			m.resample()
-		} else if err := l.remote.Renew(probe); err != nil {
-			m.lost.Add(1)
-			m.reason(t, workerwire.Reason(err))
-			m.remove(t)
-			m.syncer.CompositeReadinessChanged()
-			m.resample()
-			m.retry[t] = backoff{until: time.Now().Add(5 * time.Second)}
 		} else {
-			m.confirm(t, l.remote, !time.Now().Before(l.until))
+			m.checkLease(probe, t, l)
 		}
 		stop()
 	}
 	var pending []composite.Plan
 	for t, p := range desired {
+		if _, held := m.leases[t]; held {
+			continue
+		}
 		delay := m.retry[t]
+		if delay.transport {
+			// A failed preparation must not poll PostgreSQL during an outage.
+			// A successful probe permits another prepare, never a tool invocation.
+			sample := m.latest.Load()
+			if sample == nil || sample.reason != "ok" || time.Since(sample.at) >= freshness {
+				continue
+			}
+		}
 		retryRead := delay.artifactRevision != 0 && delay.artifactRevision != s.Revision
-		if m.acknowledged(t) == nil && (retryRead || !time.Now().Before(delay.until)) {
+		if retryRead || !time.Now().Before(delay.until) {
 			pending = append(pending, p)
 		}
 	}
@@ -196,7 +245,7 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot, renew bool)
 		return strings.Compare(a.Exposed, b.Exposed)
 	})
 	for _, p := range pending {
-		if len(m.live) >= workerwire.PublicationLimit {
+		if len(m.leases) >= workerwire.PublicationLimit {
 			m.reason(p.Ticket, "capacity")
 			continue
 		}
@@ -220,6 +269,10 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot, renew bool)
 			delay := backoff{until: time.Now().Add(time.Minute)}
 			m.failures.Add(1)
 			reason := workerwire.Reason(err)
+			if errors.Is(err, workerwire.ErrUnavailable) {
+				delay.transport = true
+				delay.until = time.Now().Add(5 * time.Second)
+			}
 			if errors.Is(err, errArtifact) {
 				reason = "artifact"
 				delay.artifactRevision = s.Revision

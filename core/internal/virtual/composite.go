@@ -3,6 +3,7 @@ package virtual
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/workerwire"
 )
+
+var errCompositeInterrupted = errors.New("composite worker unavailable; REST steps may have completed")
 
 type boundStep struct {
 	up     config.Upstream
@@ -61,6 +64,7 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
+	dispatched := false
 	out, err := remote.Invoke(ctx, args, func(c context.Context, calls []workerwire.Call) ([]json.RawMessage, error) {
 		// Validate the entire group before any member is dispatched. The worker can
 		// only select a name in this tool's immutable dependency table.
@@ -92,6 +96,7 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 			}
 			steps[i] = boundStep{up, d, bound, input}
 		}
+		dispatched = true
 		results, err := h.runBatch(c, vs, owner, steps, min(2, plan.Settings.Parallel))
 		if err != nil {
 			return nil, err
@@ -101,6 +106,9 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 		}
 		return results, nil
 	})
+	if dispatched && errors.Is(err, workerwire.ErrUnavailable) {
+		return nil, errors.Join(errCompositeInterrupted, err)
+	}
 	if err != nil {
 		return nil, err
 	}
