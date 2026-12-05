@@ -68,16 +68,16 @@ func TestToolCallSQLBudget(t *testing.T) {
 	const token = "synthetic-budget-key"
 	e.exec(t, `INSERT INTO agent_keys(tenant_id,slug,key_hash,key_prefix) SELECT id,'budget-key',$1,'synthetic' FROM tenants WHERE slug='default'`, store.HashKey(token))
 	e.exec(t, `INSERT INTO agent_key_servers(agent_key_id,virtual_server_id) SELECT k.id,v.id FROM agent_keys k CROSS JOIN virtual_servers v WHERE k.slug='budget-key' AND v.slug='budget'`)
-	// Warm tools/call ceilings measured on 453d41d, including strict audit.
+	// Warm v3 ceilings include one append per strict evidence boundary.
 	for _, profile := range []struct {
 		name, modern                               string
 		capture                                    bool
 		restSQL, restAcquires, mcpSQL, mcpAcquires int64
 	}{
-		{"session", "0", false, 13, 3, 13, 3},
-		{"session-capture", "0", true, 31, 5, 31, 5},
-		{"stateless", "1", false, 12, 2, 12, 2},
-		{"stateless-capture", "1", true, 30, 4, 46, 6},
+		{"session", "0", false, 3, 3, 3, 3},
+		{"session-capture", "0", true, 5, 5, 5, 5},
+		{"stateless", "1", false, 2, 2, 2, 2},
+		{"stateless-capture", "1", true, 4, 4, 6, 6},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			t.Setenv("VMCP_MCP_20260728", profile.modern)

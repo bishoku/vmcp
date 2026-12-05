@@ -111,3 +111,17 @@ func TestRejectUnknownRevisionAndMixedHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlierDevelopmentBaselineRequiresFreshInstall(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE vmcp_schema(singleton boolean,major int,version int);
+ INSERT INTO vmcp_schema VALUES(true,3,1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{store.Migrate(ctx, url), store.CheckSchema(ctx, pool)} {
+		if !errors.Is(err, migrations.ErrBaseline) {
+			t.Fatal("accepted incompatible development database", err)
+		}
+	}
+}

@@ -14,6 +14,36 @@ The external side effect and the audit outcome cannot be atomic. A crash immedia
 
 Strict mode has no in-memory admission queue to overflow and no local disk to fill. Database pool exhaustion, database disk-full and durability acknowledgement failure block admission. The PostgreSQL fault-injection test models disk-full with SQLSTATE `53100`; it does not fill a real filesystem. Backup, replication, failover and physical disk-failure exercises remain deployment responsibilities and later operational phases.
 
+## V3 journal writes
+
+The event contains its immutable access classification, origin, tenant and
+configuration revision. The inspection view `audit_access_contexts` projects
+verified rows. Missing provenance remains legacy. Resource domains still pin
+the original ownership epochs. Provider evidence cannot grant consumer access.
+Payload ciphertext stays separate for independent expiry and rotation.
+
+One parameterized statement appends a single event or a bounded group. Only
+new event IDs returned by PostgreSQL can receive domains and payloads. The
+statement trigger forces transaction-local synchronous commit even when the
+session default is off. The gateway waits for implicit commit, including any
+deferred errors. Inside an administrative transaction the outer commit remains
+the acknowledgement boundary. Admission and outcome still commit separately.
+One client statement can execute multiple database operations and triggers.
+
+Replay identity covers prepared metadata, ordered domains, ciphertext digest
+and expiry at PostgreSQL timestamp precision. Only the original outcome time
+is retained when completion is reconstructed. An unpinned revision request
+stays unpinned in the digest. Retry the same prepared evidence. Re-encrypting
+or changing expiry produces a different input. Only the original digest survives
+payload expiry or rekeying. An identical replay cannot recreate content.
+
+Conflicting IDs fail the append, including fresh peers in the same statement.
+The existing batch fallback may retry peers individually. Concurrent duplicates
+wait on the unique index. A volatile database function checks skipped IDs using
+a fresh snapshot under READ COMMITTED. Missing or unverifiable evidence fails
+closed. The digest supports idempotence within retained history. It provides
+no independent tamper proof against a privileged database operator.
+
 ## Administrative transactions and secret access
 
 Routine self-permission queries (`GET /api/v1/me/permissions`,

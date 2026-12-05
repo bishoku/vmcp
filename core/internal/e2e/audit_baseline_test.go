@@ -277,7 +277,7 @@ func auditStorage(t *testing.T, e *env) storageSample {
 	err := e.pool.QueryRow(e.ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'0/0')::bigint,
  (SELECT sum(pg_table_size(rel)) FROM unnest($1::regclass[]) rel),
  (SELECT sum(pg_indexes_size(rel)) FROM unnest($1::regclass[]) rel),
- current_setting('server_version'),current_setting('fsync')::boolean`, []string{"audit_events", "audit_access_contexts", "audit_access_domains", "audit_payloads"}).Scan(&s.wal, &s.tables, &s.indexes, &s.version, &fsync)
+ current_setting('server_version'),current_setting('fsync')::boolean`, []string{"audit_events", "audit_access_domains", "audit_payloads"}).Scan(&s.wal, &s.tables, &s.indexes, &s.version, &fsync)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func auditStorage(t *testing.T, e *env) storageSample {
 func checkAuditEvidence(t *testing.T, e *env, p auditProfile, calls int64) bool {
 	t.Helper()
 	var requests, bad int64
-	e.exec(t, "ANALYZE audit_events, audit_access_contexts, audit_payloads")
+	e.exec(t, "ANALYZE audit_events, audit_payloads")
 	err := e.pool.QueryRow(e.ctx, `WITH operations AS (
  SELECT e.request_id,e.operation_id,e.parent_operation_id,e.scope,
    count(*)=2 AND count(*) FILTER(WHERE stage='admission')=1

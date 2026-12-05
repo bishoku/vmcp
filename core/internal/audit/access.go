@@ -3,7 +3,6 @@ package audit
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 )
 
 // AccessDomain is a snapshot-owned identity, independent of mutable slugs or live
@@ -71,36 +70,6 @@ func (c *AccessContext) validate() error {
 		return errors.New("audit context lacks access domain")
 	}
 	return nil
-}
-
-type accessCommand struct {
-	sql  string
-	args []any
-}
-
-func accessCommands(e Event) []accessCommand {
-	if e.Access == nil {
-		return nil
-	}
-	c := e.Access
-	commands := []accessCommand{{`INSERT INTO audit_access_contexts(event_id,tenant_id,classification,origin,operation_config_revision,provenance_state) VALUES($1,$2,$3,$4,$5,'verified')`, []any{e.EventID, c.Tenant, c.Classification, c.Origin, c.Revision}}}
-	for _, d := range c.Domains {
-		commands = append(commands, accessCommand{`INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, []any{e.EventID, d.Kind, d.ResourceKind, d.ResourceID, nullable(d.ProjectID), nullable(d.OwnerTeamID), d.EpochID}})
-	}
-	return commands
-}
-func insertAccess(ctx context.Context, q Sink, e Event) error {
-	for _, cmd := range accessCommands(e) {
-		if _, err := q.Exec(ctx, cmd.sql, cmd.args...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func queueAccess(b *pgx.Batch, e Event) {
-	for _, cmd := range accessCommands(e) {
-		b.Queue(cmd.sql, cmd.args...)
-	}
 }
 
 // WithProvider pins the actual adapter's provider identity without replacing the

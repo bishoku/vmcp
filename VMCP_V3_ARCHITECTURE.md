@@ -8,7 +8,7 @@
 
 **V3 ayrı ve boş bir PostgreSQL veritabanına kurulur.** V2 üzerinde yerinde yükseltme, otomatik veri aktarımı veya aynı veritabanında karma sürüm çalıştırma desteklenmez. V2 verileri ve anahtarları mevcut ortamda kalır. V3 bu geçmişi okuyamaz. Mevcut kurulumlar için bu bilinçli bir uyumluluk kırılmasıdır.
 
-[Faz 2](https://github.com/bishoku/vmcp/issues/182) bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile başlar. İlk adım mevcut çalışma davranışını korur. Audit günlüğünün fiziksel tasarımı sonraki adımdır. V2’nin 49 SQL dosyası geçmiş sürüm testleri için korunur. V3 uygulamalarına yalnızca yeni paketin SQL dosyaları gömülür. Yeni kurulumda kullanıcı tablosu varsa işlem herhangi bir DDL veya veri yazımı öncesinde durur. Bu kontrol diğer şemaları ve migration geçmişi eksik kısmi kurulumları da kapsar. Geçerli v3 kurulumunda yalnızca bekleyen v3 değişiklikleri uygulanır. Kontrol tool çağrısı yoluna SQL eklemez.
+Faz 2 bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile başlar. İlk adım mevcut çalışma davranışını korur. Audit günlüğünün fiziksel tasarımı sonraki adımdır. V2’nin 49 SQL dosyası geçmiş sürüm testleri için korunur. V3 uygulamalarına yalnızca yeni paketin SQL dosyaları gömülür. Yeni kurulumda kullanıcı tablosu varsa işlem herhangi bir DDL veya veri yazımı öncesinde durur. Bu kontrol diğer şemaları ve migration geçmişi eksik kısmi kurulumları da kapsar. Geçerli v3 kurulumunda yalnızca bekleyen v3 değişiklikleri uygulanır. Kontrol tool çağrısı yoluna SQL eklemez.
 
 [Kurulum ve işletim adımları](docs/Deployment.md#v3-installation-boundary) eski ortamı koruma, yeni kimlik bilgileri ve trafik geçişini kapsar.
 
@@ -63,6 +63,14 @@ Kabul ve sonuç → sınırlı toplu yazıcı → PostgreSQL audit günlüğü
 - Upstream kanıtının daha erken kalıcı olması gerekiyorsa ara commit korunur. Birleştirme için aradaki crash senaryosunda kanıt eşdeğerliği gösterilmelidir. Approval rezervasyonu, tekrar koruması, bağımsız alt işlemler, streaming teslimi ve yönetim mutasyonlarının transaction sınırları ayrı değerlendirilir.
 - Strict mod kapasite veya kalıcılık hatasında sessizce daha zayıf moda geçmez. Best effort açık tercihtir. Yalnızca kabulü senkron yazan ara mod ayrı bir ürün kararıdır.
 
+### Faz 2 uygulaması
+
+V3 yayımlanana kadar [ilk SQL dosyası](core/migrations/v3/00001_v3.sql) doğrudan güncellenir. Uyumsuz değişikliklerde başlangıç şeması işareti değişir. Önceki geliştirme veritabanları korunmalı ve yeni kurulum boş bir veritabanında yapılmalıdır.
+
+İlk journal uygulaması erişim sınıfını ve kaynağını olay satırına taşır. Tenant ve revizyon aynı satırdan okunur. Böylece ayrı context tablosu, indeksi ve bu tabloya yapılan yazım kalkar. Geçmiş sahiplik bilgileri olayın domain kayıtlarında kalır. Provider kaydı consumer erişimi vermez. Şifreli içerik bağımsız silinebilir.
+
+Tekil ve toplu yazım aynı SQL yolunu kullanır. Her kalıcılık aşaması kendi commit onayını bekler. Aynı olay kimliğiyle farklı kanıt gönderilirse yazım reddedilir. İçeriği silinmiş olayın tekrarı içeriği geri getiremez. Ayrıntılar [kalıcılık sözleşmesinde](docs/AUDIT_DURABILITY.md#v3-journal-writes) bulunur.
+
 ### Fiziksel veri modeli adayları
 
 | Kaynak | Saklanacak bilgi ve kural |
@@ -92,14 +100,14 @@ PostgreSQL ilk tercihtir. Replicated broker sıcak audit SQL'ini sıfırlayabili
 
 Isınmış seri doğrudan REST, agent key, ek approval veya delivery olmadan, strict modda istemci SQL sayıları aşağıdadır. Batching ortalamaları bu sayılarla karıştırılmamalıdır.
 
-| Yol | v2 | v3 adayı |
-|---|---:|---:|
-| Oturumlu, metadata | 13 | 3 |
-| Oturumlu, içerik açık | 31 | 3–5 |
-| Stateless, metadata | 12 | 2 |
-| Stateless, içerik açık | 30 | 2–4 |
+| Yol | v2 | v3 hedefi | Faz 2 ölçümü |
+|---|---:|---:|---:|
+| Oturumlu, metadata | 13 | 3 | 3 |
+| Oturumlu, içerik açık | 31 | 3–5 | 5 |
+| Stateless, metadata | 12 | 2 | 2 |
+| Stateless, içerik açık | 30 | 2–4 | 4 |
 
-Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst sınır bağımsız upstream kanıtlarını korur. Bu sayılar tasarım hedefidir. Güvenlik kabul testleri önceliklidir. Mevcut SQL bütçesi testleri korunur, doğrulanmış iyileşmelerden sonra sıkılaştırılır.
+Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst sınır bağımsız upstream kanıtlarını korur. [Faz 2 karşılaştırması](benchmark/audit/JOURNAL.md) sonrasında SQL bütçeleri ölçülen sınırlara indirildi. Bu sayılar istemci SQL ifadelerini kapsar. Trigger çalışması ve WAL maliyeti ayrıca değerlendirilmelidir.
 
 ## Geliştirme ve geçiş sırası
 
@@ -112,4 +120,8 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
 | 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
-Her faz bağımsız issue ve PR ile ilerler. Tasarım değişikliklerinde ölçüm, tehdit modeli ve geçiş etkisi birlikte gözden geçirilir.
+## Geliştirme akışı
+
+V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.
+
+GitHub kontrollerinin bitmesini ara adımlarda beklemeyiz. Hataları takip ederiz. Merge öncesinde son commit üzerindeki zorunlu kontrollerin tamamı geçmeli ve merge onayı alınmalıdır. Tüm fazlar ve sürüm doğrulamaları tamamlandıktan sonra v3.0.0 ayrıca yayın onayına sunulur.

@@ -16,7 +16,12 @@ deploy/            Docker Compose
 
 ## Database changes
 
-Add new installation changes under `core/migrations/v3`. The first file creates
+Until v3 ships, edit `core/migrations/v3/00001_v3.sql` directly. On incompatible
+changes bump the baseline discriminator in that file and the startup check
+together. Test refusal of previous development layouts. Preserve the migration
+revision at 1 during this period. Freeze the baseline at release.
+
+Add subsequent installation changes under `core/migrations/v3`. The first file creates
 the schema marker. Subsequent files use consecutive five-digit prefixes and
 contain transactional SQL only. The runner owns the transaction, advisory lock
 and revision update. Keep released revisions immutable. Do not add a path that

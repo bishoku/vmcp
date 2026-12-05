@@ -1,5 +1,7 @@
 # Strict audit reference workload
 
+See the [Phase 2 journal comparison](JOURNAL.md) for the v3 results.
+
 Run from the repository root with Docker, Bash and the Go version in core/go.mod.
 
 ```sh
@@ -45,7 +47,7 @@ and throughput includes drain. An overflow counts as a drop and fails the run.
   acquiring connections across workers, including successful immediate acquires.
 - WALBytes measures cluster-wide insert LSN growth including unrelated background
   activity. TableBytes and IndexBytes are allocation deltas for events, access
-  contexts, domains and payloads. Table size includes TOAST. Page reuse, initial
+  contexts (when physically stored), domains and payloads. Table size includes TOAST. Page reuse, initial
   allocation and checkpoints affect per-call estimates.
 - Keep raw totals. Divide by Success only for error-free comparisons. Repeat
   with matching hardware, image, settings and load. This fixture excludes live

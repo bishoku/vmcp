@@ -24,6 +24,9 @@ func run(url string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := store.Migrate(ctx, url); err != nil {
+		if errors.Is(err, migrations.ErrBaseline) {
+			return migrations.ErrBaseline
+		}
 		if errors.Is(err, migrations.ErrOccupied) {
 			return migrations.ErrOccupied
 		}

@@ -11,24 +11,35 @@ import (
 )
 
 func payloadEvent(t *testing.T, a *api, direction string) string {
+	return payloadFixture(t, a, direction, 0, "")
+}
+func payloadFixture(t *testing.T, a *api, direction string, revision int, tenant string) string {
 	t.Helper()
 	ctx := context.Background()
 	id, err := audit.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cipher, err := a.control.Store.Box.SealBound([]byte(`{"message":"private-message"}`), id, "audit.payload")
-	if err != nil {
+	if _, err = a.pool.Exec(ctx, `INSERT INTO audit_events(event_id,method,status,virtual_server,scope,direction,payload_state,tenant_id,config_revision,access_class,access_origin)
+ VALUES($1,'payload-fixture','ok','','virtual',$2,'captured',coalesce(nullif($3,''),vmcp_tenant_id()),$4,
+ CASE WHEN $4::bigint>0 THEN 'resource' ELSE 'legacy' END,CASE WHEN $4::bigint>0 THEN 'virtual' ELSE '' END)`, id, direction, tenant, revision); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.pool.Exec(ctx, `INSERT INTO audit_events(event_id,method,status,virtual_server,scope,direction,payload_state) VALUES($1,'payload-fixture','ok','','virtual',$2,'captured')`, id, direction); err != nil {
+	insertFixturePayload(t, a, id)
+	return id
+}
+func insertFixturePayload(t *testing.T, a *api, id string) {
+	t.Helper()
+	ctx := t.Context()
+	cipher, err := a.control.Store.Box.SealBound([]byte(`{"message":"private-message"}`), id, "audit.payload")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.pool.Exec(ctx, `INSERT INTO audit_payloads(event_id,ciphertext,expires_at) VALUES($1,$2,now()+interval '1 day')`, id, cipher); err != nil {
 		t.Fatal(err)
 	}
-	return id
 }
+
 func payloadReader(t *testing.T, a *api) (string, string) {
 	t.Helper()
 	_, body := a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "payload-investigator", "scope": "read"})
@@ -133,8 +144,8 @@ func TestPayloadAuthorizationHistoricalEpochAndConsumerDomain(t *testing.T) {
 	a := setup(t)
 	ctx := context.Background()
 	tok, id := payloadReader(t, a)
-	old := payloadEvent(t, a, "response")
-	newer := payloadEvent(t, a, "response")
+	old := payloadFixture(t, a, "response", 1, "")
+	newer := payloadFixture(t, a, "response", 2, "")
 	legacy := payloadEvent(t, a, "response")
 	const resource = "11111111-1111-1111-1111-111111111111"
 	const oldTeam = "22222222-2222-2222-2222-222222222222"
@@ -143,9 +154,6 @@ func TestPayloadAuthorizationHistoricalEpochAndConsumerDomain(t *testing.T) {
 		t.Helper()
 		var epoch string
 		if err := a.pool.QueryRow(ctx, `INSERT INTO audit_resource_epochs(resource_kind,resource_id,owner_team_id,start_revision,end_revision) VALUES('virtual_server',$1,$2,$3::bigint,CASE WHEN $4::boolean THEN $3::bigint+1 ELSE NULL::bigint END) RETURNING epoch_id::text`, resource, owner, start, close).Scan(&epoch); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := a.pool.Exec(ctx, `INSERT INTO audit_access_contexts(event_id,classification,origin,operation_config_revision,provenance_state) VALUES($1,'resource','virtual',$2,'verified')`, event, start); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := a.pool.Exec(ctx, `INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,owner_team_id,epoch_id) VALUES($1,'consumer','virtual_server',$2,$3,$4)`, event, resource, owner, epoch); err != nil {
@@ -188,11 +196,7 @@ func TestPayloadAuthorizationHistoricalEpochAndConsumerDomain(t *testing.T) {
 func TestPayloadAuthorizationTenantBoundaryAndPolicyFailure(t *testing.T) {
 	a := setup(t)
 	ctx := context.Background()
-	eid := payloadEvent(t, a, "request")
-
-	if _, err := a.pool.Exec(ctx, `UPDATE audit_events SET tenant_id='another-tenant' WHERE event_id=$1`, eid); err != nil {
-		t.Fatal(err)
-	}
+	eid := payloadFixture(t, a, "request", 0, "another-tenant")
 	// Even bootstrap compatibility cannot cross the deployment tenant.
 	a.expect(404, "GET", "/api/v1/audit-events/"+eid+"/payload", nil)
 	if _, err := a.pool.Exec(ctx, `ALTER TABLE authorization_state RENAME TO unavailable_authorization_state`); err != nil {

@@ -2,7 +2,7 @@
 
 Status — Phase 1 baseline on e492bec. The [v3 plan](../VMCP_V3_ARCHITECTURE.md)
 proposes storage changes. This decision fixes the comparison and safety criteria.
-Phase 2 requires a fresh database. The journal layout remains open.
+Phase 2 requires a fresh database. The [first journal implementation](../docs/AUDIT_DURABILITY.md#v3-journal-writes) and [comparison](../benchmark/audit/JOURNAL.md) retain separate admission and outcome commits.
 
 ## Boundaries to preserve
 
@@ -41,7 +41,7 @@ contract. A faster writer must not introduce extra per-call lookups.
    Exercise saturation, noisy tenants, cancellation, ambiguous commit, restart,
    disk failure and failover. Kill the process on both sides of each proposed
    merged boundary. Keep separate commits wherever this loses independent evidence.
-3. Run TestToolCallSQLBudget unchanged. Compare [all profiles](../benchmark/audit/README.md)
+3. Preserve TestToolCallSQLBudget coverage. Tighten ceilings after measurement. Compare [all profiles](../benchmark/audit/README.md)
    on identical resources with at least three alternating runs per revision.
    Require zero errors, drops and evidence mismatches at the reference load.
    Reject added warm SQL on any equivalent path. Report median and range for
