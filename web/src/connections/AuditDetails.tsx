@@ -9,6 +9,17 @@ import { fmt } from '../format'
 import { DetailRow, ServerPanel } from './ServerPanels'
 import { auditOperationSummary } from './audit-operations'
 
+function operationLabel(record: AuditEvent) {
+  return (
+    (record.parentOperationId
+      ? [record.upstream, record.tool].filter(Boolean).join('.')
+      : record.tool) ||
+    record.action ||
+    record.method ||
+    'Event'
+  )
+}
+
 export default function AuditDetails(props: {
   events: AuditEvent[]
   zone: string
@@ -61,6 +72,12 @@ function AuthorizedAuditDetails({
   const selected = ordered.find(([id]) => id === selection) || ordered[0]
   const selectedRecords = selected[1]
   const selectedEvent = selectedRecords.find((r) => r.stage === 'outcome') || selectedRecords[0]
+  const logical = new Set(
+    ordered.filter(([, rows]) => rows.some((r) => r.method === 'composite/step')).map(([id]) => id),
+  )
+  const attempts = ordered.filter(([, rows]) => logical.has(rows[0].parentOperationId ?? ''))
+  const children = attempts.filter(([, rows]) => rows[0].parentOperationId === selected[0])
+  const metadataOnly = logical.has(selected[0])
   const request = selectedRecords.find((r) => r.direction === 'request')
   const response = selectedRecords.find((r) => r.direction === 'response')
   return (
@@ -116,6 +133,12 @@ function AuthorizedAuditDetails({
           ))}
         <section aria-label="Operation flow" className="space-y-3">
           <h3 className="panel-title">Operation flow</h3>
+          {logical.size > 0 && (
+            <p className="text-sm text-ink-muted">
+              Loaded composite steps: {logical.size} · HTTP attempts: {attempts.length} · Audit
+              records: {events.length}. Admission and outcome are separate records.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {ordered.map(([id, records]) => {
               const outcome = records.find((r) => r.stage === 'outcome')
@@ -129,19 +152,18 @@ function AuthorizedAuditDetails({
                   className={`min-w-0 rounded-xl border p-4 text-left ${selected[0] === id ? 'border-accent-400 bg-accent-50' : 'border-line bg-surface'}`}
                 >
                   <span className="block text-xs text-ink-muted">
-                    {id === operationId
-                      ? 'Root operation'
-                      : record.parentOperationId
-                        ? 'Linked child operation'
-                        : 'Stored event'}{' '}
+                    {logical.has(id)
+                      ? 'Composite step · metadata'
+                      : logical.has(record.parentOperationId ?? '')
+                        ? 'HTTP ' + (record.method ?? 'attempt')
+                        : id === operationId
+                          ? 'Root operation'
+                          : record.parentOperationId
+                            ? 'Linked child operation'
+                            : 'Stored event'}{' '}
                     · {record.boundary || record.scope || 'Boundary not recorded'}
                   </span>
-                  <span className="mt-2 block break-all font-medium">
-                    {(record.parentOperationId ? record.upstream : record.tool) ||
-                      record.action ||
-                      record.method ||
-                      'Event'}
-                  </span>
+                  <span className="mt-2 block break-all font-medium">{operationLabel(record)}</span>
                   {record.parentOperationId && (
                     <span className="mt-1 block break-all text-xs text-ink-muted">
                       Parent: {record.parentOperationId}
@@ -165,23 +187,45 @@ function AuthorizedAuditDetails({
         <section aria-label="Selected step payloads" className="space-y-3">
           <div aria-live="polite" className="space-y-1">
             <h3 className="panel-title break-all">
-              {(selectedEvent.parentOperationId ? selectedEvent.upstream : selectedEvent.tool) ||
-                selectedEvent.action ||
-                'Selected event'}{' '}
-              · Payloads
+              {operationLabel(selectedEvent)} · {metadataOnly ? 'Composite step' : 'Payloads'}
             </h3>
             <p className="text-xs break-all text-ink-muted">{selected[0]}</p>
             {selectedEvent.reason && <p className="text-xs break-words">{selectedEvent.reason}</p>}
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <PayloadView key={`request:${selected[0]}`} event={request} label="Request" />
-            <PayloadView key={`response:${selected[0]}`} event={response} label="Response" />
-          </div>
-          {!request &&
-            !response &&
-            selectedRecords.map((record) => (
-              <PayloadView key={record.id} event={record} label="Event payload" />
-            ))}
+          {metadataOnly ? (
+            <div className="space-y-2 text-sm">
+              <p>
+                This step records status and timing only. Request and response bodies belong to the
+                HTTP attempt when captured.
+              </p>
+              {children.length ? (
+                children.map(([id, rows], index) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className="block text-accent-700 underline"
+                    onClick={() => setSelection(id)}
+                  >
+                    View HTTP attempt {index + 1} · {operationLabel(rows[0])}
+                  </button>
+                ))
+              ) : (
+                <p>No linked HTTP attempt is visible in the loaded records.</p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <PayloadView key={`request:${selected[0]}`} event={request} label="Request" />
+                <PayloadView key={`response:${selected[0]}`} event={response} label="Response" />
+              </div>
+              {!request &&
+                !response &&
+                selectedRecords.map((record) => (
+                  <PayloadView key={record.id} event={record} label="Event payload" />
+                ))}
+            </>
+          )}
         </section>
         <details>
           <summary className="cursor-pointer text-xs font-medium text-accent-700">

@@ -322,7 +322,10 @@ sorguları ek okuma gerektirebilir.
 - **Çağrı yetkisi.** [Yetki planı](core/internal/invocation/plan.go) her
   snapshot için üst kural ile operasyon kuralını birleştiriyor. Katalog,
   SSE ön kontrolü ve çağrı aynı kurala bakıyor. Salt okunur sınıflandırması
-  işletmecinin kuralından geliyor. Kimlik servisi ilk sırada çalışıyor.
+  önce tool, ardından upstream kuralından geliyor. İkisi de boşsa snapshot
+  REST operasyonundaki seçimi kullanıyor. Composite için GET ve operasyon
+  işareti her durumda zorunlu. Ek SQL yok. Audit ekranı mantıksal adımı ve
+  HTTP denemesini ayrı gösteriyor. Adım yalnızca metadata taşıyor. Kimlik servisi ilk sırada çalışıyor.
   Aynı servis onay da veriyorsa her aşamada bir kez çağrılıyor. Diğer
   servisler ham caller context almıyor. Kullanıcı kimliği, step-up, onay
   kararı ve tekrar koruması her çağrıda değerlendiriliyor.
@@ -366,6 +369,26 @@ tamamla. [Geçiş rehberi](docs/Deployment.md#v3-installation-boundary) geçerli
 - [ ] **B5.3** Ayrı v2 ve v3 ortamlarında geçiş ve geri dönüşü sına.
   Bekleyen işleri ve yinelenen dış etkileri kontrol et. İki taraftaki
   kanıtları, anahtarları ve saklama yükümlülüklerini koru.
+
+## Composite audit kayıtlarını azaltma önerisi
+
+Bu bölüm tasarım önerisidir. Mevcut yazıcı her mantıksal adımı ve yakalanan HTTP denemesini ayrı kaydeder. Yönetim ekranı iki seviyeyi ayırır. Aktivite filtresi üst işlem bağlantılarını izler. Geçmiş veriyi dönüştürmek gerekmez.
+
+Bir üst çağrı ve üç tek denemeli GET için, iki yönde yakalama açıkken seçenekler aşağıdaki gibidir.
+
+| Model | Üst işlem | Her bağımlılık | Toplam olay |
+| --- | ---: | ---: | ---: |
+| Mevcut | 2 | 4 | 14 |
+| Ortak başlangıç ve sonuç | 2 | 2 | 8 |
+| HTTP yanıtını adım bitmeden kalıcılaştıran ara seçenek | 2 | 3 | 11 |
+
+Önce relax modda 8 olay hedeflenebilir. Her bağımlılık çağrısına ayrı işlem kimliği verilir. İstek hazır olduğunda tek başlangıç, maskeleme ve çıktı doğrulaması bitince tek sonuç yazılır. Gövdeler mevcut yetki, şifreleme, saklama ve yük altında atlama kurallarına tabidir. Yakalama kapalıysa yalnız metadata kalır. HTTP denemesinin süresi, sonucu ve isteğin gönderilip gönderilmediğine ilişkin bilinen durum adım sonucundan ayrı alanlarda tutulur. HTTP 200 sonrasında maskeleme veya şema doğrulaması başarısız olabilir. Ağ hatasında teslim belirsiz kalabilir.
+
+- Hazırlıkta reddedilen adım için aynı kimlikle başlangıç ve ret sonucu üretilir. HTTP denemesi varmış gibi gösterilmez. Hazırlık sırasında süreç ölürse geciktirilen başlangıç kaybolabilir. Bu pencere kabul edilmeden değişiklik uygulanmaz.
+- Sonuç gelmeyen başlangıç eksik görünür. Birden fazla deneme desteklenirse her ek deneme ayırt edilebilir olmalıdır. Aynı operasyonun iki ayrı çağrısı asla birleştirilmez.
+- Sağlayıcının erişim alanı korunur. Gövdeler üst çağrıya taşınmaz. Eski ve yeni kayıtlar birlikte okunur. Export, eksik işlem filtreleri ve payload izinleri iki biçimle de test edilir.
+- Strict modda dış etkiden önce kalıcı kabul ve HTTP sonucu elde edildiğinde bağımsız kanıt gereksinimi korunmalıdır. Ortak sonuca kadar beklemek yanıt ile adım sonu arasındaki çökmede kanıt kaybettirir. İlk aşamada strict değişmez. Hazırlık öncesi kayıt garantisi de karşılanabiliyorsa 11 olaylık seçenek ayrıca incelenebilir.
+- Birleştirme bellekte yapılır. Sonradan SELECT, UPDATE veya silme gerekmez. Olay sayısı SQL sayısı değildir. Aynı yükte batch sayısı, WAL baytı, kuyruk baskısı, kayıp sayaçları ve gecikme karşılaştırılır. Başlangıç ile sonuç arasında ham gövde tutma süresi ve bellek maliyeti de ölçülür.
 
 ## Geliştirme akışı
 

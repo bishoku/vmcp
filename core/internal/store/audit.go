@@ -146,21 +146,27 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 	// or virtual-server name (administrative routes can carry those too).
 	// Keep parent lookups correlated (OFFSET 0). Otherwise even a ten-row
 	// page can build a hash of every matching parent in the journal.
-	const parent = `SELECT 1 FROM ` + operationEvents + ` parent
- WHERE parent.operation_id=audit_events.parent_operation_id
-   AND parent.tenant_id=audit_events.tenant_id AND `
+	// A composite HTTP attempt adds one upstream ancestor between the
+	// attempt and its origin. Omni can also have an intervening virtual call.
+	// All aliases and predicates below are fixed SQL, never filter input.
+	ancestor := func(child, alias, predicate string) string {
+		return "EXISTS(SELECT 1 FROM " + operationEvents + " " + alias + " WHERE " + alias + ".operation_id=" + child + ".parent_operation_id AND " + alias + ".tenant_id=" + child + ".tenant_id AND (" + predicate + ") OFFSET 0)"
+	}
+	linked := func(parent, grandparent string) string {
+		return ancestor("audit_events", "p", parent+" OR (p.scope='upstream' AND "+ancestor("p", "g", grandparent)+")")
+	}
 	switch f.Activity {
 	case "virtual":
-		where = append(where, `(scope='virtual' OR (scope='upstream' AND EXISTS(`+parent+`parent.scope='virtual' OFFSET 0)))`)
+		where = append(where, "(scope='virtual' OR (scope='upstream' AND "+linked("p.scope='virtual'", "g.scope='virtual'")+"))")
 	case "control":
-		where = append(where, `(scope IN ('control','reads') OR (scope='upstream' AND EXISTS(`+parent+`parent.scope IN ('control','reads') OFFSET 0)))`)
+		where = append(where, "(scope IN ('control','reads') OR (scope='upstream' AND "+linked("p.scope IN ('control','reads')", "g.scope IN ('control','reads')")+"))")
 	case "system":
-		where = append(where, `scope='system'`)
+		where = append(where, "scope='system'")
 	case "omni":
-		where = append(where, `(scope IN ('omni','omni_diagnostics','omni_embedding','omni_rerank')
- OR EXISTS(`+parent+`(parent.scope='omni' OR (parent.scope='virtual' AND EXISTS(
- SELECT 1 FROM `+operationEvents+` root WHERE root.operation_id=parent.parent_operation_id
- AND root.tenant_id=parent.tenant_id AND root.scope='omni' OFFSET 0))) OFFSET 0))`)
+		omni := func(alias string) string {
+			return alias + ".scope='omni' OR (" + alias + ".scope='virtual' AND " + ancestor(alias, "origin", "origin.scope='omni'") + ")"
+		}
+		where = append(where, "(scope IN ('omni','omni_diagnostics','omni_embedding','omni_rerank') OR "+linked(omni("p"), omni("g"))+")")
 	case "upstream":
 		where = append(where, `scope='upstream'`)
 	}

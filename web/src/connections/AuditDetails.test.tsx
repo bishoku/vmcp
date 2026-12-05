@@ -240,3 +240,33 @@ test('explains overload omissions without requesting missing content', () => {
   expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
   expect(payload).not.toHaveBeenCalled()
 })
+
+test('composite metadata links to the HTTP attempt without downloading bodies', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const child = (offset: number, operationId: string, parentOperationId: string, method: string) =>
+    records(true, true).map((r) => ({
+      ...r,
+      id: r.id + offset,
+      eventId: operationId + r.id,
+      operationId,
+      parentOperationId,
+      method,
+      upstream: 'customers',
+      tool: 'orders',
+    }))
+  const step = child(2, 'step', 'operation', 'composite/step')
+  const http = child(4, 'http', 'step', 'GET')
+  const { rerender } = render(view([...records(), ...step, ...http]))
+  fireEvent.click(
+    screen.getByRole('button', { name: /Composite step · metadata.*customers.orders/ }),
+  )
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /View HTTP attempt 1/ }))
+  expect(screen.getAllByRole('button', { name: 'Load audit payload' })).toHaveLength(2)
+  rerender(view([...records(), ...step]))
+  fireEvent.click(
+    screen.getByRole('button', { name: /Composite step · metadata.*customers.orders/ }),
+  )
+  expect(screen.getByText(/No linked HTTP attempt/)).toBeTruthy()
+  expect(payload).not.toHaveBeenCalled()
+})
