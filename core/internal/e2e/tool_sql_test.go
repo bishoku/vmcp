@@ -1,0 +1,155 @@
+package e2e
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/restapi"
+	"github.com/bishoku/vmcp/core/internal/store"
+	"github.com/bishoku/vmcp/core/internal/upstream"
+	"github.com/bishoku/vmcp/core/internal/virtual"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Pin a real loaded snapshot so background refresh and fixture setup never
+// contribute to the per-request session and audit SQL counts.
+type budgetSnapshot struct{ s *config.Snapshot }
+
+func (b budgetSnapshot) Snapshot() *config.Snapshot                    { return b.s }
+func (b budgetSnapshot) AuthorizedSnapshot() (*config.Snapshot, error) { return b.s, nil }
+
+// Slow requests can legitimately refresh authorization after the 50 ms
+// freshness window. Count actual session reads so only those reads can be
+// charged separately, never arbitrary extra queries on a slow CI worker.
+type budgetSessions struct {
+	virtual.PGSessionStore
+	loads atomic.Int64
+}
+
+func (s *budgetSessions) Load(ctx context.Context, id string) (virtual.Record, bool, error) {
+	s.loads.Add(1)
+	return s.PGSessionStore.Load(ctx, id)
+}
+
+func TestToolCallSQLBudget(t *testing.T) {
+	e := setup(t)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(500)
+			return
+		}
+		_, _ = io.WriteString(w, `{"answer":42}`)
+	}))
+	defer api.Close()
+	cfg := restapi.Config{Auth: restapi.Auth{Type: "none"}, AllowInsecureHTTP: true, TimeoutSeconds: 3, Operations: []restapi.Operation{
+		{Name: "answer", Enabled: true, Method: "GET", Path: "/answer"},
+		{Name: "fail", Enabled: true, Method: "GET", Path: "/fail"},
+	}}
+	db := &store.Store{Pool: e.pool, Box: e.syncer.Box}
+	if err := db.Do(e.ctx, func(tx *store.Tx) error {
+		if _, _, err := tx.PutUpstream(e.ctx, "rest", store.UpstreamInput{Kind: "rest", REST: &cfg, Name: "REST", URL: api.URL, Transport: "streamable_http", Enabled: true}, nil, true); err != nil {
+			return err
+		}
+		_, _, err := tx.PutVirtualServer(e.ctx, "budget", store.VirtualServerInput{Name: "Budget", Enabled: true, AuthRequired: true, Tools: []store.ToolSelection{
+			{Upstream: "rest", Tool: "answer", Alias: "answer"}, {Upstream: "rest", Tool: "fail", Alias: "fail"}, {Upstream: "alpha", Tool: "add", Alias: "add"},
+		}}, nil, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const token = "synthetic-budget-key"
+	e.exec(t, `INSERT INTO agent_keys(tenant_id,slug,key_hash,key_prefix) SELECT id,'budget-key',$1,'synthetic' FROM tenants WHERE slug='default'`, store.HashKey(token))
+	e.exec(t, `INSERT INTO agent_key_servers(agent_key_id,virtual_server_id) SELECT k.id,v.id FROM agent_keys k CROSS JOIN virtual_servers v WHERE k.slug='budget-key' AND v.slug='budget'`)
+	// Warm tools/call ceilings measured on 453d41d, including strict audit.
+	for _, profile := range []struct {
+		name, modern                               string
+		capture                                    bool
+		restSQL, restAcquires, mcpSQL, mcpAcquires int64
+	}{
+		{"session", "0", false, 13, 3, 13, 3},
+		{"session-capture", "0", true, 31, 5, 31, 5},
+		{"stateless", "1", false, 12, 2, 12, 2},
+		{"stateless-capture", "1", true, 30, 4, 46, 6},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			t.Setenv("VMCP_MCP_20260728", profile.modern)
+			snap, err := store.LoadSnapshot(e.ctx, e.pool, e.syncer.Box)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap.Audit.Mode = "strict"
+			for _, scope := range []string{"virtual", "upstream"} {
+				snap.Audit.Scopes[scope] = audit.Capture{Request: profile.capture, Response: profile.capture}
+			}
+			queries := &performanceQueries{}
+			poolConfig := e.pool.Config()
+			poolConfig.ConnConfig.Tracer = queries
+			pool, err := pgxpool.NewWithConfig(e.ctx, poolConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			ctx, cancel := context.WithCancel(e.ctx)
+			recorder := audit.NewRuntime(ctx, pool, e.syncer.Box, log, "strict")
+			defer func() { cancel(); <-recorder.Done() }()
+			recorder.SetSettings(snap.Audit)
+			sessions := virtual.NewManager()
+			tracked := &budgetSessions{PGSessionStore: virtual.PGSessionStore{Pool: pool}}
+			sessions.Store = tracked
+			defer sessions.Close()
+			mux := http.NewServeMux()
+			(&virtual.Handler{Snap: budgetSnapshot{snap}, Sessions: sessions, Audit: recorder, Log: log}).Register(mux)
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			client := upstream.NewClient(server.URL+"/mcp/v1/virtual/budget", map[string]string{"Authorization": "Bearer " + token}, nil)
+			if _, err := client.Initialize(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close(ctx)
+			if (client.SessionID() == "") != (profile.modern == "1") {
+				t.Fatal("unexpected session mode")
+			}
+			for _, tc := range []struct {
+				name, args          string
+				fail                bool
+				maxSQL, maxAcquires int64
+			}{
+				{"answer", "{}", false, profile.restSQL, profile.restAcquires},
+				{"fail", "{}", true, profile.restSQL, profile.restAcquires},
+				{"add", `{"a":1,"b":2}`, false, profile.mcpSQL, profile.mcpAcquires},
+			} {
+				invoke := func() {
+					t.Helper()
+					if got := call(t, client, tc.name, tc.args); got.IsError != tc.fail {
+						t.Fatalf("%s: %+v", tc.name, got)
+					}
+				}
+				// Exclude initialization, discovery and first-use connections.
+				invoke()
+				for range 3 {
+					q, a, loads := queries.queries.Load(), pool.Stat().AcquireCount(), tracked.loads.Load()
+					start := time.Now()
+					invoke()
+					sql, acquires := queries.queries.Load()-q, pool.Stat().AcquireCount()-a
+					var refresh int64
+					if profile.modern == "0" && time.Since(start) >= 50*time.Millisecond {
+						refresh = max(0, tracked.loads.Load()-loads-1)
+					}
+					t.Logf("%s SQL=%d acquires=%d session refreshes=%d", tc.name, sql, acquires, refresh)
+					if sql <= 0 || acquires <= 0 || sql > tc.maxSQL+refresh || acquires > tc.maxAcquires+refresh {
+						t.Fatalf("%s SQL=%d acquires=%d, budget %d/%d plus %d session refreshes", tc.name, sql, acquires, tc.maxSQL, tc.maxAcquires, refresh)
+					}
+				}
+			}
+		})
+	}
+}

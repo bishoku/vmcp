@@ -6,19 +6,19 @@ import (
 	"unicode/utf8"
 )
 
-// operationResult contains only the projected value or a safe tool failure.
+// OperationResult contains only the projected value or a safe tool failure.
 // A nil value is a successful JSON null. Infrastructure failures travel on
 // the separate Go error path used by authorization, audit and breaker logic.
-type operationResult struct {
-	value     any
+type OperationResult struct {
+	Value     any
 	toolError string
 }
 
-func failure(message string) operationResult {
-	return operationResult{toolError: message}
+func failure(message string) OperationResult {
+	return OperationResult{toolError: message}
 }
 
-func (op PreparedOperation) decodeResponse(status int, raw []byte) operationResult {
+func (op PreparedOperation) decodeResponse(status int, raw []byte) OperationResult {
 	var value any
 	if op.Definition.ResponseFormat == "text" {
 		if !utf8.Valid(raw) {
@@ -38,7 +38,7 @@ func (op PreparedOperation) decodeResponse(status int, raw []byte) operationResu
 	if err != nil {
 		return failure("REST response cannot be projected; operation may have completed")
 	}
-	return operationResult{value: projected}
+	return OperationResult{Value: projected}
 }
 
 func encodeToolError(message string) json.RawMessage {
@@ -46,11 +46,15 @@ func encodeToolError(message string) json.RawMessage {
 	return raw
 }
 
-func (r operationResult) mcp() (json.RawMessage, error) {
+// IsError reports a safe tool failure, independent of transport errors.
+func (r OperationResult) IsError() bool { return r.toolError != "" }
+
+// MCP renders the existing structured and text tool response.
+func (r OperationResult) MCP() (json.RawMessage, error) {
 	if r.toolError != "" {
 		return encodeToolError(r.toolError), nil
 	}
-	structured := map[string]any{"result": r.value}
+	structured := map[string]any{"result": r.Value}
 	text, err := json.Marshal(structured)
 	if err != nil {
 		return nil, err

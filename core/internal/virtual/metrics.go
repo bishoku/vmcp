@@ -9,16 +9,20 @@ import (
 )
 
 func operationOutcome(ctx context.Context, result json.RawMessage, err error) string {
+	var body struct {
+		IsError bool `json:"isError"`
+	}
+	return operationStatus(ctx, err == nil && json.Unmarshal(result, &body) == nil && body.IsError, err)
+}
+
+func operationStatus(ctx context.Context, toolError bool, err error) string {
 	if err != nil {
 		if ctx.Err() != nil {
 			return "cancelled"
 		}
 		return "error"
 	}
-	var body struct {
-		IsError bool `json:"isError"`
-	}
-	if json.Unmarshal(result, &body) == nil && body.IsError {
+	if toolError {
 		return "tool_error"
 	}
 	return "ok"

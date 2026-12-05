@@ -167,14 +167,16 @@ func (c *Compiled) Preview(base, name string, args json.RawMessage, common map[s
 
 // Execute preserves the MCP contract shared by virtual calls and management tests.
 func (c *Compiled) Execute(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (json.RawMessage, error) {
-	result, err := c.execute(ctx, base, name, args, headers, tl, identity, authorize)
+	result, err := c.ExecuteOperation(ctx, base, name, args, headers, tl, identity, authorize)
 	if err != nil {
 		return nil, err
 	}
-	return result.mcp()
+	return result.MCP()
 }
 
-func (c *Compiled) execute(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (result operationResult, executionErr error) {
+// ExecuteOperation runs one prepared REST operation. Callers supply the
+// dispatch guard and remain responsible for virtual policy and output masking.
+func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (result OperationResult, executionErr error) {
 	req, err := c.Build(base, name, args, headers, identity)
 	if err != nil {
 		return failure(err.Error()), nil
@@ -194,7 +196,7 @@ func (c *Compiled) execute(ctx context.Context, base, name string, args json.Raw
 	}
 	complete, startErr := audit.Observe(ctx, req.Method, map[string]any{"operation": name, "path": req.URL.Path, "query": req.URL.Query(), "body": requestBody})
 	if startErr != nil {
-		return operationResult{}, startErr
+		return OperationResult{}, startErr
 	}
 	op := c.Operations[name]
 	var observed responseObservation
@@ -221,18 +223,18 @@ func (c *Compiled) execute(ctx context.Context, base, name string, args json.Raw
 	}
 	hc, err := tl.Client()
 	if err != nil {
-		return operationResult{}, &ExecutionError{Stage: "tls_configuration", cause: err}
+		return OperationResult{}, &ExecutionError{Stage: "tls_configuration", cause: err}
 	}
 	client := netpolicy.Client(hc)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if authorize != nil {
 		if err := authorize(); err != nil {
-			return operationResult{}, err
+			return OperationResult{}, err
 		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return operationResult{}, &ExecutionError{Stage: "request", cause: err}
+		return OperationResult{}, &ExecutionError{Stage: "request", cause: err}
 	}
 	defer resp.Body.Close()
 	observed.status = resp.StatusCode
@@ -263,7 +265,7 @@ type responseObservation struct {
 	body   json.RawMessage
 }
 
-func (o responseObservation) finish(complete func(json.RawMessage, error) error, result operationResult, executionErr error) (operationResult, error) {
+func (o responseObservation) finish(complete func(json.RawMessage, error) error, result OperationResult, executionErr error) (OperationResult, error) {
 	var content json.RawMessage
 	if o.status != 0 {
 		var body any
@@ -278,7 +280,7 @@ func (o responseObservation) finish(complete func(json.RawMessage, error) error,
 		content = encodeToolError(result.toolError)
 	}
 	if err := complete(content, executionErr); err != nil {
-		return operationResult{}, err
+		return OperationResult{}, err
 	}
 	return result, executionErr
 }

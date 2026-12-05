@@ -805,6 +805,16 @@ func breakerOutcome(ctx context.Context, err error) resilience.Outcome {
 // callResilient retries only when the operator explicitly permits replay.
 // Approval-bound calls and REST calls remain non-replayable.
 func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Upstream, vt config.VirtualTool, args json.RawMessage) (json.RawMessage, error) {
+	if up.REST != nil && up.Kind != "local" {
+		identity := restIdentity(sess.owner, up.Tenant, sess.slug)
+		var raw json.RawMessage
+		err := h.runREST(ctx, up, vt.UpstreamName, args, identity, func(result restapi.OperationResult) error {
+			var err error
+			raw, err = result.MCP()
+			return err
+		})
+		return raw, err
+	}
 	ctx = audit.WithProvider(ctx, up.Slug, up.AuditDomain)
 	if up.Kind == "local" {
 		if err := checkAuthorization(ctx); err != nil {
@@ -818,7 +828,7 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 	}
 	br := h.Breakers.Get(up.ID)
 	attempts := 1
-	if approved, _ := ctx.Value(approvedInvocationKey{}).(bool); !approved && up.REST == nil && ctx.Value(retryInvocationKey{}) == "once" {
+	if approved, _ := ctx.Value(approvedInvocationKey{}).(bool); !approved && ctx.Value(retryInvocationKey{}) == "once" {
 		attempts = 2
 		// The outer loop owns the one permitted replay, including OAuth 401s.
 	}
@@ -839,13 +849,7 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 		if !allowed {
 			return nil, errCircuitOpen
 		}
-		if up.REST != nil {
-			done := h.Metrics.BeginOperation(telemetry.Operation{Family: "upstream_requests", Upstream: up.Slug, Method: mcp.MethodToolsCall, Tool: vt.UpstreamName})
-			res, err = up.REST.Execute(ctx, up.URL, vt.UpstreamName, args, up.Headers, up.TLS, restapi.Identity{Type: sess.owner.Mode, ID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Subject: sess.owner.Subject, Tenant: up.Tenant, VirtualServer: sess.slug}, func() error { return checkAuthorization(ctx) })
-			done(operationOutcome(ctx, res, err))
-		} else {
-			res, err = h.callUpstream(ctx, sess, up, vt.UpstreamName, args)
-		}
+		res, err = h.callUpstream(ctx, sess, up, vt.UpstreamName, args)
 		outcome := breakerOutcome(ctx, err)
 		complete(outcome)
 		if outcome != resilience.Failed {
