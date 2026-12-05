@@ -35,10 +35,29 @@ create a fresh instance and may reuse cleared storage. Pooled calls exclusively
 borrow an instance from that publication. State may survive across callers, so
 enable pooling only for reviewed packages that can safely retain state.
 
-A changed configuration revision retires the old ticket, including on unrelated
-edits. Expect a temporary discovery gap during preparation. Settings take effect
-on the newly acknowledged publication. The management view shows desired state.
-Check MCP discovery on each gateway during rollout.
+The gateway rebuilds authorization and routing from every new snapshot. It
+carries a live worker receipt forward only while the same publication remains
+eligible with matching execution inputs. This applies to isolated and pooled
+execution. An unrelated edit needs no package read, transfer, compilation or
+extra worker slot. A new alias waits if all slots are already in use.
+
+| Change | Effect |
+| --- | --- |
+| Unrelated upstream, server or credential edit | Keep the receipt. Apply current gateway authorization to new calls |
+| Provider quota | Keep the receipt and enforce the new limits in the gateway |
+| Plugin revision, settings, composite upstream version, ownership epoch, alias, authentication, masking, grant version or dependency pins | Require a matching new acknowledgement before discovery |
+| Denied, disabled or invalid publication | Withdraw it. Returning after an observed eligibility gap starts a new publication, even if the previous worker lease still exists |
+
+Composite upstream versions are conservative. Editing the definition can
+reprepare sibling tools in that upstream. Changes to a REST provider version
+or its security revision can still require binding review. The management
+view shows desired state. Check discovery on each gateway during rollout.
+
+Receipt reuse never extends a lease or authorizes an older snapshot. Artifact
+reads remain fenced by the current database revision. A revision change during
+an invocation can still interrupt dispatch or result delivery. No call is
+automatically replayed. The gateway retains only the current publication's
+identity across consecutive eligible snapshots.
 
 The gateway checks leases every five seconds and rejects local receipts older
 than 20 seconds. An abandoned worker lease expires after 90 seconds. Failed
@@ -88,7 +107,8 @@ can coexist with HTTP 200. Keep probes and metrics on the private operations net
   and expiry. Some remote handshake failures appear as `unavailable`.
   For `snapshot`, inspect the gateway's authorization freshness.
 - Search gateway logs for `composite publication` by server ID and tool. Preparation
-  results include the configuration and settings revisions, elapsed milliseconds
+  results include the current revision, the first continuous publication revision
+  (`since_revision`), the settings revision, elapsed milliseconds
   and, on failure, the next retry time. An acknowledgement precedes discovery.
   Probe failures and recovery are logged on state changes.
 - `capacity` reports loaded publications, shared compiled modules, reserved

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/composite"
+	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
@@ -26,6 +28,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/virtual"
 	"github.com/bishoku/vmcp/core/internal/wasmworker"
 	"github.com/bishoku/vmcp/core/internal/workerclient"
+	"github.com/bishoku/vmcp/core/internal/workerwire"
 )
 
 func TestCompositeWorker(t *testing.T) { exerciseWorker(t, false) }
@@ -221,6 +224,55 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 	if _, err := locked.Exec(ctx, "LOCK TABLE plugin_artifacts IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
+	// Advance the global revision while artifact reads are impossible. Both
+	// aliases must survive the first new snapshot with the original receipts.
+	receipts := map[composite.Ticket]*workerwire.Remote{}
+	for _, p := range snap.Publications.Active {
+		receipts[p.Ticket] = m.Lookup(p.Ticket)
+	}
+	awaitRevision := func() {
+		t.Helper()
+		rev, err := store.Revision(ctx, a.pool)
+		if err != nil || rev <= snap.Revision {
+			t.Fatal(rev, err)
+		}
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			next, err := s.AuthorizedSnapshot()
+			if err == nil && next.Revision >= rev {
+				snap = next
+				return
+			}
+		}
+		t.Fatal("snapshot did not advance")
+	}
+	unchanged := func() {
+		t.Helper()
+		awaitRevision()
+		if len(snap.Publications.Active) != 2 {
+			t.Fatal("publication disappeared on unrelated edit")
+		}
+		for _, p := range snap.Publications.Active {
+			if p.Revision != snap.Revision || receipts[p.Ticket] == nil || m.Lookup(p.Ticket) != receipts[p.Ticket] {
+				t.Fatal("worker receipt changed", p.Exposed)
+			}
+		}
+	}
+	a.want("POST", "/api/v1/upstreams", map[string]any{"slug": "unrelated", "name": "Unrelated", "url": a.fixture.URL}, 201)
+	unchanged()
+	quotaPath := "/api/v1/upstreams/source/composite-quota"
+	h, q := a.expect(200, "GET", quotaPath, nil)
+	if code, _, out := a.do("PUT", quotaPath, map[string]any{"upstreamId": q["upstreamId"], "concurrent": 3, "perMinute": 120}, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+		t.Fatal(code, out)
+	}
+	unchanged()
+	for _, p := range snap.Publications.Active {
+		if p.Dependencies["customer"].Quota.Concurrent != 3 {
+			t.Fatal("reused stale gateway plan")
+		}
+	}
+	if tools, err := client.ListTools(ctx); err != nil || len(tools) != 2 {
+		t.Fatal(tools, err)
+	}
 	overview, err := client.CallTool(ctx, "overview", json.RawMessage(`{"id":"a"}`))
 	if err != nil || !strings.Contains(string(overview), `"orders":3`) || !strings.Contains(string(overview), `"overdue":6`) || !strings.Contains(string(overview), `"risk":"high"`) {
 		t.Fatal(string(overview), err)
@@ -272,8 +324,41 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 			t.Fatal(string(out), err)
 		}
 	}
-	// A third mapping exceeds the pilot limit. Regardless of placement order,
-	// the two admitted publications stay ready and the third reports capacity.
+	// A real settings change must retire both old tickets. The replacement
+	// uses the new limits and can be prepared against the latest revision.
+	cfg := v.Configuration
+	cfg.Settings.TimeoutMS++
+	if v.SourceCheck == "go-stateless-c0" {
+		cfg.Settings.Mode = "pooled"
+		cfg.Settings.AcceptSharedState = true
+		cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
+	}
+	pluginPath := "/api/v1/plugins/" + v.ID
+	h, _ = a.expect(200, "GET", pluginPath, nil)
+	if code, _, out := a.do("PUT", pluginPath, cfg, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+		t.Fatal(code, out)
+	}
+	awaitRevision()
+	for ticket := range receipts {
+		if m.Lookup(ticket) != nil {
+			t.Fatal("old settings still callable")
+		}
+	}
+	wait(2)
+	snap, err = s.AuthorizedSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range snap.Publications.Active {
+		if p.Settings.TimeoutMS != cfg.Settings.TimeoutMS || p.SettingsRevision != v.SettingsRevision+1 {
+			t.Fatal("stale worker settings")
+		}
+	}
+	if out, err := call(); err != nil || !strings.Contains(string(out), "abc") {
+		t.Fatal(string(out), err)
+	}
+	// The two existing publications keep their slots even if a third mapping
+	// sorts first. Only that new mapping waits for capacity.
 	a.want("POST", "/api/v1/virtual-servers", map[string]any{
 		"slug": "extra", "name": "Extra", "authRequired": false,
 		"tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "extra_account"}},
@@ -283,7 +368,7 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 		if st.Ready == 2 && st.Pending == 1 && st.Reasons["capacity"] == 1 {
 			g := map[string]float64{}
 			workerclient.AppendTo(g, s, m)
-			if g["composite_pending_capacity"] != 1 || g["composite_worker_up"] != 1 {
+			if g["composite_pending_capacity"] != 1 || g["composite_worker_up"] != 1 || g["composite_prepare_total"] != 5 {
 				t.Fatal(g)
 			}
 			break
@@ -291,6 +376,9 @@ func exerciseWorker(t *testing.T, systemRoots bool) {
 		if time.Now().After(end) {
 			t.Fatal(st)
 		}
+	}
+	if out, err := call(); err != nil || !strings.Contains(string(out), "abc") {
+		t.Fatal("existing publication lost its slot", string(out), err)
 	}
 	enable(false)
 	wait(0)

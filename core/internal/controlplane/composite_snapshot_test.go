@@ -99,6 +99,28 @@ func TestCompositeSnapshotPublication(t *testing.T) {
 		t.Fatal("server policy or reverse lookup lost")
 	}
 	exec(`UPDATE virtual_servers SET tool_policy='{}' WHERE slug='vs'`)
+	// A deny followed by reapproval cannot revive the previous pooled state,
+	// even if reconciliation skipped the denied snapshot. The sibling stays live.
+	restored := load(func(ticket composite.Ticket) bool {
+		return both.Publications.Active[ticket.PublicationKey].Ticket == ticket
+	}, 1)
+	if restored.Publications.Pending[key].SinceRevision != restored.Revision || restored.VirtualServers["vs"].Tools[0].Tool.Name != "other" {
+		t.Fatal("publication continuity after denial")
+	}
+	exec(`UPDATE virtual_servers SET auth_required=NOT auth_required WHERE slug='vs'`)
+	changed := load(func(ticket composite.Ticket) bool {
+		return restored.Publications.Active[ticket.PublicationKey].Ticket == ticket || restored.Publications.Pending[ticket.PublicationKey].Ticket == ticket
+	}, 0)
+	if len(changed.Publications.Pending) != 2 {
+		t.Fatal("authentication change retained a receipt")
+	}
+	exec(`UPDATE virtual_servers SET pii_config='{"enabled":true,"maskArguments":true}' WHERE slug='vs'`)
+	masked := load(func(ticket composite.Ticket) bool {
+		return changed.Publications.Pending[ticket.PublicationKey].Ticket == ticket
+	}, 0)
+	if len(masked.Publications.Pending) != 2 {
+		t.Fatal("masking change retained a receipt")
+	}
 	exec(`INSERT INTO tool_grants(virtual_server_id,upstream_id,tool_name,status) SELECT virtual_server_id,upstream_id,tool_name,'approved' FROM virtual_server_tools`)
 	// Corrupt one pin at a time without changing the shared provider.
 	for _, column := range []string{"public_digest", "internal_digest", "target_epoch", "target_version", "target_security_revision"} {

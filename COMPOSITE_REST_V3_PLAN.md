@@ -288,7 +288,7 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 - [Snapshot yükleyicisi](core/internal/store/snapshot_composite.go) etkin composite varsa iki toplu SELECT çalıştırır. Paket baytlarını okumaz. Aynı hedef operasyonu snapshot başına bir kez hazırlar. Normal çağrı yolunda ek SQL yoktur.
 - Her tool için kapsam, dönem, iki revizyon, iki sözleşme özeti, salt okunurluk, eksiksiz eşleme ve kota doğrulanır. Tek eşleme hatası ilgili tool’u kapatır. Sağlayıcı revizyonları upstream düzeyindedir. Değiştiklerinde o sağlayıcıyı kullanan tüm eşlemeler yeniden incelenir.
 - Ters indeksler paket ve hedef operasyondan kaynak tool’a, oradan sanal sunucu ve alias bilgisine gider. Geçersiz eşlemeler de izlenir. Her revizyonda tutarlı snapshot yeniden kurulur.
-- Geçerli yayın önce bekler. Worker aynı snapshot, dönemler, eşleme, paket ve ayar sürümü için hazır olduğunu bildirdiğinde keşfe açılır. Pod içi hazır durumu değişirse aynı DB revizyonunda yeniden yükleme istenebilir. Worker yapılandırılmamışsa araçlar bekler. Derlenmiş modülün yeniden kullanımı bu yayın onayından bağımsızdır.
+- Geçerli yayın önce bekler. Worker geçerli yayın kimliği için hazır olduğunu bildirdiğinde keşfe açılır. Pod içi hazır durumu değişirse aynı DB revizyonunda yeniden yükleme istenebilir. Worker yapılandırılmamışsa araçlar bekler. Derlenmiş modülün yeniden kullanımı bu yayın onayından bağımsızdır.
 
 [PostgreSQL 17 entegrasyon testi](core/internal/controlplane/composite_snapshot_test.go) kapalı composite ile 13 SELECT, bir ve iki etkin composite ile 15 SELECT ölçtü. Bunlar snapshot yükleme maliyetidir. [Mevcut çağrı bütçesi](core/internal/e2e/tool_sql_test.go) sıcak oturumlu ve stateless çağrılarda sırasıyla relax için 1/0, strict metadata için 3/2 ve strict payload için 5/4 kaldı. Arka plan audit yazıları bu sayılara dahil değildir.
 
@@ -306,7 +306,7 @@ Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerind
 - Gateway paketi arka planda yükler. Worker mTLS ve HTTP/2 üzerinden hazırlık onayı verir. Çağrı sırasında paket okunmaz. Mevcut REST ve MCP çağrıları bu yola girmez.
 - Uyumlu yayınlar derlenmiş kodu paylaşır. Isolated her çağrıya yeni instance verir. Pooled yalnız aynı yayında, tek çağrıya tahsis edilen instance’ları tekrar kullanır.
 - Worker yalnız mantıksal ad ve argüman gönderir. Gateway eşlemeyi, yetkiyi, kotayı ve şemayı kontrol eder. Paralel adımların sonuçlarını maskeleyip istek sırasıyla döndürür. Bağlantı koparsa çağrıyı baştan çalıştırmaz.
-- İlk pilotta gateway başına tek worker, iki yayın, toplam 128 MiB doğrusal bellek rezervasyonu, bir etkin çağrı, sekiz bekleyen çağrı ve iki paralel REST adımı vardır. İlgisiz ayar değişiklikleri de yeni yayın onayı gerektirebilir.
+- İlk pilotta gateway başına tek worker, iki yayın, toplam 128 MiB doğrusal bellek rezervasyonu, bir etkin çağrı, sekiz bekleyen çağrı ve iki paralel REST adımı vardır.
 
 **SQL regresyon kontrolü**
 
@@ -327,10 +327,18 @@ Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerind
 - Grafana ve Prometheus kuralları erişim kaybı, bekleyen yayın ve çağrı reddini izler. Yayın ayrıntıları gateway loglarında kalır. [İşletim kılavuzu](docs/composite-worker.md).
 - Composite REST adımları data-plane üzerinde hedef upstream’in TLS ayarlarıyla çalışır. [Kurum CA kurulumu](docs/Upstream-TLS.md) için Linux sistem deposu ve upstream’e özel CA yolları entegrasyon testine eklendi.
 
+**C3 yayınların yeniden kullanımı**
+
+- Her snapshot güncel yetkileri ve REST eşlemelerini doğrular. Yayın kesintisiz uygun kaldıysa ve kimliği değişmediyse mevcut worker onayı korunur. İlgisiz upstream değişikliği paketi tekrar okutmaz, pooled instance’ı düşürmez ve keşifte kesinti oluşturmaz.
+- Yayın kimliği tenant, sanal sunucu, alias, tool, sahiplik dönemleri, kimlik doğrulama, maskeleme, izin sürümü, composite upstream sürümü, plugin ve ayar revizyonları ile doğrulanmış bağımlılıklara bağlıdır. Composite upstream sürümü ortak olduğu için tanımın düzenlenmesi aynı upstream’deki diğer tool’ları da yeniden hazırlatabilir.
+- Hedef kotası gateway’de güncel plandan uygulanır. Worker onayı süreli kalır. Bir snapshot’ta erişimi kesilmiş yayın daha sonra geri geldiğinde eski onayı devralmaz. Böylece arka plan işlemi ara değişikliği kaçırsa bile eski pooled durumuna dönülmez.
+- Paket okuması ve devam eden çağrıların gönderim kontrolleri güncel genel revizyona bağlıdır. Çağrı sırasında revizyon değişirse işlem yine kesilebilir. Yeni çağrılar yeni planı kullanır.
+- Entegrasyon testi paket tablosu kilitliyken bağımsız upstream ekler ve sağlayıcı kotasını değiştirir. İki yayın aynı worker onayıyla çalışır. Ayar değişikliği eski onayları düşürür. Kapasite doluyken eklenen üçüncü yayın bekler.
+
 **Sıradaki çalışmalar**
 
 1. Worker kaybı, yeniden başlatma ve çağrı sırasında iptali ayrı süreçlerle sınamak. Çoklu pod durumunu yönetim ekranına taşımayı değerlendirmek.
-2. İlgisiz revizyonlarda güvenli yeniden kullanımı, pod yerleşimini ve dağıtımı tamamlamak.
+2. Pod yerleşimini ve dağıtımı tamamlamak.
 3. Strict protokol kaydını mantıksal adımla birleştirmeyi değerlendirmek. Çok adımlı SQL bütçesini ölçmek. Gerçek karışık yük altında iki modun gecikmesini, belleği ve normal tool trafiğini karşılaştırmak.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

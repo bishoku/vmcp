@@ -78,7 +78,7 @@ func (m *Manager) reason(t composite.Ticket, reason string, details ...any) {
 		reason = "acknowledged"
 		level = slog.LevelInfo
 	}
-	fields := []any{"server_id", t.Server, "tool", t.Exposed, "revision", t.Revision, "settings_revision", t.SettingsRevision, "status", reason}
+	fields := []any{"server_id", t.Server, "tool", t.Exposed, "since_revision", t.SinceRevision, "settings_revision", t.SettingsRevision, "status", reason}
 	slog.Log(context.Background(), level, "composite publication", append(fields, details...)...)
 }
 

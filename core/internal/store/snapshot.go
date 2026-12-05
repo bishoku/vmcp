@@ -241,6 +241,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	}
 	idToSlug := map[string]string{}
 	policies := map[string]policy.Config{}
+	masking := map[string][32]byte{}
 	for rows.Next() {
 		var id string
 		var v config.VirtualServer
@@ -261,6 +262,9 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 		if err := json.Unmarshal(features, &v.ClientFeatures); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if hasComposite {
+			masking[id] = sha256.Sum256(piiRaw)
 		}
 		if v.PII, err = cachedCompilePII(piiRaw); err != nil {
 			rows.Close()
@@ -293,6 +297,10 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	if err := loadAuditDomains(ctx, tx, snap); err != nil {
 		return nil, err
 	}
+	var prior composite.Catalog
+	if previous != nil {
+		prior = previous.Publications
+	}
 	var plans candidates
 	if hasComposite {
 		plans, err = loadCompositePlans(ctx, tx, snap)
@@ -303,7 +311,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	// Tools of a virtual server whose upstream is disabled are skipped.
 	rows, err = tx.Query(ctx, `
 		SELECT vt.virtual_server_id::text, vt.upstream_id::text, vt.tool_name, COALESCE(vt.alias, ''),
-		       COALESCE(NULLIF(vt.description, ''), ut.description), ut.input_schema, ut.annotations,ut.definition,COALESCE(g.status,'')
+		       COALESCE(NULLIF(vt.description, ''), ut.description), ut.input_schema, ut.annotations,ut.definition,COALESCE(g.status,''),COALESCE(g.version,0)
 		FROM virtual_server_tools vt
 		JOIN upstream_tools ut ON ut.upstream_id = vt.upstream_id AND ut.name = vt.tool_name
 		LEFT JOIN tool_grants g ON g.virtual_server_id=vt.virtual_server_id AND g.upstream_id=vt.upstream_id AND g.tool_name=vt.tool_name
@@ -313,8 +321,9 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	}
 	for rows.Next() {
 		var vsID, upID, name, alias, desc, grant string
+		var grantVersion int64
 		var schema, annotations, definition []byte
-		if err := rows.Scan(&vsID, &upID, &name, &alias, &desc, &schema, &annotations, &definition, &grant); err != nil {
+		if err := rows.Scan(&vsID, &upID, &name, &alias, &desc, &schema, &annotations, &definition, &grant, &grantVersion); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -351,7 +360,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 			key := composite.ToolKey{Parent: upID, Name: name}
 			snap.Publications.ByTool[key] = append(snap.Publications.ByTool[key], composite.PublicationKey{Server: vsID, Exposed: tool.Name})
 			if allowed {
-				reason = plans.publish(snap, vs, key, &tool, ready)
+				reason = plans.publish(snap, vs, key, &tool, masking[vsID], grantVersion, prior, ready)
 				allowed = reason == ""
 			}
 		}

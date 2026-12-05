@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"slices"
 
 	"github.com/bishoku/vmcp/core/internal/composite"
@@ -15,9 +17,10 @@ import (
 )
 
 type candidate struct {
-	plan     composite.Plan
-	tool     toolschema.PluginTool
-	eligible bool
+	plan        composite.Plan
+	tool        toolschema.PluginTool
+	eligible    bool
+	scope, team string
 }
 type candidates map[composite.ToolKey]*candidate
 
@@ -33,7 +36,7 @@ func loadCompositePlans(ctx context.Context, tx pgx.Tx, s *config.Snapshot) (can
 	c.ByPlugin = make(map[string][]composite.ToolKey)
 	s.CompositeSources = make(map[string]composite.Source)
 	plans := candidates{}
-	rows, err := tx.Query(ctx, `SELECT u.id::text,coalesce(u.owner_team_id::text,''),u.version,p.id::text,encode(p.digest,'hex'),p.settings_revision,p.settings,p.scope,coalesce(p.team_id::text,''),p.source_check,p.min_pages,p.tools,coalesce((`+eligiblePlugin+`),false)
+	rows, err := tx.Query(ctx, `SELECT u.id::text,coalesce(u.owner_team_id::text,''),u.version,u.invocation_security_revision,p.revision,p.id::text,encode(p.digest,'hex'),p.settings_revision,p.settings,p.scope,coalesce(p.team_id::text,''),p.source_check,p.min_pages,p.tools,coalesce((`+eligiblePlugin+`),false)
  FROM upstreams u JOIN composite_bindings b ON b.upstream_id=u.id
  JOIN plugin_versions p ON p.id=b.plugin_id AND p.digest=b.digest AND p.tenant_id=u.tenant_id
  WHERE u.enabled AND u.kind='composite_rest' AND u.tenant_id=`+tenantSQL)
@@ -48,10 +51,11 @@ func loadCompositePlans(ctx context.Context, tx pgx.Tx, s *config.Snapshot) (can
 		var pages uint32
 		var tools []toolschema.PluginTool
 		var eligible bool
-		if err := rows.Scan(&ticket.Parent, &owner, &ticket.ParentVersion, &ticket.PluginID, &ticket.Digest, &ticket.SettingsRevision, &cfg.Settings, &cfg.Scope, &cfg.Team, &profile, &pages, &tools, &eligible); err != nil {
+		if err := rows.Scan(&ticket.Parent, &owner, &ticket.ParentVersion, &ticket.ParentSecurityRevision, &ticket.PluginRevision, &ticket.PluginID, &ticket.Digest, &ticket.SettingsRevision, &cfg.Settings, &cfg.Scope, &cfg.Team, &profile, &pages, &tools, &eligible); err != nil {
 			return nil, err
 		}
-		ticket.Revision = s.Revision
+		ticket.Tenant = s.AuditTenant
+		ticket.DatabaseTenant = s.Upstreams[ticket.Parent].Tenant
 		ticket.ParentEpoch = s.Upstreams[ticket.Parent].AuditDomain.EpochID
 		eligible = eligible && owner == s.Upstreams[ticket.Parent].AuditDomain.OwnerTeamID && cfg.Validate(profile, pages) == nil
 		for _, tool := range tools {
@@ -60,7 +64,10 @@ func loadCompositePlans(ctx context.Context, tx pgx.Tx, s *config.Snapshot) (can
 				old.eligible = false
 				continue
 			}
-			plans[ticket.ToolKey] = &candidate{tool: tool, eligible: eligible, plan: composite.Plan{Ticket: ticket, Settings: cfg.Settings, Dependencies: map[string]composite.Dependency{}}}
+			plans[ticket.ToolKey] = &candidate{
+				tool: tool, eligible: eligible, scope: cfg.Scope, team: cfg.Team,
+				plan: composite.Plan{Ticket: ticket, Revision: s.Revision, Settings: cfg.Settings, Dependencies: map[string]composite.Dependency{}},
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -155,15 +162,44 @@ func (plans candidates) bind(ctx context.Context, tx pgx.Tx, s *config.Snapshot)
 			c.Invalid[k] = "incomplete composite binding"
 			continue
 		}
+		digest, err := p.bindingDigest()
+		if err != nil {
+			return err
+		}
+		p.plan.Binding = digest
 		p.plan.Input = toolschema.Compile(p.tool.InputSchema)
 		p.plan.Output = toolschema.Compile(p.tool.OutputSchema)
 	}
 	return nil
 }
 
+// Hash only validated pins and execution settings. JSON sorts logical names.
+// Quotas remain gateway-local and are taken from the new plan on every call.
+// InternalDigest covers both the public contract and hidden defaults.
+func (p *candidate) bindingDigest() ([32]byte, error) {
+	type pin struct {
+		Target, Operation, Epoch  string
+		Version, SecurityRevision int64
+		Contract                  [32]byte
+	}
+	pins := make(map[string]pin, len(p.plan.Dependencies))
+	for name, d := range p.plan.Dependencies {
+		pins[name] = pin{d.Target, d.Name, d.Epoch, d.Version, d.SecurityRevision, d.Prepared.Contract.InternalDigest()}
+	}
+	raw, err := json.Marshal(struct {
+		Scope, Team string
+		Settings    plugins.Settings
+		Pins        map[string]pin
+	}{p.scope, p.team, p.plan.Settings, pins})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(raw), nil
+}
+
 // Called only after ordinary virtual-server policy and owner approval checks.
 // The manifest supplies both schemas, even if a cached catalog entry is stale.
-func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k composite.ToolKey, tool *mcp.Tool, ready func(composite.Ticket) bool) string {
+func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k composite.ToolKey, tool *mcp.Tool, masking [32]byte, grantVersion int64, previous composite.Catalog, ready func(composite.Ticket) bool) string {
 	c := &s.Publications
 	if reason := c.Invalid[k]; reason != "" {
 		return reason
@@ -175,6 +211,10 @@ func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k c
 	plan := p.plan
 	plan.PublicationKey = composite.PublicationKey{Server: vs.AuditDomain.ResourceID, Exposed: tool.Name}
 	plan.ServerEpoch = vs.AuditDomain.EpochID
+	plan.AuthRequired = vs.AuthRequired
+	plan.Masking = masking
+	plan.GrantVersion = grantVersion
+	plan.Continue(previous)
 	if ready == nil || !ready(plan.Ticket) {
 		c.Pending[plan.PublicationKey] = plan
 		return "composite worker not ready"
