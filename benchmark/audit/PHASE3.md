@@ -68,7 +68,7 @@ tekrarlanması sıkıştırmayı özellikle kolaylaştırır. Strict grup dolulu
 değişti. Ortalama SQL 2,31'den 3,42'ye çıktı. Tekil çağrı bütçesi değişmedi.
 Rastgele baytların base64 gösteriminde strict WAL yaklaşık 289 KB kaldı.
 
-### Doygunluk sınırı
+### Metadata önceliğinden önceki doygunluk sınırı
 
 İlk denemede yalnızca olay sayısına göre grup oluşturmak büyük içeriklerde
 32 MiB kuyruğun dolmasına katkıda bulundu. Relax yazıcısı artık yaklaşık
@@ -110,5 +110,33 @@ fixed tekrarında iki mod da 3600 çağrının kanıtlarını korudu. p99 sıras
 son bayt eşiği ve codec seçimi öncesinde alınmıştı.
 
 [Çalıştırma rehberi](README.md) ve [kolon ölçümleri](COLUMNS.md) aynı dizinde.
-Doygunluk deneyini tekrarlamak için relax modunda large-random profilini
-seçin. Kayıp varsa test başarısız olur ve AuditDropped sayısını raporlar.
+## Metadata önceliği sonrasında
+
+Aynı kaynak sınırları ve 128 KiB rastgele içerikle sekiz istemciyi 20 saniye
+çalıştırdık. Relax saniyede yaklaşık 570 çağrı tamamladı. p99 20,17 ms oldu.
+11404 ölçülen çağrı ve sekiz ısınma çağrısının her birinde dört olay bekledik.
+Kabul, sonuç, üst işlem ve erişim bağlamı denetimlerinde eksik kayıt çıkmadı.
+
+| Profil | Süre | Metadata | Saklanan gövde | İşaretli atlama | Kaybolan olay |
+|---|---:|---:|---:|---:|---:|
+| Relax, large-random, tekrar 1 | 4 sn | 9196 | 6827 | 2369 | 0 |
+| Relax, large-random, tekrar 2 | 4 sn | 8864 | 6826 | 2038 | 0 |
+| Relax, large-random | 20 sn | 45648 | 32904 | 12744 | 0 |
+| Relax, large-random-fixed, 100 çağrı/sn | 4 sn | 1632 | 1632 | 0 | 0 |
+| Relax, fixed, 1200 çağrı/sn | 4 sn | 19456 | 19456 | 0 | 0 |
+| Strict, large-random | 4 sn | 4056 | 4056 | 0 | 0 |
+
+Sayılar ısınmayı içerir. Yirmi saniyelik koşuda tam içerik oranı yaklaşık
+%72 oldu. Önceki dört saniyelik deneyle aynı sürede iki tekrar da metadata
+kaybı olmadan tamamlandı. Kapalı çevrimde çağrı sayısı koşudan koşuya değişir.
+Normal testler tüm gövdeleri bekler. Yalnızca bu doygunluk deneyinde
+`VMCP_AUDIT_ALLOW_OMISSIONS=1` kullanıyoruz. Her işaretli olayda sıfır
+saklanan bayt ve gövde satırının yokluğu kontrol edilir. Süreç sayacı ile
+veritabanı sayısı eşleşmelidir. Eksik metadata her durumda testi düşürür.
+
+İlk eşikler 16 MiB veya 1024 olaydır. Kuyruk her iki eşiğin altına indiğinde
+4 KiB ve daha küçük şifreli gövdeler yeniden kabul edilebilir. Daha büyükleri
+için 8 MiB ve 256 olaya kadar boşalma beklenir. İşlem bazında karar
+verilmediğinden aynı çağrının isteği saklanırken yanıtı atlanabilir.
+[İşletim ayrıntıları](../../docs/AUDIT_DURABILITY.md) sayaçları ve kalan
+kayıp riskini açıklar.

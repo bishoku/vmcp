@@ -227,6 +227,15 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	r.Seconds = seconds
 	r.Postgres = after.version
 	r.Evidence = checkAuditEvidence(t, e, p, int64(r.Success+p.Workers))
+	// Count persisted omissions independently of process counters. Include warmups
+	// on both sides, just like the operation and payload integrity check.
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FILTER(WHERE payload_state='omitted_overload'), count(*) FILTER(WHERE payload_state IN ('captured','redacted')) FROM audit_events WHERE tool='answer'`).Scan(&r.PayloadsOmitted, &r.PayloadsCaptured); err != nil {
+		t.Fatal(err)
+	}
+	r.FullCapture = r.Evidence && r.PayloadsOmitted == 0
+	if r.PayloadsOmitted != final.PayloadsOmitted || (r.PayloadsOmitted > 0 && (mode != "relax" || os.Getenv("VMCP_AUDIT_ALLOW_OMISSIONS") != "1")) {
+		t.Errorf("unexpected omissions: persisted=%d queued=%d", r.PayloadsOmitted, final.PayloadsOmitted)
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +250,8 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 }
 
 type auditMeasurement struct {
+	PayloadsOmitted, PayloadsCaptured                                          int64
+	FullCapture                                                                bool
 	AuditDropped                                                               int64
 	Mode                                                                       string
 	DrainMS, QueueMeanMS                                                       float64
@@ -342,8 +353,9 @@ func checkAuditEvidence(t *testing.T, e *env, p auditProfile, calls int64) bool 
    count(*)=2 AND count(*) FILTER(WHERE stage='admission')=1
    AND count(*) FILTER(WHERE stage='outcome' AND status='ok')=1
    AND bool_and(c.event_id IS NOT NULL AND CASE WHEN $1
-     THEN coalesce(octet_length(p.ciphertext)>0,false)
-     ELSE p.event_id IS NULL END) AS valid
+     THEN (e.payload_state IN ('captured','redacted') AND coalesce(octet_length(p.ciphertext)>0,false))
+       OR (e.audit_mode='relax' AND e.payload_state='omitted_overload' AND e.payload_stored_bytes=0 AND p.event_id IS NULL)
+     ELSE p.event_id IS NULL AND e.payload_state<>'omitted_overload' END) AS valid
  FROM audit_events e LEFT JOIN audit_access_contexts c USING(event_id,tenant_id)
  LEFT JOIN audit_payloads p USING(event_id)
  WHERE e.tool='answer'

@@ -36,6 +36,19 @@ sensitivity to network costs. Fixed schedules 1,200 arrivals/s with capture,
 64 session workers and 128 waiting slots. Latency starts at scheduled arrival
 and throughput includes completion of scheduled calls. Relax measures the subsequent journal drain separately in DrainMS. SQL and storage include that drain. AuditDropped counts lost events and fails the run. QueueMeanMS measures strict wait before batch execution. An overflow counts as a drop and fails the run.
 
+## Checking metadata under overload
+
+```sh
+VMCP_AUDIT_BENCH_MODE=relax VMCP_AUDIT_ALLOW_OMISSIONS=1 VMCP_AUDIT_BENCH_SECONDS=20 scripts/benchmark-audit.sh '^large-random$'
+```
+
+By default any omission fails the run. The explicit switch accepts only
+marked relax omissions with zero stored bytes and no payload row. Missing
+metadata, missing unmarked bodies, unexpected strict omissions and counter
+mismatches still fail. PayloadsCaptured and PayloadsOmitted include warmups.
+Evidence verifies lifecycle and storage consistency. FullCapture also requires
+zero omissions. AuditDropped counts whole events lost.
+
 ## Reading the output
 
 - Percentiles use nearest ranks over verified successful responses. Errors,

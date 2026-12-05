@@ -135,7 +135,7 @@ SQL ifadesiyle kaydediyor. Kabul ve sonuç için ayrı kalıcılık sınırları
 Yerel doğrulamada PostgreSQL ve Redis ile Go race testleri, SDK uyumluluk
 matrisi, SQL bütçeleri ve auditbench etiketli go vet geçti. Kritik testler dört
 kez tekrarlandı. Helm testleri, Compose doğrulaması, web biçim kontrolleri,
-lint, build ve 34 audit arayüz testi geçti. Kafka, RabbitMQ ve WireMock
+lint, build ve 35 audit arayüz testi geçti. Kafka, RabbitMQ ve WireMock
 gerektiren beş test atlandı. Doygunluk deneyindeki kayıp aşağıda ayrıca kayıtlı.
 
 [Faz 3 sıcak yol sonuçları](benchmark/audit/PHASE3.md) varsayılan mod,
@@ -150,9 +150,17 @@ Strict yeni kabul için kapasite yoksa hemen reddeder. Relax büyük grupları
 yaklaşık 2 MiB'de yazar. Büyük maskelenmiş gövdeler küçülüyorsa şifreleme
 öncesi Zstandard ile sıkıştırılır. Ortak kimlik tablosu şimdilik eklenmedi.
 
-**Açık yük riski.** Zor sıkıştırılan büyük içerikte sekiz istemcili doygunluk
-testinde relax 2794 olay kaybetti. Aynı testte strict kanıtları korudu.
-Bu sınır sürüm değerlendirmesinde görünür kalmalı.
+**Relax modunda metadata önceliği.** Önceki doygunluk testinde 2794 olay
+kaybolmuştu. Yazıcı artık kuyruk baskısında yeni olayın gövdesinden vazgeçip
+`payload_state=omitted_overload` kaydediyor. Kabul ve sonuç bilgileri, erişim
+bağlamı, orijinal boyut ve maskeleme sayısı korunuyor. İşlem durumu değişmiyor.
+Karar ilk yazımdan önce veriliyor ve tekrar denemelerinde değişmiyor.
+Mevcut durum kolonu yeterli. Yeni migration veya istek sırasında ek SQL yok.
+
+Sekiz istemciyle 20 saniyelik tekrarda ısınma dahil 45648 olayın tamamı
+saklandı. 12744 gövde atlandı. Normal yükte ve strict kontrolünde gövde
+kaybı olmadı. Bu sonuç kalıcılık garantisi vermez. Metadata da sığmazsa,
+veritabanı uzun süre yazamazsa veya süreç kapanırsa olay kaybı hâlâ mümkün.
 
 Faz açık. Uzak PostgreSQL, uzun süreli doygunluk, gerçekçi kimlik ve içerik
 dağılımları, çok node ve işletim eşikleri ayrıca doğrulanmalı.
