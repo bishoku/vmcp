@@ -12,14 +12,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/pii"
+	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/bishoku/vmcp/core/internal/testdb"
 )
 
@@ -43,6 +46,8 @@ func TestRESTOrderMappingThroughVirtualMCP(t *testing.T) {
 	}{
 		{name: "create nested order", args: string(fixture.Body), calls: 1},
 		{name: "create with audit capture", args: string(fixture.Body), calls: 1, audit: true},
+		{name: "HTTP failure with audit capture", args: string(fixture.Body), calls: 1, audit: true, status: 500, wantError: "REST service returned HTTP 500"},
+		{name: "schema failure with audit capture", args: string(fixture.Body), calls: 1, audit: true, response: `{"id":42}`, wantError: "response does not match"},
 		{name: "PII argument masking intentionally changes upstream values", args: string(fixture.Body), calls: 1, maskArguments: true, wantBody: strings.ReplaceAll(string(fixture.Body), "CUST-42", "[REDACTED:customer]")},
 		{name: "update separates path query and body", method: "PUT", path: "/orders/{id}", args: `{"id":"ORD-42","notify":false,` + strings.TrimPrefix(strings.TrimSpace(string(fixture.Body)), "{"), calls: 1},
 		{name: "legacy wrapper is literal in an open schema", args: legacy, wantBody: legacy, calls: 1},
@@ -123,7 +128,10 @@ func TestRESTOrderMappingThroughVirtualMCP(t *testing.T) {
 				vs.PII = masker
 				snap.VirtualServers["support"] = vs
 			}
+			var checkAudit func()
 			if tc.audit {
+				r.handler.Breakers = resilience.NewRegistry(1, time.Minute)
+				r.handler.Metrics = telemetry.New()
 				ctx := context.Background()
 				dbURL := testdb.New(t)
 				if err := store.Migrate(ctx, dbURL); err != nil {
@@ -147,6 +155,36 @@ func TestRESTOrderMappingThroughVirtualMCP(t *testing.T) {
 				snap.Audit.Rules = []audit.Rule{{Name: "product", Pattern: `SKU-[0-9]+`}}
 				runtime.SetSettings(snap.Audit)
 				r.handler.Audit = runtime
+				checkAudit = func() {
+					t.Helper()
+					cancel()
+					<-runtime.Done()
+					// The virtual outcome describes the tool. The upstream observation
+					// describes the HTTP response, even when its schema was invalid.
+					virtual, upstream := "ok", "ok"
+					if tc.wantError != "" {
+						virtual = "tool_error"
+					}
+					if tc.status >= 400 {
+						upstream = "error"
+					}
+					var count int
+					err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_events u JOIN audit_events v
+                        ON u.parent_operation_id=v.operation_id AND u.request_id=v.request_id
+                        WHERE u.stage='outcome' AND v.stage='outcome' AND u.scope='upstream'
+                        AND v.scope='virtual' AND u.status=$1 AND v.status=$2`, upstream, virtual).Scan(&count)
+					if err != nil || count != 1 {
+						t.Fatalf("linked outcomes upstream=%s virtual=%s: count=%d err=%v", upstream, virtual, count, err)
+					}
+					if state := r.handler.Breakers.Get("u-orders").State(); state != resilience.Closed {
+						t.Fatalf("breaker %s", state)
+					}
+					metrics := httptest.NewRecorder()
+					r.handler.Metrics.ServeHTTP(metrics, httptest.NewRequest("GET", "/metrics", nil))
+					if !strings.Contains(metrics.Body.String(), `vmcp_upstream_requests_total{method="tools/call",outcome="`+virtual+`",tool="create_order",upstream="orders"} 1`) {
+						t.Errorf("missing upstream metric for %s", virtual)
+					}
+				}
 			}
 			sid := r.initialize(t)
 			_, listed := r.rpc(t, "support", sid, mcp.MethodToolsList, nil)
@@ -183,6 +221,9 @@ func TestRESTOrderMappingThroughVirtualMCP(t *testing.T) {
 				t.Fatal("listing or preview executed the request")
 			}
 			_, response := r.rpc(t, "support", sid, mcp.MethodToolsCall, mcp.CallToolParams{Name: tool.Name, Arguments: json.RawMessage(tc.args)})
+			if checkAudit != nil {
+				checkAudit()
+			}
 			text := callText(t, response)
 			var result struct {
 				IsError bool `json:"isError"`
