@@ -3,11 +3,14 @@ package plugins
 
 import (
 	"errors"
+
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bishoku/vmcp/core/internal/toolschema"
 )
 
 type Actor struct {
@@ -42,20 +45,31 @@ type Configuration struct {
 	Settings Settings `json:"settings"`
 }
 
+// Option exposes only the immutable information needed by an upstream editor.
+type Option struct {
+	ID      string                  `json:"id"`
+	Name    string                  `json:"name"`
+	Version string                  `json:"version"`
+	Digest  string                  `json:"sha256"`
+	Tools   []toolschema.PluginTool `json:"tools"`
+}
+
 type Version struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	Version          string    `json:"version"`
-	Repository       string    `json:"repository"`
-	Digest           string    `json:"sha256"`
-	ABI              string    `json:"abi"`
-	Dependencies     []string  `json:"dependencies"`
-	SourceCheck      string    `json:"sourceCheck,omitempty"`
-	MinPages         uint32    `json:"minPages"`
-	UploadedBy       Actor     `json:"uploadedBy"`
-	UploadedAt       time.Time `json:"uploadedAt"`
-	Revision         int64     `json:"revision"`
-	SettingsRevision int64     `json:"settingsRevision"`
+	Tools            []toolschema.PluginTool `json:"tools"`
+	BindingEligible  bool                    `json:"bindingEligible"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Version          string                  `json:"version"`
+	Repository       string                  `json:"repository"`
+	Digest           string                  `json:"sha256"`
+	ABI              string                  `json:"abi"`
+	Dependencies     []string                `json:"dependencies"`
+	SourceCheck      string                  `json:"sourceCheck,omitempty"`
+	MinPages         uint32                  `json:"minPages"`
+	UploadedBy       Actor                   `json:"uploadedBy"`
+	UploadedAt       time.Time               `json:"uploadedAt"`
+	Revision         int64                   `json:"revision"`
+	SettingsRevision int64                   `json:"settingsRevision"`
 	Configuration
 }
 

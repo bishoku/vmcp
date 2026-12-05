@@ -1,4 +1,4 @@
-// Package contract defines the experimental C0 wire format. The canonical copy
+// Package contract defines the C0 and multi-tool wire formats. The canonical copy
 // lives in vmcp/experiments/composite. Keep the tools snapshot byte-identical.
 package contract
 
@@ -12,24 +12,39 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 )
 
 const MaxPackage = 16 << 20
 const MaxMessage = 256 << 10
 
+type Tool struct {
+	Dependencies []string        `json:"dependencies"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	OutputSchema json.RawMessage `json:"outputSchema"`
+}
+
+func (t Tool) Export() string { return "vmcp_tool_" + t.Name }
+
 type Manifest struct {
+	Tools        []Tool   `json:"tools,omitempty"`
 	ABI          string   `json:"abi"`
 	Name         string   `json:"name"`
 	Version      string   `json:"version"`
-	Dependencies []string `json:"dependencies"`
+	Dependencies []string `json:"dependencies,omitempty"`
 }
 
 const StatelessProfile = "go-stateless-c0"
 
 type Package struct {
-	SourceCheck string   `json:"sourceCheck,omitempty"`
-	Manifest    Manifest `json:"manifest"`
-	WASM        []byte   `json:"wasm"`
+	// SelectedTool belongs to the host publication. Package bytes cannot select it.
+	SelectedTool string   `json:"-"`
+	SourceCheck  string   `json:"sourceCheck,omitempty"`
+	Manifest     Manifest `json:"manifest"`
+	WASM         []byte   `json:"wasm"`
 }
 type Call struct {
 	Name string          `json:"name"`
@@ -71,17 +86,59 @@ func ValidateManifest(p Package) error {
 		return errors.New("unknown source check")
 	}
 	m := p.Manifest
-	if m.ABI != "c0" || m.Name == "" || m.Version == "" || len(m.Dependencies) == 0 {
-		return errors.New("invalid C0 manifest")
+	if !identifier.MatchString(m.Name) || !identifier.MatchString(m.Version) {
+		return errors.New("invalid package name or version")
+	}
+	if m.ABI == "c0" && len(m.Tools) == 0 {
+		return validateDependencies(m.Dependencies)
+	}
+	if m.ABI != "c1" || len(m.Tools) == 0 || len(m.Dependencies) != 0 {
+		return errors.New("c1 requires tools with per-tool dependencies")
 	}
 	seen := map[string]bool{}
-	for _, n := range m.Dependencies {
-		if n == "" || seen[n] {
-			return errors.New("invalid dependency")
+	for _, t := range m.Tools {
+		if !identifier.MatchString(t.Name) || seen[t.Name] || len(t.InputSchema) == 0 || len(t.OutputSchema) == 0 {
+			return fmt.Errorf("invalid or duplicate tool %q", t.Name)
+		}
+		seen[t.Name] = true
+		if err := validateDependencies(t.Dependencies); err != nil {
+			return fmt.Errorf("tool %s: %w", t.Name, err)
+		}
+	}
+	return nil
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
+
+func validateDependencies(names []string) error {
+	if len(names) == 0 {
+		return errors.New("missing dependencies")
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if !identifier.MatchString(n) || seen[n] {
+			return errors.New("invalid or duplicate dependency")
 		}
 		seen[n] = true
 	}
 	return nil
+}
+func (m Manifest) Select(name string) (Tool, error) {
+	if m.ABI == "c0" && name == "" {
+		return Tool{Dependencies: m.Dependencies}, nil
+	}
+	for _, t := range m.Tools {
+		if t.Name == name {
+			return t, nil
+		}
+	}
+	return Tool{}, fmt.Errorf("unknown or missing tool %q", name)
+}
+func (t Tool) Entry() string {
+	if t.Name == "" {
+		return "run"
+	}
+	return t.Export()
 }
 
 func Compile(ctx context.Context, r wazero.Runtime, p Package) (wazero.CompiledModule, error) {
@@ -92,14 +149,29 @@ func Compile(ctx context.Context, r wazero.Runtime, p Package) (wazero.CompiledM
 	if err != nil {
 		return nil, err
 	}
-	if err = check(c); err != nil {
+	if err = CheckExports(c, p.Manifest); err != nil {
 		c.Close(ctx)
 		return nil, err
 	}
 	return c, nil
 }
-func check(c wazero.CompiledModule) error {
-	for _, name := range []string{"_initialize", "run"} {
+
+// CheckExports must also run on shared code hits with a different manifest.
+func CheckExports(c wazero.CompiledModule, m Manifest) error {
+	names := map[string]bool{"_initialize": true}
+	if m.ABI == "c0" {
+		names["run"] = true
+	} else {
+		for _, t := range m.Tools {
+			names[t.Export()] = true
+		}
+		for name := range c.ExportedFunctions() {
+			if strings.HasPrefix(name, "vmcp_tool_") && !names[name] {
+				return fmt.Errorf("undeclared export %s", name)
+			}
+		}
+	}
+	for name := range names {
 		f := c.ExportedFunctions()[name]
 		if f == nil || len(f.ParamTypes())+len(f.ResultTypes()) != 0 {
 			return fmt.Errorf("need %s()", name)

@@ -55,6 +55,9 @@ func usage(t *testing.T, label string) {
 }
 func guest(t *testing.T) *c.Host {
 	p, err := contract.Read(os.Getenv("VMCP_C0_PACKAGE"))
+	if p.Manifest.ABI == "c1" {
+		p.SelectedTool = "overview"
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +169,9 @@ func TestC0Guarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := contract.Read(os.Getenv("VMCP_C0_PACKAGE"))
+	if p.Manifest.ABI == "c1" {
+		p.SelectedTool = "overview"
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +332,9 @@ func TestC0Mixed(t *testing.T) {
 // and instance lifetimes. Limits here deliberately exceed the pilot host count.
 func TestC0Sharing(t *testing.T) {
 	p, err := contract.Read(os.Getenv("VMCP_C0_PACKAGE"))
+	if p.Manifest.ABI == "c1" {
+		p.SelectedTool = "overview"
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

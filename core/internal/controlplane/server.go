@@ -180,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	api("PUT /api/v1/upstreams/{slug}", s.putUpstream)
 	api("PATCH /api/v1/upstreams/{slug}", s.patchUpstream)
 	api("DELETE /api/v1/upstreams/{slug}", s.deleteUpstream)
+	api("GET /api/v1/upstreams/{slug}/plugin-options", s.pluginOptions)
 	api("GET /api/v1/upstreams/{slug}/tools", s.listUpstreamTools)
 	api("POST /api/v1/upstreams/{slug}/rest/{action}", s.restOperation)
 	api("GET /api/v1/upstreams/{slug}/catalog", s.listUpstreamCatalog)

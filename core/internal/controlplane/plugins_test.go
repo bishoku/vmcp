@@ -18,16 +18,34 @@ import (
 )
 
 // A tiny reactor with a trapping initializer. Validation must never execute it.
-func testPackage(t *testing.T, profile string) []byte {
+func reactor(exports ...string) []byte {
 	wasm := []byte("\x00asm\x01\x00\x00\x00")
 	section := func(id byte, b string) { wasm = append(wasm, id, byte(len(b))); wasm = append(wasm, b...) }
 	section(1, "\x02\x60\x05\x7f\x7f\x7f\x7f\x7f\x01\x7f\x60\x00\x00")
 	section(2, "\x01\x07vmcp_c0\x08exchange\x00\x00")
 	section(3, "\x01\x01")
 	section(5, "\x01\x00\x11")
-	section(7, "\x03\x0b_initialize\x00\x01\x03run\x00\x01\x06memory\x02\x00")
+	table := string([]byte{byte(len(exports) + 2)}) + "\x0b_initialize\x00\x01"
+	for _, name := range exports {
+		table += string([]byte{byte(len(name))}) + name + "\x00\x01"
+	}
+	section(7, table+"\x06memory\x02\x00")
 	section(10, "\x01\x03\x00\x00\x0b")
-	raw, err := json.Marshal(map[string]any{"sourceCheck": profile, "manifest": map[string]any{"abi": "c0", "name": "example", "version": "1.0.0", "dependencies": []string{"lookup"}}, "wasm": wasm})
+	return wasm
+}
+
+func testPackage(t *testing.T, profile string) []byte {
+	tools := json.RawMessage(`[
+ {"name":"overview","dependencies":["lookup"],"inputSchema":{"type":"object"},
+ "outputSchema":{"type":"object","required":["result"],"properties":{"result":{"type":"object"}}}},
+ {"name":"account","dependencies":["customer"],"inputSchema":{"type":"object"},
+ "outputSchema":{"type":"object","required":["result"],"properties":{"result":{"type":"string"}}}}
+ ]`)
+	raw, err := json.Marshal(map[string]any{
+		"sourceCheck": profile,
+		"manifest":    map[string]any{"abi": "c1", "name": "example", "tools": tools, "version": "1.0.0"},
+		"wasm":        reactor("vmcp_tool_account", "vmcp_tool_overview"),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +156,26 @@ func TestPluginLifecycle(t *testing.T) {
 	check(v.ID, "owned", true)
 	check(v.ID, "other", false)
 	check(shared.ID, "other", true)
+	for slug, n := range map[string]int{"owned": 2, "other": 1} {
+		url := "/api/v1/upstreams/" + slug + "/plugin-options"
+		status, _, _ := a.do("GET", url, nil, map[string]string{"Authorization": "Bearer " + reader})
+		if status != 403 {
+			t.Fatalf("reader options %d", status)
+		}
+		options := a.want("GET", url, nil, 200)["items"].([]any)
+		if len(options) != n {
+			t.Fatal(options)
+		}
+		for _, item := range options {
+			o := item.(map[string]any)
+			if len(o) != 5 || o["repository"] != nil || len(o["tools"].([]any)) != 2 || slug == "other" && o["id"] != shared.ID {
+				t.Fatal(o)
+			}
+		}
+	}
+	if !v.BindingEligible || len(v.Tools) != 2 || v.Tools[1].Dependencies[0] != "customer" {
+		t.Fatal(v.Tools)
+	}
 	save := func(rev string, c plugins.Configuration, want int) map[string]any {
 		t.Helper()
 		code, _, result := a.do("PUT", path, c, map[string]string{"If-Match": rev})
@@ -163,7 +201,7 @@ func TestPluginLifecycle(t *testing.T) {
 	save("\"1\"", cfg, 412)
 	cfg.Enabled = false
 	saved := save("\"2\"", cfg, 200)
-	if saved["settingsRevision"] != float64(2) || saved["revision"] != float64(3) {
+	if saved["bindingEligible"] != false || saved["settingsRevision"] != float64(2) || saved["revision"] != float64(3) {
 		t.Fatal(saved)
 	}
 	check(v.ID, "owned", false)
@@ -184,6 +222,9 @@ func TestPluginInvalidUpload(t *testing.T) {
 	for _, meta := range []string{`{"scope":"tenant"}`, teamUpload, strings.Replace(tenantUpload, "git.example", "user:secret@git.example", 1), strings.Replace(tenantUpload, "project", "project?token=x", 1), strings.Replace(tenantUpload, "tenant", "team", 1), `{"scope":"tenant","Scope":"team","repository":"https://git.example/org/project"}`} {
 		upload(t, a, token, meta, raw, 422)
 	}
+	for _, pair := range [][2]string{{"account", "unknown"}, {"account", "overview"}, {"inputSchema", "unknownSchema"}, {`"required":["result"]`, `"required":[]`}, {`"name":"overview"`, `"name":"overview","Name":"overview"`}} {
+		upload(t, a, token, tenantUpload, bytes.Replace(raw, []byte(pair[0]), []byte(pair[1]), 1), 422)
+	}
 	var badImport struct {
 		SourceCheck string          `json:"sourceCheck"`
 		Manifest    json.RawMessage `json:"manifest"`
@@ -197,7 +238,7 @@ func TestPluginInvalidUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range [][]byte{denied, []byte("{}"), append(raw, 'x'), bytes.Replace(raw, []byte(`"c0"`), []byte(`"other"`), 1), bytes.Replace(raw, []byte(`"wasm":"`), []byte(`"wasm":"AAAA`), 1)} {
+	for _, bad := range [][]byte{denied, []byte("{}"), append(raw, 'x'), bytes.Replace(raw, []byte(`"c1"`), []byte(`"other"`), 1), bytes.Replace(raw, []byte(`"wasm":"`), []byte(`"wasm":"AAAA`), 1)} {
 		upload(t, a, token, tenantUpload, bad, 422)
 	}
 	if items := a.want("GET", "/api/v1/plugins", nil, 200)["items"].([]any); len(items) != 0 {
@@ -214,7 +255,12 @@ func TestPluginCLIArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upload(t, setup(t), token, tenantUpload, raw, 201)
+	a := setup(t)
+	v := upload(t, a, token, tenantUpload, raw, 201)
+	stored, err := a.control.Store.Reader().Plugin(t.Context(), v.ID)
+	if err != nil || !stored.BindingEligible || len(stored.Tools) != 2 || stored.Tools[0].Name != "overview" || stored.Tools[1].Name != "account" || len(stored.Tools[1].Dependencies) != 1 {
+		t.Fatalf("CLI tool roundtrip failed %v", err)
+	}
 }
 
 func TestPluginScopeChangesAndAudit(t *testing.T) {
@@ -254,5 +300,21 @@ func TestPluginScopeChangesAndAudit(t *testing.T) {
 	err := a.pool.QueryRow(t.Context(), `SELECT count(*),count(*) FILTER(WHERE payload_state<>'disabled') FROM audit_events WHERE action LIKE '% /api/v1/plugins%'`).Scan(&events, &payloads)
 	if err != nil || events < 6 || payloads != 0 {
 		t.Fatalf("metadata %d payloads %d err %v", events, payloads, err)
+	}
+}
+
+func TestPluginLegacyCatalogOnly(t *testing.T) {
+	a := setup(t)
+	a.want("POST", "/api/v1/upstreams", map[string]any{"slug": "owned", "name": "Owner", "url": a.fixture.URL}, 201)
+	raw, err := json.Marshal(map[string]any{"manifest": map[string]any{"abi": "c0", "name": "legacy", "version": "1", "dependencies": []string{"lookup"}}, "wasm": reactor("run")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := upload(t, a, token, tenantUpload, raw, 201)
+	if v.BindingEligible || v.Tools == nil || len(v.Tools) != 0 {
+		t.Fatal(v)
+	}
+	if items := a.want("GET", "/api/v1/upstreams/owned/plugin-options", nil, 200)["items"].([]any); len(items) != 0 {
+		t.Fatal(items)
 	}
 }

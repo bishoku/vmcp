@@ -92,6 +92,10 @@ func (w *Worker) Open(ctx context.Context, p contract.Package, l Limits, pool *P
 	if err := contract.ValidateManifest(p); err != nil {
 		return nil, err
 	}
+	tool, err := p.Manifest.Select(p.SelectedTool)
+	if err != nil {
+		return nil, err
+	}
 	if pool != nil {
 		if err := validatePool(p, *pool); err != nil {
 			return nil, err
@@ -111,7 +115,12 @@ func (w *Worker) Open(ctx context.Context, p contract.Package, l Limits, pool *P
 		w.release(memory)
 		return nil, err
 	}
-	h := bindHost(code, p, l, w.idle)
+	if err := contract.CheckExports(code.compiled, p.Manifest); err != nil {
+		w.release(memory)
+		_ = w.releaseCode(key)
+		return nil, err
+	}
+	h := bindHost(code, tool, l, w.idle)
 	if pool != nil {
 		h.enablePool(*pool)
 	}

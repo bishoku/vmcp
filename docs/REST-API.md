@@ -29,7 +29,7 @@ curl --fail-with-body -H "Authorization: Bearer $VMCP_ADMIN_TOKEN" \
 Use `"scope":"tenant"` and omit `team` for tenant-wide availability. Team scope
 follows upstream ownership. Upload the original file (up to 16 MiB). The HTTPS
 repository link is declared by the administrator and is never fetched. Omit
-credentials, query strings and fragments. The server validates the C0 package
+credentials, query strings and fragments. The server validates the package
 without executing the uploaded code. Only upload code from trusted authors.
 
 - `GET /plugins` returns metadata and suggested defaults. Uploads start enabled
@@ -43,6 +43,17 @@ without executing the uploaded code. Only upload code from trusted authors.
 - `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
   oldest revision as `?before=N` for earlier entries. The settings revision tracks
   desired configuration. It does not attest that workers have restarted.
+
+A `c1` package exposes one or more named tools. Each entry in `tools` declares
+its own schemas and logical dependencies. The output schema describes the MCP
+object containing `result`. The package-level dependency list is a summary only.
+An enabled version with named tools has `bindingEligible: true`. Legacy `c0`
+uploads remain visible to admins with an empty tool list and cannot be selected.
+
+Upstream editors with read and connection update permission can call
+`GET /upstreams/{slug}/plugin-options`. Each item contains the version ID,
+name, version, digest (`sha256`) and tools. The upstream owner determines team
+scope. Listing does not grant access to any provider or publish a tool.
 
 ## Endpoint overview
 

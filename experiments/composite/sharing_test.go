@@ -100,7 +100,12 @@ func TestSharedCodeRechecksPublication(t *testing.T) {
 		}
 	}
 	restricted := p
-	restricted.Manifest.Dependencies = []string{"other"}
+	if p.Manifest.ABI == "c1" {
+		restricted.Manifest.Tools = append([]contract.Tool(nil), p.Manifest.Tools...)
+		restricted.Manifest.Tools[0].Dependencies = []string{"other"}
+	} else {
+		restricted.Manifest.Dependencies = []string{"other"}
+	}
 	b, err := w.Open(ctx, restricted, limits(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -139,5 +144,63 @@ func TestSharedCodeRechecksPublication(t *testing.T) {
 	}
 	if _, err := a.Run(ctx, input, mock(true)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSharedCodeMultipleTools(t *testing.T) {
+	p := example(t)
+	if p.Manifest.ABI != "c1" {
+		t.Skip("legacy fixture")
+	}
+	cfg := PilotLimits()
+	cfg.Hosts = 4
+	cfg.LinearMiB = 512
+	w, err := NewWorker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := options()
+	o.MaxInstances = 1
+	ctx := t.Context()
+	a, err := w.Open(ctx, p, limits(), &o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	p.SelectedTool = "account"
+	b, err := w.Open(ctx, p, limits(), &o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if a.host.moduleCode != b.host.moduleCode || a.host.pool == b.host.pool || b.host.allowed["risk"] {
+		t.Fatal("code sharing or tool isolation failed")
+	}
+	isolated, err := w.Open(ctx, p, limits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer isolated.Close()
+	if isolated.host.moduleCode != a.host.moduleCode || isolated.host.pool != nil {
+		t.Fatal("isolated publication did not share only code")
+	}
+	for _, tc := range []struct {
+		pub  *Publication
+		want string
+	}{{a, `{"orders":2,"overdue":7,"risk":"high"}`}, {b, `{"account":"B"}`}, {isolated, `{"account":"B"}`}} {
+		got, err := tc.pub.Run(ctx, input, mock(true))
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("got %s err %v", got, err)
+		}
+	}
+	p.SelectedTool = ""
+	if _, err := w.Open(ctx, p, limits(), &o); err == nil {
+		t.Fatal("implicit tool selection")
+	}
+	p.Manifest.Tools = append([]contract.Tool(nil), p.Manifest.Tools...)
+	p.Manifest.Tools[1].Name = "missing"
+	p.SelectedTool = "missing"
+	if _, err := w.Open(ctx, p, limits(), &o); err == nil {
+		t.Fatal("shared code bypassed export verification")
 	}
 }

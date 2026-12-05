@@ -57,7 +57,7 @@ func sharedRunner(t testing.TB, h *Host) func(json.RawMessage) (json.RawMessage,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close(context.Background()) })
-	run := m.ExportedFunction("run")
+	run := m.ExportedFunction(h.entry)
 	return func(in json.RawMessage) (json.RawMessage, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), h.limits.Timeout)
 		defer cancel()

@@ -75,6 +75,11 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					if method == "PUT" {
 						op.Action = "invocation_security.manage"
 					}
+				case "plugin-options":
+					if len(parts) != 3 || method != "GET" {
+						return op, false
+					}
+					op.Action = "connection.update"
 				case "tools", "catalog":
 					op.Action = "catalog.read"
 				case "refresh-tools":

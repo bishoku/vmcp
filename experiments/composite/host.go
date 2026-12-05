@@ -29,6 +29,7 @@ type moduleCode struct {
 type Host struct {
 	*moduleCode
 	limits  Limits
+	entry   string
 	allowed map[string]bool
 	idle    chan []byte
 	pool    *reactorPool
@@ -45,16 +46,20 @@ func New(ctx context.Context, p contract.Package, l Limits) (*Host, error) {
 	if err := validateLimits(l); err != nil {
 		return nil, err
 	}
+	tool, err := p.Manifest.Select(p.SelectedTool)
+	if err != nil {
+		return nil, err
+	}
 	code, err := compile(ctx, p, l.MemoryMiB)
 	if err != nil {
 		return nil, err
 	}
-	return bindHost(code, p, l, idleMemory), nil
+	return bindHost(code, tool, l, idleMemory), nil
 }
 
-func bindHost(code *moduleCode, p contract.Package, l Limits, idle chan []byte) *Host {
-	h := &Host{moduleCode: code, idle: idle, limits: l, allowed: map[string]bool{}}
-	for _, n := range p.Manifest.Dependencies {
+func bindHost(code *moduleCode, tool contract.Tool, l Limits, idle chan []byte) *Host {
+	h := &Host{entry: tool.Entry(), moduleCode: code, idle: idle, limits: l, allowed: map[string]bool{}}
+	for _, n := range tool.Dependencies {
 		h.allowed[n] = true
 	}
 	return h
@@ -123,7 +128,7 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 		return nil, err
 	}
 	defer m.Close(context.Background())
-	return s.Execute(ctx, m.ExportedFunction("run"))
+	return s.Execute(ctx, m.ExportedFunction(h.entry))
 }
 
 func (h *Host) instantiate(ctx context.Context) (api.Module, error) {

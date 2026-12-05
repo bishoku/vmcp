@@ -5,6 +5,9 @@ tools=$(cd "${1:?provide vmcp-tools checkout path}" && pwd)
 cmp contract/package.go ../../core/internal/controlplane/plugincontract/package.go
 cmp contract/package.go "$tools/internal/contract/package.go"
 cmp contract/exchange.go "$tools/internal/contract/exchange.go"
+for file in schema.go plugin.go; do
+ cmp "../../core/internal/toolschema/$file" "$tools/internal/toolschema/$file"
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 (cd "$tools" && go test ./... && go build -o "$tmp/cli" ./cmd/vmcp-tools)

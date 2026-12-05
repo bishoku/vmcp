@@ -848,6 +848,69 @@
         }
       }
     },
+    "/api/v1/upstreams/{slug}/plugin-options": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "operationId": "listUpstreamPluginOptions",
+        "summary": "List eligible plugin versions and their tools for an existing upstream",
+        "description": "Requires upstream read and connection update permissions. Selection grants no provider access.",
+        "responses": {
+          "200": {
+            "description": "Enabled tenant versions and matching owner team versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "version",
+                          "sha256",
+                          "tools"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "tools": {
+                            "$ref": "#/components/schemas/PluginVersion/properties/tools"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/plugins": {
       "get": {
         "operationId": "listPlugins",
@@ -7511,6 +7574,8 @@
           "sha256",
           "abi",
           "dependencies",
+          "tools",
+          "bindingEligible",
           "minPages",
           "uploadedBy",
           "uploadedAt",
@@ -7542,8 +7607,45 @@
           "abi": {
             "type": "string"
           },
+          "bindingEligible": {
+            "type": "boolean",
+            "description": "Enabled with named tools. Owner scope and provider authorization still apply."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "dependencies",
+                "inputSchema",
+                "outputSchema"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "dependencies": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "inputSchema": {
+                  "type": "object"
+                },
+                "outputSchema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "dependencies": {
             "type": "array",
+            "description": "Informational union only. Bind dependencies separately for each tool.",
             "items": {
               "type": "string"
             }

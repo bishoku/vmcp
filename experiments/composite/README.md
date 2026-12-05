@@ -9,6 +9,11 @@ There is no production route, database access, live HTTP, admin UI or plugin
 installation here. Only run controlled test fixtures. See the
 [product plan](../../COMPOSITE_REST_V3_PLAN.md) for the proposed security boundary.
 
+The current c1 fixture exports both overview and account. Set SelectedTool on
+each host publication. Compatible publications share compiled code while each
+keeps its own entry point, dependency allowlist and optional instance pool.
+The earlier c0 measurements used a single run export.
+
 ## Reproduce
 
 Use Go 1.27.2 and a checkout of the SDK/CLI development branch in

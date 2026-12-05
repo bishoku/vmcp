@@ -175,7 +175,7 @@ func (p *reactorPool) invoke(ctx context.Context, s *invocation) ([]byte, error)
 		if err != nil {
 			return nil, err
 		}
-		r = &reactor{module: m, run: m.ExportedFunction("run"), expires: time.Now().Add(p.options.Lifetime)}
+		r = &reactor{module: m, run: m.ExportedFunction(s.h.entry), expires: time.Now().Add(p.options.Lifetime)}
 	}
 	healthy := false
 	defer func() {

@@ -3,13 +3,12 @@ package controlplane
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/bishoku/vmcp/core/internal/toolschema"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/audit"
@@ -37,6 +36,14 @@ func pluginError(detail string) error {
 	return apierror.Validation([]apierror.FieldError{{Message: detail}})
 }
 
+func (s *Server) pluginOptions(w http.ResponseWriter, r *http.Request) error {
+	items, err := s.Store.Reader().PluginOptions(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]any{"items": items})
+}
+
 func (s *Server) listPlugins(w http.ResponseWriter, r *http.Request) error {
 	items, err := s.Store.Reader().Plugins(r.Context())
 	if err != nil {
@@ -61,48 +68,7 @@ func (s *Server) getPlugin(w http.ResponseWriter, r *http.Request) error {
 // Reject ambiguous options and manifests before encoding/json can merge duplicate
 // fields. Do not echo parser diagnostics containing untrusted package data.
 func pluginJSON(raw []byte, dst any) bool {
-	if !utf8.Valid(raw) || !json.Valid(raw) {
-		return false
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var value func(int) bool
-	value = func(depth int) bool {
-		if depth > 8 {
-			return false
-		}
-		tok, err := d.Token()
-		if err != nil || tok == nil {
-			return false
-		}
-		delim, ok := tok.(json.Delim)
-		if !ok {
-			return true
-		}
-		seen := map[string]bool{}
-		for d.More() {
-			if delim == '{' {
-				key, err := d.Token()
-				name, ok := key.(string)
-				for _, ch := range name {
-					if ch > 127 {
-						return false
-					}
-				}
-				name = strings.ToLower(name)
-				if err != nil || !ok || seen[name] {
-					return false
-				}
-				seen[name] = true
-			}
-			if !value(depth + 1) {
-				return false
-			}
-		}
-		_, err = d.Token()
-		return err == nil
-	}
-	return value(0) && contract.Decode(raw, dst) == nil
+	return toolschema.UnambiguousJSON(raw) && contract.Decode(raw, dst) == nil
 }
 
 type pluginUpload struct {
@@ -172,6 +138,22 @@ func inspectPlugin(ctx context.Context, raw []byte) (plugins.Version, error) {
 			return v, pluginError("invalid dependency name")
 		}
 	}
+	v.Tools = make([]toolschema.PluginTool, 0, len(p.Manifest.Tools))
+	seen := map[string]bool{}
+	v.Dependencies = append([]string{}, p.Manifest.Dependencies...)
+	for _, entry := range p.Manifest.Tools {
+		tool := toolschema.PluginTool(entry)
+		if err := tool.Validate(); err != nil {
+			return v, pluginError(err.Error())
+		}
+		v.Tools = append(v.Tools, tool)
+		for _, name := range tool.Dependencies {
+			if !seen[name] {
+				seen[name] = true
+				v.Dependencies = append(v.Dependencies, name)
+			}
+		}
+	}
 	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(4096))
 	defer runtime.Close(context.Background())
 	code, err := contract.Compile(ctx, runtime, p)
@@ -197,7 +179,7 @@ func inspectPlugin(ctx context.Context, raw []byte) (plugins.Version, error) {
 	v.Name = p.Manifest.Name
 	v.Version = p.Manifest.Version
 	v.ABI = p.Manifest.ABI
-	v.Dependencies = p.Manifest.Dependencies
+
 	v.SourceCheck = p.SourceCheck
 	v.MinPages = code.ExportedMemories()["memory"].Min()
 	return v, nil

@@ -104,6 +104,9 @@ func example(t testing.TB) contract.Package {
 		t.Skip("run ./verify.sh with a vmcp-tools checkout")
 	}
 	p, err := contract.Read(path)
+	if p.Manifest.ABI == "c1" {
+		p.SelectedTool = "overview"
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

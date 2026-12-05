@@ -358,6 +358,11 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 		if !exists {
 			return apierror.NotFound(kind, slug)
 		}
+		if op.Family == "upstreams" && op.Verb == "read" && op.Action == "connection.update" {
+			if err := c.require("upstreams.read", old); err != nil {
+				return err
+			}
+		}
 		return c.require(configurationPermission(op), old)
 	}
 	if !exists && op.Verb == "update" {

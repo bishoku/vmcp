@@ -12,12 +12,13 @@ import (
 )
 
 // Catalog queries never join artifact bytes. A digest is not a selection grant.
-const pluginColumns = `SELECT p.id::text,p.name,p.version,p.repository,encode(p.digest,'hex'),p.abi,p.dependencies,p.source_check,p.min_pages,p.uploaded_by,p.uploaded_at,p.revision,p.settings_revision,p.scope,coalesce(t.slug,''),p.enabled,p.settings
+const pluginColumns = `SELECT p.id::text,p.name,p.version,p.repository,encode(p.digest,'hex'),p.abi,p.dependencies,p.source_check,p.min_pages,p.uploaded_by,p.uploaded_at,p.revision,p.settings_revision,p.scope,coalesce(t.slug,''),p.enabled,p.settings,p.tools
  FROM plugin_versions p LEFT JOIN teams t ON t.id=p.team_id WHERE p.tenant_id=` + tenantSQL
 
 func scanPlugin(row pgx.Row) (plugins.Version, error) {
 	var v plugins.Version
-	err := row.Scan(&v.ID, &v.Name, &v.Version, &v.Repository, &v.Digest, &v.ABI, &v.Dependencies, &v.SourceCheck, &v.MinPages, &v.UploadedBy, &v.UploadedAt, &v.Revision, &v.SettingsRevision, &v.Scope, &v.Team, &v.Enabled, &v.Settings)
+	err := row.Scan(&v.ID, &v.Name, &v.Version, &v.Repository, &v.Digest, &v.ABI, &v.Dependencies, &v.SourceCheck, &v.MinPages, &v.UploadedBy, &v.UploadedAt, &v.Revision, &v.SettingsRevision, &v.Scope, &v.Team, &v.Enabled, &v.Settings, &v.Tools)
+	v.BindingEligible = v.Enabled && len(v.Tools) > 0
 	return v, err
 }
 
@@ -37,11 +38,29 @@ func (t *Tx) Plugin(ctx context.Context, id string) (plugins.Version, error) {
 	return v, err
 }
 
+// Both listing and direct selection use the current upstream owner.
+const eligiblePlugin = `p.enabled AND json_array_length(p.tools)>0 AND u.tenant_id=p.tenant_id AND (p.scope='tenant' OR p.team_id=u.owner_team_id)`
+
+// PluginOptions requires editor authorization for slug in the same read transaction.
+func (t *Tx) PluginOptions(ctx context.Context, slug string) ([]plugins.Option, error) {
+	rows, err := t.q.Query(ctx, `SELECT p.id::text,p.name,p.version,encode(p.digest,'hex'),p.tools
+ FROM plugin_versions p JOIN upstreams u ON `+eligiblePlugin+`
+ WHERE p.tenant_id=`+tenantSQL+` AND u.slug=$1 ORDER BY p.name,p.uploaded_at DESC,p.id`, slug)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (plugins.Option, error) {
+		var o plugins.Option
+		err := row.Scan(&o.ID, &o.Name, &o.Version, &o.Digest, &o.Tools)
+		return o, err
+	})
+}
+
 // ResolvePlugin is the scope check for a previously authorized upstream.
 // Both IDs are stable. Membership of the editing user cannot widen scope.
 func (t *Tx) ResolvePlugin(ctx context.Context, id, upstreamID string) (plugins.Version, error) {
-	v, err := scanPlugin(t.q.QueryRow(ctx, pluginColumns+` AND p.id=$1 AND p.enabled AND EXISTS(
- SELECT FROM upstreams u WHERE u.id=$2 AND u.tenant_id=p.tenant_id AND (p.scope='tenant' OR p.team_id=u.owner_team_id))`, id, upstreamID))
+	v, err := scanPlugin(t.q.QueryRow(ctx, pluginColumns+` AND p.id=$1 AND EXISTS(
+ SELECT FROM upstreams u WHERE u.id=$2 AND `+eligiblePlugin+`)`, id, upstreamID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = apierror.NotFound("plugin", id)
 	}
@@ -89,8 +108,8 @@ func (t *Tx) CreatePlugin(ctx context.Context, v plugins.Version, raw []byte) (p
 		return plugins.Version{}, err
 	}
 	var id string
-	err = t.q.QueryRow(ctx, `INSERT INTO plugin_versions(tenant_id,digest,name,version,repository,abi,dependencies,source_check,min_pages,scope,team_id,enabled,settings,uploaded_by)
- VALUES (`+tenantSQL+`,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id::text`, digest[:], v.Name, v.Version, v.Repository, v.ABI, v.Dependencies, v.SourceCheck, v.MinPages, v.Scope, team, v.Enabled, v.Settings, v.UploadedBy).Scan(&id)
+	err = t.q.QueryRow(ctx, `INSERT INTO plugin_versions(tenant_id,digest,name,version,repository,abi,dependencies,source_check,min_pages,scope,team_id,enabled,settings,uploaded_by,tools)
+ VALUES (`+tenantSQL+`,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id::text`, digest[:], v.Name, v.Version, v.Repository, v.ABI, v.Dependencies, v.SourceCheck, v.MinPages, v.Scope, team, v.Enabled, v.Settings, v.UploadedBy, v.Tools).Scan(&id)
 	if err != nil {
 		return plugins.Version{}, pluginConflict(err)
 	}
