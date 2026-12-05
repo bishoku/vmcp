@@ -68,6 +68,8 @@ func TestGatewayTelemetry(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
+	b.RecordPreparation(t.Context(), time.Second, nil)
+	b.RecordInvocation(t.Context(), time.Second, 500*time.Millisecond, context.Canceled)
 	text := scrape()
 	for _, want := range []string{
 		"vmcp_wasm_reserved_bytes 524288",
@@ -75,6 +77,9 @@ func TestGatewayTelemetry(t *testing.T) {
 		`vmcp_wasm_plugin_linear_bytes{plugin_id="sample",plugin_version="1"} 131072`,
 		`vmcp_wasm_plugin_largest_bytes{plugin_id="sample",plugin_version="1"} 65536`,
 		"vmcp_wasm_checkout_seconds_count 2",
+		`vmcp_wasm_prepare_seconds_count{outcome="success"} 1`,
+		`vmcp_wasm_invoke_seconds_sum{outcome="error"} 1`,
+		`vmcp_wasm_rest_wait_seconds_sum{outcome="error"} 0.5`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s in %s", want, text)
@@ -85,12 +90,16 @@ func TestGatewayTelemetry(t *testing.T) {
 	if err := otel.GetMeterProvider().(*sdkmetric.MeterProvider).ForceFlush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found, waitFound := false, false
 	select {
 	case msg := <-exported:
 		for _, resource := range msg.ResourceMetrics {
 			for _, scope := range resource.ScopeMetrics {
 				for _, m := range scope.Metrics {
+					if m.Name == "vmcp_wasm_rest_wait_seconds" {
+						pts := m.GetHistogram().GetDataPoints()
+						waitFound = m.Unit == "s" && len(pts) == 1 && pts[0].GetCount() == 1 && pts[0].GetSum() == 0.5
+					}
 					if m.Name == "vmcp_wasm_plugin_idle" {
 						pts := m.GetGauge().DataPoints
 						found = len(pts) == 1 && pts[0].GetAsInt() == 2 && len(pts[0].Attributes) == 2
@@ -100,6 +109,9 @@ func TestGatewayTelemetry(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	if !waitFound {
+		t.Fatal("missing OTLP REST wait histogram")
 	}
 	if !found {
 		t.Fatal("missing aggregated OTLP gauge")

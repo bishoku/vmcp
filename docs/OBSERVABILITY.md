@@ -139,6 +139,22 @@ version's observations. A later activation starts fresh counters.
 | `plugin_events_total` | Bounded `event` values include created, reused, init_failed, reset_failed, rejected, refill_blocked, expired, oversized, call_failed and reclaimed. Reclaimed counts surplus closed in the donor pool |
 | `failures_total` | Pod failures by `reason` for invalid reset export, failed preparation probe or failed return reset. Remains visible when a failed pool disappears |
 | `checkout_seconds`, `reset_seconds` | Pod histograms. Checkout includes cold creation and pressure handling. Reset includes disposable preparation probes |
+| `prepare_seconds` | One sample per embedded pool preparation attempt. Includes artifact reads and compilation on cache misses, initialization and the reset probe. Asynchronous warm refill runs separately. |
+| `invoke_seconds` | One sample per embedded invocation, from input checks through checkout, guest execution, host callbacks, output validation and instance return. Gateway work outside the embedded runtime is excluded. |
+| `rest_wait_seconds` | One sample per invocation, including zero when no REST batch ran. Sums elapsed time inside synchronous host callbacks, including policy checks, scheduling and response projection. A parallel batch contributes its wall time once. |
+
+The three duration histograms use seconds and the bounded pod-level label
+`outcome` (`success` or `error` at the measured boundary). They use the existing
+OpenTelemetry provider and issue no database queries. Keeping plugin names,
+versions and request data out of synchronous histograms avoids retaining
+series for retired packages. The plugin memory and lifecycle observations
+above still identify individual versions.
+
+For the share of successful embedded execution time spent waiting on REST,
+divide the rate of `vmcp_wasm_rest_wait_seconds_sum` by the rate of
+`vmcp_wasm_invoke_seconds_sum` over the same interval and pod, filtering
+both to successful calls. Only interpret the ratio when the denominator is
+positive. Subtracting independently calculated percentiles is misleading.
 
 Compare reservations with pod working set, RSS, Go heap, GC and throttling.
 Compiled code, host buffers and allocator overhead fall outside the linear

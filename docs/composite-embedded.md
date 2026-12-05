@@ -4,6 +4,9 @@ The data plane runs checked WASM reactors locally using Wazero. Ordinary REST
 and MCP calls bypass this runtime. The external worker pilot is no longer a
 gateway execution option. The external binary and protocol have been removed.
 
+For a local console, gateway, MCP fixture and two REST services, follow the
+[manual test and WASM guide](../deploy/manual/README.md).
+
 ## Enable a development gateway
 
 Remove `VMCP_COMPOSITE_WORKER_ADDR` before starting the gateway. A non-empty

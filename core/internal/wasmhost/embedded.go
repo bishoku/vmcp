@@ -22,6 +22,7 @@ type Embedded struct {
 	closeOnce sync.Once
 	closeErr  error
 	pool      *wasmpool.Pool
+	budget    *wasmpool.Budget
 	tools     map[string]embeddedTool
 	limits    Limits
 }
@@ -62,7 +63,12 @@ func (l *Library) Counts() (int, int) {
 
 // Prepare verifies bytes on a cache miss. The caller must first authorize the
 // exact digest and revision in its snapshot, including on cache hits.
-func (l *Library) Prepare(ctx context.Context, pluginID, digest, tool string, load func(context.Context) ([]byte, error), limits Limits, cfg wasmpool.Config, b *wasmpool.Budget) (*Embedded, error) {
+func (l *Library) Prepare(ctx context.Context, pluginID, digest, tool string, load func(context.Context) ([]byte, error), limits Limits, cfg wasmpool.Config, b *wasmpool.Budget) (_ *Embedded, err error) {
+	if b == nil {
+		return nil, composite.ErrRejected
+	}
+	start := time.Now()
+	defer func() { b.RecordPreparation(ctx, time.Since(start), err) }()
 	const mib = 1 << 20
 	if cfg.InstanceBytes%mib != 0 || cfg.InstanceBytes < mib || cfg.InstanceBytes > 256*mib ||
 		limits.Calls < 1 || limits.Calls > 64 || limits.Bytes < 1 || limits.Bytes > 16*mib || limits.Timeout <= 0 || limits.Timeout > time.Minute {
@@ -73,7 +79,7 @@ func (l *Library) Prepare(ctx context.Context, pluginID, digest, tool string, lo
 	if err != nil {
 		return nil, err
 	}
-	e := &Embedded{tools: cp.tools, limits: limits, release: func() error { return l.release(key) }}
+	e := &Embedded{budget: b, tools: cp.tools, limits: limits, release: func() error { return l.release(key) }}
 	if _, ok := cp.tools[tool]; !ok {
 		e.release()
 		return nil, composite.ErrRejected
@@ -163,7 +169,10 @@ func (e *Embedded) HasTool(name string) bool { _, ok := e.tools[name]; return ok
 
 func (e *Embedded) Stats() wasmpool.Stats { return e.pool.Stats() }
 
-func (e *Embedded) Invoke(ctx context.Context, name string, input json.RawMessage, batch composite.Batch) (json.RawMessage, error) {
+func (e *Embedded) Invoke(ctx context.Context, name string, input json.RawMessage, batch composite.Batch) (_ json.RawMessage, err error) {
+	start := time.Now()
+	var wait time.Duration
+	defer func() { e.budget.RecordInvocation(ctx, time.Since(start), wait, err) }()
 	t, ok := e.tools[name]
 	if !ok || batch == nil || len(input) > contract.MaxMessage || len(input) > e.limits.Bytes || t.input.Validate(input) != nil {
 		return nil, composite.ErrRejected
@@ -171,8 +180,15 @@ func (e *Embedded) Invoke(ctx context.Context, name string, input json.RawMessag
 	ctx, cancel := context.WithTimeout(ctx, e.limits.Timeout)
 	defer cancel()
 	var out json.RawMessage
-	err := e.pool.Run(ctx, func(ctx context.Context, m api.Module) error {
-		x := newExchange(input, batch, t.allowed, e.limits.Calls, e.limits.Bytes)
+	err = e.pool.Run(ctx, func(ctx context.Context, m api.Module) error {
+		// A reactor enters the host synchronously. A parallel batch blocks
+		// once, so measure its wall time without summing concurrent children.
+		timed := func(ctx context.Context, calls []composite.Call) ([]json.RawMessage, error) {
+			began := time.Now()
+			defer func() { wait += time.Since(began) }()
+			return batch(ctx, calls)
+		}
+		x := newExchange(input, timed, t.allowed, e.limits.Calls, e.limits.Bytes)
 		result, err := x.Execute(x.Bind(ctx), m.ExportedFunction("vmcp_tool_"+name))
 		if err != nil {
 			return err

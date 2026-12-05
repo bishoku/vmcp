@@ -1,6 +1,6 @@
 # Composite REST için v3 geliştirme planı
 
-**Güncel karar — E2 tamamlandı.** Wazero doğrudan data-plane içinde çalışıyor. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
+**Güncel karar — E3 süre ölçümleri tamamlandı.** Wazero doğrudan data-plane içinde çalışıyor. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
 
 **Bugünkü durum.** [Gateway kurulum ve geçiş rehberi](docs/composite-embedded.md). Pozitif `VMCP_COMPOSITE_MEMORY_MIB` gömülü yürütmeyi açar. Varsayılan kapalıdır. `VMCP_COMPOSITE_MIN_IDLE` her güvenlik havuzunun varsayılan sıcak instance hedefidir. Plugin sürümü bu değeri değiştirebilir. Eski worker adresiyle başlatma reddedilir. İlk v3 şemasının işareti 8 oldu. Daha eski geliştirme kurulumlarını koruyup ayrı, boş bir veritabanı kullanın.
 
@@ -24,7 +24,7 @@
 
 ### Ölçümler ve ölçekleme kararı
 
-Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve örnek sorgular](docs/OBSERVABILITY.md#embedded-wasm-pools) mevcut ölçümleri listeler. Aşağıdaki tablo E3 hedeflerini de içerir. Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plugin kırılımında kararlı paket kimliği ve etkin sürüm kullan. Yetki havuzlarını plugin düzeyinde topla. Açıkları havuz bazında hesaplayıp topla, başka bir havuzdaki boş kapasite açığı gizlemesin. İstek, kullanıcı, alias, ham URL, hata metni veya payload etiketi kullanma. Kapanan sürümlerin serilerini kaldır.
+Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve örnek sorgular](docs/OBSERVABILITY.md#embedded-wasm-pools) mevcut ölçümleri listeler. Süre histogramlarını pod ve sonuç düzeyinde tut. Metrikleri gateway belleğinden üret. Pod etiketi scrape hedefinden gelir. Plugin kırılımında kararlı paket kimliği ve etkin sürüm kullan. Yetki havuzlarını plugin düzeyinde topla. Açıkları havuz bazında hesaplayıp topla, başka bir havuzdaki boş kapasite açığı gizlemesin. İstek, kullanıcı, alias, ham URL, hata metni veya payload etiketi kullanma. Kapanan sürümlerin serilerini kaldır.
 
 | İzlenecek değer | Yorum |
 |---|---|
@@ -37,8 +37,6 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 **Yatay büyütme.** Sürekli artan aktif çağrı, CPU doygunluğu, kapasite retleri ve p99 bozulması birlikte görülüyorsa, upstream sağlıklıysa replika ekle. Her replika modül ve sıcak havuzları tekrar yükler. Pod kaybında kalan kapasiteyi ölç.
 
 **Dikey büyütme.** Trafik düşükken bile derlenmiş kod ve sıcak taban bütçeye sığmıyorsa önce gereksiz sıcak kapasiteyi azalt. Gerekirse pod belleğini ve gateway bütçesini birlikte artır. CPU kısıtlamasında request/limit ve GC profilini incele. Yalnız REST beklemesi veya hedef kota reddi artıyorsa önce sağlayıcıyı incele.
-
-**Küçültme ve alarm.** Sürekli açık, ret, reset hatası, yüksek bellek baskısı ve normal tool gecikmesi için dashboard ve süreli alarmlar ekle. Düşük kullanımda replika azaltmadan önce N−1 yükünü ve soğuk başlangıcı doğrula. Eşikler karışık yük testiyle belirlenecek.
 
 ### Geliştirme sırası
 
@@ -56,9 +54,10 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 - Yeni revizyon yüklenirken composite çağrılar kısa süre reddedilebilir. Başarılı yüklemede uygun kalan havuzlar korunur. Yeni revizyon yüklenemezse veya son doğrulama süresi dolarsa yerel zamanlayıcı ve snapshot yöneticisi eski işleri iptal eder. Güncel yetkilerle temiz havuzlar hazırlanır. Kopuk pod iptali anında öğrenemez. Testte `VMCP_AUTH_MAX_STALE=5s` kullanıldı, varsayılan 30 saniyedir. [İşletim ayrıntıları](docs/AUTHORIZATION_CONSISTENCY.md).
 - **Ortak REST kotası tamamlandı.** İki pod testinde doğrudan çağrı ve composite adım birbirinin kapasitesini iki yönde de tüketti. Pod içi eşzamanlılık ve Redis üzerinden ortak dakikalık bütçe ayrı doğrulandı. [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) aynı sınırları kota açık ve kapalı çalıştırıyor.
 - **E2 paket kabulü tamamlandı.** CLI build ve kaynaktan mock her derlemede hedef bağımlılıklarını denetler. CLI ve yükleme API’si c1, kaynak beyanı, WASI imzaları ve reset imzasını doğrular. Uyumsuz paketler yeniden derleme mesajıyla reddedilir. Uyumlu eski paketler aynı ABI ile kullanılabilir. Mock ve gateway ayrı bir instance ile reset sonucunu da sınar. Yönetim servisi yüklenen kodu çalıştırmaz. [İki depo doğrulaması](experiments/composite/verify.sh) ortak kuralları karşılaştırır.
-- **E2 havuz yönetimi tamamlandı.** API, ilk migration ve yönetim ekranı tek modeli kullanıyor. Eski mod, paylaşım onayı ve sabit havuz alanları reddedilir. Sürüm başına minIdle, elde tutulacak bellek, boşta bekleme, ömür ve kullanım sınırı düzenlenebilir. Mevcut snapshot sorgusu ayarları taşır. Yönetim ekranı etkin seçimlerden hareketle pod başına sıcak bütçeyi tahmin eder. Paylaşılan havuzlar için sayılar düzeltilebilir. Gerçek değerler OpenTelemetry üzerinden izlenir. Sırada E3 var.
-- **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle.
-- **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
+- **E2 havuz yönetimi tamamlandı.** API, ilk migration ve yönetim ekranı tek modeli kullanıyor. Eski mod, paylaşım onayı ve sabit havuz alanları reddedilir. Sürüm başına minIdle, elde tutulacak bellek, boşta bekleme, ömür ve kullanım sınırı düzenlenebilir. Mevcut snapshot sorgusu ayarları taşır. Yönetim ekranı etkin seçimlerden hareketle pod başına sıcak bütçeyi tahmin eder. Paylaşılan havuzlar için sayılar düzeltilebilir. Gerçek değerler OpenTelemetry üzerinden izlenir.
+- **E3 tamamlandı.** [OpenTelemetry](docs/OBSERVABILITY.md#embedded-wasm-pools) hazırlık, gömülü çağrı ve çağrı boyunca REST yanıtlarını bekleme sürelerini başarı ve hata ayrımıyla ölçer. Paralel REST grubu tek bekleme aralığıdır. Ölçümler ek SQL gerektirmez.
+- **Şimdi manuel fonksiyonel doğrulama.** [Yerel ortam ve WASM rehberi](deploy/manual/README.md) bir MCP ve iki REST servisi içerir. Kullanıcı tanımları konsoldan oluşturur, kendi plugin paketini derleyip yükler ve MCP Inspector ile dener.
+- **E4 ertelendi.** Yük testi hazırlığı manuel doğrulamadan sonra ayrıca ele alınacak. 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
 
 ### Gömülü runtime için yerel doğrulama
 

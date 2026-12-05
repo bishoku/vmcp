@@ -11,6 +11,10 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/wasmpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestEmbeddedSDKReuse(t *testing.T) {
@@ -22,6 +26,11 @@ func TestEmbeddedSDKReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	old := otel.GetMeterProvider()
+	otel.SetMeterProvider(provider)
+	t.Cleanup(func() { otel.SetMeterProvider(old); _ = provider.Shutdown(context.Background()) })
 	const limit = 64 << 20
 	b, err := wasmpool.NewBudget(limit)
 	if err != nil {
@@ -109,5 +118,40 @@ func TestEmbeddedSDKReuse(t *testing.T) {
 	}
 	if s := e.Stats(); s.Created != 1 || s.Reused != 2 || s.Idle != 1 || s.ResetFailures != 0 || s.IdleBytes == 0 {
 		t.Fatal(s)
+	}
+	if _, err := e.Invoke(t.Context(), "missing", nil, nil); !errors.Is(err, composite.ErrRejected) {
+		t.Fatal(err)
+	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	points := map[string]metricdata.HistogramDataPoint[float64]{}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			hist, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, point := range hist.DataPoints {
+				label, ok := point.Attributes.Value(attribute.Key("outcome"))
+				if !ok {
+					continue
+				}
+				if point.Attributes.Len() != 1 {
+					t.Fatalf("unexpected latency dimensions: %v", point.Attributes)
+				}
+				points[m.Name+"/"+label.AsString()] = point
+			}
+		}
+	}
+	for key, want := range map[string]uint64{"prepare_seconds/success": 3, "prepare_seconds/error": 2, "invoke_seconds/success": 3, "invoke_seconds/error": 1, "rest_wait_seconds/success": 3, "rest_wait_seconds/error": 1} {
+		if got := points["vmcp_wasm_"+key].Count; got != want {
+			t.Errorf("%s count %d, want %d", key, got, want)
+		}
+	}
+	wait := points["vmcp_wasm_rest_wait_seconds/success"].Sum
+	if wait <= 0 || wait > points["vmcp_wasm_invoke_seconds/success"].Sum || points["vmcp_wasm_rest_wait_seconds/error"].Sum != 0 {
+		t.Fatal("invalid REST wall time", wait)
 	}
 }

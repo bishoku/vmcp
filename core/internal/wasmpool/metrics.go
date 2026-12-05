@@ -13,9 +13,9 @@ import (
 type Plugin struct{ ID, Version string }
 
 type instruments struct {
-	registration    metric.Registration
-	events          metric.Int64Counter
-	checkout, reset metric.Float64Histogram
+	registration                               metric.Registration
+	events                                     metric.Int64Counter
+	checkout, reset, prepare, invoke, restWait metric.Float64Histogram
 	// Preserve cumulative values when one of several scopes drains. Forget a
 	// revision entirely when its last pool leaves the registry.
 	retired map[Plugin]Stats
@@ -95,6 +95,15 @@ func (b *Budget) observe(m metric.Meter) error {
 	if err != nil {
 		return err
 	}
+	// Keep latency series pod-scoped. Synchronous histograms retain label sets
+	// after a plugin is retired, unlike the live pool observations below.
+	durations := []metric.Float64HistogramOption{metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(.00001, .00005, .0001, .0005, .001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 15, 30, 60)}
+	for name, dst := range map[string]*metric.Float64Histogram{"prepare_seconds": &b.metrics.prepare, "invoke_seconds": &b.metrics.invoke, "rest_wait_seconds": &b.metrics.restWait} {
+		*dst, err = m.Float64Histogram(prefix+name, durations...)
+		if err != nil {
+			return err
+		}
+	}
 	var all []metric.Observable
 	gauges := map[string]metric.Int64ObservableGauge{}
 	for _, name := range []string{"budget_bytes", "reserved_bytes", "warm_target_bytes", "plugin_draining_pools", "plugin_active", "plugin_idle", "plugin_creating", "plugin_min_idle", "plugin_idle_deficit", "plugin_reserved_bytes", "plugin_linear_bytes", "plugin_idle_bytes", "plugin_largest_bytes"} {
@@ -140,4 +149,26 @@ func (b *Budget) observe(m metric.Meter) error {
 
 func record(ctx context.Context, h metric.Float64Histogram, start time.Time) {
 	h.Record(ctx, time.Since(start).Seconds())
+}
+
+var success = metric.WithAttributes(attribute.String("outcome", "success"))
+var failure = metric.WithAttributes(attribute.String("outcome", "error"))
+
+func outcome(err error) metric.MeasurementOption {
+	if err != nil {
+		return failure
+	}
+	return success
+}
+
+func (b *Budget) RecordPreparation(ctx context.Context, elapsed time.Duration, err error) {
+	b.metrics.prepare.Record(ctx, elapsed.Seconds(), outcome(err))
+}
+
+// RecordInvocation pairs total duration and cumulative host wait on the same
+// population, including calls rejected before their first REST batch.
+func (b *Budget) RecordInvocation(ctx context.Context, elapsed, wait time.Duration, err error) {
+	label := outcome(err)
+	b.metrics.invoke.Record(ctx, elapsed.Seconds(), label)
+	b.metrics.restWait.Record(ctx, wait.Seconds(), label)
 }
