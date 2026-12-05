@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
+
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
@@ -24,7 +24,8 @@ type retryInvocationKey struct{}
 const InvocationOperationKey = "io.vmcp/operationId"
 
 func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *config.Snapshot, vs config.VirtualServer, owner Owner, upstream, tool string, raw, meta json.RawMessage, target *targetContext) (invocation.Rule, error) {
-	rule, err := snap.InvocationSecurity.Effective(upstream, tool)
+	plan, err := snap.InvocationPlan(upstream, tool)
+	rule := plan.Rule
 	deny := func(status int, reason string, data any) *denial {
 		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: owner.Issuer, Subject: owner.Subject, Status: "denied", Reason: reason})
 		response := mcp.NewErrorResponse(msg.ID, -32004, reason)
@@ -85,7 +86,7 @@ func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *
 		digest = hex.EncodeToString(sum[:])
 	}
 	req := invocation.Request{IdentitySource: rule.Identity.Source, Requirements: invocation.Requirements{StepUp: rule.StepUp, Approval: len(rule.ApprovalServices) > 0}, Version: "1", Phase: "check", OperationID: operation, Identity: id, Tenant: snap.AuditTenant, Upstream: upstream, Tool: tool, Method: msg.Method, Server: vs.Slug, ConfigurationRevision: snap.Revision, PolicyRevision: snap.InvocationSecurity.Revision, Digest: digest, Details: details}
-	services := append([]string{}, rule.ApprovalServices...)
+
 	if external {
 		up, ok := snap.Upstreams[upstream]
 		if !ok || up.CallerContext == nil || !up.CallerContext.Enabled {
@@ -114,35 +115,20 @@ func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *
 			}
 			req.CallerContext[field] = value
 		}
-		services = []string{rule.Identity.Service}
-		for _, name := range rule.ApprovalServices {
-			if name != rule.Identity.Service {
-				services = append(services, name)
-			}
-		}
 	} else {
 		user := id
 		req.User = &user
 	}
-	for _, name := range services {
-
-		svc, ok := snap.InvocationSecurity.Service(upstream, name)
-		if !ok {
-			return invocation.Rule{}, deny(503, "approval service unavailable", nil)
-		}
-		req.Requirements.Approval = slices.Contains(rule.ApprovalServices, name)
-		serviceRequest := req
-		if external && name != rule.Identity.Service {
-			serviceRequest.CallerContext = nil
-		}
-		d, e := invocation.Call(ctx, svc, serviceRequest)
+	for _, step := range plan.Steps {
+		name := step.Name
+		d, e := step.Call(ctx, req)
 		if e != nil {
 			return invocation.Rule{}, deny(503, "approval service unavailable", nil)
 		}
 		if d.Status != "allowed" {
 			return invocation.Rule{}, deny(200, d.Status, map[string]any{"service": name, "decision": d, "operationId": operation, "notExecuted": true})
 		}
-		if external && name == rule.Identity.Service {
+		if step.VerifiesIdentity {
 			if d.VerifiedUser == nil || d.VerifiedUser.Subject == "" || d.VerifiedUser.Issuer == "" {
 				return invocation.Rule{}, deny(403, "identity service did not verify a user", nil)
 			}
@@ -166,18 +152,13 @@ func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *
 		return invocation.Rule{}, deny(409, "operation already dispatched or unavailable", map[string]any{"operationId": operation})
 	}
 	req.Phase = "consume"
-	for _, name := range services {
-		req.Requirements.Approval = slices.Contains(rule.ApprovalServices, name)
-		serviceRequest := req
-		if external && name != rule.Identity.Service {
-			serviceRequest.CallerContext = nil
-		}
-		svc, _ := snap.InvocationSecurity.Service(upstream, name) // All services were resolved during check.
-		d, e := invocation.Call(ctx, svc, serviceRequest)
+	for _, step := range plan.Steps {
+		name := step.Name
+		d, e := step.Call(ctx, req)
 		if e != nil || d.Status != "allowed" {
 			return invocation.Rule{}, deny(403, "approval consumption failed", nil)
 		}
-		if external && name == rule.Identity.Service && (d.VerifiedUser == nil || d.VerifiedUser.Subject != req.User.Subject || d.VerifiedUser.Issuer != req.User.Issuer || (rule.StepUp != nil && !externalAssurance(*rule.StepUp, *d.VerifiedUser))) {
+		if step.VerifiesIdentity && (d.VerifiedUser == nil || d.VerifiedUser.Subject != req.User.Subject || d.VerifiedUser.Issuer != req.User.Issuer || (rule.StepUp != nil && !externalAssurance(*rule.StepUp, *d.VerifiedUser))) {
 			return invocation.Rule{}, deny(403, "verified user changed before execution", nil)
 		}
 		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: req.User.Issuer, Subject: req.User.Subject, Status: "ok", Reason: fmt.Sprintf("invocation approval service=%s approval=%s operation=%s policy=%d", name, d.ApprovalID, operation, snap.InvocationSecurity.Revision)})
@@ -260,7 +241,8 @@ func (h *Handler) preflightInvocation(ctx context.Context, w http.ResponseWriter
 		}
 		upstream = object.UpstreamID
 	}
-	rule, err := snap.InvocationSecurity.Effective(upstream, tool)
+	plan, err := snap.InvocationPlan(upstream, tool)
+	rule := plan.Rule
 	if err != nil || rule.Identity == nil || rule.Identity.Source != "oauth_subject" || (rule.StepUp == nil && len(rule.ApprovalServices) == 0) {
 		return true
 	}

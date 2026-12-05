@@ -24,6 +24,7 @@ import (
 type Snapshot struct {
 	Admission          admission.Settings
 	InvocationSecurity invocation.Settings
+	invocationPlans    *invocation.Plans
 	AuditTenant        string
 	Audit              audit.Settings
 	Revision           int64
@@ -32,6 +33,21 @@ type Snapshot struct {
 	AgentKeys          map[string]AgentKey      // keyed by string(SHA-256 of the key)
 	KeyLimits          map[string]int           // principal (agent key slug or "oauth:<binding>") -> calls per minute
 	Bindings           []Binding                // identity bindings of enabled bindings, ordered by slug
+}
+
+// PrepareInvocationPlans runs before publication. Never carry compiled
+// policies across snapshots, even if REST schemas can be reused.
+func (s *Snapshot) PrepareInvocationPlans() error {
+	plans, err := s.InvocationSecurity.CompilePlans()
+	s.invocationPlans = plans
+	return err
+}
+
+func (s *Snapshot) InvocationPlan(upstream, tool string) (invocation.Plan, error) {
+	if s.invocationPlans == nil {
+		return s.InvocationSecurity.Plan(upstream, tool)
+	}
+	return s.invocationPlans.Lookup(upstream, tool), nil
 }
 
 // AgentKey authorizes an agent to use some virtual servers. Revoked keys are not loaded.

@@ -145,11 +145,11 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		return nil, fmt.Errorf("read revision: %w", err)
 	}
 
-	upstreamSlugs := map[string]string{} // id -> slug
+	ownership := newSnapshotOwnership()
 	rows, err := tx.Query(ctx, `
 		SELECT u.id::text, u.slug, u.url, u.fallback_urls, u.transport, u.encrypted_headers,
 		       u.ca_pem, u.tls_server_name, u.client_cert_pem, u.encrypted_client_key,
-		       u.oauth_token_url, u.oauth_client_id, u.oauth_scopes, u.oauth_audience, u.encrypted_oauth_secret, u.local_config,u.discovered_instructions,u.kind,u.encrypted_rest_config,u.tenant_id::text,u.caller_context,u.request_header_mappings
+		       u.oauth_token_url, u.oauth_client_id, u.oauth_scopes, u.oauth_audience, u.encrypted_oauth_secret, u.local_config,u.discovered_instructions,u.kind,u.encrypted_rest_config,u.tenant_id::text,u.caller_context,u.request_header_mappings,COALESCE(u.owner_team_id::text,'')
 		FROM upstreams u JOIN tenants t ON t.id = u.tenant_id
 		WHERE t.slug = $1 AND u.enabled`, DefaultTenantSlug)
 	if err != nil {
@@ -158,11 +158,12 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	for rows.Next() {
 		var local *localtools.Config
 		var u config.Upstream
+		var owner string
 		var enc, encKey, encOAuth, encREST []byte
 		var oc oauthtoken.Config
 		if err := rows.Scan(&u.ID, &u.Slug, &u.URL, &u.FallbackURLs, &u.Transport, &enc,
 			&u.TLS.CAPEM, &u.TLS.ServerName, &u.TLS.ClientCertPEM, &encKey,
-			&oc.TokenURL, &oc.ClientID, &oc.Scopes, &oc.Audience, &encOAuth, &local, &u.Instructions, &u.Kind, &encREST, &u.Tenant, &u.CallerContext, &u.RequestHeaderMappings); err != nil {
+			&oc.TokenURL, &oc.ClientID, &oc.Scopes, &oc.Audience, &encOAuth, &local, &u.Instructions, &u.Kind, &encREST, &u.Tenant, &u.CallerContext, &u.RequestHeaderMappings, &owner); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -206,29 +207,13 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 				rows.Close()
 				return nil, err
 			}
-			var rest restapi.Config
-			if err = json.Unmarshal([]byte(raw), &rest); err != nil {
+			if err := prepareREST(&u, raw, previous); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			u.RESTSourceHash = sha256.Sum256([]byte(raw))
-			if previous != nil {
-				old := previous.Upstreams[u.ID]
-				if old.REST != nil && old.Tenant == u.Tenant && old.RESTSourceHash == u.RESTSourceHash && old.URL == u.URL && maps.Equal(old.Headers, u.Headers) {
-					u.REST = old.REST
-				}
-			}
-			if u.REST == nil {
-				u.REST, err = restapi.Compile(u.URL, rest, u.Headers)
-			}
-			if err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("compile REST upstream %s: %w", u.Slug, err)
-			}
-			u.OAuth = rest.Auth.OAuth()
 		}
 		snap.Upstreams[u.ID] = u.WithPrecomputedFingerprint()
-		upstreamSlugs[u.ID] = u.Slug
+		ownership.addUpstream(u.ID, u.Slug, owner)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -236,8 +221,8 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	}
 
 	rows, err = tx.Query(ctx, `
-		SELECT v.omni_enabled, v.description, (SELECT slug FROM projects WHERE id=v.project_id), v.id::text, v.slug, v.name, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.guidance
-		FROM virtual_servers v JOIN tenants t ON t.id = v.tenant_id
+		SELECT v.omni_enabled, v.description, p.slug, v.id::text, v.slug, v.name, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.guidance, COALESCE(p.owner_team_id::text,'')
+		FROM virtual_servers v JOIN tenants t ON t.id = v.tenant_id JOIN projects p ON p.id=v.project_id
 		WHERE t.slug = $1 AND v.enabled`, DefaultTenantSlug)
 	if err != nil {
 		return nil, fmt.Errorf("load virtual servers: %w", err)
@@ -247,9 +232,10 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	for rows.Next() {
 		var id string
 		var v config.VirtualServer
+		var owner string
 		var piiRaw, polRaw, features, guidance []byte
 		var rl *int
-		if err := rows.Scan(&v.OmniEnabled, &v.Description, &v.Project, &id, &v.Slug, &v.Name, &v.AuthRequired, &piiRaw, &polRaw, &features, &rl, &guidance); err != nil {
+		if err := rows.Scan(&v.OmniEnabled, &v.Description, &v.Project, &id, &v.Slug, &v.Name, &v.AuthRequired, &piiRaw, &polRaw, &features, &rl, &guidance, &owner); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -273,6 +259,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 			rows.Close()
 			return nil, fmt.Errorf("virtual server %q: tool policy: %w", v.Slug, err)
 		}
+		ownership.projects[v.Slug] = owner
 		policies[v.Slug] = pol
 		idToSlug[id] = v.Slug
 		snap.VirtualServers[v.Slug] = v
@@ -287,20 +274,25 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		return nil, err
 	}
 
+	if err := snap.PrepareInvocationPlans(); err != nil {
+		return nil, err
+	}
+
 	// Tools of a virtual server whose upstream is disabled are skipped.
 	rows, err = tx.Query(ctx, `
 		SELECT vt.virtual_server_id::text, vt.upstream_id::text, vt.tool_name, COALESCE(vt.alias, ''),
-		       COALESCE(NULLIF(vt.description, ''), ut.description), ut.input_schema, ut.annotations,ut.definition
+		       COALESCE(NULLIF(vt.description, ''), ut.description), ut.input_schema, ut.annotations,ut.definition,COALESCE(g.status,'')
 		FROM virtual_server_tools vt
 		JOIN upstream_tools ut ON ut.upstream_id = vt.upstream_id AND ut.name = vt.tool_name
+		LEFT JOIN tool_grants g ON g.virtual_server_id=vt.virtual_server_id AND g.upstream_id=vt.upstream_id AND g.tool_name=vt.tool_name
 		ORDER BY vt.virtual_server_id, vt.position, vt.tool_name`)
 	if err != nil {
 		return nil, fmt.Errorf("load virtual tools: %w", err)
 	}
 	for rows.Next() {
-		var vsID, upID, name, alias, desc string
+		var vsID, upID, name, alias, desc, grant string
 		var schema, annotations, definition []byte
-		if err := rows.Scan(&vsID, &upID, &name, &alias, &desc, &schema, &annotations, &definition); err != nil {
+		if err := rows.Scan(&vsID, &upID, &name, &alias, &desc, &schema, &annotations, &definition, &grant); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -308,12 +300,12 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		if !ok {
 			continue // virtual server disabled or in another tenant
 		}
-		upSlug, ok := upstreamSlugs[upID]
+		up, ok := snap.Upstreams[upID]
 		if !ok {
 			continue // upstream disabled
 		}
 		tool := mcp.Tool{
-			Name:        config.ExposedName(upSlug, name, alias),
+			Name:        config.ExposedName(up.Slug, name, alias),
 			Description: desc,
 			InputSchema: json.RawMessage(schema),
 		}
@@ -323,13 +315,17 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		tool = mcp.MergeToolMetadata(tool, definition)
 		vs := snap.VirtualServers[slug]
 		// Operator classification controls read-only filtering, never untrusted hints.
-		rule, ruleErr := snap.InvocationSecurity.Effective(upID, name)
+		plan, ruleErr := snap.InvocationPlan(upID, name)
 		if ruleErr != nil {
 			rows.Close()
 			return nil, ruleErr
 		}
-		trusted, _ := json.Marshal(map[string]bool{"readOnlyHint": rule.ReadOnly != nil && *rule.ReadOnly})
-		if ok, reason := policies[slug].Decide(tool.Name, trusted); !ok {
+		allowed, reason := policies[slug].Decide(tool.Name, plan.Rule.ReadOnly)
+		if allowed && !ownership.allowTool(slug, upID, grant) {
+			allowed = false
+			reason = "upstream owner approval required"
+		}
+		if !allowed {
 			if vs.Blocked == nil {
 				vs.Blocked = map[string]string{}
 			}
@@ -344,20 +340,15 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for slug, vs := range snap.VirtualServers {
-		snap.VirtualServers[slug] = vs.WithToolIndex()
-	}
 	if err := loadVirtualCatalog(ctx, tx, snap, idToSlug); err != nil {
 		return nil, err
 	}
 	if err := loadAuditDomains(ctx, tx, snap); err != nil {
 		return nil, err
 	}
-	if err := applyOwnership(ctx, tx, snap); err != nil {
-		return nil, err
-	}
 	for slug, vs := range snap.VirtualServers {
-		snap.VirtualServers[slug] = vs.WithGuidance(snap.Upstreams).WithPreparedMetadata()
+		vs = ownership.filterCatalog(vs)
+		snap.VirtualServers[slug] = vs.WithToolIndex().WithGuidance(snap.Upstreams).WithPreparedMetadata()
 	}
 	if err := loadAgentKeys(ctx, tx, snap, idToSlug); err != nil {
 		return nil, err
@@ -489,4 +480,29 @@ func loadAgentKeys(ctx context.Context, tx pgx.Tx, snap *config.Snapshot, vsSlug
 		}
 	}
 	return rows.Err()
+}
+
+// Always authenticate/decrypt the source before considering reuse. Only the
+// compiled REST configuration is shared. Routing and policy stay snapshot-local.
+func prepareREST(u *config.Upstream, raw string, previous *config.Snapshot) error {
+	u.RESTSourceHash = sha256.Sum256([]byte(raw))
+	if previous != nil {
+		old := previous.Upstreams[u.ID]
+		if old.REST != nil && old.Tenant == u.Tenant && old.RESTSourceHash == u.RESTSourceHash && old.URL == u.URL && maps.Equal(old.Headers, u.Headers) {
+			u.REST = old.REST
+			u.OAuth = u.REST.Config.Auth.OAuth()
+			return nil
+		}
+	}
+	var rest restapi.Config
+	if err := json.Unmarshal([]byte(raw), &rest); err != nil {
+		return err
+	}
+	compiled, err := restapi.Compile(u.URL, rest, u.Headers)
+	if err != nil {
+		return fmt.Errorf("compile REST upstream %s: %w", u.Slug, err)
+	}
+	u.REST = compiled
+	u.OAuth = compiled.Config.Auth.OAuth()
+	return nil
 }

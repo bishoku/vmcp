@@ -21,6 +21,7 @@ func TestOwnershipIsolationApprovalAndRevocation(t *testing.T) {
 	}
 	defer pool.Close()
 	box, _ := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	emptyReads := snapshotReadCount(t, pool, box)
 	st := Store{Pool: pool, Box: box}
 	admin := WithAccess(ctx, Access{Role: "admin", Actor: "platform", Write: true})
 	a := WithAccess(ctx, Access{Role: "team", Issuer: "https://idp", Groups: []string{"owners-a"}, Actor: "a", Write: true})
@@ -93,6 +94,11 @@ func TestOwnershipIsolationApprovalAndRevocation(t *testing.T) {
 	}
 	save(a, func(tx *Tx) error { return tx.PutToolGrant(a, grant) })
 	check("chat", true)
+	ownedReads := snapshotReadCount(t, pool, box)
+	t.Logf("snapshot SELECTs empty=%d owned=%d", emptyReads, ownedReads)
+	if emptyReads < 1 || emptyReads > 13 || ownedReads != emptyReads {
+		t.Fatalf("snapshot read budget exceeded or inconsistent: empty=%d owned=%d", emptyReads, ownedReads)
+	}
 	check("legacy", false)
 	grant.Status = "revoked"
 	grant.Version = 2
