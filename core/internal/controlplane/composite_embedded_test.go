@@ -75,6 +75,11 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	defer func() { cancel(); <-done }()
 	wait := func(n int) {
 		t.Helper()
+		defer func() {
+			if t.Failed() {
+				t.Logf("wanted %d active publications, got %d, embedded status %+v", n, len(s.Snapshot().Publications.Active), embedded.Report(s, m))
+			}
+		}()
 		awaitEmbedded(t, 25*time.Second, func() bool {
 			st := embedded.Report(s, m)
 			return st.Ready == n && st.Pending == 0 && len(s.Snapshot().Publications.Active) == n

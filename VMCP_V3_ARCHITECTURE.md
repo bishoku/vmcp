@@ -451,18 +451,27 @@ girer. Güvenlik, veri bütünlüğü veya SQL bütçesi regresyonu açıkken ya
   hedef kotası açık ve kapalı SQL bütçeleri geçti. Ayrı kind kümesinde iki
   gateway ile iptal, toparlanma ve ortak kota testi geçti.
 - Yerel komutlar [geliştirme rehberinde](maintainer/Development.md).
-  Gerçek GitHub çalışması başarılı olana kadar R0 açık kalır.
+  R0 kabulü için mevcut PR başındaki tüm zorunlu GitHub kontrolleri geçmelidir.
 
 ### R1 — SDK ve CLI yayın adayı
 
 [vmcp-tools #2](https://github.com/bishoku/vmcp-tools/pull/2) üzerinde
 Apache 2.0 lisansı, NOTICE, sürüm notları, kurulum provası ve CI hazırlandı.
-Gateway doğrulaması `08ec39d749adf10c400a5f553f93597265eadb91` sürümüne
+Gateway doğrulaması `b948825bd1ce62751c986dc9c45b5a3e57483daf` sürümüne
 sabitlendi. Temiz modül önbelleğiyle public commit indirildi. Yerel replace
 olmadan init, tidy, verify, test, check, mock, build, validate ve yükleme
 paketiyle mock geçti. Ayrı geçici dosya proxy'si v1.0.0 etiketli kurulumu
 taklit etti. Gerçek etiket yayımlanmadı. Onaylı merge ve yayından sonra
 gerçek etiketle kurulumu yinele ve gateway referansını gözden geçir.
+
+### R2–R5 — Yayın öncesi kanıtlar
+
+[Doğrulama raporu](maintainer/V3_PRE_RELEASE.md) kurulum, geri dönüş, kapasite,
+audit ve hata senaryolarını ortam sınırlarıyla birlikte kaydeder.
+[İki gateway ile kapasite testi](benchmark/composite/README.md) isteğe bağlı
+çalışır. Ölçüm sorguları yalnızca test kümesine gider. R6 öncesi incelemede
+özellikle uzak veritabanı, arşiv ve kuruma özgü kurtarma hedeflerini değerlendir.
+Bu kayıt merge, etiket veya yayın onayı vermez.
 
 ### Sonraki sürümlere ayrılan işler
 

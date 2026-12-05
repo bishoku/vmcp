@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: bishoku/vmcp-tools
-          ref: 08ec39d749adf10c400a5f553f93597265eadb91
+          ref: b948825bd1ce62751c986dc9c45b5a3e57483daf
           path: .ci-sdk
           persist-credentials: false
       - uses: actions/setup-go@v7
@@ -116,7 +116,7 @@ jobs:
           name: composite-fixture
           path: ${{ runner.temp }}/fixture
       - run: go install sigs.k8s.io/kind@v0.27.0
-      - name: Check revocation, convergence and shared quotas across two gateways
+      - name: Check revocation, shared quotas and replacement after pod loss
         run: VMCP_TEST_RESET_PLUGIN="$RUNNER_TEMP/fixture/plugin.vmcp" scripts/test-composite-pods.sh
 
   # Keep the existing protected check. A skipped dependency must also block merge.
@@ -220,6 +220,20 @@ jobs:
           done
           addr=$(docker port "$db" 5432/tcp)
           VMCP_TEST_DATABASE_URL="postgres://postgres:vmcp@$addr/postgres?sslmode=disable" go test -tags sqlbudget -count=1 -run '^TestSQLBudget$' -v ./internal/controlplane
+      - name: Compile the optional capacity harness
+        run: go test -tags compositecapacity -c -o "$RUNNER_TEMP/capacity.test" ./internal/controlplane
+      - name: Restore a logical backup and retry pending delivery
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          CGO_ENABLED=0 go test -tags acceptance -c -o "$RUNNER_TEMP/recovery.test" ./internal/e2e
+          docker cp "$RUNNER_TEMP/recovery.test" "$POSTGRES_CONTAINER:/tmp/recovery.test"
+          docker exec -e VMCP_REQUIRE_INTEGRATION -e VMCP_TEST_DATABASE_URL \
+            -e VMCP_RUN_RECOVERY_ACCEPTANCE=1 -e VMCP_RECOVERY_OUTPUT=/tmp/evidence \
+            -e VMCP_RECOVERY_KEY_DIR=/tmp/keys "$POSTGRES_CONTAINER" \
+            /tmp/recovery.test -test.run '^TestLogicalRecoveryAcceptance$' -test.v | tee "$RUNNER_TEMP/recovery.log"
+          grep -q '^--- PASS: TestLogicalRecoveryAcceptance ' "$RUNNER_TEMP/recovery.log"
       - name: Verify strict audit benchmark evidence
         run: VMCP_AUDIT_BENCH_SECONDS=1 go test -tags auditbench -count=1 -run '^TestAuditBaseline$/^session(-capture)?$' ./internal/e2e
       - uses: actions/download-artifact@v8
@@ -231,7 +245,17 @@ jobs:
         env:
           VMCP_TEST_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
           VMCP_TEST_RESET_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
-        run: go test -race -count=1 -json ./... | tee ../verification.jsonl
+        run: |
+          # Cold WASM compilation under -race shares the real preparation
+          # deadline. Give this package the runner before other suites start.
+          control=$(go list ./internal/controlplane)
+          packages=$(go list ./...)
+          mapfile -t others < <(grep -Fxv "$control" <<< "$packages")
+          (( ${#others[@]} > 0 ))
+          status=0
+          go test -race -count=1 -json "$control" | tee ../verification.jsonl || status=1
+          go test -race -count=1 -json "${others[@]}" | tee -a ../verification.jsonl || status=1
+          exit "$status"
       - name: Check test results (including failures and skips)
         if: ${{ !cancelled() }}
         run: python3 ../scripts/check-test-results.py ../verification.jsonl --require-composite

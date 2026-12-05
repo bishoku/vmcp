@@ -1,0 +1,177 @@
+# v3 pre-release review
+
+Feature freeze remains in effect. This record covers preparation before R6.
+Keep the two repositories, their merge approvals and their release tags separate.
+
+## R1 and R2 — reproducible inputs and deployment
+
+- Gateway baseline `5512dfb`, public [SDK candidate](https://github.com/bishoku/vmcp-tools/commit/b948825bd1ce62751c986dc9c45b5a3e57483daf),
+  ABI c1, TinyGo 0.45.0. A clean Go module cache resolved the public commit.
+  The scaffold, tests, mocks and validation ran without a sibling checkout.
+  Repeat against the actual v1.0.0 tag after approval. Apache 2.0 and NOTICE
+  are in the candidate branch. Check the default branch after merge.
+- Helm lint and 17 chart tests passed. The packaged Kustomize app rendered
+  disabled by default and with the documented 512 MiB patch. Compose started
+  with a positive budget. The Helm smoke exercised install, MCP, Omni upgrade
+  and rolling restart. Web formatting, lint, 390 tests, build, API example
+  validation and wiki generation passed locally.
+- Follow [runtime sizing](../docs/composite-embedded.md), [TLS](../docs/Upstream-TLS.md)
+  and [pool signals](../docs/OBSERVABILITY.md#embedded-wasm-pools). Check each
+  replica's publication counts even when the gateway is ready. Local certificate
+  tests use synthetic trust material. Verify the actual CA chain and alert
+  routing in the destination cluster. Keep plugin packages outside GitOps.
+
+## R3 — installation and reversal
+
+PostgreSQL 17 accepted a fresh install and retry. Migration tests covered
+rollback, tenant mismatch, partial and complete legacy schemas, objects outside
+the search path, mixed history and obsolete development baselines. Role grants
+applied. Rotation and recovery tests checked old and new keys and rejected
+wrong row and tenant bindings. The extended
+`TestLogicalRecoveryAcceptance` at `c06df1a` backed up two encrypted rows
+and one unacknowledged export in 45 ms. Restore and decryption into a separate
+database took 92 ms. After a synthetic HTTP 503 the restored exporter retried
+with the same idempotency key. A further step did not resend the acknowledged
+event. Consumers still need durable deduplication. This gives no production
+RPO, PITR or archive recovery guarantee.
+
+Two disposable Compose projects used separate databases, master keys and client
+credentials. The v3 migrator refused a populated v2.4.9 database without changing
+its audit count. Switching an authenticated echo client between endpoints gave
+the following cumulative counts. The opposite credential was rejected at each
+step. Both databases were dumped separately.
+
+| Client destination | v2 events | v3 events |
+|---|---:|---:|
+| v2 | 18 | 15 |
+| v3 | 18 | 18 |
+| v2 again | 21 | 18 |
+
+This rehearsal switched a client endpoint with synthetic data. Before a real
+cutover, freeze writes, inventory pending approvals and exports, drain traffic
+and audit queues, reconcile provider effects by operation ID, then preserve
+both databases and matching key sets. Recreate grants and credentials on v3.
+Check delivery receipts before routing traffic. On rollback stop new v3 calls,
+reconcile ambiguous effects without automatic replay and restore the old
+endpoint and credential together. Keep both histories through retention.
+Real ingress propagation, outstanding business actions and external archive
+restoration remain environment checks.
+
+## R4 — two gateway pods
+
+[Reproduction and predeclared thresholds](../benchmark/composite/README.md)
+at `c06df1a`. Both runs used the same 100 distinct reactors built with SDK
+`08ec39d`. The updated CLI validated all 100 and rebuilding the first with
+`b948825` produced the same WASM digest. The gateway code did not change.
+Both runs used one local arm64 kind node and PostgreSQL 17 in a separate pod.
+The second adds 2 ms per outbound gateway database chunk via the test relay.
+No real cross-host latency, TLS, authenticated session or production data
+distribution is represented.
+
+| Phase | Calls | Local p50 / p95 / p99 ms | Delayed p50 / p95 / p99 ms | SQL local / delayed |
+|---|---:|---:|---:|---:|
+| direct | 2,500 | 17.55 / 19.10 / 19.67 | 17.56 / 19.45 / 19.99 | 186 / 184 |
+| echo | 2,500 | 49.87 / 52.35 / 53.40 | 49.56 / 52.32 / 53.42 | 185 / 187 |
+| uniform | 15,000 | 17.61 / 19.98 / 21.06 | 18.07 / 19.85 / 20.88 | 1349 / 1349 |
+| skew | 5,000 | 17.98 / 19.84 / 20.73 | 17.70 / 19.59 / 20.53 | 451 / 451 |
+| burst | 5,000 | 17.55 / 19.17 / 20.33 | 17.49 / 19.16 / 20.44 | 305 / 306 |
+| recovery | 2,500 | 17.62 / 19.80 / 20.64 | 17.79 / 19.90 / 21.03 | 227 / 241 |
+
+Both runs met the local steady targets and completed the 500/s burst.
+Each verified 32,500 root calls, 55,000 composite steps and 175,000 admission
+and outcome records with capture off. No pod restarted, no pool rejected work
+and no metadata drop was observed. SQL deltas are cluster statement counts
+between phase samples, including background work and asynchronous batches
+that can cross phase boundaries. They do not measure per-call round trips.
+
+| Run | Both ready by (s) | Peak RSS per pod (MiB) | Uniform mean checkout (ms) | WAL (MiB) |
+|---|---:|---:|---:|---:|
+| Local | 33.1 | 1669 / 1676 | 0.079 | 297.2 |
+| Delayed | 34.3 | 1683 / 1684 | 0.089 | 297.3 |
+
+At the end of uniform traffic the local pods each held 256 idle instances,
+224 MiB of linear memory and the full 2 GiB reservation. Checkout includes
+creation and eviction. A full reservation with reusable idle instances alone
+is a poor scaling trigger. Watch rejection, checkout latency, CPU throttling
+and RSS together. The 8 MiB fixture ceiling is much smaller than the default.
+Repeat with real plugin limits and longer traffic before choosing replica
+counts. Leave headroom for overlapping versions during a rollout.
+
+### Audit comparison
+
+On disposable PostgreSQL 17.11 with two CPUs and 2 GiB, run
+`scripts/benchmark-audit.sh '^(fixed|delayed)$'` for 20 seconds per profile
+with `VMCP_AUDIT_BENCH_SECONDS=20` and `VMCP_AUDIT_BENCH_MODE` set separately
+to relax and strict. Also include large-random-fixed for relax. All profiles
+passed evidence checks with zero failed or unsent calls, metadata drops and
+marked omissions. The large profile allowed marked omissions. It captured
+8,032 payloads including warmup.
+
+| Mode and profile | Calls | p95 / p99 ms | pgx callbacks | WAL MiB |
+|---|---:|---:|---:|---:|
+| relax fixed | 24,000 | 1.31 / 2.04 | 24,487 | 186.6 |
+| strict fixed | 24,000 | 10.99 / 24.46 | 52,306 | 190.6 |
+| relax delayed | 6,390 | 3.50 / 4.22 | 6,471 | 18.2 |
+| strict delayed | 2,014 | 11.04 / 13.56 | 6,042 | 6.0 |
+| relax large random | 2,000 | 11.91 / 16.22 | 2,276 | 552.7 |
+
+Fixed schedules 1,200/s with capture. Delayed is a single closed-loop client
+without capture and adds 2 ms per database write. Large random schedules
+100/s with 128 KiB response fields. Strict mean queue wait was 0.625 ms
+fixed and 0.004 ms delayed. Relax drain checks took about one second.
+These request-pool callback counts include individual batch entries and drain.
+They cannot be equated with network round trips or the cluster-wide statement
+counts above. WAL includes background writes. Large captured bodies dominate
+storage even at modest throughput. See the [audit workload](../benchmark/audit/README.md)
+for overload tests and separate evidence checks.
+
+## R5 — isolation and failure evidence
+
+- The Linux race suite covers tenant and team grants, evidence visibility,
+  masking and encrypted payloads, private CA trust, TLS verification and mTLS.
+  It exercises rotation, draining and bad reset retirement without replay.
+  The SQL budget gates cover ordinary calls with and without a target quota.
+  For warmed default relax REST and MCP calls the request budget is zero
+  SQL when stateless and one with persisted sessions, plus applicable session
+  refreshes. This holds with capture on or off in the fixture. The public
+  embedded test also asserts zero foreground SQL with in-memory sessions.
+  Background journal writes and snapshot refreshes still use PostgreSQL.
+  The added measurement SQL runs only inside disposable tests.
+- `scripts/test-composite-pods.sh` at `c06df1a` passed locally with the
+  public `08ec39d` SDK artifact. Two real gateways exercise lag, revocation, recovery
+  and shared quota. The test now removes a pod while its provider is handling
+  a request. The caller observed failure, the other pod served a fresh request
+  before replacement and the replacement served a new call. Provider counts
+  excluded automatic replay in this scenario. A lost response can still
+  conceal a completed external action.
+- Strict admission failure prevents dispatch. A failed outcome after dispatch
+  cannot undo the provider action. Crash, pressure and blocked admission tests
+  cover these boundaries. Default relax can lose queued evidence on process
+  death or sustained database failure. Pressure tests check explicit payload
+  omission and recovery accounting. Choose strict when a durable admission
+  is mandatory. Monitor missing outcomes and drops in either deployment.
+- Restricted exporter, retry after HTTP failure, late commit, legal hold,
+  Redis shared quota and denial during strict quota outage are covered by
+  integration tests. These do not establish cross-region failover guarantees.
+- On the first gateway CI run the private CA test timed out waiting for
+  publication readiness before exercising TLS. CI now gives the control-plane
+  package a separate race run to reduce CPU contention. Both runs feed the
+  same mandatory no-skip gate. Preparation deadlines and assertions remain
+  unchanged. Failure output includes the pending publication reasons.
+- The tools scan initially found four advisories in required modules with no
+  affected call path. The candidate now uses Go 1.27.4 and x/text 0.43.0.
+  Its module scan passed and is part of CI. The clean public installation
+  requires the documented Go version even in the temporary installer.
+- Local gateway govulncheck and web npm audit reported no findings. The native image
+  security job passed on the gateway baseline. Recheck the current PR head
+  and repeat scans on the final release inputs.
+
+## Review boundary
+
+Keep B4.1–3 open for long-history reads during writes, multi-writer exporter
+catch-up with concurrent retention, and a timed restore from immutable
+external storage. No production host, remote database or archive was supplied.
+Record acceptance or deferral for the target environment. Review the
+[current gateway checks](https://github.com/bishoku/vmcp/pull/184/checks)
+and [tools checks](https://github.com/bishoku/vmcp-tools/pull/2/checks).
+R6, merge decisions and publication remain pending.
