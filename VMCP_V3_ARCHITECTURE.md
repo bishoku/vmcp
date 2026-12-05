@@ -393,6 +393,8 @@ Plugin listesi, yükleme, sürüm özeti ve ayarlar ayrı adresler kullanır. Li
 
 Settings, kullanıcının okuyabildiği bölümleri iki grupta listeler. Her bölümün ayrı adresi vardır. Yalnızca açılan bölümün verisi yüklenir. Token oluşturma ve ayrıntı inceleme gibi kısa işlemler aynı sayfadaki pencerelerde kalır. Audit kuralları ve konfigürasyon önizlemesi kendi sayfalarında düzenlenir. Mevcut kaydetme, yetki ve taslak koruma akışları kullanılır. Tool çalıştırma yolu değişmez.
 
+Audit ayarları depolama, gövde kaydı, maskeleme, önizleme, Omni tanılama ve dışa aktarma bölümlerine ayrılır. Bölümler tek taslağı paylaşır ve aynı politika revizyonuyla birlikte kaydedilir. Önizleme düzenlenen kuralları kullanır. Sunucu listeleri ancak önizleme açıldığında yüklenir.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.
