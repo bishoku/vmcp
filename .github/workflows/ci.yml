@@ -141,6 +141,8 @@ jobs:
           done
           addr=$(docker port "$db" 5432/tcp)
           VMCP_TEST_DATABASE_URL="postgres://postgres:vmcp@$addr/postgres?sslmode=disable" go test -tags sqlbudget -count=1 -run '^TestSQLBudget$' -v ./internal/controlplane
+      - name: Verify strict audit benchmark evidence
+        run: VMCP_AUDIT_BENCH_SECONDS=1 go test -tags auditbench -count=1 -run '^TestAuditBaseline$/^session(-capture)?$' ./internal/e2e
       - name: Run Go race and integration tests
         run: go test -race -count=1 -json ./... | tee ../verification.jsonl
       - name: Check test results (including failures and skips)
