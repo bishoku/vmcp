@@ -425,6 +425,10 @@ function PayloadPanel({
       <div className="space-y-3 p-4 text-xs">
         {!event ? (
           <p className="text-ink-muted">No {label.toLowerCase()} record in this selection.</p>
+        ) : recorded === 'omitted_overload' ? (
+          <p className="text-ink-muted">
+            The audit queue was under load. Metadata was saved without this payload.
+          </p>
         ) : !allowed ? (
           <p className="text-ink-muted">
             You do not have permission to view this {label.toLowerCase()} payload.

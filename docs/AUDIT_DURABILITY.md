@@ -112,6 +112,32 @@ Investigate admissions older than expected execution plus outcome-write budgets.
 
 ## Relax mode (default)
 
+Both planes prioritize event metadata. The writer makes the decision once
+under the queue lock, before the first database attempt. Queued and flushing
+events count towards pressure. If a capture would exceed 16 MiB or 1024
+pending events, the incoming event keeps its metadata and loses its body.
+Smaller bodies (up to 4 KiB of ciphertext capacity) can resume when they fit
+under both limits. Larger bodies resume once the backlog falls to at most
+8 MiB and 256 events. These initial thresholds leave space below the hard
+32 MiB and 4096 channel slot limits. A metadata-only event can still exceed
+either limit. No accepted or retried event is rewritten. No extra SQL is needed.
+
+The immutable state `omitted_overload` preserves the original size and
+redaction count. Stored bytes are zero and no payload row exists. This does
+not change authorization, request status, failure reason or strict behavior.
+The omission happens after masking and encryption, so their CPU cost remains.
+
+Monitor `vmcp_audit_payloads_omitted_total` and `vmcp_audit_dropped_total`
+on both planes. The former counts events admitted to the queue without their
+body. The latter counts whole events lost. A later failure can affect both.
+Process status exposes payloadsOmitted and dropped. Counters reset at restart.
+For persisted counts, query the journal within the desired retention window.
+
+```sql
+SELECT count(*) FROM audit_events
+WHERE ts >= now() - interval '1 hour' AND payload_state = 'omitted_overload';
+```
+
 `best_effort` is an alias for `relax`. It queues up to 4096 events and holds one batch of up to 200. A failed batch is retained with the same UUIDs and retried; the flusher stops draining the bounded queue until persistence recovers. Full queues drop newly offered events and increment `dropped`. Invalid individual events isolated after a constraint or data error increment both dropped and deadLetters. Other failures can stall the queue.
 
 Cancellation stops new submissions and gives final batches a total ten-second flush budget. If PostgreSQL remains unavailable, remaining best-effort events are counted as dropped and an explicit shutdown-incomplete log is emitted. Process crash loses queued best-effort events. This mode neither acknowledges admission before tool dispatch nor provides complete audit coverage. It must not be presented as the strict enterprise guarantee.

@@ -271,3 +271,32 @@ func TestPayloadAPIUsesProducerSnapshotAcrossProjectTransfer(t *testing.T) {
 	read(audit.OutcomeID(event.OperationID), 404)
 	read(next.EventID, 200)
 }
+
+func TestOmittedPayloadRetainsAuthorizationAndState(t *testing.T) {
+	a := setup(t)
+	token, id := payloadReader(t, a)
+	payloadGrant(t, a, id, []string{"audit.events.read", "audit.legacy.events.read", "audit.legacy.payloads.read", "audit.payloads.request.read"}, "tenant", nil, nil)
+	for _, direction := range []string{"request", "response"} {
+		event, err := audit.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.pool.Exec(t.Context(), `INSERT INTO audit_events(event_id,method,status,virtual_server,scope,direction,audit_mode,payload_state) VALUES($1,'fixture','ok','','virtual',$2,'relax',$3)`, event, direction, audit.PayloadOmittedOverload); err != nil {
+			t.Fatal(err)
+		}
+		code, h, body := a.do("GET", "/api/v1/audit-events/"+event+"/payload", nil, map[string]string{"Authorization": "Bearer " + token})
+		if h.Get("Cache-Control") != "no-store" {
+			t.Fatal("cacheable response")
+		}
+		if direction == "response" {
+			if code != 404 || body["detail"] != "Audit event not found" {
+				t.Fatal("restricted omission disclosed", code, body)
+			}
+			continue
+		}
+		content, ok := body["content"]
+		if code != 200 || body["state"] != audit.PayloadOmittedOverload || !ok || content != nil {
+			t.Fatal(code, body)
+		}
+	}
+}

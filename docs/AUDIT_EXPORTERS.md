@@ -6,6 +6,10 @@ vMCP offers three separately deployed binaries:
 - `audit-exporter-kafka`: Kafka producer.
 - `audit-exporter-rabbitmq`: RabbitMQ AMQP 0-9-1 publisher.
 
+Relax events with payload_state set to omitted_overload have no stored body.
+Payload-enabled exports carry the same state in payload.state and null content.
+Consumers should preserve this distinction from expiry and disabled capture.
+
 New envelopes select public event fields explicitly. The internal replay_digest
 stays in PostgreSQL. Retries reuse any previously frozen envelope byte for byte,
 including fields that were present when that envelope was created.

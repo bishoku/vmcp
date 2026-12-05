@@ -313,6 +313,10 @@ func (s *Server) auditStatus(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, map[string]any{"process": s.auditRecorder().Stats(), "durable": pending})
 }
 
+// AuditCounters returns a process-only sampler. Initialize the writer at setup
+// so metric callbacks cannot start it during shutdown.
+func (s *Server) AuditCounters() func() audit.Counters { return s.auditRecorder().Stats }
+
 func (s *Server) auditRecorder() *audit.Runtime {
 	s.auditOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())

@@ -275,6 +275,7 @@ func run(sdk *telemetry.SDK) error {
 		gauges["audit_strict_batches_total"] = float64(a.Batches)
 		gauges["audit_strict_failed_outcomes_total"] = float64(a.FailedOutcomes)
 		gauges["audit_strict_blocked_admissions_total"] = float64(a.BlockedAdmissions)
+		gauges["audit_payloads_omitted_total"] = float64(a.PayloadsOmitted)
 		gauges["audit_pending_bytes"] = float64(a.PendingBytes)
 		gauges["audit_relax_oldest_pending_seconds"] = float64(a.OldestPendingAgeSeconds)
 		if journal != pool {

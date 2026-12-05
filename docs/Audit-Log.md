@@ -94,7 +94,16 @@ Existing audit history is retained; no records are deleted by this change.
 
 ## Payload capture and masking
 
-Migration 29 adds optional, encrypted audit payloads in `audit_payloads`, separate
+**Payload omitted under load.** In relax mode the writer can save the event
+without its body to preserve metadata. The audit list flags affected groups.
+Details identify the affected request or response. The operation status and
+reason remain unchanged. The API reports `payloadState=omitted_overload`,
+the original byte count, the masking count and zero stored bytes. An authorized
+payload read returns that state with null content. No body was persisted and
+it cannot be recovered. Disabled capture and expiry have separate states.
+Strict mode never makes this substitution.
+
+The database stores optional encrypted bodies in `audit_payloads`, separate
 from immutable metadata. Capture defaults to off. In **Settings → Audit capture &
 masking**, administrators select `strict` or `relax`, request/response capture for
 virtual calls, upstream calls, management APIs, the system payload scope and API
@@ -103,9 +112,9 @@ consumer permissions. An empty mode uses each plane's `VMCP_AUDIT_MODE`, which d
 to relax. The best_effort alias remains supported. Historical rows are marked `legacy`, not retrospectively
 claimed as strict.
 
-Both modes write metadata and any required payload in one PostgreSQL transaction.
+Both modes write metadata and any retained payload in one PostgreSQL transaction.
 Strict acknowledges that transaction before dispatch and before returning a
-normal outcome. Relax prepares masked, encrypted content and offers the entire
+normal outcome. Relax prepares masked, encrypted content and offers the
 event to a bounded background queue, without waiting for database storage. Its
 queue is bounded by both count and 32 MiB of accounted memory; overflow, process
 crash and failed shutdown can lose entire events. A request may have an admission

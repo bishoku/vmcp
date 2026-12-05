@@ -4285,6 +4285,7 @@ components:
       properties:
         state:
           type: string
+          description: omitted_overload indicates intentional omission under queue pressure. Content is null.
         content: {}
     Slug:
       type: string
@@ -5512,11 +5513,12 @@ components:
         process:
           type: object
           properties:
-            mode: { type: string, enum: [ strict, best_effort ] }
+            mode: { type: string, enum: [ strict, relax, best_effort ] }
             blockedAdmissions: { type: integer, format: int64 }
             failedWrites: { type: integer, format: int64 }
             deadLetters: { type: integer, format: int64, description: Process-local permanent write rejections; no durable dead-letter queue is implied. }
-            dropped: { type: integer, format: int64 }
+            dropped: { type: integer, format: int64, description: Whole events lost by this process. }
+            payloadsOmitted: { type: integer, format: int64, description: Events queued without content due to relax writer pressure. Persistence can still fail. }
             pending: { type: integer, format: int64 }
             oldestPendingAgeSeconds: { type: number }
         durable:
@@ -5567,6 +5569,7 @@ components:
           format: uuid
         payloadState:
           type: string
+          description: omitted_overload means relax queue pressure prevented storage of the captured body. Metadata remains available and payloadStoredBytes is zero.
         payloadOriginalBytes:
           type: integer
         payloadStoredBytes:

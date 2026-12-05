@@ -7411,7 +7411,8 @@
         ],
         "properties": {
           "state": {
-            "type": "string"
+            "type": "string",
+            "description": "omitted_overload indicates intentional omission under queue pressure. Content is null."
           },
           "content": {}
         }
@@ -9601,6 +9602,7 @@
                 "type": "string",
                 "enum": [
                   "strict",
+                  "relax",
                   "best_effort"
                 ]
               },
@@ -9619,7 +9621,13 @@
               },
               "dropped": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "description": "Whole events lost by this process."
+              },
+              "payloadsOmitted": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Events queued without content due to relax writer pressure. Persistence can still fail."
               },
               "pending": {
                 "type": "integer",
@@ -9750,7 +9758,8 @@
             "format": "uuid"
           },
           "payloadState": {
-            "type": "string"
+            "type": "string",
+            "description": "omitted_overload means relax queue pressure prevented storage of the captured body. Metadata remains available and payloadStoredBytes is zero."
           },
           "payloadOriginalBytes": {
             "type": "integer"

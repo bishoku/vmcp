@@ -230,3 +230,13 @@ test('claim expiry aborts a pending payload and discards a late result', async (
   await act(async () => finish({ state: 'captured', content: { secret: 'late-claim-private' } }))
   expect(document.body.textContent).not.toContain('late-claim-private')
 })
+
+test('explains overload omissions without requesting missing content', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const events = records(true, false)
+  events[0].payloadState = 'omitted_overload'
+  render(view(events))
+  expect(screen.getByText(/Metadata was saved without this payload/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  expect(payload).not.toHaveBeenCalled()
+})

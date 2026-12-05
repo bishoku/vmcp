@@ -163,6 +163,7 @@ func transient(err error) bool {
 
 // Counters describe process-local failures. Durable incomplete operations are queried separately.
 type Counters struct {
+	PayloadsOmitted         int64   `json:"payloadsOmitted"`
 	QueueWaitNanos          int64   `json:"strictQueueWaitNanos"`
 	Dequeued                int64   `json:"strictDequeued"`
 	Batches                 int64   `json:"strictBatches"`

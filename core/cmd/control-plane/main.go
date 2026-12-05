@@ -142,9 +142,14 @@ func run(sdk *telemetry.SDK) error {
 	}
 	pendingMetrics, stopRefresh := audit.StartPendingMetrics(ctx, pool)
 	defer stopRefresh()
+	readAudit := api.AuditCounters()
 	metrics.SetGauges(func() map[string]float64 {
+		a := readAudit()
 		stats := pool.Stat()
 		gauges := map[string]float64{
+			"audit_payloads_omitted_total":  float64(a.PayloadsOmitted),
+			"audit_dropped_total":           float64(a.Dropped),
+			"audit_pending_bytes":           float64(a.PendingBytes),
 			"pool_acquired":                 float64(stats.AcquiredConns()),
 			"pool_max":                      float64(stats.MaxConns()),
 			"pool_acquire_seconds_total":    stats.AcquireDuration().Seconds(),

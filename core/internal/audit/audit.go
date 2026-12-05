@@ -82,6 +82,8 @@ type Writer struct {
 	log             *slog.Logger
 	ch              chan Event
 	dropped         atomic.Int64
+	omitted         atomic.Int64
+	omitLarge       bool // protected by mu
 	done            chan struct{}
 	mu              sync.Mutex
 	stopped         bool
@@ -95,8 +97,16 @@ type Writer struct {
 }
 
 const (
-	bufferSize = 4096
-	batchSize  = 200
+	bufferSize      = 4096
+	relaxQueueBytes = 32 << 20
+	// Leave room for metadata while slow payload writes drain. Separate low
+	// thresholds avoid switching back to capture after every successful batch.
+	omitAtBytes            = relaxQueueBytes / 2
+	resumeAtBytes          = relaxQueueBytes / 4
+	omitAtEvents           = bufferSize / 4
+	resumeAtEvents         = bufferSize / 16
+	PayloadOmittedOverload = "omitted_overload"
+	batchSize              = 200
 	// Flush large captures before the group consumes the queue budget.
 	// A single final event may take a group over this soft threshold.
 	batchTargetBytes = 2 << 20
@@ -113,7 +123,7 @@ func NewWriter(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) *Write
 // Done is closed after the final flush.
 func (w *Writer) Done() <-chan struct{} { return w.done }
 
-// Dropped returns how many events were discarded because the buffer was full.
+// Dropped counts whole events lost by this writer. Payload omissions are separate.
 func (w *Writer) Dropped() int64 { return w.dropped.Load() }
 
 // Record queues an event.
@@ -140,8 +150,27 @@ func (w *Writer) RecordContext(ctx context.Context, e Event) {
 		w.dropped.Add(1)
 		return
 	}
+	used, pending := w.pendingBytes.Load(), w.pending.Load()
 	size := eventQueueBytes(e)
-	if w.pendingBytes.Load()+size > 32<<20 {
+	if w.omitLarge && used <= resumeAtBytes && pending <= resumeAtEvents {
+		w.omitLarge = false
+	}
+	omitted := false
+	// Small captures can resume as soon as they fit below both high marks.
+	// Keep large bodies out until the backlog has fallen below both low marks.
+	pressure := used+size > omitAtBytes || pending >= omitAtEvents
+	if len(e.Ciphertext) > 0 && (pressure || (w.omitLarge && cap(e.Ciphertext) > 4096)) {
+		// Decide once, before the first append. Never rewrite an in-flight or
+		// retried event whose original digest may already have committed.
+		w.omitLarge = true
+		omitted = true
+		e.Ciphertext = nil
+		e.PayloadExpiresAt = time.Time{}
+		e.PayloadStoredBytes = 0
+		e.PayloadState = PayloadOmittedOverload
+		size = eventQueueBytes(e)
+	}
+	if used+size > relaxQueueBytes {
 		w.dropFull("bytes")
 		return
 	}
@@ -149,6 +178,9 @@ func (w *Writer) RecordContext(ctx context.Context, e Event) {
 	w.pending.Add(1)
 	select {
 	case w.ch <- e:
+		if omitted {
+			w.omitted.Add(1)
+		}
 		w.oldest.CompareAndSwap(0, e.Time.UnixNano())
 	default:
 		w.pending.Add(-1)
@@ -164,7 +196,7 @@ func (w *Writer) dropFull(limit string) {
 }
 
 func (w *Writer) Stats() Counters {
-	s := Counters{Mode: "best_effort", PendingBytes: w.pendingBytes.Load(), Dropped: w.dropped.Load(), FailedWrites: w.failed.Load(), DeadLetters: w.dead.Load(), Pending: w.pending.Load()}
+	s := Counters{PayloadsOmitted: w.omitted.Load(), Mode: "best_effort", PendingBytes: w.pendingBytes.Load(), Dropped: w.dropped.Load(), FailedWrites: w.failed.Load(), DeadLetters: w.dead.Load(), Pending: w.pending.Load()}
 	if oldest := w.oldest.Load(); oldest != 0 {
 		s.OldestPendingAgeSeconds = max(0, time.Since(time.Unix(0, oldest)).Seconds())
 	}
