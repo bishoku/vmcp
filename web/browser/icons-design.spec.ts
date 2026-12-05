@@ -75,8 +75,10 @@ test('desktop icons share optical weight, role sizes and action colors', async (
     animations: 'disabled',
   })
   await page.goto('/settings/gateway')
-  await verifyIcons(page)
   const panel = page.getByRole('region', { name: 'Gateway information', exact: true })
+  // Wait for the version before enumerating icons so the loading indicator has unmounted.
+  await expect(panel.getByText('test', { exact: true })).toBeVisible()
+  await verifyIcons(page)
   const heading = await panel
     .getByRole('heading', { name: 'Gateway information', exact: true })
     .boundingBox()
