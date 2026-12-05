@@ -1,3 +1,4 @@
+import { settingsSections } from './settings-sections'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
@@ -69,7 +70,9 @@ function Brand() {
 function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role'] }) {
   const { pathname } = useLocation()
   const inPlugins = pathname === '/plugins' || pathname.startsWith('/plugins/')
-  const inSection = (to: string) => inPlugins && to === '/upstreams'
+  const inSection = (to: string) =>
+    (inPlugins && to === '/upstreams') ||
+    (pathname === '/invocation-security' && to === '/settings')
   const paths = [
     '/virtual-servers',
     '/upstreams',
@@ -79,10 +82,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
     '/tool-grants',
     '/agent-keys',
     '/identity-bindings',
-    '/admin-tokens',
-    '/info',
-    '/audit-settings',
-    '/export',
+    ...settingsSections.map((s) => s.path),
   ]
   const access = useConfigurationChecks(paths.map((path) => ({ method: 'GET', path })))
   const permitted = (to: string) => {
@@ -91,8 +91,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
     if (['/connections', '/setup', '/virtual-servers'].includes(to))
       return allowed('/virtual-servers')
     if (to === '/ownership') return ['/teams', '/projects', '/tool-grants'].some(allowed)
-    if (to === '/settings')
-      return ['/admin-tokens', '/info', '/audit-settings', '/export'].some(allowed)
+    if (to === '/settings') return settingsSections.some((s) => allowed(s.path))
     return allowed(to === '/identities' ? '/identity-bindings' : to)
   }
   const visible = groups

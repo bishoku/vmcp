@@ -39,9 +39,12 @@ async function verifyIcons(page: Page) {
     await expect(icon).toHaveAttribute('aria-hidden', 'true')
     await expect(icon).toHaveCSS('stroke-width', '1.75px')
     await expect(icon).toHaveCSS('flex-shrink', '0')
-    const size = await icon.boundingBox()
-    expect([12, 14, 16, 18, 20, 24]).toContain(size!.width)
-    expect(size!.height).toBe(size!.width)
+    // Dialog entrance transforms temporarily scale the rendered bounds.
+    await expect(async () => {
+      const size = await icon.boundingBox()
+      expect([12, 14, 16, 18, 20, 24]).toContain(size!.width)
+      expect(size!.height).toBe(size!.width)
+    }).toPass({ timeout: 2000 })
   }
 }
 
@@ -71,7 +74,7 @@ test('desktop icons share optical weight, role sizes and action colors', async (
     path: test.info().outputPath('icons-desktop.png'),
     animations: 'disabled',
   })
-  await page.goto('/settings')
+  await page.goto('/settings/gateway')
   await verifyIcons(page)
   const panel = page.getByRole('region', { name: 'Gateway information', exact: true })
   const heading = await panel
@@ -89,7 +92,7 @@ test('mobile icons stay aligned with labels and keep large touch targets in menu
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await verifyIcons(page)
   const menu = page.getByRole('button', { name: 'Open navigation', exact: true })
   expect((await menu.boundingBox())!.height).toBeGreaterThanOrEqual(44)

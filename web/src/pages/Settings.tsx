@@ -1,4 +1,6 @@
-import { Link } from 'react-router-dom'
+import { settingsSections } from '../settings-sections'
+import { useConfigurationChecks } from '../configuration-access'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import {
   useConfigurationPermissions,
   useConfigurationRows,
@@ -29,7 +31,8 @@ import {
   Clock3,
   Code2,
   Download,
-  Fingerprint,
+  ArrowLeft,
+  ChevronRight,
   KeyRound,
   Plus,
   RefreshCw,
@@ -60,42 +63,129 @@ const tokenState = (token: AdminToken) =>
       ? 'expired'
       : token.status
 
-export default function SettingsPage({
-  role,
-}: {
-  role: 'viewer' | 'editor' | 'admin' | 'team' | 'custom'
-}) {
+type Props = { role: 'viewer' | 'editor' | 'admin' | 'team' | 'custom' }
+const bookmarks: Record<string, string> = {
+  '#settings-overview': 'gateway',
+  '#settings-credentials': 'tokens',
+  '#settings-configuration': 'configuration',
+}
+export default function SettingsPage({ role }: Props) {
+  const { pathname, hash } = useLocation()
+  const path = pathname.replace(/\/+$/, '')
+  const access = useConfigurationChecks(
+    settingsSections.map(({ path }) => ({ method: 'GET', path })),
+  )
+  const visible = settingsSections.filter((_, i) => access.allowed[i])
+  if (path === '/settings' && bookmarks[hash])
+    return <Navigate replace to={'/settings/' + bookmarks[hash]} />
+  if (!access.ready)
+    return (
+      <div className="page-layout">
+        <LoadingState label="Checking configuration access…" />
+      </div>
+    )
+  const section = visible.find((s) => s.to === path)
+  const back = (
+    <Link to="/settings" className="inline-flex w-fit items-center gap-2 text-sm text-ink-muted">
+      <ArrowLeft className="icon-inline" aria-hidden="true" />
+      Settings
+    </Link>
+  )
+  if (!visible.length || (path !== '/settings' && !section))
+    return (
+      <div className="page-layout">
+        {path !== '/settings' && back}
+        <h1 className="page-title">Settings unavailable</h1>
+        <ErrorBox title="Configuration access denied">
+          This section is unavailable or your permissions do not allow access.
+        </ErrorBox>
+      </div>
+    )
+  if (!section)
+    return (
+      <div className="page-layout">
+        <header className="flex items-start gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-700">
+            <Settings2 aria-hidden="true" className="icon-feature" />
+          </span>
+          <div>
+            <h1 className="page-title">Settings</h1>
+            <p className="page-description mt-1">
+              Choose a section to view or change its settings.
+            </p>
+          </div>
+        </header>
+        <nav aria-label="Settings sections" className="grid gap-6 lg:grid-cols-2">
+          {[...new Set(visible.map((s) => s.group))].map((group) => (
+            <section key={group} className="min-w-0 space-y-3">
+              <h2 className="section-title">{group}</h2>
+              {visible
+                .filter((s) => s.group === group)
+                .map(({ to, title, description, icon: Icon, path }) => (
+                  <Link
+                    key={to}
+                    to={to}
+                    aria-labelledby={path.slice(1) + '-title'}
+                    aria-describedby={path.slice(1) + '-description'}
+                    className="surface-card surface-interactive panel-body flex items-center gap-3"
+                  >
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-700">
+                      <Icon aria-hidden="true" className="icon-feature" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span id={path.slice(1) + '-title'} className="block text-sm font-semibold">
+                        {title}
+                      </span>
+                      <span
+                        id={path.slice(1) + '-description'}
+                        className="mt-1 block text-sm text-ink-muted"
+                      >
+                        {description}
+                      </span>
+                    </span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="icon-control shrink-0 text-ink-muted"
+                    />
+                  </Link>
+                ))}
+            </section>
+          ))}
+        </nav>
+      </div>
+    )
+  return (
+    <div className="page-layout">
+      {back}
+      {section.to === '/settings/tokens' && <Tokens role={role} />}
+      {section.to === '/settings/configuration' && <GitOps />}
+      {section.to === '/settings/gateway' && <Gateway role={role} />}
+      {section.to === '/settings/runtime' && (
+        <>
+          <h1 className="page-title">Runtime protection</h1>
+          <div className="max-w-3xl">
+            <AdmissionSettingsPanel />
+          </div>
+        </>
+      )}
+      {section.to === '/settings/audit' && (
+        <>
+          <h1 className="page-title">Audit capture &amp; masking</h1>
+          <AuditSettingsPanel />
+        </>
+      )}
+    </div>
+  )
+}
+function Gateway({ role }: Props) {
   const { notify } = useNotifications()
-  const confirm = useConfirm()
-  const access = useConfigurationPermissions('control_tokens', '', [
-    'create',
-    'access.update',
-    'constraints.update',
-  ])
-  const canManage = access.can('create') && access.can('access.update')
-  const [tokens, setTokens] = useState<AdminToken[]>([])
   const [info, setInfo] = useState<{
     version: string
     configRevision: number
     tenantId?: string
   } | null>(null)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState('')
-  const [status, setStatus] = useState('')
-  const [limit, setLimit] = useState(50)
-  const [selected, setSelected] = useState<AdminToken | null>(null)
-  const [form, setForm, resetForm] = useDraft<{
-    slug: string
-    description: string
-    scope: 'admin' | 'read'
-    expiresAt: string
-  } | null>(null, (f) => (f ? 'new' : null))
-  const validation = useFormValidation()
-  const [secret, setSecret] = useState<{ title: string; value: string } | null>(null)
-
   const { load, loading, readError } = useSources(() => [
-    source('Admin tokens', api.listAdminTokens, setTokens),
     source('Gateway information', api.info, setInfo),
   ])
   useEffect(() => {
@@ -104,19 +194,6 @@ export default function SettingsPage({
     }, 0)
     return () => clearTimeout(timer)
   }, [load])
-
-  const act = (fn: () => Promise<unknown>, title: string) =>
-    run(async () => {
-      try {
-        setError('')
-        await fn()
-        notify({ title })
-        await load()
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
-      }
-    })
-
   const { busy, run } = useOperation()
   const downloadSpec = (format: 'json' | 'yaml') =>
     run(async () => {
@@ -140,6 +217,121 @@ export default function SettingsPage({
       }
     })
 
+  return (
+    <>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className="page-title">Gateway and API</h1>
+        <button
+          className={btn}
+          disabled={loading || busy}
+          onClick={() => {
+            setError('')
+            void load()
+          }}
+        >
+          <RefreshCw aria-hidden="true" className={`icon-inline ${loading ? 'motion-spin' : ''}`} />
+          Refresh
+        </button>
+      </header>
+      {loading && <LoadingState label="Loading gateway information…" compact />}
+      {readError && (
+        <ErrorBox title="Saved data could not be loaded" onRetry={load} busy={loading}>
+          {readError}
+        </ErrorBox>
+      )}
+      {error && <ErrorBox>{error}</ErrorBox>}
+      <div className="grid items-start layout-grid xl:grid-cols-2">
+        <ServerPanel
+          title="Gateway information"
+          description="Version, tenant and saved configuration metadata"
+          icon={Server}
+        >
+          <dl className="divide-y divide-line panel-inset">
+            <DetailRow label="Version">{info?.version ?? '—'}</DetailRow>
+            <DetailRow label="Tenant">
+              <span className="break-all font-mono">
+                {info ? (info.tenantId ?? 'default') : '—'}
+              </span>
+            </DetailRow>
+            <DetailRow label="Config revision">{info?.configRevision ?? '—'}</DetailRow>
+            <DetailRow label="Signed-in role">{role}</DetailRow>
+          </dl>
+        </ServerPanel>
+        <ServerPanel
+          title="Control plane API"
+          description="OpenAPI 3.1 specification for this server version"
+          icon={Code2}
+          footer="Downloads use the authenticated control-plane API."
+        >
+          <div className="space-y-4 panel-body">
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Manage upstream MCP servers, virtual servers and gateway configuration through the
+              API. Download the specification for your integrations.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button className={btn} disabled={busy} onClick={() => void downloadSpec('json')}>
+                <Download aria-hidden="true" className="icon-inline" />
+                Download OpenAPI JSON
+              </button>
+              <button className={btn} disabled={busy} onClick={() => void downloadSpec('yaml')}>
+                <Download aria-hidden="true" className="icon-inline" />
+                Download OpenAPI YAML
+              </button>
+            </div>
+          </div>
+        </ServerPanel>
+      </div>
+    </>
+  )
+}
+function Tokens({ role }: Props) {
+  const { notify } = useNotifications()
+  const confirm = useConfirm()
+  const access = useConfigurationPermissions('control_tokens', '', [
+    'create',
+    'access.update',
+    'constraints.update',
+  ])
+  const canManage = access.can('create') && access.can('access.update')
+  const [tokens, setTokens] = useState<AdminToken[]>([])
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState('')
+  const [status, setStatus] = useState('')
+  const [limit, setLimit] = useState(50)
+  const [selected, setSelected] = useState<AdminToken | null>(null)
+  const [form, setForm, resetForm] = useDraft<{
+    slug: string
+    description: string
+    scope: 'admin' | 'read'
+    expiresAt: string
+  } | null>(null, (f) => (f ? 'new' : null))
+  const validation = useFormValidation()
+  const [secret, setSecret] = useState<{ title: string; value: string } | null>(null)
+
+  const { load, loading, readError } = useSources(() => [
+    source('Admin tokens', api.listAdminTokens, setTokens),
+  ])
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void load()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [load])
+
+  const act = (fn: () => Promise<unknown>, title: string) =>
+    run(async () => {
+      try {
+        setError('')
+        await fn()
+        notify({ title })
+        await load()
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    })
+
+  const { busy, run } = useOperation()
   const create = () =>
     run(async () => {
       if (!form || !canManage) return
@@ -197,218 +389,53 @@ export default function SettingsPage({
       value={(field) => field !== 'expiresAt' || access.can('constraints.update')}
     >
       <FormScope validation={validation}>
-        <div className="page-layout">
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-700">
-                <Settings2 aria-hidden="true" className="icon-feature" />
-              </span>
-              <div>
-                <h1 className="page-title">Settings</h1>
-                <p className="page-description mt-1 text-sm text-ink-muted">
-                  Gateway information, control-plane credentials and configuration workflows.
-                </p>
-              </div>
-            </div>
-            <button
-              className={btn}
-              disabled={loading || busy}
-              onClick={() => {
-                setError('')
-                void load()
-              }}
-            >
-              <RefreshCw
-                aria-hidden="true"
-                className={`icon-inline ${loading ? 'motion-spin' : ''}`}
-              />
-              Refresh list
-            </button>
-          </header>
-          <nav aria-label="Settings sections" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {(
-              [
-                ['overview', 'Overview', 'Gateway version, tenant and API reference', Server],
-                [
-                  'security',
-                  'Security & audit',
-                  'Invocation protection, capture and masking',
-                  ShieldCheck,
-                ],
-                ['credentials', 'API access', 'Control-plane tokens and their lifecycle', KeyRound],
-                ['configuration', 'Configuration', 'Export, preview and apply changes', Code2],
-              ] as const
-            ).map(([id, title, description, Icon]) => {
-              const SectionIcon = Icon
-              return (
-                <a
-                  key={id}
-                  href={`#settings-${id}`}
-                  className="surface-card panel-body block hover:border-accent-300"
-                >
-                  <SectionIcon className="icon-control mb-3 text-accent-700" aria-hidden="true" />
-                  <span className="block text-sm font-semibold">{title}</span>
-                  <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
-                    {description}
-                  </span>
-                </a>
-              )
-            })}
-          </nav>
-          {loading && <LoadingState label="Loading settings…" compact />}
+        <div className="layout-stack">
+          {loading && <LoadingState label="Loading tokens…" compact />}
           {readError && (
             <ErrorBox title="Saved data could not be loaded" onRetry={load} busy={loading}>
-              {readError}. Available data remains visible; some sections may be incomplete.
+              {readError}
             </ErrorBox>
           )}
           {error && <ErrorBox>{error}</ErrorBox>}
-          <section
-            id="settings-overview"
-            aria-label="Settings overview"
-            className="layout-stack scroll-mt-24"
-          >
-            <div>
-              <h2 className="section-title">Overview</h2>
-              <p className="section-description mt-1">Gateway status and integration reference.</p>
-            </div>
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              <SummaryTile
-                label="Gateway version"
-                value={info?.version ?? '—'}
-                detail="Last received gateway information"
-                icon={Server}
-              />
-              <SummaryTile
-                label="Configuration revision"
-                value={info?.configRevision ?? '—'}
-                detail="Saved control-plane revision"
-                icon={Code2}
-              />
-              <SummaryTile
-                label="Admin API tokens"
-                value={tokens.length}
-                detail="Loaded credential metadata"
-                icon={KeyRound}
-              />
-              <SummaryTile
-                label="Your role"
-                value={role[0].toUpperCase() + role.slice(1)}
-                detail={
-                  canManage
-                    ? 'Admin token management available'
-                    : 'Explicit credential permissions govern changes'
-                }
-                icon={Fingerprint}
-              />
-            </div>
-            <div className="grid items-start layout-grid xl:grid-cols-2">
-              <ServerPanel
-                title="Gateway information"
-                description="Version, tenant and saved configuration metadata"
-                icon={Server}
-              >
-                <dl className="divide-y divide-line panel-inset">
-                  <DetailRow label="Version">{info?.version ?? '—'}</DetailRow>
-                  <DetailRow label="Tenant">
-                    <span className="break-all font-mono">
-                      {info ? (info.tenantId ?? 'default') : '—'}
-                    </span>
-                  </DetailRow>
-                  <DetailRow label="Config revision">{info?.configRevision ?? '—'}</DetailRow>
-                  <DetailRow label="Signed-in role">{role}</DetailRow>
-                </dl>
-              </ServerPanel>
-              <ServerPanel
-                title="Control plane API"
-                description="OpenAPI 3.1 specification for this server version"
-                icon={Code2}
-                footer="Downloads use the authenticated control-plane API."
-              >
-                <div className="space-y-4 panel-body">
-                  <p className="text-xs leading-relaxed text-ink-muted">
-                    Manage upstream MCP servers, virtual servers and gateway configuration through
-                    the API. Download the specification for your integrations.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      className={btn}
-                      disabled={busy}
-                      onClick={() => void downloadSpec('json')}
-                    >
-                      <Download aria-hidden="true" className="icon-inline" />
-                      Download OpenAPI JSON
-                    </button>
-                    <button
-                      className={btn}
-                      disabled={busy}
-                      onClick={() => void downloadSpec('yaml')}
-                    >
-                      <Download aria-hidden="true" className="icon-inline" />
-                      Download OpenAPI YAML
-                    </button>
-                  </div>
-                </div>
-              </ServerPanel>
-            </div>
-          </section>
-          <section
-            id="settings-security"
-            aria-label="Security and audit settings"
-            className="layout-stack scroll-mt-24"
-          >
-            <div>
-              <h2 className="section-title">Security & audit</h2>
-              <p className="section-description mt-1">
-                Protect sensitive operations and control what the gateway records.
-              </p>
-            </div>
-            <ServerPanel
-              headingLevel={3}
-              title="Shared invocation services"
-              description="Verification and approval services available to upstreams"
-              icon={ShieldCheck}
-            >
-              <div className="panel-body flex flex-wrap items-center justify-between gap-4">
-                <p className="max-w-2xl text-sm text-ink-muted">
-                  Manage shared services here. Set invocation policies and local services on the
-                  upstream detail page.
-                </p>
-                <Link className={btn} to="/invocation-security">
-                  Manage shared services
-                </Link>
-              </div>
-            </ServerPanel>
-            <AuditSettingsPanel />
-            <AdmissionSettingsPanel />
-          </section>
-          <section
-            id="settings-credentials"
-            aria-label="Admin token management"
-            className="layout-stack scroll-mt-24"
-          >
+          <section aria-label="Admin token management" className="layout-stack">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h2 className="section-title">Admin API tokens</h2>
+                <h1 className="page-title">Admin API tokens</h1>
                 <p className="section-description mt-1 text-sm text-ink-muted">
                   Credentials for integrations that manage vMCP through the control-plane API.
                 </p>
               </div>
-              {canManage && (
+              <div className="flex flex-wrap gap-2">
                 <button
-                  className={primary}
-                  disabled={busy}
+                  className={btn}
+                  disabled={loading || busy}
                   onClick={() => {
-                    validation.reset()
-                    setForm({ slug: '', description: '', scope: 'read', expiresAt: '' })
+                    setError('')
+                    void load()
                   }}
                 >
-                  <Plus aria-hidden="true" className="icon-control" />
-                  New token
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`icon-inline ${loading ? 'motion-spin' : ''}`}
+                  />
+                  Refresh list
                 </button>
-              )}
+                {canManage && (
+                  <button
+                    className={primary}
+                    disabled={busy}
+                    onClick={() => {
+                      validation.reset()
+                      setForm({ slug: '', description: '', scope: 'read', expiresAt: '' })
+                    }}
+                  >
+                    <Plus aria-hidden="true" className="icon-control" />
+                    New token
+                  </button>
+                )}
+              </div>
             </div>
             <ServerPanel
-              headingLevel={3}
               title="Stored tokens"
               description={`${tokens.length} saved credentials · secret values cannot be read back`}
               icon={KeyRound}
@@ -621,9 +648,6 @@ export default function SettingsPage({
               />
             </ServerPanel>
           </section>
-          <div id="settings-configuration" className="scroll-mt-24">
-            <GitOps />
-          </div>
           {selected && (
             <Modal size="wide" title={selected.slug} onClose={() => setSelected(null)}>
               <div className="layout-stack">

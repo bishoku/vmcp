@@ -69,7 +69,7 @@ export default function AdmissionSettingsPanel() {
     })
   return (
     <ServerPanel
-      title="Runtime protection"
+      title="Concurrent request limits"
       description="Concurrency limits per data-plane pod"
       icon={Gauge}
     >

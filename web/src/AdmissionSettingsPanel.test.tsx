@@ -52,7 +52,7 @@ test('unprivileged caller does not fetch settings', async () => {
   render(<AdmissionSettingsPanel />)
   await waitFor(() => expect(api.configurationAccess).toHaveBeenCalled())
   expect(api.admissionSettings).not.toHaveBeenCalled()
-  expect(screen.queryByText('Runtime protection')).toBeNull()
+  expect(screen.queryByText('Concurrent request limits')).toBeNull()
 })
 test('read permission does not allow editing', async () => {
   vi.spyOn(api, 'configurationAccess').mockResolvedValue({

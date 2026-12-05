@@ -185,7 +185,7 @@ function AuditEditor({
   }
   return (
     <ServerPanel
-      title={scope === 'global' ? 'Audit capture & masking' : 'Audit payload masking'}
+      title={scope === 'global' ? 'Recording and payload policies' : 'Audit payload masking'}
       description={
         scope === 'global'
           ? 'Durability, payload retention and global masking rules'

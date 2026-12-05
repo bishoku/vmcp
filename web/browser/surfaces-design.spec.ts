@@ -37,7 +37,7 @@ test('static cards keep a shared surface while interactive cards respond to poin
   page,
 }) => {
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/gateway')
   const panel = page.getByRole('region', { name: 'Gateway information', exact: true })
   await expect(panel).toHaveClass(/surface-card/)
   await expect(panel).toHaveCSS('background-color', 'rgb(255, 255, 255)')
@@ -72,7 +72,7 @@ test('mobile dialog surfaces retain elevation without overflow and state colors 
 }) => {
   const writes = await setup(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true }),
     frame = dialog.locator('.surface-dialog')

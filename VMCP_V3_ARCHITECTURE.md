@@ -389,6 +389,10 @@ Relax modda her bağımlılık çağrısı ayrı bir işlem kimliğiyle iki olay
 
 Plugin listesi, yükleme, sürüm özeti ve ayarlar ayrı adresler kullanır. Liste filtreleri URL içinde korunur. Sürüm özeti araçları, kullanım yerlerini, limitleri ve geçmişi gösterir. Composite upstream diğer upstream türleriyle aynı başlığı ve taslak kaydetme çubuğunu kullanır. Durum değişikliği kayıtta onay ister. Kapatma önce, açma eşlemelerden sonra uygulanır. İki ayrı yazma işlemi aynı transaction içinde değildir. Kısmi başarıda son kayıtlı revizyonla devam edilir. Bu değişiklikler yönetim ekranıyla sınırlıdır.
 
+## Yönetim ayarları
+
+Settings, kullanıcının okuyabildiği bölümleri iki grupta listeler. Her bölümün ayrı adresi vardır. Yalnızca açılan bölümün verisi yüklenir. Token oluşturma ve ayrıntı inceleme gibi kısa işlemler aynı sayfadaki pencerelerde kalır. Audit kuralları ve konfigürasyon önizlemesi kendi sayfalarında düzenlenir. Mevcut kaydetme, yetki ve taslak koruma akışları kullanılır. Tool çalıştırma yolu değişmez.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.

@@ -288,14 +288,7 @@ function Application() {
                       </ConfigurationRoute>
                     }
                   />
-                  <Route
-                    path="/settings"
-                    element={
-                      <ConfigurationRoute>
-                        <SettingsPage role={me.role} />
-                      </ConfigurationRoute>
-                    }
-                  />
+                  <Route path="/settings/*" element={<SettingsPage role={me.role} />} />
                   <Route
                     path="/access"
                     element={

@@ -39,7 +39,7 @@ test('settings helper previews both payloads using unsaved global rules on mobil
       return route.fulfill({ json: { version: 'test', configRevision: 1 } })
     return route.fulfill({ json: { items: [] } })
   })
-  await page.goto('/settings')
+  await page.goto('/settings/audit')
   await page.getByLabel('Admin token').fill('test')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByRole('button', { name: 'Add masking rule', exact: true }).click()

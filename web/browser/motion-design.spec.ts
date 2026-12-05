@@ -37,7 +37,7 @@ test('shared motion animates overlays locally and dismissal restores focus witho
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   const open = page.getByRole('button', { name: 'New token', exact: true })
   // Hold the real entrance animation so even slow runners can sample its first frame.
   const pauseEntry = await page.addStyleTag({
@@ -91,11 +91,11 @@ test('mobile reduced motion disables overlays, loading and flow transitions, inc
   const responseReady = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/api/v1/info', async (route) => {
+  await page.route('**/api/v1/admin-tokens', async (route) => {
     await responseReady
-    await route.fulfill({ json: { version: 'test', configRevision: 1 } })
+    await route.fulfill({ json: { items: [] } })
   })
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   const spinner = page.locator('.motion-spin:visible').first()
   await expect(spinner).toBeVisible()
   await expect(spinner).toHaveCSS('animation-name', 'none')

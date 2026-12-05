@@ -76,7 +76,7 @@ test('page gutters and section rhythm stay consistent across desktop, tablet and
     }
   }
   await page.setViewportSize({ width: 1280, height: 1000 })
-  await page.goto('/settings')
+  await page.goto('/settings/gateway')
   const panel = page.getByRole('region', { name: 'Control plane API', exact: true })
   const header = panel.locator('.panel-header'),
     body = panel.locator('.panel-body'),
@@ -87,7 +87,7 @@ test('page gutters and section rhythm stay consistent across desktop, tablet and
     animations: 'disabled',
   })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/settings')
+  await page.goto('/settings/gateway')
   await page
     .getByRole('region', { name: 'Gateway information', exact: true })
     .scrollIntoViewIfNeeded()
@@ -102,7 +102,7 @@ test('mobile modal insets preserve useful form width and one vertical content sc
 }) => {
   await setup(page)
   await page.setViewportSize({ width: 320, height: 844 })
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   const frame = dialog.locator('section').first()

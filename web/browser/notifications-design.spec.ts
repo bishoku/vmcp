@@ -74,7 +74,7 @@ test('copy toast remains interactive in native modal, keeps secrets private and 
       value: { writeText: async () => {} },
     }),
   )
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await form.getByLabel('Name', { exact: true }).fill('release-agent')

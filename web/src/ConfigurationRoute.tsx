@@ -13,19 +13,12 @@ export function ConfigurationRoute({ children }: { children: ReactNode }) {
         ? '/teams'
         : root === 'identities'
           ? '/identity-bindings'
-          : root === 'settings'
-            ? '/admin-tokens'
-            : '/' + root
+          : '/' + root
   const slug = ['upstreams', 'virtual-servers'].includes(root)
     ? location.pathname.split('/')[2]
     : undefined
   const probe = slug && slug !== 'new' ? path + '/' + slug : path
-  const alternatives =
-    root === 'settings'
-      ? ['/admin-tokens', '/info', '/audit-settings', '/export']
-      : root === 'ownership'
-        ? ['/teams', '/projects', '/tool-grants']
-        : [probe]
+  const alternatives = root === 'ownership' ? ['/teams', '/projects', '/tool-grants'] : [probe]
   const result = useConfigurationChecks(
     slug === 'new'
       ? [

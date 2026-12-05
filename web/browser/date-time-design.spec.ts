@@ -153,7 +153,7 @@ test('token expiry errors stay linked to the input and explicit clearing removes
       },
     })
   })
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await dialog.getByLabel('Name', { exact: true }).fill('pipeline')
