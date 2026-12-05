@@ -29,11 +29,9 @@ There is no local spill file. Database pool exhaustion, database disk-full and d
 
 ## V3 journal writes
 
-On fresh v3 installations, statement triggers check all inserted tenants and
-resource domains before commit. Skipped IDs still require the replay digest
-check in the journal writer. A raw conflict that inserts nothing does not run
-row validation on the skipped candidate. Earlier development databases retain
-their original triggers until reprovisioned from the current baseline.
+Tenant and historical resource checks remain row triggers. A statement-level
+variant reduced nested executions but showed worse strict tail latency in
+local comparisons. The writer still verifies the digest on skipped IDs.
 
 The event contains its immutable access classification, origin, tenant and
 configuration revision. The inspection view `audit_access_contexts` projects

@@ -1,5 +1,7 @@
 # Faz 3 ölçümleri
 
+[Son strict karşılaştırması ve sunucu içi ölçümler](PHASE3_COMPARISON.md) aşağıdaki ilk deneyleri tamamlıyor.
+
 ## İstek sırasında SQL
 
 Varsayılan relax modunda audit yazıcısının tek bağlantısını test boyunca

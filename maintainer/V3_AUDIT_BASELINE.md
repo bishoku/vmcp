@@ -18,8 +18,8 @@ Phase 2 requires a fresh database. The [first journal implementation](../docs/AU
 | Delivery and deletion | Preserve per-consumer receipts, late lower IDs, retry, expired leases and recoverable dead letters. Respect holds, incomplete operations and active delivery obligations during cleanup. | TestExporterRetryRestartRetentionAndLegalHold, TestExporterFindsLateCommittedLowerIDs, TestDeadLettersAndExpiredLeasesRemainRecoverable |
 
 These references are starting points for regression tests. A successful benchmark
-alone cannot prove the failure cases. Relax mode has weaker guarantees and must
-remain an explicit choice. PostgreSQL synchronous commit with fsync requires
+alone cannot prove the failure cases. Phase 3 made relax the default. Choose strict explicitly
+when dispatch and success must wait for durable evidence. PostgreSQL synchronous commit with fsync requires
 durable storage. Surviving primary loss depends on replication and failover policy.
 
 Keep [authorization freshness](../docs/AUTHORIZATION_CONSISTENCY.md) independent

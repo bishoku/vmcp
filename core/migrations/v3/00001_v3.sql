@@ -963,33 +963,26 @@ END $$;
 
 CREATE FUNCTION validate_audit_tenant() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- -- Check all newly stored evidence before commit. Skipped IDs are checked
- -- separately by verify_audit_replay against the complete prepared digest.
- IF EXISTS (SELECT 1 FROM inserted_events n WHERE n.access_class <> 'legacy'
-            AND n.tenant_id IS DISTINCT FROM (SELECT vmcp_tenant_id())) THEN
+ IF NEW.tenant_id IS DISTINCT FROM vmcp_tenant_id() THEN
   RAISE EXCEPTION 'audit context tenant does not match deployment' USING ERRCODE='23514';
  END IF;
- RETURN NULL;
+ RETURN NEW;
 END $$;
 
-CREATE FUNCTION validate_audit_domain() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION validate_audit_domain() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE e audit_resource_epochs; recorded_tenant text;
 BEGIN
- -- Both IDs are unique. Keep the lookup correlated to the small incoming
- -- set even when the journal is large. Closed epochs remain valid evidence.
- IF EXISTS (
-  SELECT 1 FROM inserted_domains d
-  WHERE NOT EXISTS (
-   SELECT 1 FROM audit_resource_epochs e JOIN audit_events a ON a.tenant_id=e.tenant_id
-   WHERE a.event_id=d.event_id AND a.access_class='resource'
-     AND e.epoch_id=d.epoch_id AND e.resource_kind=d.resource_kind AND e.resource_id=d.resource_id
-     AND e.project_id IS NOT DISTINCT FROM d.project_id
-     AND e.owner_team_id IS NOT DISTINCT FROM d.owner_team_id
-   OFFSET 0
-  )
- ) THEN
+ SELECT * INTO e FROM audit_resource_epochs WHERE epoch_id=NEW.epoch_id;
+ SELECT tenant_id INTO recorded_tenant FROM audit_events
+ WHERE event_id=NEW.event_id AND access_class='resource';
+ IF e.epoch_id IS NULL OR recorded_tenant IS NULL OR
+    e.tenant_id<>recorded_tenant OR e.resource_kind<>NEW.resource_kind OR e.resource_id<>NEW.resource_id OR
+    e.project_id IS DISTINCT FROM NEW.project_id OR e.owner_team_id IS DISTINCT FROM NEW.owner_team_id THEN
   RAISE EXCEPTION 'audit domain does not match its recorded epoch and tenant' USING ERRCODE='23514';
  END IF;
- RETURN NULL;
+ RETURN NEW;
 END $$;
 
 -- Initial configuration. IDs and timestamps are local to this installation.
@@ -1297,16 +1290,15 @@ CREATE TRIGGER agent_keys_bump AFTER INSERT OR DELETE OR UPDATE ON agent_keys FO
 CREATE TRIGGER audit_commit BEFORE INSERT ON audit_events
 FOR EACH STATEMENT EXECUTE FUNCTION require_audit_commit();
 
-CREATE TRIGGER audit_tenant AFTER INSERT ON audit_events
-REFERENCING NEW TABLE AS inserted_events FOR EACH STATEMENT EXECUTE FUNCTION validate_audit_tenant();
+CREATE TRIGGER audit_tenant BEFORE INSERT ON audit_events
+FOR EACH ROW WHEN (NEW.access_class <> 'legacy') EXECUTE FUNCTION validate_audit_tenant();
 
 CREATE TRIGGER audit_event_immutable BEFORE UPDATE ON audit_events
 FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
 
 CREATE TRIGGER audit_access_domains_immutable BEFORE UPDATE ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
 
-CREATE TRIGGER audit_access_domains_validate AFTER INSERT ON audit_access_domains
-REFERENCING NEW TABLE AS inserted_domains FOR EACH STATEMENT EXECUTE FUNCTION validate_audit_domain();
+CREATE TRIGGER audit_access_domains_validate BEFORE INSERT ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION validate_audit_domain();
 
 CREATE TRIGGER audit_resource_epochs_protect BEFORE UPDATE ON audit_resource_epochs FOR EACH ROW EXECUTE FUNCTION protect_audit_epoch();
 

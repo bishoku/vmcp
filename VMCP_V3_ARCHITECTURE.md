@@ -1,6 +1,8 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — v3.0.0 için tasarım önerisi. Mevcut davranışın referansı `e492bec` (P2-A). Bu belge hedefleri, deneyleri ve henüz karara bağlanmamış seçenekleri ayırır. Faz 1 üretim davranışını değiştirmez.
+**Durum** — Faz 3 yazıcı değişiklikleri ve yerel karşılaştırma tamamlandı. Sonraki
+geliştirme alanı Faz 4 okuma ve işletim çalışmaları. İlk referans `e492bec` (P2-A). Güncel
+sonuçlar [Faz 3 değerlendirmesinde](#faz-3-yerel-çıkış-değerlendirmesi).
 
 [Faz 1 takibi](https://github.com/bishoku/vmcp/issues/180) · [Referans sonuçlar](benchmark/audit/README.md) · [Kabul koşulları](maintainer/V3_AUDIT_BASELINE.md)
 
@@ -41,6 +43,8 @@ Deneyde tüm mevcut kalıcılık aşamaları korundu. Tek statement ile batch ya
 
 ## Tasarım kararı
 
+Şema strict modundaki kalıcılık sınırlarını gösterir. Varsayılan relax modunda yazıcı arka planda çalışır.
+
 ```text
 Virtual Server → erişim, kota, politika ve gerekiyorsa işlem onayı
        ↓
@@ -56,12 +60,14 @@ Kabul ve sonuç → sınırlı toplu yazıcı → PostgreSQL audit günlüğü
 
 ### Kalıcılık sınırları
 
-- Strict varsayılandır. Kabul kalıcı olmadan korunan işlem gönderilemez. Sonuç kalıcı olmadan başarı dönülemez. İki aşama arasında veritabanı transaction'ı açık tutulmaz.
+Aşağıdaki kalıcılık koşulları strict için geçerlidir.
+
+- Kabul kalıcı olmadan korunan işlem gönderilemez. Sonuç kalıcı olmadan başarı dönülemez. İki aşama arasında veritabanı transaction'ı açık tutulmaz.
 - Kabul kaydı yalnızca kabulü kanıtlar. Sonuçsuz kayıt yürüyen veya sonucu bilinmeyen işlemdir. Crash ya da kaybolan commit yanıtı otomatik tool tekrarına neden olamaz. Sabit kimlikle yalnızca kanıt yazımı güvenle tekrarlanabilir.
 - Sonuç yazımı istemci iptalinden bağımsız, süre sınırlı çalışır. Başarısızlıkta ilgili protokolün mevcut hata sözleşmesi ve korelasyon kimliği korunur.
-- Basit REST'te virtual ve upstream olayları uygun olduğunda aynı kalıcılık aşamasında gruplanabilir. Her sınırın kimliği, görünürlüğü, maskelemesi ve hata bilgisi ayrı kalır. Hazırlık hatası, gönderim, HTTP sonucu ve nihai tool sonucu ayırt edilir.
+- Basit REST'te virtual ve upstream kanıtları ayrı kalır. Yazıcı aynı anda hazır olan kayıtları gruplayabilir. Her sınırın kimliği, görünürlüğü, maskelemesi ve hata bilgisi ayrı kalır. Hazırlık hatası, gönderim, HTTP sonucu ve nihai tool sonucu ayırt edilir.
 - Upstream kanıtının daha erken kalıcı olması gerekiyorsa ara commit korunur. Birleştirme için aradaki crash senaryosunda kanıt eşdeğerliği gösterilmelidir. Approval rezervasyonu, tekrar koruması, bağımsız alt işlemler, streaming teslimi ve yönetim mutasyonlarının transaction sınırları ayrı değerlendirilir.
-- Strict mod kapasite veya kalıcılık hatasında sessizce daha zayıf moda geçmez. Best effort açık tercihtir. Yalnızca kabulü senkron yazan ara mod ayrı bir ürün kararıdır.
+- Strict mod kapasite veya kalıcılık hatasında sessizce daha zayıf moda geçmez. Yalnızca kabulü senkron yazan ara mod ayrı bir ürün kararıdır.
 
 ### Faz 2 uygulaması
 
@@ -136,7 +142,7 @@ Yerel doğrulamada PostgreSQL ve Redis ile Go race testleri, SDK uyumluluk
 matrisi, SQL bütçeleri ve auditbench etiketli go vet geçti. Kritik testler dört
 kez tekrarlandı. Helm testleri, Compose doğrulaması, web biçim kontrolleri,
 lint, build ve 35 audit arayüz testi geçti. Kafka, RabbitMQ ve WireMock
-gerektiren beş test atlandı. Doygunluk deneyindeki kayıp aşağıda ayrıca kayıtlı.
+gerektiren beş test geçici servislerle geçti. Doygunluk deneyindeki kayıp aşağıda ayrıca kayıtlı.
 
 [Faz 3 sıcak yol sonuçları](benchmark/audit/PHASE3.md) varsayılan mod,
 havuz izolasyonu, kuyruk baskısı, içerik sıkıştırması ve ortak metadata
@@ -162,8 +168,56 @@ saklandı. 12744 gövde atlandı. Normal yükte ve strict kontrolünde gövde
 kaybı olmadı. Bu sonuç kalıcılık garantisi vermez. Metadata da sığmazsa,
 veritabanı uzun süre yazamazsa veya süreç kapanırsa olay kaybı hâlâ mümkün.
 
-Faz açık. Uzak PostgreSQL, uzun süreli doygunluk, gerçekçi kimlik ve içerik
-dağılımları, çok node ve işletim eşikleri ayrıca doğrulanmalı.
+### Faz 3 yerel çıkış değerlendirmesi
+
+[Faz 1 karşılaştırması ve PostgreSQL ölçümleri](benchmark/audit/PHASE3_COMPARISON.md)
+aynı strict yüklerini ve tetikleyici maliyetini ayrı gösteriyor. Isınmış seri
+çağrıda oturumlu SQL bütçesi içerik kapalı/açık için 3/5, oturumsuz için
+2/4. Relax ön planda sırasıyla 1 ve 0 SQL kullanıyor. Arka plan yazımları
+ayrıca sürüyor. Virtual Server ve upstream kabul ve sonuçlarını birleştirmiyoruz.
+Aradaki bir süreç kaybında hangi işlemin gönderilmiş olabileceğini ayırt etmek
+ve bağımsız erişim kapsamlarını korumak gerekiyor.
+
+- Strict grupları en fazla 64 olay ve yaklaşık 2 MiB ile sınırlı. Kuyruk
+  bütçesine sığan tek büyük olay ayrı yazılabiliyor.
+- Her iki yazıcı da hatalı veriyi grubu ikiye bölerek ayırıyor. Ortak bir
+  veritabanı hatasında bölme duruyor. Relax yalnızca çözülemeyenleri bekletiyor.
+- Tenant ve geçmiş sahiplik doğrulamasını satır bazında koruduk. İlk v3 SQL
+  dosyasında bu iki hataya açık bir kısıt ihlali kodu verdik. Yazıcı önceki
+  geliştirme kurulumlarının hata mesajlarını da tanır. Ek migration yok.
+- İki düzlem aynı sayaçları yayımlıyor. [Alarm rehberi](docs/AUDIT_OPERATIONS.md)
+  gövde atlama, olay kaybı, engellenen kabul ve doğrulanamayan sonucu ayırıyor.
+
+**Toplu doğrulama deneyi.** Bir erişim kaydı olan 64 olayda tek istemci
+SQL ve tek commit korunurken PostgreSQL içinde ölçülen ifade sayısı 321'den
+132'ye indi. Ancak saniyede 1200 çağrıda üç kısa eşleştirmenin tamamında
+strict p99 arttı. Medyan 20,86 ms'den 29,12 ms'ye çıktı. İlk 60 saniyelik
+eşleştirmede de artış görüldü. Ters sırada p99 benzerdi. Satır bazlı koşuda
+yük üreticisi 8 isteği gönderemediği için test başarısız sayıldı. Gönderilen
+71992 çağrının tüm kayıtları doğrulandı. Toplu sürümde tutarlı bir gecikme
+kazancı göremediğimiz için deneysel tetikleyiciyi çıkardık.
+Son kodla 60 saniyelik tekrarda
+72000 çağrının tamamı geçti. p99 20,09 ms oldu. Yeni bir denemede kuyruk,
+commit ve disk gecikmelerini birlikte izlemek gerekir.
+
+Son relax kontrolünde 1200 çağrı/sn yükte 12000 çağrı eksiksiz tamamlandı.
+p99 2,00 ms oldu. Rastgele 128 KiB yükte ısınma dahil 21804 metadata
+kaydı korundu. 5580 gövde atlandı ve işaretlendi. Olay kaybı gözlenmedi.
+
+Gerçekçi kimlik ve içerik dağılımları, uzak PostgreSQL, çok düğüm,
+uzun doygunluk, arıza tatbikatları ve alarm eşiklerinin kalibrasyonu sürüm
+öncesinde açık. Yerel sonuçlar üretim kapasitesi taahhüdü vermiyor.
+
+### Faz 4 başlangıç sırası
+
+1. Büyük bir günlükte liste, filtre, sayfalama ve ilişkili işlem sorgularının
+   SQL sayısını, sorgu planlarını ve p95/p99 değerlerini ölç. Eşzamanlı yazıcı
+   gecikmesini de kaydet. İndeks kararında yazım ve WAL maliyetini hesaba kat.
+2. Ekip devri, yetki iptali ve eksik erişim bağlamında liste, detay, gövde ve
+   dışa aktarma görünürlüğünü karşılaştır. Gövde atlama ve süre dolumunu ayır.
+3. Devam eden yazımlar altında geç commit, export makbuzları, legal hold,
+   saklama ve anahtar rotasyonunu birlikte sına. Arşivden yeniden oluşturmayı
+   ve gecikme sınırlarını doğrula.
 
 ## Geliştirme akışı
 

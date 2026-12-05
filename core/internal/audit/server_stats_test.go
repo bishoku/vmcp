@@ -73,7 +73,7 @@ func TestJournalServerWork(t *testing.T) {
 		// The preceding snapshot and the second forced flush each commit once.
 		delta := sample{after.commits - before.commits - 2, after.outer - before.outer, after.nested - before.nested, after.commitTrigger - before.commitTrigger, after.tenantTrigger - before.tenantTrigger, after.domainTrigger - before.domainTrigger}
 		t.Logf("events=%d %+v", n, delta)
-		if delta.commits != 1 || delta.outer != 1 || delta.nested == 0 || delta.commitTrigger != 1 || delta.tenantTrigger != 1 || delta.domainTrigger != 1 {
+		if delta.commits != 1 || delta.outer != 1 || delta.nested == 0 || delta.commitTrigger != 1 || delta.tenantTrigger != int64(n) || delta.domainTrigger != int64(n) {
 			t.Fatal("unexpected server work")
 		}
 	}
