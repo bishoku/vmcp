@@ -228,6 +228,7 @@
         },
         "auditMode": {
           "enum": [
+            "relax",
             "strict",
             "best_effort"
           ]

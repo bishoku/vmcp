@@ -73,6 +73,11 @@ docker compose -f deploy/docker-compose.yml --profile redis up -d
 
 ## V3 installation boundary
 
+Both planes now default to asynchronous `relax` audit. Configure `strict`
+explicitly if dispatch must wait for durable admission or configuration
+changes must commit with their audit records. Stored audit policy takes
+precedence over the deployment setting. See [Audit durability](AUDIT_DURABILITY.md).
+
 V3 starts a new installation. There is no automatic upgrade, import or downgrade
 between v2 and v3. Never reuse a v2 database, Compose volume or bundled Helm
 PostgreSQL volume. Changing only the schema or search path is insufficient.

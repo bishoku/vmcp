@@ -31,7 +31,8 @@ All configuration is through environment variables. Durations use Go syntax (`30
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VMCP_AUDIT_MODE` | `strict` | `strict` persists tool admission before dispatch; `best_effort` permits queue loss and does not provide complete audit coverage. Control-plane administrative audit is always strict |
+| `VMCP_AUDIT_MODE` | `relax` | Both planes queue audit asynchronously by default. Records can be lost. Use `strict` for durable admission and atomic configuration audit. Explicit stored policy overrides the environment. `best_effort` aliases `relax`. |
+| `VMCP_DB_AUDIT_CONNS` | `0` | Data plane only. Share the pool at zero, or reserve 1–2 connections within the existing maximum for journal writes. Leave at least two general connections. |
 | `VMCP_AUTH_MAX_STALE` | `30s` | Maximum age of successfully confirmed authorization configuration; positive Go duration. Stale MCP requests return 503 |
 | `VMCP_DP_ADDR` | `:8080` | Listen address |
 | `VMCP_ALLOWED_ORIGINS` | empty | Comma-separated exact browser origins for MCP POST/GET/DELETE, e.g. `https://agent.example`; no paths. Empty denies all supplied Origins. Native clients may omit Origin |

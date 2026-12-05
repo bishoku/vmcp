@@ -160,3 +160,11 @@ test('Omni model egress grants are independent of CP/DP grants',()=>{
   assert.match(render({omni:{...omni,[source]:{VMCP_EGRESS_ALLOW_CIDRS:value}}},[],false),/chart-managed/);
  }
 });
+
+test('both planes inherit relax and accept an explicit strict override',()=>{
+ for(const mode of ['relax','strict']){
+  const docs=render(mode==='strict'?{runtime:{auditMode:mode}}:{});
+  const modes=deployments(docs).flatMap(d=>env(d).filter(e=>e.name==='VMCP_AUDIT_MODE').map(e=>e.value));
+  assert.deepEqual(modes,[mode,mode]);
+ }
+});

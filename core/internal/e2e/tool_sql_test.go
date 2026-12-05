@@ -70,14 +70,18 @@ func TestToolCallSQLBudget(t *testing.T) {
 	e.exec(t, `INSERT INTO agent_key_servers(agent_key_id,virtual_server_id) SELECT k.id,v.id FROM agent_keys k CROSS JOIN virtual_servers v WHERE k.slug='budget-key' AND v.slug='budget'`)
 	// Warm v3 ceilings include one append per strict evidence boundary.
 	for _, profile := range []struct {
-		name, modern                               string
+		name, modern, mode                         string
 		capture                                    bool
 		restSQL, restAcquires, mcpSQL, mcpAcquires int64
 	}{
-		{"session", "0", false, 3, 3, 3, 3},
-		{"session-capture", "0", true, 5, 5, 5, 5},
-		{"stateless", "1", false, 2, 2, 2, 2},
-		{"stateless-capture", "1", true, 4, 4, 6, 6},
+		{"session", "0", "strict", false, 3, 3, 3, 3},
+		{"session-capture", "0", "strict", true, 5, 5, 5, 5},
+		{"stateless", "1", "strict", false, 2, 2, 2, 2},
+		{"stateless-capture", "1", "strict", true, 4, 4, 6, 6},
+		{"default-session", "0", "", false, 1, 1, 1, 1},
+		{"default-session-capture", "0", "", true, 1, 1, 1, 1},
+		{"default-stateless", "1", "", false, 0, 0, 0, 0},
+		{"default-stateless-capture", "1", "", true, 0, 0, 0, 0},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			t.Setenv("VMCP_MCP_20260728", profile.modern)
@@ -85,7 +89,7 @@ func TestToolCallSQLBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			snap.Audit.Mode = "strict"
+			snap.Audit.Mode = profile.mode
 			for _, scope := range []string{"virtual", "upstream"} {
 				snap.Audit.Scopes[scope] = audit.Capture{Request: profile.capture, Response: profile.capture}
 			}
@@ -99,8 +103,39 @@ func TestToolCallSQLBudget(t *testing.T) {
 			defer pool.Close()
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 			ctx, cancel := context.WithCancel(e.ctx)
-			recorder := audit.NewRuntime(ctx, pool, e.syncer.Box, log, "strict")
-			defer func() { cancel(); <-recorder.Done() }()
+			// Hold the only journal connection in default mode. Calls must finish
+			// without waiting for a write. Count foreground SQL separately, then
+			// release the connection and require a clean drain.
+			journal := pool
+			var held *pgxpool.Conn
+			if profile.mode == "" {
+				cfg := e.pool.Config()
+				cfg.MaxConns = 1
+				cfg.MinConns = 0
+				journal, err = pgxpool.NewWithConfig(e.ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer journal.Close()
+				held, err = journal.Acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			recorder := audit.NewRuntime(ctx, journal, e.syncer.Box, log, "")
+			defer func() {
+				if held != nil {
+					if recorder.Stats().Pending == 0 {
+						t.Error("expected queued audit evidence")
+					}
+					held.Release()
+				}
+				cancel()
+				<-recorder.Done()
+				if s := recorder.Stats(); s.Dropped != 0 || s.Pending != 0 {
+					t.Errorf("audit drain: %+v", s)
+				}
+			}()
 			recorder.SetSettings(snap.Audit)
 			sessions := virtual.NewManager()
 			tracked := &budgetSessions{PGSessionStore: virtual.PGSessionStore{Pool: pool}}
@@ -145,7 +180,11 @@ func TestToolCallSQLBudget(t *testing.T) {
 						refresh = max(0, tracked.loads.Load()-loads-1)
 					}
 					t.Logf("%s SQL=%d acquires=%d session refreshes=%d", tc.name, sql, acquires, refresh)
-					if sql <= 0 || acquires <= 0 || sql > tc.maxSQL+refresh || acquires > tc.maxAcquires+refresh {
+					minimum := int64(1)
+					if profile.mode == "" && profile.modern == "1" {
+						minimum = 0
+					}
+					if sql < minimum || acquires < minimum || sql > tc.maxSQL+refresh || acquires > tc.maxAcquires+refresh {
 						t.Fatalf("%s SQL=%d acquires=%d, budget %d/%d plus %d session refreshes", tc.name, sql, acquires, tc.maxSQL, tc.maxAcquires, refresh)
 					}
 				}

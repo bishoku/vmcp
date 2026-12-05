@@ -42,7 +42,7 @@ runtime:
     viewerGroups: []
   agentOIDC: {issuer: "", discoveryURL: "", audience: "", algorithms: [RS256, ES256]}
   auditRetentionDays: 90
-  auditMode: strict
+  auditMode: relax
   authorizationMaxStale: 30s
   drainTimeout: 75s
 # Shared defaults can be overridden independently on each component.

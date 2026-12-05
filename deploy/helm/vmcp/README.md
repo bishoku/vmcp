@@ -1,5 +1,11 @@
 # vMCP Helm chart
 
+Both planes inherit `runtime.auditMode` (default `relax`) unless a stored audit
+policy selects a mode. Relax can lose queued records, including administrative
+changes. Select `strict` for durable admission. To isolate data-plane journal
+connections within the existing pool budget, set `dataPlane.env.VMCP_DB_AUDIT_CONNS`
+to the string `"1"` or `"2"`. Leave at least two general connections.
+
 > **V3 requires a separate empty database.** Upgrade procedures do not cross
 > the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
 > Follow the [v3 installation instructions](../../../docs/Deployment.md#v3-installation-boundary).

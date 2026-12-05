@@ -16,6 +16,7 @@
 {{- end }}
 {{- if eq $c "control-plane" }}
 {{ include "vmcp.secretEnv" (dict "root" $r "id" "admin-token" "source" $v.credentials.adminToken "env" "VMCP_ADMIN_TOKEN") }}
+- {name: VMCP_AUDIT_MODE, value: {{ $v.runtime.auditMode | quote }}}
 - {name: VMCP_CP_ADDR, value: ":8081"}
 - {name: VMCP_AUDIT_RETENTION_DAYS, value: {{ $v.runtime.auditRetentionDays | quote }}}
 {{- with $v.runtime.oidc }}

@@ -207,3 +207,35 @@ func TestBoundOwnershipSQLAndBatchTelemetry(t *testing.T) {
 		t.Fatalf("batch template=%v, SQLSTATE=%v", sawTemplate, sawError)
 	}
 }
+
+func TestDataPoolIsolation(t *testing.T) {
+	url := testdb.New(t)
+	t.Setenv("VMCP_DB_MAX_CONNS", "3")
+	t.Setenv("VMCP_DB_MIN_CONNS", "2")
+	t.Setenv("VMCP_DB_AUDIT_CONNS", "2")
+	if _, _, err := DataPools(t.Context(), url); err == nil {
+		t.Fatal("oversubscribed budget")
+	}
+	t.Setenv("VMCP_DB_AUDIT_CONNS", "1")
+	main, writer, err := DataPools(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer main.Close()
+	defer writer.Close()
+	if main.Stat().MaxConns() != 2 || writer.Stat().MaxConns() != 1 || main.Config().MinConns+writer.Config().MinConns != 2 {
+		t.Fatal("connection budget changed")
+	}
+	for range 2 {
+		c, err := main.Acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Release()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := writer.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

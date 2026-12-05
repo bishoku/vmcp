@@ -232,8 +232,8 @@ func TestSaturatedJournalCanCompleteAdmittedWork(t *testing.T) {
 	}
 	busy := strictQueueBytes - outcomeReserveBytes
 	d.queuedBytes.Store(busy)
-	if _, err = d.Admit(ctx, Event{Method: "tools/call"}); err == nil {
-		t.Fatal("new admission consumed reserve")
+	if _, err = d.Admit(ctx, Event{Method: "tools/call"}); !errors.Is(err, errQueueFull) || d.Stats().BlockedAdmissions != 1 || d.Stats().FailedWrites != 1 {
+		t.Fatal("saturated admission must fail on its first attempt", err, d.Stats())
 	}
 	e.Status = "ok"
 	if err = d.Complete(ctx, e); err != nil {
@@ -256,5 +256,64 @@ func TestQueueAccountsForRetainedBytes(t *testing.T) {
 	e.ConversationGroupID = "group"
 	if eventQueueBytes(e)-base != 8192+10 {
 		t.Fatal("retained bytes missing from queue accounting")
+	}
+}
+
+// Hold every connection so the first flush cannot acknowledge its admission.
+// A second wave must queue, then complete without losing or duplicating evidence.
+func TestStrictQueueUnderPoolPressure(t *testing.T) {
+	pool := batchDatabase(t)
+	d := NewDurable(pool, nil)
+	var release []func()
+	defer func() {
+		for _, f := range release {
+			f()
+		}
+	}()
+	for range pool.Stat().MaxConns() {
+		c, err := pool.Acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = append(release, c.Release)
+	}
+	const calls = 16
+	done := make(chan error, calls)
+	for range calls {
+		go func() {
+			e, err := d.Admit(t.Context(), Event{Method: "tools/call"})
+			if err == nil {
+				e.Status = "ok"
+				err = d.Complete(t.Context(), e)
+			}
+			done <- err
+		}()
+	}
+	waitAudit(t, func() bool {
+		d.batchMu.Lock()
+		defer d.batchMu.Unlock()
+		return d.dequeued.Load()+int64(len(d.pendingBatch)) == calls
+	})
+	select {
+	case err := <-done:
+		t.Fatal("returned before storage was available", err)
+	default:
+	}
+	for _, f := range release {
+		f()
+	}
+	release = nil
+	for range calls {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := d.Stats()
+	if s.Dequeued != 2*calls || s.Batches == 0 || s.QueueWaitNanos <= 0 || s.PendingBytes != 0 || s.FailedOutcomes != 0 {
+		t.Fatalf("pressure counters: %+v", s)
+	}
+	var n int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_events a JOIN audit_events o USING(operation_id) WHERE a.stage='admission' AND o.stage='outcome'").Scan(&n); err != nil || n != calls {
+		t.Fatal(n, err)
 	}
 }

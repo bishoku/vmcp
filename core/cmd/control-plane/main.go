@@ -51,6 +51,10 @@ func run(sdk *telemetry.SDK) error {
 	gate.Supervisor = supervisor
 	ctx = lifecycle.WithSupervisor(ctx, supervisor)
 
+	mode, err := audit.DeploymentMode(os.Getenv("VMCP_AUDIT_MODE"))
+	if err != nil {
+		return err
+	}
 	dbURL, err := config.MustEnv("VMCP_DATABASE_URL")
 	if err != nil {
 		return err
@@ -111,6 +115,7 @@ func run(sdk *telemetry.SDK) error {
 		return errors.New("invalid VMCP_TRUSTED_PROXIES: " + err.Error())
 	}
 	api := &controlplane.Server{
+		AuditMode:      mode,
 		OIDC:           provider,
 		Store:          &store.Store{Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
 		AdminToken:     adminToken,

@@ -97,7 +97,10 @@ type Writer struct {
 const (
 	bufferSize = 4096
 	batchSize  = 200
-	flushEvery = time.Second
+	// Flush large captures before the group consumes the queue budget.
+	// A single final event may take a group over this soft threshold.
+	batchTargetBytes = 2 << 20
+	flushEvery       = time.Second
 )
 
 // NewWriter starts the background flusher; stop it by cancelling ctx, then wait on Done.
@@ -139,7 +142,7 @@ func (w *Writer) RecordContext(ctx context.Context, e Event) {
 	}
 	size := eventQueueBytes(e)
 	if w.pendingBytes.Load()+size > 32<<20 {
-		w.dropped.Add(1)
+		w.dropFull("bytes")
 		return
 	}
 	w.pendingBytes.Add(size)
@@ -150,9 +153,13 @@ func (w *Writer) RecordContext(ctx context.Context, e Event) {
 	default:
 		w.pending.Add(-1)
 		w.pendingBytes.Add(-size)
-		if n := w.dropped.Add(1); n == 1 || n%1000 == 0 {
-			w.log.Warn("best-effort audit buffer full", "dropped_total", n)
-		}
+		w.dropFull("events")
+	}
+}
+
+func (w *Writer) dropFull(limit string) {
+	if n := w.dropped.Add(1); w.log != nil && (n == 1 || n%1000 == 0) {
+		w.log.Warn("best-effort audit buffer full", "limit", limit, "dropped_total", n)
 	}
 }
 
@@ -169,6 +176,12 @@ func (w *Writer) run(ctx context.Context) {
 	t := time.NewTicker(flushEvery)
 	defer t.Stop()
 	batch := make([]Event, 0, batchSize)
+	var batchBytes int64
+	add := func(e Event) {
+		batch = append(batch, e)
+		batchBytes += eventQueueBytes(e)
+	}
+	full := func() bool { return len(batch) >= batchSize || batchBytes >= batchTargetBytes }
 	markedPermanent := false
 	write := w.write
 	if write == nil {
@@ -196,11 +209,10 @@ func (w *Writer) run(ctx context.Context) {
 		}
 		w.mu.Lock()
 		w.pending.Add(-int64(len(batch)))
-		for _, e := range batch {
-			w.pendingBytes.Add(-eventQueueBytes(e))
-		}
+		w.pendingBytes.Add(-batchBytes)
 		clear(batch)
 		batch = batch[:0]
+		batchBytes = 0
 		markedPermanent = false
 		if w.pending.Load() == 0 {
 			w.oldest.Store(0)
@@ -251,6 +263,10 @@ func (w *Writer) run(ctx context.Context) {
 						w.mu.Lock()
 						w.pending.Add(-int64(dropped))
 						batch = kept
+						batchBytes = 0
+						for _, e := range kept {
+							batchBytes += eventQueueBytes(e)
+						}
 						if w.pending.Load() == 0 {
 							w.oldest.Store(0)
 						}
@@ -282,10 +298,10 @@ func (w *Writer) run(ctx context.Context) {
 		final, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
 		for {
-			for len(batch) < batchSize {
+			for !full() {
 				select {
 				case e := <-w.ch:
-					batch = append(batch, e)
+					add(e)
 				default:
 					goto flushFinal
 				}
@@ -309,8 +325,8 @@ func (w *Writer) run(ctx context.Context) {
 			shutdown()
 			return
 		case e := <-w.ch:
-			batch = append(batch, e)
-			if len(batch) < batchSize {
+			add(e)
+			if !full() {
 				continue
 			}
 		case <-t.C:

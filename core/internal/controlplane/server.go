@@ -34,6 +34,7 @@ const (
 
 // Server is the control plane HTTP API.
 type Server struct {
+	AuditMode      string
 	Metrics        *telemetry.Registry
 	Store          *store.Store
 	AdminToken     string

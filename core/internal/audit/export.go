@@ -241,7 +241,7 @@ func (e *Exporter) freeze(ctx context.Context, claim *exportClaim, lease string)
 		}
 		var content json.RawMessage
 		if len(cipher) > 0 {
-			content, err = e.Box.OpenBound(cipher, id, "audit.payload")
+			content, err = OpenPayload(e.Box, id, cipher)
 			if err != nil {
 				return nil, errors.New("audit payload decryption failed")
 			}

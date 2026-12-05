@@ -97,7 +97,7 @@ func (s Settings) Validate() error {
 	if s.RetentionDays < 1 || s.RetentionDays > 3650 {
 		return errors.New("retentionDays must be 1-3650")
 	}
-	if s.MaxPayloadBytes < 256 || s.MaxPayloadBytes > 1<<20 {
+	if s.MaxPayloadBytes < 256 || s.MaxPayloadBytes > maxCaptureBytes {
 		return errors.New("maxPayloadBytes must be 256-1048576")
 	}
 	for scope := range s.Scopes {

@@ -179,7 +179,7 @@ func (*payloadPublisher) Close() {}
 func TestPayloadExportStableAcrossRetryAndExpiry(t *testing.T) {
 	r, _ := payloadRuntime(t)
 	ctx := context.Background()
-	e, err := r.Admit(ctx, Event{Scope: "virtual", RawPayload: []byte(`{"email":"a@example.com","token":"never-export","content":[{"type":"text","text":"{\"token\":\"never-export\"}"}]}`)})
+	e, err := r.Admit(ctx, Event{Scope: "virtual", RawPayload: []byte(`{"padding":"` + string(bytes.Repeat([]byte("x"), 8192)) + `","email":"a@example.com","token":"never-export","content":[{"type":"text","text":"{\"token\":\"never-export\"}"}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,5 +231,91 @@ func TestPayloadExportStableAcrossRetryAndExpiry(t *testing.T) {
 	var saved []byte
 	if err = r.Strict.Pool.QueryRow(ctx, `SELECT envelope FROM audit_deliveries WHERE consumer='payload-test' AND event_id=$1`, e.EventID).Scan(&saved); err != nil || len(saved) != 0 {
 		t.Fatal("delivered payload snapshot retained", err)
+	}
+}
+
+func TestDeploymentModeAndPolicyOverride(t *testing.T) {
+	for raw, want := range map[string]string{"": "relax", "best_effort": "relax", "relax": "relax", "strict": "strict"} {
+		mode, err := DeploymentMode(raw)
+		if err != nil || mode != want {
+			t.Fatal(raw, mode, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		r := NewRuntime(ctx, nil, nil, slog.Default(), raw)
+		pinned := r.Pin(Event{})
+		if pinned.Mode != want || r.Stats().Mode != want {
+			t.Fatal(raw)
+		}
+		s := DefaultSettings()
+		s.Mode = "strict"
+		if want == "strict" {
+			s.Mode = "relax"
+		}
+		r.SetSettings(s)
+		if r.Pin(Event{}).Mode != s.Mode || r.Pin(pinned).Mode != want {
+			t.Fatal("mode changed in flight")
+		}
+		cancel()
+		<-r.Done()
+	}
+	if _, err := DeploymentMode("strcit"); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+}
+
+func TestPayloadCodecCompatibilityAndBounds(t *testing.T) {
+	box, err := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(raw []byte) []byte {
+		c, err := box.SealBound(raw, "event", "audit.payload")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	raw := append(append([]byte{'"'}, bytes.Repeat([]byte("a"), maxCaptureBytes-2)...), '"')
+	packed := packPayload(raw)
+	if len(packed) >= len(raw) {
+		t.Fatal("expected smaller frame")
+	}
+	for _, v := range [][]byte{raw, packed} {
+		c := seal(v)
+		out, err := OpenPayload(box, "event", c)
+		if err != nil || !bytes.Equal(raw, out) {
+			t.Fatal("round trip failed", err)
+		}
+		if _, err := OpenPayload(box, "other", c); err == nil {
+			t.Fatal("wrong event accepted")
+		}
+		c[len(c)-1] ^= 1
+		if _, err := OpenPayload(box, "event", c); err == nil {
+			t.Fatal("corruption accepted")
+		}
+	}
+	for _, v := range [][]byte{packed[:len(packed)-1], []byte("\x00unknown"), packPayload(append(raw, ' '))} {
+		if _, err := OpenPayload(box, "event", seal(v)); err == nil {
+			t.Fatal("invalid frame accepted")
+		}
+	}
+}
+
+func TestCompressedCapturePreservesMaskedEvidence(t *testing.T) {
+	r, _ := payloadRuntime(t)
+	body := append([]byte(`{"token":"never-store","data":"`), bytes.Repeat([]byte("v"), 16384)...)
+	body = append(body, '"', '}')
+	e, err := r.Admit(t.Context(), Event{Scope: "virtual", RawPayload: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ciphertext []byte
+	var size int
+	if err = r.Strict.Pool.QueryRow(t.Context(), `SELECT ciphertext,payload_stored_bytes FROM audit_payloads JOIN audit_events USING(event_id) WHERE event_id=$1`, e.EventID).Scan(&ciphertext, &size); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := OpenPayload(r.Box, e.EventID, ciphertext)
+	if err != nil || len(raw) != size || len(ciphertext) >= size || bytes.Contains(raw, []byte("never-store")) || !bytes.Contains(raw, []byte("[REDACTED]")) {
+		t.Fatal("compressed evidence mismatch", err)
 	}
 }

@@ -57,6 +57,7 @@ func setup(t *testing.T, configure ...func(*controlplane.Server)) *api {
 		t.Fatal(err)
 	}
 	s := &controlplane.Server{
+		AuditMode:  "strict", // These fixtures inspect committed evidence immediately after responses.
 		Store:      &store.Store{Pool: pool, Box: box},
 		AdminToken: token,
 		Version:    "test",
@@ -667,5 +668,15 @@ func TestVirtualServerPatchPreservesUnchangedSelections(t *testing.T) {
 	_, out = a.expect(200, "PATCH", path, tools())
 	if len(out["tools"].([]any)) != 0 {
 		t.Fatal("selections not cleared")
+	}
+}
+
+func TestDefaultControlAuditIsRelax(t *testing.T) {
+	a := setup(t, func(s *controlplane.Server) { s.AuditMode = "" })
+	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "default-relax", "scope": "read"})
+	a.control.CloseAudit()
+	var n int
+	if err := a.pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE audit_mode='relax' AND stage='mutation'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 }

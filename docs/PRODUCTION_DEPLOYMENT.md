@@ -1,5 +1,11 @@
 # Production deployment
 
+**Choose the audit guarantee before opening traffic.** Both planes default
+to `relax`. A successful response can precede storage, and saturation can
+drop events. Monitor `vmcp_audit_dropped_total`. Select `strict` for durable
+admission and atomic configuration audit. Check stored policy overrides
+and the effective mode on each plane. See [Audit durability](AUDIT_DURABILITY.md).
+
 > **V3 requires a separate empty database.** Upgrade procedures do not cross
 > the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
 > Follow the [v3 installation instructions](Deployment.md#v3-installation-boundary).

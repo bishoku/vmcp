@@ -308,7 +308,7 @@ function AuthorizedAuditDetails({
                     {record.stage === 'outcome' ? `${record.durationMs} ms` : 'Not an outcome'}
                   </DetailRow>
                   <DetailRow label="Redactions">{record.redactions ?? 0}</DetailRow>
-                  <DetailRow label="Audit mode">{record.auditMode ?? 'strict'}</DetailRow>
+                  <DetailRow label="Audit mode">{record.auditMode ?? 'Unknown'}</DetailRow>
                   <DetailRow label="Payload state">{record.payloadState ?? 'disabled'}</DetailRow>
                   <DetailRow label="Configuration revision">
                     {record.configRevision ?? '—'}

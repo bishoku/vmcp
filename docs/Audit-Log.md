@@ -1,8 +1,13 @@
 # Audit log
 
-The data plane defaults to `VMCP_AUDIT_MODE=strict`: protected tool/resource/prompt calls receive a durable PostgreSQL admission before dispatch and a separate outcome. A failed admission prevents dispatch. A missing outcome identifies in-flight or incomplete work; an upstream action may have completed even when outcome persistence fails and the client receives 503.
+Both planes default to `VMCP_AUDIT_MODE=relax`. Operations can succeed before
+audit persistence. A crash, a full queue or a failed write can leave missing
+records, including administrative changes. Select `strict` explicitly where
+complete admission evidence is required.
 
-By default, administrative mutations and their identifier-only audit records commit in the same database transaction. Privileged export and upstream metadata reads are also admitted and audited. Payload capture is disabled by default; credentials remain excluded by mandatory filters. See the optional capture policy below.
+In strict mode, protected tool/resource/prompt calls receive a durable PostgreSQL admission before dispatch and a separate outcome. A failed admission prevents dispatch. A missing outcome identifies in-flight or incomplete work; an upstream action may have completed even when outcome persistence fails and the client receives 503.
+
+In strict mode, administrative mutations and their identifier-only audit records commit in the same database transaction. Privileged export and upstream metadata reads are also admitted and audited. Payload capture is disabled by default; credentials remain excluded by mandatory filters. See the optional capture policy below.
 
 | Field | Meaning |
 |---|---|
@@ -94,9 +99,8 @@ from immutable metadata. Capture defaults to off. In **Settings → Audit captur
 masking**, administrators select `strict` or `relax`, request/response capture for
 virtual calls, upstream calls, management APIs, the system payload scope and API
 reads, a payload size limit, payload retention, global RE2 rules and exporter
-consumer permissions. An empty mode preserves the deployment default: strict for
-the control plane; `VMCP_AUDIT_MODE` for the data plane (`best_effort` remains an
-alias for relax there). Historical rows are marked `legacy`, not retrospectively
+consumer permissions. An empty mode uses each plane's `VMCP_AUDIT_MODE`, which defaults
+to relax. The best_effort alias remains supported. Historical rows are marked `legacy`, not retrospectively
 claimed as strict.
 
 Both modes write metadata and any required payload in one PostgreSQL transaction.

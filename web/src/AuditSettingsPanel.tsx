@@ -237,7 +237,9 @@ function AuditEditor({
                         change({ ...draft, mode: e.target.value as AuditSettings['mode'] })
                       }
                     >
-                      <option value="">Deployment default (control plane: strict)</option>
+                      <option value="">
+                        Deployment default (relax unless configured otherwise)
+                      </option>
                       <option value="strict">Strict — wait for durable audit storage</option>
                       <option value="relax">Relax — asynchronous, records may be lost</option>
                     </Select>

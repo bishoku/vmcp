@@ -25,11 +25,21 @@ type Runtime struct {
 	current  atomic.Pointer[Settings]
 }
 
-func NewRuntime(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box, log *slog.Logger, fallback string) *Runtime {
-	if fallback == "best_effort" {
-		fallback = "relax"
+// DeploymentMode applies only when the stored policy has no explicit mode.
+func DeploymentMode(value string) (string, error) {
+	switch value {
+	case "", "relax", "best_effort":
+		return "relax", nil
+	case "strict":
+		return "strict", nil
+	default:
+		return "", errors.New("VMCP_AUDIT_MODE must be strict, relax or best_effort")
 	}
-	if fallback != "relax" {
+}
+
+func NewRuntime(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box, log *slog.Logger, fallback string) *Runtime {
+	fallback, err := DeploymentMode(fallback)
+	if err != nil {
 		fallback = "strict"
 	}
 	r := &Runtime{Strict: NewDurable(pool, log), Relax: NewWriter(ctx, pool, log), Box: box, fallback: fallback}
@@ -93,7 +103,7 @@ func (r *Runtime) prepare(e Event) (Event, error) {
 		if r.Box == nil {
 			return e, errors.New("audit encryption unavailable")
 		}
-		e.Ciphertext, err = r.Box.SealBound(p.Content, e.EventID, "audit.payload")
+		e.Ciphertext, err = r.Box.SealBound(packPayload(p.Content), e.EventID, "audit.payload")
 		e.PayloadExpiresAt = time.Now().UTC().Add(time.Duration(e.Policy.RetentionDays) * 24 * time.Hour)
 	}
 	return e, err

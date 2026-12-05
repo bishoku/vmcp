@@ -130,7 +130,7 @@ func (s *Server) getAuditPayload(w http.ResponseWriter, r *http.Request) error {
 		if s.Store.Box == nil {
 			return apierror.New(503, "payload_unavailable", "Payload unavailable", "Audit encryption unavailable")
 		}
-		content, err = s.Store.Box.OpenBound(cipher, id, "audit.payload")
+		content, err = audit.OpenPayload(s.Store.Box, id, cipher)
 		if err != nil {
 			return apierror.New(503, "payload_unavailable", "Payload unavailable", "Audit payload could not be decrypted")
 		}

@@ -71,20 +71,23 @@ func run(sdk *telemetry.SDK) error {
 		return err
 	}
 
-	pool, err := store.Connect(ctx, dbURL)
+	pool, journal, err := store.DataPools(ctx, dbURL)
 	if err != nil {
 		return err
+	}
+	if journal != pool {
+		defer journal.Close()
 	}
 	if err := store.CheckSchema(ctx, pool); err != nil {
 		pool.Close()
 		return err
 	}
-	auditMode := config.Env("VMCP_AUDIT_MODE", "strict")
-	if auditMode != "strict" && auditMode != "relax" && auditMode != "best_effort" {
+	auditMode, err := audit.DeploymentMode(config.Env("VMCP_AUDIT_MODE", ""))
+	if err != nil {
 		pool.Close()
-		return errors.New("VMCP_AUDIT_MODE must be strict, relax or best_effort")
+		return err
 	}
-	auditor := audit.NewRuntime(auditCtx, pool, box, log, auditMode)
+	auditor := audit.NewRuntime(auditCtx, journal, box, log, auditMode)
 	// Cancel background goroutines (the NOTIFY listener holds a pool connection)
 	// and let the audit writer flush before closing the pool, otherwise Close
 	// blocks on error exits and buffered events are lost.
@@ -267,6 +270,19 @@ func run(sdk *telemetry.SDK) error {
 		stats := pool.Stat()
 		a := auditor.Stats()
 		gauges := map[string]float64{"streams_active": float64(virtualHandler.ActiveStreams()), "sessions_active": float64(sessions.Len()), "snapshot_age_seconds": status.Age.Seconds(), "snapshot_revision": float64(status.Revision), "snapshot_refresh_seconds": syncer.RefreshDuration().Seconds(), "listener_reconnects_total": float64(syncer.ListenerReconnects()), "pool_acquired": float64(stats.AcquiredConns()), "pool_max": float64(stats.MaxConns()), "pool_acquire_seconds_total": stats.AcquireDuration().Seconds(), "pool_empty_acquires_total": float64(stats.EmptyAcquireCount()), "pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount()), "audit_failed_writes_total": float64(a.FailedWrites), "audit_dropped_total": float64(a.Dropped), "audit_queue_pending": float64(a.Pending)}
+		gauges["audit_strict_queue_wait_seconds_total"] = float64(a.QueueWaitNanos) / 1e9
+		gauges["audit_strict_dequeued_total"] = float64(a.Dequeued)
+		gauges["audit_strict_batches_total"] = float64(a.Batches)
+		gauges["audit_strict_failed_outcomes_total"] = float64(a.FailedOutcomes)
+		gauges["audit_strict_blocked_admissions_total"] = float64(a.BlockedAdmissions)
+		gauges["audit_pending_bytes"] = float64(a.PendingBytes)
+		gauges["audit_relax_oldest_pending_seconds"] = float64(a.OldestPendingAgeSeconds)
+		if journal != pool {
+			js := journal.Stat()
+			gauges["audit_pool_acquire_seconds_total"] = js.AcquireDuration().Seconds()
+			gauges["audit_pool_max"] = float64(js.MaxConns())
+			gauges["audit_pool_empty_acquires_total"] = float64(js.EmptyAcquireCount())
+		}
 		pendingMetrics.AppendTo(gauges)
 		if redis, ok := limiter.(*ratelimit.FailOpen); ok {
 			gauges["redis_failures_total"] = float64(redis.Failures.Load())

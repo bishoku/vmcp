@@ -317,7 +317,7 @@ func (s *Server) auditRecorder() *audit.Runtime {
 	s.auditOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		s.auditCancel = cancel
-		s.auditor = audit.NewRuntime(ctx, s.Store.Pool, s.Store.Box, s.Log, "strict")
+		s.auditor = audit.NewRuntime(ctx, s.Store.Pool, s.Store.Box, s.Log, s.AuditMode)
 	})
 	return s.auditor
 }

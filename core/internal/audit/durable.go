@@ -163,6 +163,10 @@ func transient(err error) bool {
 
 // Counters describe process-local failures. Durable incomplete operations are queried separately.
 type Counters struct {
+	QueueWaitNanos          int64   `json:"strictQueueWaitNanos"`
+	Dequeued                int64   `json:"strictDequeued"`
+	Batches                 int64   `json:"strictBatches"`
+	FailedOutcomes          int64   `json:"strictFailedOutcomes"`
 	PolicyRevision          int64   `json:"policyRevision"`
 	PendingBytes            int64   `json:"pendingBytes"`
 	Mode                    string  `json:"mode"`
@@ -174,6 +178,7 @@ type Counters struct {
 	OldestPendingAgeSeconds float64 `json:"oldestPendingAgeSeconds"`
 }
 type persistReq struct {
+	queued   time.Time
 	parent   trace.SpanContext
 	event    Event
 	reserved int64
@@ -181,20 +186,23 @@ type persistReq struct {
 }
 
 type Durable struct {
-	Pool                  *pgxpool.Pool
-	Log                   *slog.Logger
-	write                 func(context.Context, Event) error
-	blocked, failed, dead atomic.Int64
-	batchMu               sync.Mutex
-	flushing              bool
-	pendingBatch          []*persistReq
-	queuedBytes           atomic.Int64
+	Pool                                         *pgxpool.Pool
+	Log                                          *slog.Logger
+	write                                        func(context.Context, Event) error
+	blocked, failed, dead                        atomic.Int64
+	batchMu                                      sync.Mutex
+	flushing                                     bool
+	pendingBatch                                 []*persistReq
+	queuedBytes                                  atomic.Int64
+	waitNanos, dequeued, batches, failedOutcomes atomic.Int64
 }
 
 func NewDurable(pool *pgxpool.Pool, log *slog.Logger) *Durable { return &Durable{Pool: pool, Log: log} }
 func (d *Durable) Stats() Counters {
-	return Counters{Mode: "strict", PendingBytes: d.queuedBytes.Load(), BlockedAdmissions: d.blocked.Load(), FailedWrites: d.failed.Load(), DeadLetters: d.dead.Load()}
+	return Counters{QueueWaitNanos: d.waitNanos.Load(), Dequeued: d.dequeued.Load(), Batches: d.batches.Load(), FailedOutcomes: d.failedOutcomes.Load(), Mode: "strict", PendingBytes: d.queuedBytes.Load(), BlockedAdmissions: d.blocked.Load(), FailedWrites: d.failed.Load(), DeadLetters: d.dead.Load()}
 }
+
+var errQueueFull = errors.New("strict audit queue capacity exceeded")
 
 const (
 	strictQueueBytes int64 = 32 << 20
@@ -227,11 +235,11 @@ func (d *Durable) groupPersist(ctx context.Context, e Event) error {
 	}
 	size := eventQueueBytes(e)
 	if !d.reserve(e.Stage, size) {
-		return errors.New("strict audit queue capacity exceeded")
+		return errQueueFull
 	}
 	e.RawPayload = nil
 	e.Policy = nil
-	req := &persistReq{parent: trace.SpanContextFromContext(ctx), event: e, done: make(chan error, 1), reserved: size}
+	req := &persistReq{queued: time.Now(), parent: trace.SpanContextFromContext(ctx), event: e, done: make(chan error, 1), reserved: size}
 	d.batchMu.Lock()
 	d.pendingBatch = append(d.pendingBatch, req)
 	if d.flushing {
@@ -272,6 +280,16 @@ func (d *Durable) flushPendingBatches() {
 		d.pendingBatch = d.pendingBatch[n:]
 		d.batchMu.Unlock()
 
+		now := time.Now()
+		var wait int64
+		for _, r := range batch {
+			if !r.queued.IsZero() {
+				wait += now.Sub(r.queued).Nanoseconds()
+			}
+		}
+		d.waitNanos.Add(wait)
+		d.dequeued.Add(int64(n))
+		d.batches.Add(1)
 		if len(batch) == 1 {
 			bctx, cancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), batch[0].parent), WriteTimeout)
 			err := Persist(bctx, d.Pool, batch[0].event)
@@ -332,6 +350,11 @@ func (d *Durable) persist(ctx context.Context, e Event) error {
 			return nil
 		}
 		d.failed.Add(1)
+		// Do not accumulate waiting callers outside the bounded queue. Already
+		// dispatched operations retain their retry budget for the outcome.
+		if e.Stage == "admission" && errors.Is(err, errQueueFull) {
+			return err
+		}
 		if !transient(err) {
 			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				d.dead.Add(1)
@@ -370,7 +393,12 @@ func (d *Durable) Admit(ctx context.Context, e Event) (Event, error) {
 	}
 	return e, err
 }
-func (d *Durable) Complete(ctx context.Context, e Event) error {
+func (d *Durable) Complete(ctx context.Context, e Event) (result error) {
+	defer func() {
+		if result != nil {
+			d.failedOutcomes.Add(1)
+		}
+	}()
 	if e.OperationID == "" {
 		return errors.New("audit outcome requires an admission")
 	}
@@ -434,14 +462,14 @@ var synchronousDone = func() <-chan struct{} { ch := make(chan struct{}); close(
 
 func (d *Durable) Done() <-chan struct{} { return synchronousDone }
 func NewService(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, mode string) (Service, error) {
-	switch mode {
-	case "strict":
-		return NewDurable(pool, log), nil
-	case "best_effort":
-		return NewWriter(ctx, pool, log), nil
-	default:
-		return nil, errors.New("VMCP_AUDIT_MODE must be strict or best_effort")
+	mode, err := DeploymentMode(mode)
+	if err != nil {
+		return nil, err
 	}
+	if mode == "strict" {
+		return NewDurable(pool, log), nil
+	}
+	return NewWriter(ctx, pool, log), nil
 }
 
 type traceKey struct{}
