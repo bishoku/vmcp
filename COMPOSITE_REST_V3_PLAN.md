@@ -2,6 +2,8 @@
 
 **Durum — Tasarım önerisi.** P0 ve P1 sonrasındaki v3 temel alınmıştır. Aşağıdaki türler, izinler, bütçeler ve aşamalar öneridir. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
 
+**C0 başladı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu. Henüz üretim çağrı yolu veya admin ekranı yok.
+
 ## Ürün kararı
 
 Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi uygun plugin'i seçip REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. WASM ilk deneyin paket formatı olsun. Gateway içinde çalıştırma kararı ölçüme bağlı kalsın.
@@ -54,7 +56,7 @@ Yayın sırasında tüm olası dallar kontrol edilir. Eksik koşullu bağımlıl
 | Depo | Sorumluluk |
 |---|---|
 | `vmcp` | Admin ekranı ve API, paket saklama, kapsam ve yetki, snapshot, WASM host, REST yürütme ve audit. Desteklenen paket biçimi, manifest şeması ve host ABI tanımının esas kopyası burada sürümlenir. |
-| `vmcp-tools` (önerilen isim) | Go SDK ve CLI birlikte geliştirilir. Proje şablonu, yerel sahte hedefler, örnek plugin, paketleme, sözleşme testleri ve geliştirici dokümantasyonu burada tutulur. |
+| `vmcp-tools` | Go SDK ve CLI birlikte geliştirilir. Proje şablonu, yerel sahte hedefler, örnek plugin, paketleme, sözleşme testleri ve geliştirici dokümantasyonu burada tutulur. |
 | Ekiplerin kendi depoları | Plugin kaynak kodu ve iş kuralları burada yaşar. Yüklemede istenen URL bu depoyu gösterir. |
 
 Önerilen CLI akışı `init` ile örnek oluşturma, `test` ile sahte hedeflerde çalıştırma, `build` ile WASM, manifest ve şemaları tek dosyada paketleme, `validate` ile yerel uyumluluk kontrolüdür. İlk sürümde CLI için vMCP hesabı, sunucu bağlantısı veya otomatik yayın komutu gerekmez.
@@ -67,14 +69,14 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 
 İlk deneyde Go ile derlenen WASM ve wazero aday. Küçük, sürümlü JSON ABI kullan. Öncelik bloklayan tekil çağrı ve toplu çağrı import'unda. Host toplu işi sınırlar ve sonuçları istek kimliğiyle eşler. Aynı instance'a paralel giriş yapılmaz. İptal veya izolasyon sorunluysa guest'in her turda istek grubu ya da nihai sonuç döndürdüğü modeli karşılaştır. SDK'yı bu deneyden önce sabitleme.
 
-- Derlenmiş modül paylaşılabilir. Her çağrı temiz instance kullanır. Paket limiti, işletmeci limiti ve kalan çağrı bütçesinin en küçüğü geçerlidir.
+- Derlenmiş modül paylaşılabilir. Her çağrı temiz instance kullanır. Etkin admin limiti, platform üst sınırı ve kalan çağrı bütçesinin en küçüğü geçerlidir.
 - Host toplam adım, eşzamanlılık, kuyruk, duvar süresi, CPU, bellek, toplam taşınan bayt ve sonuç boyutunu sınırlar. Paralel iş başlamadan bütçeyi atomik ayırır. Tenant ve node kapasitesini de korur.
 - Aynı sahte servislerle doğrudan Go referansı, gömülü WASM ve gerekirse ayrı worker karşılaştırılır. Soğuk derleme, sıcak instance açılışı, p95/p99 ek süre, RSS, throughput ve eşzamanlı normal tool gecikmesi ayrı raporlanır.
 - Sonsuz döngü, bellek büyümesi, bozuk pointer, büyük batch, iptal ve tenant'lar arası kalıntı test edilir. Ölçümden önce pilot donanımı, trafik ve kabul edilebilir ek gecikme/bellek sınırı kaydedilir. İptalde kaynaklar geri alınamıyorsa veya gateway sınırları korunamıyorsa gömülü seçenek elenir. Ağsız, işletim sistemi kotalı worker aynı sınırlı host API'sini kullanır. İki seçenek de başarısızsa yayın durur.
 
 ## Admin ekranı ve kullanım kapsamı
 
-1. Admin **Plugin'ler → Yükle** ekranında paket dosyası, zorunlu kaynak repo URL'si ve kapsam seçer. Takım kapsamı seçilirse takım da zorunludur. Tenant mevcut yönetim bağlamından gelir. Ad, sürüm ve tool listesi manifestten okunur.
+1. Admin **Plugin'ler → Yükle** ekranında paket dosyası, zorunlu kaynak repo URL'si ve kapsam seçer. Takım kapsamı seçilirse takım da zorunludur. Tenant mevcut yönetim bağlamından gelir. Ad, sürüm ve tool listesi manifestten okunur. Admin önerilen limitleri kabul edebilir veya aynı ekranda değiştirebilir.
 2. Sunucu admin yetkisini, tenant ve takım ilişkisini, URL biçimini, boyutları, paket yapısını, şemaları, ABI ve izinli WASM import'larını kontrol eder. Hatalı paket kaydedilmez. Başarılı yükleme hemen ilgili kapsamda seçilebilir. Ek onay ekranı yoktur.
 3. Liste ad, sürüm, kapsam, repo bağlantısı, yükleyen, tarih ve etkinlik durumunu gösterir. Detayda içerik özeti ve kullanan upstream'ler görülebilir. Admin kapsamı değiştirmeden veya paketi devre dışı bırakmadan önce etkilenen upstream'leri görür.
 4. Composite upstream ekranı seçili upstream'in sahipliğine uygun etkin paketleri listeler. Kullanıcı ad ve sürümle seçim yapar, digest girmesi gerekmez. Yeni yükleme mevcut bağlantıları otomatik güncellemez.
@@ -91,6 +93,24 @@ Tablo mevcut upstream düzenleme yetkisine ek koşuldur. “Herkes” aynı tena
 - Kapsamı listeleme, doğrudan ID ile erişim, kaydetme, kopyalama, import ve snapshot derlemede sunucu uygular. Başka takımın özel repo bilgisi seçim ekranına sızmaz.
 - Upstream devri, kapsam daraltma, takım silme veya devre dışı bırakma sonrasında uyumsuz bağlantılar çalışamaz. Takım silinince paket kendiliğinden tenant geneline açılmaz. Uygun paket seçilene kadar neden yönetimde görünür.
 - Kurumsal CI zorunluluğu, imza politikaları, kaynak kanıtı, registry entegrasyonu ve otomatik yayın ileride ihtiyaç olursa ayrıca ele alınır.
+
+## Admin tarafından yönetilen çalışma limitleri
+
+Limitler yüklenen kapsamlı paket kaydına aittir. Aynı dosya iki takım için ayrı kaydedilirse farklı limitler verilebilir. Bir kayda bağlı tüm upstream'ler aynı sınırları paylaşır. Admin yüklerken veya sonradan detay ekranında düzenleyebilir. Yeniden paketleme gerekmez. Plugin kendi yetkisini veya limitini yükseltemez.
+
+| Alan | C0 örnek değeri | Uygulama |
+|---|---:|---|
+| WASM doğrusal belleği | 64 MiB | Her yeni instance için sayfa üst sınırı. Host belleği ayrıca izlenir. |
+| Toplam REST çağrısı | 4 | Bir üst çağrı boyunca tüm dallar birlikte sayılır. Sığmayan grup hiç başlamaz. |
+| Paralel REST çağrısı | 2 | Fazla işler kalan süre içinde bekler. Toplam çağrı sınırını aşamaz. |
+| Toplam süre | 2 saniye | Kuyruk, guest ve hedef süreleri dahil. Daha kısa üst süre geçerlidir. |
+| Toplam veri | 1 MiB | Girdi, çift yönlü ara mesajlar ve çıktı birlikte sayılır. Mesaj başına ayrıca platform sınırı vardır. |
+
+Bunlar deney değerleridir. Ürün varsayılanları yük testinden sonra seçilir. UI birim, izin verilen aralık ve varsayılanı gösterir. API aynı kuralları zorlar. Sıfır, negatif, taşan veya çelişen değer reddedilir. Platformun CPU, toplam eşzamanlılık ve süreç bellek korumaları admin ayarlarının dışında kalır.
+
+C2'de admin yetkisi, kalıcı değerler, değişiklik geçmişi ve etkilenen upstream listesi eklenir. C3'te data-plane pod'u başlangıçta limit revizyonunu okuyup sabitler. İlk yüklemede yeni paket hazırlanırken ilk limitler alınabilir. Sonraki düzenlemeler için ekranda **yeniden başlatma gerekiyor** gösterilir. Pod başına etkin revizyon raporlanana kadar tüm pod'ların yeni değeri kullandığı varsayılmaz. Kademeli dağıtımda eski ve yeni limitler geçici olarak birlikte uygulanabilir. Audit etkin revizyonu kaydeder. Derleme önbelleği farklı bellek sınırlarını karıştırmamalıdır. Çağrı başına SQL eklenmez.
+
+Yeniden başlatma istisnası yalnızca kaynak limitleri içindir. Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Acil limit düşüşünde admin paketi durdurup tüm pod'lar güncellendikten sonra açabilir. Kabul testinde iki pod'da farklı revizyonlar, yeniden başlatma sonrası yakınsama ve bu sırada iptalin çalışması doğrulanır.
 
 ## Saklama ve etkinleştirme
 
@@ -133,8 +153,8 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 |---|---|---|
 | C0 — Sözleşme ve deney | vMCP host deneyi ve ortak örnekler, araç deposunda SDK ve paketleyen CLI prototipi | Yerel paket host tarafından okunuyor, 3/4 çağrı doğru, iptal ve izolasyon ölçülmüş |
 | C1 — Tek bağımlılık | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
-| C2 — Admin yükleme ve kapsam | v3 şeması, yükleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
-| C3 — Gerçek paket | vMCP runtime, host bütçeleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
+| C2 — Admin yükleme ve kapsam | v3 şeması, yükleme ve limit düzenleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
+| C3 — Gerçek paket | vMCP runtime, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
 | C4 — Yayın ve pilot | Bağlantı ve izin farkı, yayın, adım görünümü, devre dışı bırakma, sürüm değiştirme ve iki depo için kullanım kılavuzu | İki node, ağ kopması, kapsam kaybı, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
 
 **İlk çalışma paketi** — C0 için aynı girdiler ve beklenen çıktılarla deterministik örnek oluştur. Risk çağrısının yapılmadığı dalı, paralel sonuçların ters sırada gelişini ve iptali kapsa. Aynı örneği C1'in test verisi olarak kullan. C0'ın runtime deneyi ile C1'in yetki ve audit testleri bağımsız ilerleyebilir. Kalıcı ABI, şema ve yönetim ekranı kararlarını bu sonuçlardan sonra sabitle.
