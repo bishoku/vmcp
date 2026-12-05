@@ -130,9 +130,9 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 	var args queryArgs
 	where := []string{"tenant_id=(SELECT vmcp_tenant_id())"}
 	if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
-		where = append(where, args.auditPermissionSQL(p.policy, p.who, "audit.events.read"))
+		where = append(where, args.auditPermissionSQL(p, "audit.events.read", "audit_events"))
 		if f.ActorID != "" || f.Subject != "" || f.AgentKey != "" {
-			where = append(where, args.auditPermissionSQL(p.policy, p.who, "audit.identities.read"))
+			where = append(where, args.auditPermissionSQL(p, "audit.identities.read", "audit_events"))
 		}
 	} else if a, ok := AccessFrom(ctx); ok && a.Role != "admin" {
 		where = append(where, `(EXISTS(SELECT 1 FROM virtual_servers v WHERE v.slug=audit_events.virtual_server AND `+args.vsPredicate(ctx, "v")+`) OR actor_id=`+args.bind(a.Actor)+`)`)
@@ -167,7 +167,7 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 	if f.Incomplete {
 		outcomeScope := ""
 		if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
-			outcomeScope = " AND (" + args.auditPermissionSQLFor(p.policy, p.who, "audit.events.read", "o") + ")"
+			outcomeScope = " AND (" + args.auditPermissionSQL(p, "audit.events.read", "o") + ")"
 		}
 		where = append(where, `stage='admission' AND NOT EXISTS(SELECT 1 FROM audit_events o WHERE o.operation_id=audit_events.operation_id AND o.tenant_id=audit_events.tenant_id AND o.stage='outcome'`+outcomeScope+`)`)
 	}
@@ -235,12 +235,25 @@ type AuditConversation struct {
 }
 
 func (t *Tx) ListAuditConversations(ctx context.Context, f AuditFilter, limit int) ([]AuditConversation, bool, error) {
+	// Constrain the head lookup to the requested group. The summary is
+	// already keyed by that head. Repeating a skewed constant inside the
+	// summary can produce an expensive JIT plan for a single group.
+	group := f.ConversationGroupID
+	f.ConversationGroupID = ""
 	where, args := auditWhere(ctx, f, true)
 	where = append(where, "conversation_group_id<>''")
 	actor := `max(actor_id)`
-	if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
-		actor = `CASE WHEN bool_and(` + args.auditPermissionSQL(p.policy, p.who, "audit.identities.read") + `) THEN max(actor_id) ELSE '' END`
+	// A tenant-wide identity grant covers every already-visible row, including
+	// legacy rows which passed the separate metadata and legacy checks.
+	if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok && !p.tenantGrant("audit.identities.read") {
+		actor = `CASE WHEN bool_and(` + args.auditPermissionSQL(p, "audit.identities.read", "audit_events") + `) THEN max(actor_id) ELSE '' END`
 	}
+	summary := ` SELECT conversation_group_id,max(COALESCE(NULLIF(root_conversation_id,''),conversation_id)),
+        ` + actor + `,min(ts),max(ts),max(id),count(*),
+        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL),
+        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL
+          AND stage='outcome' AND status IN ('error','tool_error','denied')),
+        count(DISTINCT conversation_id) FILTER(WHERE conversation_id<>'')`
 	// Only the newest matching, visible event represents a group. Apply the
 	// cursor to those heads, never to the history used for totals or identity
 	// redaction. Inline the same visibility predicate at all three lookups.
@@ -251,11 +264,12 @@ func (t *Tx) ListAuditConversations(ctx context.Context, f AuditFilter, limit in
 		cursor = " WHERE candidate.id < " + args.bind(f.BeforeID)
 	}
 	pageSize := args.bind(limit + 1)
-	q := `WITH visible AS NOT MATERIALIZED (
+	visible := `WITH visible AS NOT MATERIALIZED (
  SELECT id,event_id,tenant_id,access_class,conversation_group_id,root_conversation_id,
         conversation_id,actor_id,ts,operation_id,parent_operation_id,stage,status
  FROM audit_events WHERE ` + strings.Join(where, " AND ") + `
-), candidates AS (
+)`
+	heads := `, candidates AS (
  SELECT candidate.conversation_group_id, candidate.id, latest.id AS latest_id
  FROM visible candidate
  CROSS JOIN LATERAL (
@@ -271,18 +285,22 @@ func (t *Tx) ListAuditConversations(ctx context.Context, f AuditFilter, limit in
  -- estimate that can trigger expensive JIT compilation for small pages.
  SELECT conversation_group_id,id FROM candidates WHERE latest_id <= id
  ORDER BY id DESC LIMIT ` + pageSize + `
-)
+)`
+	if group != "" {
+		// One exact group has at most one head. Find it before applying the
+		// cursor so an older event cannot resurrect a previously returned group.
+		heads = `, heads AS (SELECT * FROM (
+ SELECT conversation_group_id,id FROM visible WHERE conversation_group_id=` + args.bind(group) + ` ORDER BY id DESC LIMIT 1
+ ) candidate` + cursor + ` LIMIT ` + pageSize + `)`
+	}
+	q := visible + heads + `
 SELECT summary.* FROM heads CROSS JOIN LATERAL (
- SELECT conversation_group_id,max(COALESCE(NULLIF(root_conversation_id,''),conversation_id)),
-        ` + actor + `,min(ts),max(ts),max(id),count(*),
-        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL),
-        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL
-          AND stage='outcome' AND status IN ('error','tool_error','denied')),
-        count(DISTINCT conversation_id) FILTER(WHERE conversation_id<>'')
+` + summary + `
  FROM visible audit_events
  WHERE conversation_group_id=heads.conversation_group_id
  GROUP BY tenant_id,conversation_group_id
 ) summary ORDER BY heads.id DESC`
+
 	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err

@@ -155,6 +155,16 @@ func TestAuditConversationHeadsRespectVisibilityAndCursor(t *testing.T) {
 	if err != nil || more || len(page) != 1 || page[0].LastID != b || page[0].Records != 1 || page[0].ActorID != "actor" {
 		t.Fatalf("second: %+v %v %v", page, more, err)
 	}
+	exact := AuditFilter{ConversationGroupID: "a", Status: "ok"}
+	page, more, err = reader.ListAuditConversations(scoped, exact, 1)
+	if err != nil || more || len(page) != 1 || page[0].LastID != a || page[0].Records != 2 || page[0].ActorID != "" {
+		t.Fatalf("exact group: %+v %v %v", page, more, err)
+	}
+	exact.BeforeID = a
+	page, more, err = reader.ListAuditConversations(scoped, exact, 1)
+	if err != nil || more || len(page) != 0 {
+		t.Fatalf("exact group after cursor: %+v %v %v", page, more, err)
+	}
 	// The newer hidden row cannot move b ahead of a or suppress its identity.
 	policy.Assignments[0].Scope = authz.Scope{Kind: "team", ID: team}
 	page, more, err = reader.ListAuditConversations(WithAuditPolicy(ctx, policy, who), AuditFilter{}, 2)

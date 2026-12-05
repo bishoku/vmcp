@@ -44,8 +44,8 @@ in column order were 14, 2397, 2257. Total audit event index bytes after seeding
   apply to the admin API. Tool dispatch gains no queries.
 * The reference plan hashed 100,000 domain rows to return the first page.
   The new resource predicate checks all consumer and target grants together
-  by event ID. No relevant domains denies resource access. Nullable fields
-  cannot silently disappear from the boolean aggregate. Provider domains
+  by event ID. No relevant domains denies resource access. A missing field
+  cannot count as a matching grant. Provider domains
   cannot authorize a consumer read.
 * The existing unique lifecycle index stays intact. A complementary partial
   index holds only non-lifecycle facts with an operation ID. Admission and
@@ -121,8 +121,59 @@ the separate access query. The test prints the main query plan with actual
 rows and buffers. The control API budget test uses the `sqlbudget` tag and
 requires PostgreSQL with `pg_stat_statements` preloaded.
 
-Next measure sparse grants, very long conversations, selective time windows,
-incomplete operations and concurrent export and retention. A page may still
-scan many candidates when most are hidden or belong to a few groups. Inspect
-plan changes and JIT costs before adding more indexes. Validate key rotation,
-expiry, ownership transfer and revocation across detail, payload and export.
+## Uneven access and conversation sizes
+
+The follow-up compares `10f4e6e` with the revised reader on the same local
+PostgreSQL configuration. Only the oldest 18 of 99,998 events belong to the
+rare team. One conversation has 50,000 events. Two early admissions lack
+outcomes. Each number is the median of five timed calls after one warmup,
+in milliseconds. The fixture checks results and prints plans separately.
+
+| Query | Before | After |
+|---|---:|---:|
+| Rare team events | 95.23 | 4.51 |
+| Common team events | 0.47 | 0.51 |
+| Rare team groups | 94.50 | 5.25 |
+| First groups including long conversation | 171.09 | 109.92 |
+| Exact long conversation | 482.69 | 60.88 |
+| First minute cutoff | 0.64 | 0.56 |
+| Incomplete admissions | 155.93 | 149.09 |
+
+A native UUID match lets PostgreSQL start with the small set of relevant
+domains. A second predicate rejects any uncovered consumer or target.
+Tenant grants still require a valid access class and the corresponding
+domain presence. Exact conversation lookup chooses the newest visible
+head before applying the cursor and aggregates only its group. Each page
+still takes one statement. No index or write change was needed.
+
+Treat small differences as noise. Incomplete scans and long summaries
+remain expensive. Allowing a full domain hash for incomplete searches
+took 189 ms in one trial, so the reader retains correlated checks.
+Repeat on production distributions before setting latency targets.
+
+Run from `core` with the disposable database above. To reproduce the
+comparison copy just the benchmark file to the reference checkout.
+Leave `VMCP_AUDIT_READ_BASELINE` unset for both runs.
+
+```sh
+VMCP_AUDIT_READ_BENCH=1 go test -tags auditbench -count=1 -v -run '^TestAuditReadSkew$' ./internal/store
+```
+
+### Uniform fixture rerun after the access changes
+
+All seven page queries used one statement per call at both sizes. These
+are p95 / p99 milliseconds using the original 100-sample protocol.
+
+| Query | 100k | 1M |
+|---|---:|---:|
+| Latest events | 0.67 / 1.23 | 1.18 / 1.45 |
+| Event cursor | 0.52 / 1.05 | 0.69 / 1.67 |
+| Request ID | 0.44 / 1.14 | 0.49 / 1.49 |
+| Linked operation | 0.60 / 1.51 | 0.64 / 1.24 |
+| Virtual activity | 0.98 / 1.55 | 0.70 / 0.99 |
+| Conversation groups | 1.95 / 2.75 | 1.94 / 2.70 |
+| Group cursor | 1.79 / 2.12 | 1.68 / 2.02 |
+| Concurrent single-event writer | 0.96 / 1.21 | 1.36 / 2.92 |
+
+Some tails rose, including latest-page p95 and concurrent write p95 at
+one million events. Repeat under sustained load on the deployment hardware.

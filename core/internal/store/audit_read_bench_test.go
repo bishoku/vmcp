@@ -139,21 +139,7 @@ func TestAuditReadLoad(t *testing.T) {
 			}
 			slices.Sort(samples)
 			t.Logf("sql=%d/101 p50=%v p95=%v p99=%v", probe.calls, samples[49], samples[94], samples[98])
-			rows, err := pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,TIMING OFF) "+probe.sql, probe.args...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var line string
-				if err := rows.Scan(&line); err != nil {
-					t.Fatal(err)
-				}
-				t.Log(line)
-			}
-			if rows.Err() != nil {
-				t.Fatal(rows.Err())
-			}
+			probe.explain(t, ctx)
 		})
 	}
 
@@ -212,4 +198,110 @@ func TestAuditReadLoad(t *testing.T) {
 		slices.Sort(writes)
 		t.Logf("writer p50=%v p95=%v p99=%v", writes[499], writes[949], writes[989])
 	})
+}
+
+// Exercise distributions that a uniform tenant-wide first page cannot cover.
+func TestAuditReadSkew(t *testing.T) {
+	if os.Getenv("VMCP_AUDIT_READ_BENCH") != "1" {
+		t.Skip("opt-in large journal")
+	}
+	ctx := t.Context()
+	url := testdb.New(t)
+	if err := Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO audit_resource_epochs(resource_kind,resource_id,owner_team_id,start_revision)
+ SELECT 'virtual_server',gen_random_uuid(),md5(i::text)::uuid,1 FROM generate_series(1,2) i`)
+	// Only the oldest ten pairs belong to the rare team. One long conversation
+	// spans half the journal. The two oldest admissions have no outcome.
+	exec(`INSERT INTO audit_events(virtual_server,method,status,stage,operation_id,request_id,conversation_group_id,access_class,access_origin,config_revision,ts)
+ SELECT 'vs','tools/call',CASE WHEN i%2=0 THEN 'started' ELSE 'ok' END,
+ CASE WHEN i%2=0 THEN 'admission' ELSE 'outcome' END,md5((i/2)::text)::uuid,md5((i/2)::text)::uuid,
+ CASE WHEN i>=50000 THEN 'long' ELSE 'g'||(i/40) END,'resource','virtual',1,
+ timestamptz '2026-01-01 00:00:00+00'+i*interval '1 second'
+ FROM generate_series(0,99999) i WHERE i NOT IN (1,3)`)
+	exec(`INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,owner_team_id,epoch_id)
+ SELECT a.event_id,'consumer',e.resource_kind,e.resource_id,e.owner_team_id,e.epoch_id FROM audit_events a JOIN audit_resource_epochs e
+ ON e.owner_team_id=md5(CASE WHEN a.id<=18 THEN '1' ELSE '2' END)::uuid`)
+	exec("ANALYZE audit_events; ANALYZE audit_access_domains")
+	who := authz.Principal{Kind: "oidc", Issuer: "https://idp", ID: "reader"}
+	scoped := func(scope authz.Scope) context.Context {
+		return WithAuditPolicy(ctx, authz.Policy{Tenant: "default", Revision: 1, Roles: []authz.Role{{ID: "reader", Permissions: []string{"audit.events.read", "audit.identities.read"}}}, Assignments: []authz.Assignment{{ID: "grant", RoleID: "reader", Principal: who, Scope: scope, Enabled: true}}}, who)
+	}
+	all := scoped(authz.Scope{Kind: "tenant"})
+	rare := scoped(authz.Scope{Kind: "team", ID: "c4ca4238-a0b9-2382-0dcc-509a6f75849b"})
+	common := scoped(authz.Scope{Kind: "team", ID: "c81e728d-9d4c-2f63-6f06-7f89cc14862c"})
+	to := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		filter  AuditFilter
+		group   bool
+		want    int
+		records int64
+	}{
+		{"rare", rare, AuditFilter{}, false, 10, 0}, {"common", common, AuditFilter{}, false, 10, 0},
+		{"rare_groups", rare, AuditFilter{}, true, 1, 18}, {"long", all, AuditFilter{}, true, 10, 50000},
+		{"long_exact", all, AuditFilter{ConversationGroupID: "long"}, true, 1, 50000},
+		{"early", all, AuditFilter{To: &to}, false, 10, 0}, {"incomplete", all, AuditFilter{Incomplete: true}, false, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := &readProbe{dbtx: pool}
+			reader := &Tx{q: probe}
+			var samples []time.Duration
+			for i := 0; i < 6; i++ {
+				start := time.Now()
+				if tc.group {
+					rows, _, err := reader.ListAuditConversations(tc.ctx, tc.filter, 10)
+					if err != nil || len(rows) != tc.want || rows[0].Records != tc.records {
+						t.Fatalf("groups=%v err=%v", rows, err)
+					}
+				} else {
+					rows, _, err := reader.ListAudit(tc.ctx, tc.filter, 10)
+					if err != nil || len(rows) != tc.want {
+						t.Fatalf("count=%d err=%v", len(rows), err)
+					}
+				}
+				if i > 0 {
+					samples = append(samples, time.Since(start))
+				}
+			}
+			slices.Sort(samples)
+			if want := len(samples) + 1; probe.calls != want {
+				t.Fatalf("reader SQL=%d want %d including warmup", probe.calls, want)
+			}
+			t.Logf("median=%v max=%v statements=%d", samples[2], samples[4], probe.calls)
+			probe.explain(t, tc.ctx)
+		})
+	}
+}
+
+func (probe *readProbe) explain(t *testing.T, ctx context.Context) {
+	t.Helper()
+	rows, err := probe.dbtx.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,TIMING OFF) "+probe.sql, probe.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(line)
+	}
+	if rows.Err() != nil {
+		t.Fatal(rows.Err())
+	}
 }
