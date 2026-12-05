@@ -66,7 +66,7 @@ func TestCompositeSnapshotPublication(t *testing.T) {
 	key := composite.PublicationKey{Server: server.AuditDomain.ResourceID, Exposed: "customer"}
 	p := pending.Publications.Pending[key]
 	dep := p.Dependencies["customer"]
-	if len(pending.Publications.Pending) != 2 || p.Digest != v.Digest || p.Name != "account" || p.Input == nil || p.Output == nil || dep.Prepared == nil || !dep.Quota.Valid() || len(pending.Publications.ByPlugin[v.ID]) != 2 || len(pending.Publications.ByOperation[dep.OperationKey]) != 1 {
+	if len(pending.Publications.Pending) != 2 || p.Digest != v.Digest || p.Name != "account" || p.Input == nil || p.Output == nil || dep.Prepared == nil || !pending.Upstreams[dep.Target].RESTQuota.Valid() || len(pending.Publications.ByPlugin[v.ID]) != 2 || len(pending.Publications.ByOperation[dep.OperationKey]) != 1 {
 		t.Fatalf("missing prepared plan, blocked %v invalid %v", server.Blocked, pending.Publications.Invalid)
 	}
 	ack := func(ticket composite.Ticket) bool { return ticket == p.Ticket }

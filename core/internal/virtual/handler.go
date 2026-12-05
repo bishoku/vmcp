@@ -646,7 +646,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 	callDuration := time.Since(callStarted)
 	if err != nil {
-		if limited, ok := err.(*stepLimitError); ok {
+		if limited, ok := err.(*targetLimitError); ok {
 			if !finish("denied", limited.Error()) {
 				http.Error(w, "audit outcome unavailable", 503)
 				return

@@ -71,8 +71,8 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 		for i, call := range calls {
 			d, ok := plan.Dependencies[call.Name]
 			up := s.Upstreams[d.Target]
-			target, found := s.CompositeTargets[d.Target]
-			if !ok || !found || up.Kind != "rest" || up.REST == nil || d.Prepared == nil || d.Epoch != up.AuditDomain.EpochID || d.Quota != target.Quota || !composite.InScope(parent.Tenant, parent.AuditDomain.OwnerTeamID, up.Tenant, target.OwnerTeam) {
+			ownerTeam, found := s.RESTOwners[d.Target]
+			if !ok || !found || up.Kind != "rest" || up.REST == nil || d.Prepared == nil || d.Epoch != up.AuditDomain.EpochID || !composite.InScope(parent.Tenant, parent.AuditDomain.OwnerTeamID, up.Tenant, ownerTeam) {
 				return nil, errAuthorizationChanged
 			}
 			op := up.REST.Operations[d.Name]
@@ -148,7 +148,7 @@ func (h *Handler) runBatch(ctx context.Context, vs config.VirtualServer, owner O
 				cancel(err)
 				return
 			}
-			out, err := h.dependencyStep(c, vs, owner, step.up, step.dep.Name, step.dep.Prepared, step.dep.Quota, step.args, take)
+			out, err := h.dependencyStep(c, vs, owner, step.up, step.dep.Name, step.dep.Prepared, step.args, take)
 			if err != nil {
 				cancel(err)
 				return

@@ -27,9 +27,13 @@ docker build -q -t "$image" "$tmp/image"
 kind create cluster --name "$name" --image kindest/node:v1.32.2 --wait 90s
 # Docker Desktop may only have the native layers of a multi-platform tag.
 docker image inspect postgres:17 >/dev/null 2>&1 || docker pull postgres:17
-docker save --platform "linux/$(go env GOARCH)" "$image" postgres:17 -o "$tmp/images.tar"
+docker image inspect redis:7-alpine >/dev/null 2>&1 || docker pull redis:7-alpine
+docker save --platform "linux/$(go env GOARCH)" "$image" postgres:17 redis:7-alpine -o "$tmp/images.tar"
 kind load image-archive --name "$name" "$tmp/images.tar"
 run() { kubectl run "$1" --restart=Never --image="$2" --image-pull-policy=Never "${@:3}"; }
+run redis redis:7-alpine
+kubectl expose pod redis --port=6379
+kubectl wait --for=condition=Ready pod/redis --timeout=90s
 run db postgres:17 --env=POSTGRES_PASSWORD=pod-test --env=POSTGRES_DB=vmcp
 kubectl expose pod db --port=5432
 kubectl wait --for=condition=Ready pod/db --timeout=90s
@@ -53,7 +57,7 @@ for node in fast slow; do
   if [[ $node == slow ]]; then db='lag:lag-test@db:5432/vmcp?sslmode=disable'; fi
   run "$node" "$image" "${common[@]}" --env="VMCP_DATABASE_URL=postgres://$db" \
     --env=VMCP_EGRESS_ALLOW_CIDRS=10.244.0.0/16 --env=VMCP_COMPOSITE_MEMORY_MIB=128 --env=VMCP_COMPOSITE_MIN_IDLE=1 \
-    --env=VMCP_AUTH_MAX_STALE=5s --env=VMCP_HEALTH_INTERVAL=0 --command -- /gateway
+    --env=VMCP_REDIS_URL=redis://redis:6379/0 --env=VMCP_AUTH_MAX_STALE=5s --env=VMCP_HEALTH_INTERVAL=0 --command -- /gateway
   kubectl expose pod "$node" --port=8080
 done
 kubectl logs -f check

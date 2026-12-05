@@ -75,7 +75,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					if method == "PUT" {
 						op.Action = "invocation_security.manage"
 					}
-				case "composite-quota":
+				case "rest-quota":
 					if len(parts) != 3 || (method != "GET" && method != "PUT") {
 						return op, false
 					}

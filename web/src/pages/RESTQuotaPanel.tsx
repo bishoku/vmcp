@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { api, type CompositeQuota } from '../api'
+import { api, type RESTQuota } from '../api'
 import { useConfigurationChecks } from '../configuration-access'
 import { useDraft } from '../interaction'
 import { source, useSources } from '../requests'
@@ -8,21 +8,21 @@ import { input } from '../styles'
 import { ErrorBox } from '../ui'
 import { useUpstreamSection } from './upstream-edit-session'
 
-export default function CompositeQuotaPanel({ slug }: { slug: string }) {
-  const path = `/upstreams/${encodeURIComponent(slug)}/composite-quota`
+export default function RESTQuotaPanel({ slug }: { slug: string }) {
+  const path = `/upstreams/${encodeURIComponent(slug)}/rest-quota`
   const { allowed } = useConfigurationChecks([{ method: 'PUT', path }])
   const writable = allowed[0] === true
-  const [saved, setSaved] = useState<CompositeQuota>()
+  const [saved, setSaved] = useState<RESTQuota>()
   const [draft, setDraft, reset, , dirty, isDirty, discard] = useDraft(
     { concurrent: '', perMinute: '' },
     () => path,
   )
-  const accept = (q: CompositeQuota) => {
+  const accept = (q: RESTQuota) => {
     setSaved(q)
     reset({ concurrent: String(q.concurrent), perMinute: String(q.perMinute) })
   }
   const { load, loading, readError } = useSources(() => [
-    source('Composite quota', (signal) => api.getCompositeQuota(path, signal), accept),
+    source('REST target quota', (signal) => api.getRESTQuota(path, signal), accept),
   ])
   useEffect(() => {
     void load()
@@ -30,14 +30,16 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
   const concurrent = Number(draft.concurrent),
     perMinute = Number(draft.perMinute)
   const valid =
+    draft.concurrent.trim() !== '' &&
+    draft.perMinute.trim() !== '' &&
     Number.isInteger(concurrent) &&
-    concurrent >= 1 &&
+    concurrent >= 0 &&
     concurrent <= 4096 &&
     Number.isInteger(perMinute) &&
-    perMinute >= 1 &&
+    perMinute >= 0 &&
     perMinute <= 1000000
-  const session = useUpstreamSection('composite-quota', {
-    label: 'Composite REST quota',
+  const session = useUpstreamSection('rest-quota', {
+    label: 'REST target quota',
     writable: writable && !!saved,
     dirty,
     isDirty,
@@ -45,17 +47,18 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
     blocked: dirty && (!valid || !writable),
     save: async () => {
       if (!saved || !valid || !writable)
-        throw new Error('Check the composite quota and your edit permission.')
-      accept(await api.saveCompositeQuota(path, { ...saved, concurrent, perMinute }))
+        throw new Error('Check the REST target quota and your edit permission.')
+      accept(await api.saveRESTQuota(path, { ...saved, concurrent, perMinute }))
     },
   })
   return (
     <section className="surface-card space-y-3 p-5">
-      <h2 className="font-semibold">Composite REST quota</h2>
+      <h2 className="font-semibold">REST target quota</h2>
       <p className="text-sm text-ink-muted">
-        All composite tools calling this REST upstream share these limits across operations. Direct
-        calls are unaffected. Redis shares the minute budget across pods when configured. Otherwise
-        each pod has its own budget.
+        Direct REST calls and composite steps share these limits across all operations and virtual
+        servers using this upstream. Each step counts once. Set either limit to 0 to disable it.
+        Concurrency is per pod. Redis shares the minute budget across pods when configured.
+        Otherwise each pod has its own minute budget.
       </p>
       {readError ? (
         <ErrorBox onRetry={load} busy={loading}>
@@ -95,7 +98,7 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
               <input
                 className={input}
                 type="number"
-                min={1}
+                min={0}
                 max={4096}
                 required
                 value={draft.concurrent}
@@ -107,7 +110,7 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
               <input
                 className={input}
                 type="number"
-                min={1}
+                min={0}
                 max={1000000}
                 required
                 value={draft.perMinute}
@@ -117,7 +120,7 @@ export default function CompositeQuotaPanel({ slug }: { slug: string }) {
           </fieldset>
           {!valid && (
             <p role="alert">
-              Enter whole numbers from 1 to 4,096 for concurrency and 1 to 1,000,000 for calls per
+              Enter whole numbers from 0 to 4,096 for concurrency and 0 to 1,000,000 for calls per
               minute.
             </p>
           )}

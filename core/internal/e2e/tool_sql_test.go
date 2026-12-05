@@ -13,6 +13,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/upstream"
@@ -41,7 +42,10 @@ func (s *budgetSessions) Load(ctx context.Context, id string) (virtual.Record, b
 	return s.PGSessionStore.Load(ctx, id)
 }
 
-func TestToolCallSQLBudget(t *testing.T) {
+func TestToolCallSQLBudget(t *testing.T)                { testToolCallSQLBudget(t, false) }
+func TestToolCallSQLBudgetWithTargetQuota(t *testing.T) { testToolCallSQLBudget(t, true) }
+
+func testToolCallSQLBudget(t *testing.T, limited bool) {
 	e := setup(t)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/fail" {
@@ -67,6 +71,9 @@ func TestToolCallSQLBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if limited {
+		e.exec(t, `UPDATE upstreams SET rest_concurrent=2,rest_per_minute=1000 WHERE slug='rest'`)
+	}
 	const token = "synthetic-budget-key"
 	e.exec(t, `INSERT INTO agent_keys(tenant_id,slug,key_hash,key_prefix) SELECT id,'budget-key',$1,'synthetic' FROM tenants WHERE slug='default'`, store.HashKey(token))
 	e.exec(t, `INSERT INTO agent_key_servers(agent_key_id,virtual_server_id) SELECT k.id,v.id FROM agent_keys k CROSS JOIN virtual_servers v WHERE k.slug='budget-key' AND v.slug='budget'`)
@@ -90,6 +97,17 @@ func TestToolCallSQLBudget(t *testing.T) {
 			snap, err := store.LoadSnapshot(e.ctx, e.pool, e.syncer.Box)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if limited {
+				found := false
+				for _, u := range snap.Upstreams {
+					if u.Slug == "rest" && u.RESTQuota == (restapi.Quota{Concurrent: 2, PerMinute: 1000}) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("REST target quota missing from snapshot")
+				}
 			}
 			snap.Audit.Mode = profile.mode
 			for _, scope := range []string{"virtual", "upstream"} {
@@ -146,7 +164,7 @@ func TestToolCallSQLBudget(t *testing.T) {
 			mux := http.NewServeMux()
 			// Exercise the existing budgets with composite execution configured.
 			// Neither ordinary tool kind should even consult runtime readiness.
-			(&virtual.Handler{Snap: budgetSnapshot{snap}, Sessions: sessions, Audit: recorder, Log: log,
+			(&virtual.Handler{Snap: budgetSnapshot{snap}, Limiter: ratelimit.NewLocal(), Sessions: sessions, Audit: recorder, Log: log,
 				CompositeLookup: func(composite.Ticket) composite.Invoker {
 					t.Error("ordinary tool consulted composite runtime")
 					return nil

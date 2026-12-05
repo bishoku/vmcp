@@ -31,7 +31,6 @@ type Dependency struct {
 	OperationKey
 	Epoch                     string
 	Version, SecurityRevision int64
-	Quota                     Quota
 	Prepared                  *restapi.PreparedDependency
 }
 

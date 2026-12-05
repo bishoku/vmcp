@@ -3,12 +3,8 @@ package virtual
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strconv"
-	"time"
 
-	"github.com/bishoku/vmcp/core/internal/composite"
-	"github.com/bishoku/vmcp/core/internal/ratelimit"
+	"time"
 )
 
 type invocationLimits struct {
@@ -18,41 +14,6 @@ type invocationLimits struct {
 
 func (l invocationLimits) valid() bool {
 	return l.Timeout > 0 && l.Timeout <= time.Minute && l.Bytes > 0 && l.Bytes <= 16<<20
-}
-
-type stepLimitError struct {
-	status int
-	retry  time.Duration
-}
-
-func (e *stepLimitError) Error() string {
-	if e.status == http.StatusServiceUnavailable {
-		return "dependency quota unavailable"
-	}
-	return "dependency quota exceeded"
-}
-func (h *Handler) admitTarget(ctx context.Context, tenant, id string, l composite.Quota) (func(), error) {
-	unavailable := &stepLimitError{status: http.StatusServiceUnavailable}
-	if !l.Valid() || h.Limiter == nil {
-		return nil, unavailable
-	}
-	if err := checkAuthorization(ctx); err != nil {
-		return nil, err
-	}
-	key := "dependency:" + strconv.Itoa(len(tenant)) + ":" + tenant + ":" + id
-	release, ok := h.acquireBudgets([]string{key}, []int{l.Concurrent})
-	if !ok {
-		return nil, &stepLimitError{status: http.StatusTooManyRequests}
-	}
-	allowed, retry, err := ratelimit.AllowRequired(ctx, h.Limiter, key, l.PerMinute)
-	if err != nil || !allowed {
-		release()
-		if err != nil {
-			return nil, unavailable
-		}
-		return nil, &stepLimitError{status: http.StatusTooManyRequests, retry: retry}
-	}
-	return release, nil
 }
 
 // Bound individual guest messages as well as the aggregate exchange.

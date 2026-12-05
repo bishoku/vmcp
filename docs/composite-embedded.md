@@ -115,7 +115,7 @@ VMCP_TEST_RESET_PLUGIN=/absolute/path/plugin.vmcp scripts/test-composite-pods.sh
 ```
 
 The script creates a disposable single-node kind cluster with a separate
-kubeconfig, PostgreSQL 17, two production gateway processes in distinct pods
+kubeconfig, PostgreSQL 17, Redis 7, two production gateway processes in distinct pods
 and a test pod hosting the control API and REST fixture. It removes the
 cluster on exit. The credentials and database permission changes belong
 only to this isolated fixture. The script requires Docker support for
@@ -128,3 +128,9 @@ but denies reading upstream configuration during a provider permission change.
 The test checks cancellation at the provider, denial without another REST
 request, explicit binding review and successful recovery. It uses stateless
 MCP and a five-second freshness limit. See the [authorization rules](AUTHORIZATION_CONSISTENCY.md).
+
+The same test exercises [REST target quotas](REST-API.md#rest-target-quotas)
+through two virtual servers. Direct and composite traffic can each exhaust
+the other path's local concurrency capacity while the second pod remains
+available. Both pods draw from one Redis rate bucket. The fixture counts
+provider requests to verify that rejected calls never reach it.

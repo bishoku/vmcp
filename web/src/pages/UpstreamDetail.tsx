@@ -7,7 +7,7 @@ import { ErrorBox } from '../ui'
 import { btn } from '../styles'
 import UpstreamSecurity from '../invocation/UpstreamSecurity'
 import { CompositeDetails, CompositeEditor } from './CompositeEditor'
-import CompositeQuotaPanel from './CompositeQuotaPanel'
+import RESTQuotaPanel from './RESTQuotaPanel'
 import UpstreamDetailForm from './UpstreamDetailForm'
 import { UpstreamEditProvider } from './UpstreamEdit'
 
@@ -116,7 +116,7 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
         <UpstreamSecurity slug={slug} version={upstream!.version}>
           {form}
         </UpstreamSecurity>
-        {upstream?.kind === 'rest' && <CompositeQuotaPanel key={revision} slug={slug} />}
+        {upstream?.kind === 'rest' && <RESTQuotaPanel key={revision} slug={slug} />}
       </div>
     </UpstreamEditProvider>
   )

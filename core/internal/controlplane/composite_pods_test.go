@@ -46,8 +46,21 @@ func TestCompositePods(t *testing.T) {
 	}
 	blocked := &interruptedREST{started: make(chan struct{}, 2), stopped: make(chan struct{}, 2)}
 	var hits atomic.Int64
+	holding, resume := make(chan struct{}, 1), make(chan struct{})
 	source := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		if r.URL.Query().Get("id") == "hold" {
+			select {
+			case holding <- struct{}{}:
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-resume:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if blocked.serve(r) {
 			return
 		}
@@ -95,6 +108,7 @@ func TestCompositePods(t *testing.T) {
 	a.want("POST", composites, d, 201)
 	a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": true}, 200)
 	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "public", "name": "Public", "authRequired": false, "tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "customer"}}}, 201)
+	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "direct", "name": "Direct", "authRequired": false, "tools": []map[string]string{{"upstream": "source", "tool": "first", "alias": "customer"}}}, 201)
 	t.Log("fixture ready")
 	type status struct {
 		snapshot.Status
@@ -276,4 +290,67 @@ func TestCompositePods(t *testing.T) {
 	if blocked.attempts.Load() != 3 {
 		t.Fatal("interrupted call replayed")
 	}
+
+	// Both paths share one provider, even across virtual servers. A quota
+	// edit must propagate without replacing or re-publishing the plugin.
+	setQuota := func(concurrent, rate int) {
+		path := "/api/v1/upstreams/source/rest-quota"
+		h, q := a.expect(200, "GET", path, nil)
+		if code, _, out := a.do("PUT", path, map[string]any{"upstreamId": q["upstreamId"], "concurrent": concurrent, "perMinute": rate}, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+			t.Fatal(code, out)
+		}
+		rev, err := store.Revision(ctx, a.pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range []string{"fast", "slow"} {
+			wait(node, func(st status) bool { return ready(st) && st.Revision >= rev })
+		}
+	}
+	direct := upstream.NewClient("http://fast:8080/mcp/v1/virtual/direct", nil, nil)
+	if _, err := direct.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer direct.Close(ctx)
+	denied := func(c *upstream.Client) {
+		t.Helper()
+		before := hits.Load()
+		_, err := c.CallTool(ctx, "customer", json.RawMessage(`{"id":"a"}`))
+		if err == nil || !strings.Contains(err.Error(), "429") || hits.Load() != before {
+			t.Fatal("expected quota rejection before provider", err)
+		}
+	}
+	setQuota(1, 0)
+	for _, pair := range [][2]*upstream.Client{{direct, clients["fast"]}, {clients["fast"], direct}} {
+		done := make(chan error, 1)
+		go func() { _, err := pair[0].CallTool(ctx, "customer", json.RawMessage(`{"id":"hold"}`)); done <- err }()
+		select {
+		case <-holding:
+		case err := <-done:
+			t.Fatal("missing held call", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no provider call")
+		}
+		denied(pair[1])
+		call("slow", true) // concurrency is local to the gateway
+		select {
+		case resume <- struct{}{}:
+		case <-time.After(time.Second):
+			t.Fatal("held request lost")
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	setQuota(0, 2)
+	if _, err := direct.CallTool(ctx, "customer", json.RawMessage(`{"id":"a"}`)); err != nil {
+		t.Fatal(err)
+	}
+	call("slow", true)
+	denied(direct)
+	denied(clients["fast"])
+	denied(clients["slow"])
+	setQuota(0, 0)
+	call("slow", true)
+	t.Log("direct and composite calls shared the pod slot in both directions and consumed exactly two shared Redis tokens across pods")
 }

@@ -28,6 +28,15 @@ func (h *Handler) runREST(ctx context.Context, up config.Upstream, name string, 
 	if err := checkAuthorization(ctx); err != nil {
 		return err
 	}
+	// One admission per REST operation, regardless of how the tool was exposed.
+	// Unlimited targets skip key construction, locking and the rate limiter.
+	if up.RESTQuota != (restapi.Quota{}) {
+		release, err := h.admitTarget(ctx, up.Tenant, up.ID, up.RESTQuota)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	complete, allowed := h.Breakers.Get(up.ID).Acquire()
 	if !allowed {
 		return errCircuitOpen

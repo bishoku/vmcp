@@ -508,7 +508,7 @@ export default function UpstreamDetailForm({
                     : (!url && kind !== 'local') || (!upstream && !slug)
                       ? 'Enter an identifier and connection URL before saving.'
                       : session?.blocked
-                        ? 'Check invocation security, audit masking and composite quota settings for errors before saving.'
+                        ? 'Check invocation security, audit masking and REST target quota settings for errors before saving.'
                         : session
                           ? 'Save applies all pending changes. Cancel discards unsaved changes.'
                           : 'Changes apply only after Save. Stored secrets are kept unless explicitly replaced.'

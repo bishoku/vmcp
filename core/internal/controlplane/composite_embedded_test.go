@@ -155,7 +155,7 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 			t.Fatal("unrelated edit replaced live handle")
 		}
 	}
-	quotaPath := "/api/v1/upstreams/source/composite-quota"
+	quotaPath := "/api/v1/upstreams/source/rest-quota"
 	h, q := a.expect(200, "GET", quotaPath, nil)
 	if code, _, out := a.do("PUT", quotaPath, map[string]any{"upstreamId": q["upstreamId"], "concurrent": 3, "perMinute": 120}, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
 		t.Fatal(code, out)
@@ -166,7 +166,7 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 			return false
 		}
 		for _, p := range active {
-			if p.Dependencies["customer"].Quota.Concurrent != 3 {
+			if s.Snapshot().Upstreams[p.Dependencies["customer"].Target].RESTQuota.Concurrent != 3 {
 				return false
 			}
 			if p.Name == "account" && m.Lookup(p.Ticket) != old {

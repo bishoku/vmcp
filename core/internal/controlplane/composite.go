@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
@@ -70,38 +69,4 @@ func (s *Server) compositeUpstream(w http.ResponseWriter, r *http.Request) error
 		w.Header().Set("Location", "/api/v1/composite-upstreams/"+d.Slug)
 	}
 	return writeJSON(w, status, draft)
-}
-
-func (s *Server) compositeQuota(w http.ResponseWriter, r *http.Request) error {
-	ctx, slug := r.Context(), r.PathValue("slug")
-	if r.Method == http.MethodGet {
-		q, err := s.Store.Reader().CompositeQuota(ctx, slug)
-		if err != nil {
-			return err
-		}
-		setETag(w, q.Revision)
-		return writeJSON(w, 200, q)
-	}
-	revision, err := requiredAuthorizationMatch(r)
-	if err != nil {
-		return err
-	}
-	var body struct {
-		UpstreamID string `json:"upstreamId"`
-		composite.Quota
-	}
-	if err := decode(r, &body); err != nil {
-		return err
-	}
-	var q store.CompositeQuota
-	if err := s.Store.Do(ctx, func(tx *store.Tx) error {
-		var err error
-		q, err = tx.SaveCompositeQuota(ctx, slug, body.UpstreamID, revision, body.Quota)
-		return err
-	}); err != nil {
-		return err
-	}
-	setETag(w, q.Revision)
-	s.setRevision(w, r)
-	return writeJSON(w, 200, q)
 }

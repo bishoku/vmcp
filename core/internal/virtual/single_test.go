@@ -74,7 +74,6 @@ func TestSinglePublication(t *testing.T) {
 			if tc == "other tenant" {
 				child.Tenant = "other"
 			}
-			s.Upstreams["c"] = child
 			mask, err := pii.Compile(pii.Config{Enabled: true, MaskArguments: true, CustomRules: []pii.Rule{{Name: "secret", Pattern: "secret[0-9]+"}}})
 			if err != nil {
 				t.Fatal(err)
@@ -109,12 +108,14 @@ func TestSinglePublication(t *testing.T) {
 				b.contract.Public[0] ^= 1
 			}
 			source := composite.Source{Digest: b.digest, Revision: b.revision, OwnerTeam: "crm"}
-			target := composite.Target{OwnerTeam: "crm", Quota: composite.Quota{Concurrent: 1, PerMinute: 1}}
+			ownerTeam := "crm"
+			child.RESTQuota = restapi.Quota{Concurrent: 1, PerMinute: 1}
+			s.Upstreams["c"] = child
 			if tc == "ok" {
 				source.OwnerTeam = ""
 			}
 			if tc == "other team" {
-				target.OwnerTeam = "sales"
+				ownerTeam = "sales"
 			}
 			if tc == "other digest" {
 				source.Digest = "old"
@@ -123,7 +124,7 @@ func TestSinglePublication(t *testing.T) {
 				source.Revision++
 			}
 			s.CompositeSources = map[string]composite.Source{"p": source}
-			s.CompositeTargets = map[string]composite.Target{"c": target}
+			s.RESTOwners = map[string]string{"c": ownerTeam}
 			h.Limiter = ratelimit.NewLocal()
 			h.composite = &singlePublication{binding: b, limits: invocationLimits{Timeout: 2 * time.Second, Bytes: 1 << 20}, request: func(ctx context.Context, input json.RawMessage) (string, json.RawMessage, error) {
 				if tc == "deadline" {
@@ -155,7 +156,7 @@ func TestSinglePublication(t *testing.T) {
 			case "missing source":
 				delete(s.CompositeSources, "p")
 			case "missing target":
-				delete(s.CompositeTargets, "c")
+				delete(s.RESTOwners, "c")
 			case "other server":
 				h.composite.binding.server = "other"
 			case "no limiter":
@@ -198,7 +199,7 @@ func TestSinglePublication(t *testing.T) {
 				installStepJournal(t, h, s, tc)
 			}
 			if tc == "quota" || tc == "audit quota" {
-				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, target.Quota)
+				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, child.RESTQuota)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -291,7 +292,7 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 			err := pool.QueryRow(ctx, `SELECT count(distinct s.event_id),count(a.event_id)
  FROM audit_events s JOIN audit_events v ON v.operation_id=s.parent_operation_id AND v.stage='outcome' AND v.status='denied'
  LEFT JOIN audit_events a ON a.parent_operation_id=s.operation_id
- WHERE s.action='composite/step' AND s.stage='outcome' AND s.status='denied' AND s.reason='dependency quota exceeded'`).Scan(&denied, &attempts)
+ WHERE s.action='composite/step' AND s.stage='outcome' AND s.status='denied' AND s.reason='REST target quota exceeded'`).Scan(&denied, &attempts)
 			if err != nil || denied != 1 || attempts != 0 {
 				t.Errorf("quota denials %d protocol events %d err %v", denied, attempts, err)
 			}

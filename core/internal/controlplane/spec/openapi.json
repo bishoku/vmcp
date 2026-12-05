@@ -993,19 +993,19 @@
         }
       }
     },
-    "/api/v1/upstreams/{slug}/composite-quota": {
+    "/api/v1/upstreams/{slug}/rest-quota": {
       "parameters": [
         {
           "$ref": "#/components/parameters/Slug"
         }
       ],
       "get": {
-        "operationId": "getCompositeQuota",
-        "summary": "Read the shared composite quota of a REST provider",
-        "description": "Requires upstream read access. Direct calls do not consume this quota.",
+        "operationId": "getRESTQuota",
+        "summary": "Read the shared quota of a REST upstream",
+        "description": "Requires upstream read access. Direct REST calls and composite steps consume the same quota.",
         "responses": {
           "200": {
-            "$ref": "#/components/responses/CompositeQuota"
+            "$ref": "#/components/responses/RESTQuota"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -1016,8 +1016,8 @@
         }
       },
       "put": {
-        "operationId": "saveCompositeQuota",
-        "summary": "Set limits shared by all composite calls to this REST upstream",
+        "operationId": "saveRESTQuota",
+        "summary": "Set limits shared by all calls to this REST upstream",
         "description": "Requires upstream read and REST management rights. Changes take effect on snapshot refresh.",
         "parameters": [
           {
@@ -1034,14 +1034,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CompositeQuotaInput"
+                "$ref": "#/components/schemas/RESTQuotaInput"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/CompositeQuota"
+            "$ref": "#/components/responses/RESTQuota"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -6348,7 +6348,7 @@
       }
     },
     "responses": {
-      "CompositeQuota": {
+      "RESTQuota": {
         "description": "Current limits with their own revision and provider identity.",
         "headers": {
           "ETag": {
@@ -6398,10 +6398,10 @@
                   }
                 },
                 "concurrent": {
-                  "$ref": "#/components/schemas/CompositeQuotaInput/properties/concurrent"
+                  "$ref": "#/components/schemas/RESTQuotaInput/properties/concurrent"
                 },
                 "perMinute": {
-                  "$ref": "#/components/schemas/CompositeQuotaInput/properties/perMinute"
+                  "$ref": "#/components/schemas/RESTQuotaInput/properties/perMinute"
                 }
               }
             }
@@ -8013,7 +8013,7 @@
           }
         }
       },
-      "CompositeQuotaInput": {
+      "RESTQuotaInput": {
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -8028,17 +8028,17 @@
           },
           "concurrent": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 4096,
-            "default": 8,
-            "description": "Maximum active calls per pod."
+            "default": 0,
+            "description": "Maximum active calls per pod. Zero disables this limit."
           },
           "perMinute": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 1000000,
-            "default": 600,
-            "description": "Token bucket capacity and refill per minute. Shared across pods with Redis."
+            "default": 0,
+            "description": "Token bucket capacity and refill per minute. Shared across pods with Redis. Zero disables this limit."
           }
         }
       },

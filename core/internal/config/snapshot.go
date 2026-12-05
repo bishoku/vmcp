@@ -23,7 +23,7 @@ import (
 // Snapshot is the immutable, versioned configuration the data plane serves from.
 // The control plane produces it; the data plane swaps it in atomically.
 type Snapshot struct {
-	CompositeTargets   map[string]composite.Target
+	RESTOwners         map[string]string
 	Publications       composite.Catalog
 	CompositeSources   map[string]composite.Source
 	Admission          admission.Settings
@@ -95,6 +95,7 @@ type Upstream struct {
 	Kind                  string
 	Tenant                string
 	REST                  *restapi.Compiled
+	RESTQuota             restapi.Quota `json:"-"`
 	Local                 *localtools.Compiled
 	// RESTSourceHash identifies decrypted source bytes for immutable schema reuse.
 	RESTSourceHash [32]byte `json:"-"`

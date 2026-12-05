@@ -219,7 +219,7 @@ export interface LocalTool {
   parameters: LocalParameter[]
   response: string
 }
-export interface CompositeQuota {
+export interface RESTQuota {
   uses?: { upstream: string; tool: string; operation: string }[]
   upstreamId: string
   revision: number
@@ -1232,12 +1232,10 @@ export const api = {
     tls?: UpstreamTLSInput
     auth?: UpstreamAuthInput
   }) => request<ConnectionTestResult>('POST', '/connection-tests', input),
-  getCompositeQuota: (path: string, signal?: AbortSignal) =>
-    request<CompositeQuota>('GET', path, undefined, undefined, signal),
-  saveCompositeQuota: (
-    path: string,
-    { revision, upstreamId, concurrent, perMinute }: CompositeQuota,
-  ) => request<CompositeQuota>('PUT', path, { upstreamId, concurrent, perMinute }, revision),
+  getRESTQuota: (path: string, signal?: AbortSignal) =>
+    request<RESTQuota>('GET', path, undefined, undefined, signal),
+  saveRESTQuota: (path: string, { revision, upstreamId, concurrent, perMinute }: RESTQuota) =>
+    request<RESTQuota>('PUT', path, { upstreamId, concurrent, perMinute }, revision),
   plugins: (signal?: AbortSignal) =>
     request<PluginInventory>('GET', '/plugins', undefined, undefined, signal),
   uploadPlugin: (

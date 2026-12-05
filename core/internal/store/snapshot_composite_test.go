@@ -15,7 +15,6 @@ func TestRuntimeBindingIdentity(t *testing.T) {
 			deps[name] = composite.Dependency{
 				OperationKey: composite.OperationKey{Target: "provider", Name: name},
 				Epoch:        "epoch", Version: 1, SecurityRevision: 2,
-				Quota:    composite.Quota{Concurrent: 2, PerMinute: 100},
 				Prepared: &restapi.PreparedDependency{},
 			}
 		}
@@ -32,11 +31,8 @@ func TestRuntimeBindingIdentity(t *testing.T) {
 	original := digest(makeCandidate())
 	next := makeCandidate()
 	next.plan.Revision++
-	d := next.plan.Dependencies["orders"]
-	d.Quota.Concurrent++
-	next.plan.Dependencies["orders"] = d
 	if digest(next) != original {
-		t.Fatal("gateway revision, quota or new prepared pointers changed runtime identity")
+		t.Fatal("gateway revision or new prepared pointers changed runtime identity")
 	}
 	for name, change := range map[string]func(*composite.Dependency){
 		"target":            func(d *composite.Dependency) { d.Target = "other" },

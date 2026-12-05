@@ -531,20 +531,20 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "428": { description: An explicit If-Match version is required. }
-  /api/v1/upstreams/{slug}/composite-quota:
+  /api/v1/upstreams/{slug}/rest-quota:
     parameters:
       - $ref: "#/components/parameters/Slug"
     get:
-      operationId: getCompositeQuota
-      summary: Read the shared composite quota of a REST provider
-      description: Requires upstream read access. Direct calls do not consume this quota.
+      operationId: getRESTQuota
+      summary: Read the shared quota of a REST upstream
+      description: Requires upstream read access. Direct REST calls and composite steps consume the same quota.
       responses:
-        "200": { $ref: "#/components/responses/CompositeQuota" }
+        "200": { $ref: "#/components/responses/RESTQuota" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     put:
-      operationId: saveCompositeQuota
-      summary: Set limits shared by all composite calls to this REST upstream
+      operationId: saveRESTQuota
+      summary: Set limits shared by all calls to this REST upstream
       description: Requires upstream read and REST management rights. Changes take effect on snapshot refresh.
       parameters:
         - { name: If-Match, in: header, required: true, schema: { type: string } }
@@ -552,9 +552,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/CompositeQuotaInput" }
+            schema: { $ref: "#/components/schemas/RESTQuotaInput" }
       responses:
-        "200": { $ref: "#/components/responses/CompositeQuota" }
+        "200": { $ref: "#/components/responses/RESTQuota" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
@@ -3477,7 +3477,7 @@ components:
       schema: { type: integer, format: int64 }
 
   responses:
-    CompositeQuota:
+    RESTQuota:
       description: Current limits with their own revision and provider identity.
       headers:
         ETag: { $ref: "#/components/headers/ETag" }
@@ -3499,8 +3499,8 @@ components:
                     upstream: { type: string }
                     tool: { type: string }
                     operation: { type: string }
-              concurrent: { $ref: "#/components/schemas/CompositeQuotaInput/properties/concurrent" }
-              perMinute: { $ref: "#/components/schemas/CompositeQuotaInput/properties/perMinute" }
+              concurrent: { $ref: "#/components/schemas/RESTQuotaInput/properties/concurrent" }
+              perMinute: { $ref: "#/components/schemas/RESTQuotaInput/properties/perMinute" }
     CompositeDraft:
       description: Saved composite upstream with configuration diagnostics. Gateway readiness is independent.
       headers:
@@ -4441,14 +4441,14 @@ components:
               version: { type: string }
               sha256: { type: string }
               tools: { $ref: "#/components/schemas/PluginVersion/properties/tools" }
-    CompositeQuotaInput:
+    RESTQuotaInput:
       type: object
       additionalProperties: false
       required: [upstreamId, concurrent, perMinute]
       properties:
         upstreamId: { type: string, format: uuid }
-        concurrent: { type: integer, minimum: 1, maximum: 4096, default: 8, description: Maximum active calls per pod. }
-        perMinute: { type: integer, minimum: 1, maximum: 1000000, default: 600, description: Token bucket capacity and refill per minute. Shared across pods with Redis. }
+        concurrent: { type: integer, minimum: 0, maximum: 4096, default: 0, description: Maximum active calls per pod. Zero disables this limit. }
+        perMinute: { type: integer, minimum: 0, maximum: 1000000, default: 0, description: Token bucket capacity and refill per minute. Shared across pods with Redis. Zero disables this limit. }
     CompositeDefinition:
       type: object
       additionalProperties: false

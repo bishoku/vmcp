@@ -165,27 +165,38 @@ The management catalog can show selectable tools while MCP discovery omits them.
 The REST provider quota panel lists visible dependent tools and operations.
 The response-only `uses` field can change independently of the quota revision.
 
-## Composite provider quotas
+## REST target quotas
 
-Each REST upstream has one budget shared across its operations and all
-composite consumers. Direct REST calls keep their existing admission policy.
-Edit the limits in the saved REST upstream's **Composite REST quota** section
-or use the following endpoints.
+A REST upstream has one budget per tenant and upstream ID across all its
+operations, virtual servers and callers. A direct invocation and a composite
+step each consume one admission at the target. A composite tool that calls
+the same target three times needs three admissions. Existing caller and
+virtual server limits still apply. There is no priority or waiting queue.
 
-- `GET /upstreams/{slug}/composite-quota` requires upstream read access.
+Edit **REST target quota** on a saved REST upstream. Both limits default to
+zero, which disables that limit independently.
+
+- `GET /upstreams/{slug}/rest-quota` requires upstream read access.
   Keep the returned `upstreamId` and the quota's own ETag.
-- `PUT /upstreams/{slug}/composite-quota` also requires `upstreams.rest.manage`.
+- `PUT /upstreams/{slug}/rest-quota` also requires `upstreams.rest.manage`.
   Send that ETag in `If-Match` and supply `upstreamId`, `concurrent` and
   `perMinute`. A stale revision or replaced provider returns 412.
-- `concurrent` defaults to 8 active calls per pod and accepts 1–4096.
-  Saturation rejects the step immediately without consuming a rate token.
-- `perMinute` defaults to 600 and accepts 1–1000000. The token bucket holds
-  up to that many tokens and refills continuously at that rate per minute.
-  Redis shares the bucket across pods when configured. Otherwise it is local.
-  Exhaustion returns 429. Failure of a configured shared limiter returns 503.
-- Changes reach the admission policy on snapshot refresh. They preserve
-  existing counter keys and do not require rebinding tools or restarting pods.
-  Drafts remain unpublished during C2.
+- `concurrent` (0–4096) limits active operations on each gateway pod.
+  Saturation returns 429 before spending a rate token. Adding replicas
+  increases aggregate concurrency.
+- `perMinute` (0–1000000) controls a continuously refilled token bucket
+  with the same burst capacity. Redis shares it across pods when configured.
+  Otherwise each pod has its own bucket. Exhaustion returns 429 with
+  `Retry-After`. A shared limiter failure returns 503. An admitted operation
+  consumes its token even if execution subsequently fails.
+
+Each pod applies changes on snapshot refresh. Existing counter keys remain
+stable. No tool rebinding, pool restart or per-call SQL lookup is required.
+During propagation pods may briefly enforce different settings.
+
+The pre-release v3 endpoint replaces `composite-quota`. The initial v3 schema
+changed in place. Recreate development databases built with the earlier
+schema in a fresh database before deploying this revision.
 
 ## Endpoint overview
 

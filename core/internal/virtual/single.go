@@ -85,9 +85,9 @@ func (p *singlePublication) resolve(snap *config.Snapshot, vs config.VirtualServ
 		b.digest == "" || b.revision <= 0 || b.dependency == "" || b.upstream == "" || b.operation == "" {
 		return config.Upstream{}, false
 	}
-	target, found := snap.CompositeTargets[b.upstream]
+	ownerTeam, found := snap.RESTOwners[b.upstream]
 	up, ok := snap.Upstreams[b.upstream]
-	if !ok || up.ID != b.upstream || up.Kind != "rest" || up.REST == nil || !found || !target.Quota.Valid() || !composite.InScope(parent.Tenant, source.OwnerTeam, up.Tenant, target.OwnerTeam) {
+	if !ok || up.ID != b.upstream || up.Kind != "rest" || up.REST == nil || !found || !up.RESTQuota.Valid() || !composite.InScope(parent.Tenant, source.OwnerTeam, up.Tenant, ownerTeam) {
 		return config.Upstream{}, false
 	}
 	op := up.REST.Operations[b.operation]
@@ -144,7 +144,7 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 	// Replace target headers and meta while retaining the parent guard and deadline.
 	ctx, stop := target.bind(ctx)
 	defer stop()
-	projected, err := h.dependencyStep(ctx, vs, owner, up, p.binding.operation, p.dependency, p.snapshot.CompositeTargets[up.ID].Quota, input, budget.take)
+	projected, err := h.dependencyStep(ctx, vs, owner, up, p.binding.operation, p.dependency, input, budget.take)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func validCompositeResult(schema *toolschema.Compiled, raw json.RawMessage) bool
 
 // The logical step always has metadata when journaling is active. Optional
 // protocol evidence is a child of the step and retains its own HTTP outcome.
-func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, name string, dependency *restapi.PreparedDependency, quota composite.Quota, input json.RawMessage, take func(context.Context, int) error) (out json.RawMessage, err error) {
+func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, name string, dependency *restapi.PreparedDependency, input json.RawMessage, take func(context.Context, int) error) (out json.RawMessage, err error) {
 	var e audit.Event
 	if runtime, ok := h.Audit.(*audit.Runtime); ok {
 		ctx, e, err = runtime.AdmitStep(ctx, up.Slug, up.AuditDomain, name)
@@ -227,9 +227,9 @@ func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, o
 			e.Status = "error"
 			if err == nil && out != nil {
 				e.Status = "ok"
-			} else if errors.Is(err, errAuthorizationChanged) || errors.As(err, new(*stepLimitError)) {
+			} else if errors.Is(err, errAuthorizationChanged) || errors.As(err, new(*targetLimitError)) {
 				e.Status = "denied"
-				if limited, ok := err.(*stepLimitError); ok {
+				if limited, ok := err.(*targetLimitError); ok {
 					e.Reason = limited.Error()
 				}
 			}
@@ -240,11 +240,7 @@ func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, o
 			}
 		}()
 	}
-	release, err := h.admitTarget(ctx, up.Tenant, up.ID, quota)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
+
 	var failed bool
 	err = h.runREST(ctx, up, name, input, restIdentity(owner, up.Tenant, vs.Slug), func(result restapi.OperationResult) error {
 		failed = result.IsError()

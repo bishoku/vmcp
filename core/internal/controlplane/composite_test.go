@@ -179,7 +179,7 @@ func TestCompositeDelegationAndIndependentBindings(t *testing.T) {
 	probe := check("POST", "/api/v1/configuration-access", map[string]any{"checks": []any{
 		map[string]any{"method": "GET", "path": "/composite-options?ownerTeam=crm"},
 		map[string]any{"method": "GET", "path": "/composite-options", "body": map[string]any{"ownerTeam": "crm"}},
-		map[string]any{"method": "PUT", "path": "/upstreams/source/composite-quota"},
+		map[string]any{"method": "PUT", "path": "/upstreams/source/rest-quota"},
 	}}, 200)
 	if !reflect.DeepEqual(probe["allowed"], []any{true, false, true}) {
 		t.Fatal(probe)
@@ -271,16 +271,16 @@ func TestCompositeOwnerScopeAndDrift(t *testing.T) {
 	}
 }
 
-func TestCompositeProviderQuota(t *testing.T) {
+func TestRESTProviderQuota(t *testing.T) {
 	a := setup(t)
 	ctx := t.Context()
 	compositeREST(a, "")
 	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
 	a.want("POST", composites, draft(v.ID), 201)
-	path := "/api/v1/upstreams/source/composite-quota"
-	a.want("GET", "/api/v1/upstreams/summary/composite-quota", nil, 404)
+	path := "/api/v1/upstreams/source/rest-quota"
+	a.want("GET", "/api/v1/upstreams/summary/rest-quota", nil, 404)
 	h, q := a.expect(200, "GET", path, nil)
-	if q["concurrent"] != float64(8) || q["perMinute"] != float64(600) {
+	if q["concurrent"] != float64(0) || q["perMinute"] != float64(0) {
 		t.Fatal(q)
 	}
 	id := q["upstreamId"].(string)
@@ -296,7 +296,10 @@ func TestCompositeProviderQuota(t *testing.T) {
 		t.Fatal(code)
 	}
 	for _, bad := range []map[string]any{
-		{"upstreamId": id, "concurrent": 0, "perMinute": 1},
+		{"upstreamId": id, "concurrent": -1, "perMinute": 1},
+		{"upstreamId": id, "concurrent": 0, "perMinute": -1},
+		{"upstreamId": id, "concurrent": nil, "perMinute": 0},
+		{"upstreamId": id, "perMinute": 0},
 		{"upstreamId": id, "concurrent": 4097, "perMinute": 1},
 		{"upstreamId": id, "concurrent": 1, "perMinute": 1000001},
 		{"upstreamId": id, "concurrent": 1},
@@ -319,8 +322,8 @@ func TestCompositeProviderQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits := next.CompositeTargets[id].Quota
-	if next.Revision <= old.Revision || limits.Concurrent != 2 || limits.PerMinute != 17 || old.CompositeTargets[id].Quota.Concurrent != 8 || next.Upstreams[id].REST != old.Upstreams[id].REST {
+	limits := next.Upstreams[id].RESTQuota
+	if next.Revision <= old.Revision || limits.Concurrent != 2 || limits.PerMinute != 17 || old.Upstreams[id].RESTQuota.Concurrent != 0 || next.Upstreams[id].REST != old.Upstreams[id].REST {
 		t.Fatal("quota reload must preserve compiled REST and old snapshot", limits)
 	}
 	if got := a.want("GET", composites+"/summary", nil, 200); got["needsReview"] != false {
@@ -380,14 +383,14 @@ func TestCompositeManagementViews(t *testing.T) {
 	if len(uses) != 2 || uses[0].(map[string]any)["exposed"] != "customer" || uses[0].(map[string]any)["pluginId"] != v.ID {
 		t.Fatal(uses)
 	}
-	quota := a.want("GET", "/api/v1/upstreams/source/composite-quota", nil, 200)
+	quota := a.want("GET", "/api/v1/upstreams/source/rest-quota", nil, 200)
 	if len(quota["uses"].([]any)) != 2 {
 		t.Fatal(quota)
 	}
 	get := func() map[string]any { return a.want("GET", composites+"/summary", nil, 200) }
 	reader, actor := payloadReader(t, a)
 	configurationGrant(t, a, actor, []string{"upstreams.read", "upstreams.catalog.read"}, "tenant", nil, nil)
-	code, _, limited := a.do("GET", "/api/v1/upstreams/source/composite-quota", nil, map[string]string{"Authorization": "Bearer " + reader})
+	code, _, limited := a.do("GET", "/api/v1/upstreams/source/rest-quota", nil, map[string]string{"Authorization": "Bearer " + reader})
 	if code != 200 || limited["uses"] != nil {
 		t.Fatal("restricted mapping leaked or read failed", code, limited)
 	}

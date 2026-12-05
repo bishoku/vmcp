@@ -21,21 +21,6 @@ func InScope(tenant, owner, targetTenant, targetOwner string) bool {
 	return tenant != "" && tenant == targetTenant && (owner == "" || owner == targetOwner)
 }
 
-// Quota belongs to the REST provider, shared by all of its composite consumers.
-type Quota struct {
-	Concurrent int `json:"concurrent"`
-	PerMinute  int `json:"perMinute"`
-}
-
-func (q Quota) Valid() bool {
-	return q.Concurrent >= 1 && q.Concurrent <= 4096 && q.PerMinute >= 1 && q.PerMinute <= 1000000
-}
-
-type Target struct {
-	OwnerTeam string
-	Quota     Quota
-}
-
 // Source pins the selected package and mapping revision for an active publication.
 // Missing source metadata must never be interpreted as tenant-wide ownership.
 type Source struct {

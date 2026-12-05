@@ -549,9 +549,9 @@ CREATE TABLE upstreams (
     invocation_security_revision bigint DEFAULT 0 NOT NULL,
     local_config jsonb,
     -- Independent revision so tuning admission never changes a pinned REST contract.
-    composite_quota_revision bigint NOT NULL DEFAULT 1 CHECK (composite_quota_revision>0),
-    composite_concurrent integer NOT NULL DEFAULT 8 CHECK (composite_concurrent BETWEEN 1 AND 4096),
-    composite_per_minute integer NOT NULL DEFAULT 600 CHECK (composite_per_minute BETWEEN 1 AND 1000000),
+    rest_quota_revision bigint NOT NULL DEFAULT 1 CHECK (rest_quota_revision>0),
+    rest_concurrent integer NOT NULL DEFAULT 0 CHECK (rest_concurrent BETWEEN 0 AND 4096),
+    rest_per_minute integer NOT NULL DEFAULT 0 CHECK (rest_per_minute BETWEEN 0 AND 1000000),
     CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text, 'composite_rest'::text]))),
     CONSTRAINT composite_no_transport CHECK (kind <> 'composite_rest' OR ( url='' AND transport='none')),
     CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])) OR (kind='composite_rest' AND transport='none'))

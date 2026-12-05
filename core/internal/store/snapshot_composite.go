@@ -120,10 +120,9 @@ func (plans candidates) bind(ctx context.Context, tx pgx.Tx, s *config.Snapshot)
 			continue
 		}
 		parent, target := s.Upstreams[k.Parent], s.Upstreams[d.Target]
-		meta := s.CompositeTargets[d.Target]
-		d.Quota = meta.Quota
-		if !current || target.Kind != "rest" || target.REST == nil || target.AuditDomain.OwnerTeamID != meta.OwnerTeam || target.AuditDomain.EpochID != d.Epoch || !d.Quota.Valid() ||
-			!composite.InScope(parent.Tenant, parent.AuditDomain.OwnerTeamID, target.Tenant, meta.OwnerTeam) || !slices.Contains(p.tool.Dependencies, name) {
+		owner, found := s.RESTOwners[d.Target]
+		if !current || target.Kind != "rest" || target.REST == nil || !found || target.AuditDomain.OwnerTeamID != owner || target.AuditDomain.EpochID != d.Epoch || !target.RESTQuota.Valid() ||
+			!composite.InScope(parent.Tenant, parent.AuditDomain.OwnerTeamID, target.Tenant, owner) || !slices.Contains(p.tool.Dependencies, name) {
 			c.Invalid[k] = "composite dependency requires review"
 			continue
 		}

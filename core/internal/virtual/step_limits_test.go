@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
+	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/redis/go-redis/v9"
 )
 
 func TestTargetAdmission(t *testing.T) {
 	h := &Handler{Limiter: ratelimit.NewLocal()}
 	ctx := context.Background()
-	limits := composite.Quota{Concurrent: 1, PerMinute: 2}
+	limits := restapi.Quota{Concurrent: 1, PerMinute: 2}
 	release, err := h.admitTarget(ctx, "a", "id", limits)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestTargetAdmission(t *testing.T) {
 				free()
 				t.Error("overcommitted target")
 			}
-			var limited *stepLimitError
+			var limited *targetLimitError
 			if !errors.As(err, &limited) || limited.status != http.StatusTooManyRequests || limited.retry != 0 {
 				t.Errorf("unexpected denial %v", err)
 			}
@@ -51,7 +51,7 @@ func TestTargetAdmission(t *testing.T) {
 	}
 	again()
 	_, err = h.admitTarget(ctx, "a", "id", limits)
-	var limited *stepLimitError
+	var limited *targetLimitError
 	if !errors.As(err, &limited) || limited.retry <= 0 || len(h.budgets) != 0 {
 		t.Fatalf("rate denial %v, leaked slots %v", err, h.budgets)
 	}
@@ -66,8 +66,8 @@ func (unavailableQuota) Allow(context.Context, string, int) (bool, time.Duration
 func TestTargetRejectsSharedQuotaFailure(t *testing.T) {
 	f := &ratelimit.FailOpen{Primary: unavailableQuota{}, Fallback: ratelimit.NewLocal()}
 	h := &Handler{Limiter: f}
-	_, err := h.admitTarget(context.Background(), "tenant", "id", composite.Quota{Concurrent: 1, PerMinute: 1})
-	var limited *stepLimitError
+	_, err := h.admitTarget(context.Background(), "tenant", "id", restapi.Quota{Concurrent: 1, PerMinute: 1})
+	var limited *targetLimitError
 	if !errors.As(err, &limited) || limited.status != http.StatusServiceUnavailable || len(h.budgets) != 0 || !f.Degraded.Load() {
 		t.Fatalf("shared quota failure %v", err)
 	}
@@ -107,14 +107,14 @@ func TestSharedTargetQuota(t *testing.T) {
 		return &Handler{Limiter: &ratelimit.FailOpen{Primary: &ratelimit.Redis{Client: client, Prefix: prefix, Timeout: time.Second}, Fallback: ratelimit.NewLocal()}}
 	}
 	a, b := node(), node()
-	limits := composite.Quota{Concurrent: 1, PerMinute: 1}
+	limits := restapi.Quota{Concurrent: 1, PerMinute: 1}
 	release, err := a.admitTarget(t.Context(), "tenant", "one", limits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	_, err = b.admitTarget(t.Context(), "tenant", "one", limits)
-	var limited *stepLimitError
+	var limited *targetLimitError
 	if !errors.As(err, &limited) || limited.status != http.StatusTooManyRequests || limited.retry <= 0 {
 		t.Fatalf("shared target escaped quota: %v", err)
 	}
@@ -127,22 +127,58 @@ func TestSharedTargetQuota(t *testing.T) {
 
 func TestQuotaChangeKeepsActiveSlotsAndConsumedTokens(t *testing.T) {
 	h := &Handler{Limiter: ratelimit.NewLocal()}
-	first, err := h.admitTarget(t.Context(), "tenant", "provider", composite.Quota{Concurrent: 2, PerMinute: 1})
+	first, err := h.admitTarget(t.Context(), "tenant", "provider", restapi.Quota{Concurrent: 2, PerMinute: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first()
 	// A new snapshot has a smaller concurrency cap and a higher refill rate.
 	// It must see work admitted under the old policy and cannot mint a fresh bucket.
-	next := composite.Quota{Concurrent: 1, PerMinute: 2}
+	next := restapi.Quota{Concurrent: 1, PerMinute: 2}
 	for _, busy := range []bool{true, false} {
 		if !busy {
 			first()
 		}
 		_, err = h.admitTarget(t.Context(), "tenant", "provider", next)
-		var limited *stepLimitError
+		var limited *targetLimitError
 		if !errors.As(err, &limited) || limited.status != http.StatusTooManyRequests || (limited.retry == 0) != busy {
 			t.Fatalf("busy=%v denial=%v", busy, err)
+		}
+	}
+}
+
+func TestIndependentTargetLimits(t *testing.T) {
+	ctx := t.Context()
+	h := &Handler{}
+	// A concurrency-only target must work even without a rate limiter.
+	free, err := h.admitTarget(ctx, "a", "id", restapi.Quota{Concurrent: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer free()
+	h.Limiter = ratelimit.NewLocal()
+	// A snapshot can disable concurrency while an earlier call still holds a slot.
+	rate := restapi.Quota{PerMinute: 1}
+	done, err := h.admitTarget(ctx, "a", "id", rate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	_, err = h.admitTarget(ctx, "a", "id", rate)
+	var limited *targetLimitError
+	if !errors.As(err, &limited) || limited.status != http.StatusTooManyRequests || limited.retry <= 0 {
+		t.Fatalf("expected rate denial with retry delay, got %v", err)
+	}
+}
+
+func TestInvalidTargetLimitsFailClosed(t *testing.T) {
+	h := &Handler{}
+	for _, q := range []restapi.Quota{{Concurrent: -1}, {PerMinute: 1000001}, {PerMinute: 1}} {
+		// The last case requires a rate limiter, which is unavailable here.
+		free, err := h.admitTarget(t.Context(), "a", "id", q)
+		var limited *targetLimitError
+		if free != nil || !errors.As(err, &limited) || limited.status != http.StatusServiceUnavailable {
+			t.Fatalf("quota %+v: expected unavailable, got %v", q, err)
 		}
 	}
 }
