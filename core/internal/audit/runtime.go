@@ -2,13 +2,11 @@ package audit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -75,14 +73,16 @@ func (r *Runtime) Pin(e Event) Event {
 	e.PolicyRevision = e.Policy.Revision
 	return e
 }
-func (r *Runtime) prepare(e Event) (Event, error) {
-	e = r.Pin(e)
+
+// Every entry point pins once before preparation, including the failure path.
+func (r *Runtime) preparePinned(e Event) (Event, error) {
 	var err error
 	e, err = Prepare(e)
 	if err != nil {
 		return e, err
 	}
 	if e.Direction == "" {
+		e.RawPayload = nil
 		e.PayloadState = "disabled"
 		e.Ciphertext = nil
 		return e, nil
@@ -123,7 +123,7 @@ func (r *Runtime) Admit(ctx context.Context, e Event) (Event, error) {
 	e.Stage = "admission"
 	e.Status = "started"
 	e.Direction = "request"
-	prepared, err := r.prepare(e)
+	prepared, err := r.preparePinned(e)
 	if err != nil {
 		return e, r.failure(e, err)
 	}
@@ -143,7 +143,7 @@ func (r *Runtime) Complete(ctx context.Context, e Event) error {
 	e.EventID = OutcomeID(e.OperationID)
 	e.Time = time.Now().UTC()
 	e.Direction = "response"
-	p, err := r.prepare(e)
+	p, err := r.preparePinned(e)
 	if err != nil {
 		return r.failure(e, err)
 	}
@@ -161,7 +161,7 @@ func (r *Runtime) Record(e Event) {
 }
 func (r *Runtime) RecordContext(ctx context.Context, e Event) {
 	e = r.Pin(e)
-	p, err := r.prepare(e)
+	p, err := r.preparePinned(e)
 	if err != nil {
 		_ = r.failure(e, err)
 		return
@@ -204,13 +204,14 @@ func (r *Runtime) ReportWriteFailure(err error) { r.Strict.ReportWriteFailure(er
 
 // Mutation is called before committing in strict mode, after committing in relax.
 func (r *Runtime) Mutation(ctx context.Context, e Event, tx Sink) error {
+	e = r.Pin(e)
 	e.EventID = ""
 	e.Stage = "mutation"
 	e.Status = "ok"
 	e.Direction = ""
 	e.RawPayload = nil
 	e.Ciphertext = nil
-	p, err := r.prepare(e)
+	p, err := r.preparePinned(e)
 	if err != nil {
 		return r.failure(e, err)
 	}
@@ -228,6 +229,11 @@ type operationContext struct {
 type operationKey struct{}
 
 func WithOperation(ctx context.Context, r *Runtime, e Event) context.Context {
+	// Descendants inherit identity and policy, never the parent payload.
+	e.RawPayload = nil
+	e.RawPayloadBytes = 0
+	e.Ciphertext = nil
+	e.PayloadExpiresAt = time.Time{}
 	return context.WithValue(ctx, operationKey{}, operationContext{r, r.Pin(e)})
 }
 func InheritOperation(ctx context.Context, e Event) Event {
@@ -245,73 +251,6 @@ func RuntimeFrom(ctx context.Context) *Runtime {
 	return op.runtime
 }
 
-// Observe records a protocol request, including each actual retry, with its own
-// lifecycle. Raw credentials/headers are never part of these protocol payloads.
-func Observe(ctx context.Context, method string, params any) (func(json.RawMessage, error) error, error) {
-	op, ok := ctx.Value(operationKey{}).(operationContext)
-	if !ok || op.runtime == nil {
-		return func(json.RawMessage, error) error { return nil }, nil
-	}
-	captureScope := "upstream"
-	if op.base.Scope == "system" {
-		captureScope = "system"
-	}
-	capture := op.base.Policy.Scopes[captureScope]
-	if !capture.Request && !capture.Response {
-		return func(json.RawMessage, error) error { return nil }, nil
-	}
-	e := op.base
-	e.ParentOperationID = e.OperationID
-	e.OperationID = ""
-	e.EventID = ""
-	e.Scope = "upstream"
-	if op.base.Scope == "system" {
-		e.Scope = "system"
-	}
-	e.Boundary = "upstream"
-	e.Action = method
-	e.Method = method
-	e.Time = time.Now().UTC()
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil, errors.New("audit request serialization failed")
-	}
-	e.RawPayload = raw
-	e, err = op.runtime.Admit(ctx, e)
-	if err != nil {
-		return nil, err
-	}
-	start := time.Now()
-	return func(result json.RawMessage, callErr error) error {
-		e.Status = "ok"
-		e.RawPayload = result
-		var resultState struct {
-			IsError    bool `json:"isError"`
-			StatusCode int  `json:"statusCode"`
-		}
-		if json.Unmarshal(result, &resultState) == nil {
-			if resultState.IsError {
-				e.Status = "tool_error"
-			}
-			if resultState.StatusCode >= 400 {
-				e.Status = "error"
-			}
-		}
-		if callErr != nil {
-			e.Status = "error"
-			var rpcErr *mcp.Error
-			if errors.As(callErr, &rpcErr) {
-				e.RawPayload, _ = json.Marshal(map[string]any{"error": rpcErr})
-			} else {
-				e.RawPayload, _ = json.Marshal(map[string]string{"error": "upstream operation failed"})
-			}
-		}
-		e.DurationMS = int(time.Since(start).Milliseconds())
-		completion, cancel := context.WithTimeout(context.WithoutCancel(ctx), WriteTimeout)
-		defer cancel()
-		return op.runtime.Complete(completion, e)
-	}, nil
-}
 func WithUpstream(ctx context.Context, slug string) context.Context {
 	if op, ok := ctx.Value(operationKey{}).(operationContext); ok {
 		op.base.Upstream = slug
@@ -324,7 +263,7 @@ func WithUpstream(ctx context.Context, slug string) context.Context {
 // bounded queue in relax mode. Unlike Record, callers can enforce its result.
 func (r *Runtime) Write(ctx context.Context, e Event) error {
 	e = r.Pin(e)
-	p, err := r.prepare(e)
+	p, err := r.preparePinned(e)
 	if err != nil {
 		return r.failure(e, err)
 	}
@@ -337,19 +276,4 @@ func (r *Runtime) Write(ctx context.Context, e Event) error {
 		return ErrUnavailable
 	}
 	return nil
-}
-
-// ObservationEnabled lets protocol adapters avoid copying or serializing bodies
-// when optional upstream/system capture is disabled.
-func ObservationEnabled(ctx context.Context) bool {
-	op, ok := ctx.Value(operationKey{}).(operationContext)
-	if !ok || op.runtime == nil || op.base.Policy == nil {
-		return false
-	}
-	scope := "upstream"
-	if op.base.Scope == "system" {
-		scope = "system"
-	}
-	c := op.base.Policy.Scopes[scope]
-	return c.Request || c.Response
 }

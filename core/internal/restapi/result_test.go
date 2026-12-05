@@ -1,8 +1,10 @@
 package restapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/bishoku/vmcp/core/internal/audit"
 	"reflect"
 	"testing"
 )
@@ -40,7 +42,10 @@ func TestObservationCompletion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, completionErr := range []error{nil, unavailable} {
 				calls := 0
-				got, err := tt.observed.finish(func(raw json.RawMessage, err error) error {
+				got, err := tt.observed.finish(t.Context(), func(_ context.Context, state audit.ProtocolOutcome, raw json.RawMessage, err error) error {
+					if state.HTTPStatus != tt.observed.status || state.ToolError != (tt.name == "token failure") {
+						t.Fatalf("wrong protocol status: %+v", state)
+					}
 					calls++
 					if string(raw) != tt.want || err != tt.err {
 						t.Fatalf("unexpected observation %s %v", raw, err)

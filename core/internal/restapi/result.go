@@ -18,7 +18,7 @@ func failure(message string) OperationResult {
 	return OperationResult{toolError: message}
 }
 
-func (op PreparedOperation) decodeResponse(status int, raw []byte) OperationResult {
+func (op *PreparedOperation) decodeResponse(status int, raw []byte) OperationResult {
 	var value any
 	if op.Definition.ResponseFormat == "text" {
 		if !utf8.Valid(raw) {

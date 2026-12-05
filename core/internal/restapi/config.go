@@ -73,9 +73,9 @@ type Config struct {
 	Operations        []Operation          `json:"operations"`
 }
 type Compiled struct {
-	Config     Config                       `json:"config"`
-	Operations map[string]PreparedOperation `json:"-"`
-	Tools      []mcp.Tool                   `json:"-"`
+	Config     Config                        `json:"config"`
+	Operations map[string]*PreparedOperation `json:"-"`
+	Tools      []mcp.Tool                    `json:"-"`
 }
 type PreparedOperation struct {
 	Definition        Operation
@@ -280,7 +280,7 @@ func Compile(base string, c Config, headers map[string]string) (*Compiled, error
 	if err := ValidateHeaders(headers, c.Auth.Type != "none"); err != nil {
 		return nil, err
 	}
-	result := &Compiled{Config: c, Operations: map[string]PreparedOperation{}, Tools: []mcp.Tool{}}
+	result := &Compiled{Config: c, Operations: map[string]*PreparedOperation{}, Tools: []mcp.Tool{}}
 	seen := map[string]bool{}
 	for _, op := range c.Operations {
 		if !nameRE.MatchString(op.Name) || seen[op.Name] || utf8.RuneCountInString(op.Description) > 20000 {
@@ -430,7 +430,7 @@ func Compile(base string, c Config, headers map[string]string) (*Compiled, error
 		}
 		annotations, _ := json.Marshal(map[string]bool{"readOnlyHint": op.ReadOnly, "destructiveHint": !op.ReadOnly, "idempotentHint": false, "openWorldHint": true})
 		result.Tools = append(result.Tools, mcp.Tool{Name: op.Name, Description: op.Description, InputSchema: inputRaw, OutputSchema: outputRaw, Annotations: annotations})
-		result.Operations[op.Name] = PreparedOperation{Definition: op, Body: bodyValidator, BodyArgument: bodyArgument, Input: input, Output: output, ParameterDefaults: defaults, Projection: projection}
+		result.Operations[op.Name] = &PreparedOperation{Definition: op, Body: bodyValidator, BodyArgument: bodyArgument, Input: input, Output: output, ParameterDefaults: defaults, Projection: projection}
 	}
 	return result, nil
 }
