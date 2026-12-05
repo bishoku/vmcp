@@ -8,7 +8,7 @@
 
 **V3 ayrı ve boş bir PostgreSQL veritabanına kurulur.** V2 üzerinde yerinde yükseltme, otomatik veri aktarımı veya aynı veritabanında karma sürüm çalıştırma desteklenmez. V2 verileri ve anahtarları mevcut ortamda kalır. V3 bu geçmişi okuyamaz. Mevcut kurulumlar için bu bilinçli bir uyumluluk kırılmasıdır.
 
-[Faz 2](https://github.com/bishoku/vmcp/issues/182) bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile başlar. İlk adım mevcut çalışma davranışını korur. Audit günlüğünün fiziksel tasarımı sonraki adımdır. V2’nin 49 SQL dosyası geçmiş sürüm testleri için korunur. V3 uygulamalarına yalnızca yeni paketin SQL dosyaları gömülür. Yeni kurulumda kullanıcı tablosu varsa işlem herhangi bir DDL veya veri yazımı öncesinde durur. Bu kontrol diğer şemaları ve migration geçmişi eksik kısmi kurulumları da kapsar. Geçerli v3 kurulumunda yalnızca bekleyen v3 değişiklikleri uygulanır. Kontrol tool çağrısı yoluna SQL eklemez.
+Faz 2 bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile başlar. İlk adım mevcut çalışma davranışını korur. Audit günlüğünün fiziksel tasarımı sonraki adımdır. V2’nin 49 SQL dosyası geçmiş sürüm testleri için korunur. V3 uygulamalarına yalnızca yeni paketin SQL dosyaları gömülür. Yeni kurulumda kullanıcı tablosu varsa işlem herhangi bir DDL veya veri yazımı öncesinde durur. Bu kontrol diğer şemaları ve migration geçmişi eksik kısmi kurulumları da kapsar. Geçerli v3 kurulumunda yalnızca bekleyen v3 değişiklikleri uygulanır. Kontrol tool çağrısı yoluna SQL eklemez.
 
 [Kurulum ve işletim adımları](docs/Deployment.md#v3-installation-boundary) eski ortamı koruma, yeni kimlik bilgileri ve trafik geçişini kapsar.
 
@@ -120,4 +120,8 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
 | 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
-Her faz bağımsız issue ve PR ile ilerler. Tasarım değişikliklerinde ölçüm, tehdit modeli ve geçiş etkisi birlikte gözden geçirilir.
+## Geliştirme akışı
+
+V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.
+
+GitHub kontrollerinin bitmesini ara adımlarda beklemeyiz. Hataları takip ederiz. Merge öncesinde son commit üzerindeki zorunlu kontrollerin tamamı geçmeli ve merge onayı alınmalıdır. Tüm fazlar ve sürüm doğrulamaları tamamlandıktan sonra v3.0.0 ayrıca yayın onayına sunulur.

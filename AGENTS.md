@@ -10,6 +10,17 @@
 
 The invocation-security release target tracked by #37 is v2.0.1. Document the legacy approval-hook removal explicitly even though this target is a patch version.
 
+## v3.0.0 development
+
+These rules take precedence over the per-change workflow above for planned v3 work.
+
+- Reuse #182 across phases. Track progress, remaining work and decisions in `VMCP_V3_ARCHITECTURE.md` and the issue checklist. Open separate issues only for independent work that needs its own tracking.
+- Continue on the active #182 branch across steps. Make focused local commits. Push and open or update a PR at meaningful review points. Several phases may share a PR. Use `Refs #182` while release work remains.
+- Run relevant local checks at each step and continue once they pass. Include integration, security and SQL budget tests for affected paths. Record skipped checks or missing dependencies. Investigate failures and keep unresolved failures visible.
+- Do not wait for GitHub CI between development steps. Before an authorized merge, verify all required checks on the exact PR head and resolve failures. Keep branch protection, web checks and release authorization unchanged.
+- Until the first v3 release, edit `core/migrations/v3/00001_v3.sql` directly. Reject incompatible development databases without modifying them. Keep v2 history isolated from production binaries.
+- Prepare v3.0.0 only after all planned phases and release checks are complete.
+
 # Web formatting (all contributors and AI agents)
 
 - Run `npm ci --prefix web` in each fresh checkout. It installs the locked formatter
