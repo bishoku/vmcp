@@ -20,30 +20,30 @@ import (
 // The guest can select a logical name and arguments, never a destination.
 // Splitting the guest at the call makes a second dispatch or swallowed denial impossible.
 type singleBinding struct {
-	server, parent, tool, digest, revision string
-	dependency, upstream, operation        string
-	contract                               restapi.DependencyContract
+	server, parent, tool, digest    string
+	revision                        int64
+	dependency, upstream, operation string
+	contract                        restapi.DependencyContract
 }
 type singlePublication struct {
 	snapshot   *config.Snapshot
 	binding    singleBinding
-	grant      *singleBinding
+	prepared   singleBinding
 	dependency *restapi.PreparedDependency
 	output     *toolschema.Compiled
 	schema     json.RawMessage
-	target     targetLimits
-	limits     invocationLimits
-	request    func(context.Context, json.RawMessage) (string, json.RawMessage, error)
-	result     func(context.Context, json.RawMessage) (json.RawMessage, error)
+
+	limits  invocationLimits
+	request func(context.Context, json.RawMessage) (string, json.RawMessage, error)
+	result  func(context.Context, json.RawMessage) (json.RawMessage, error)
 }
 
-// prepare runs before publishing the immutable snapshot. Never derive the
-// expected grant from the live target or refresh it on a request.
+// prepare validates the pinned binding before publication. A caller cannot redirect it.
 func (p *singlePublication) prepare(snap *config.Snapshot, exposed string) error {
 	p.snapshot = nil
 	invalid := errors.New("invalid composite publication")
 	b := p.binding
-	if snap == nil || p.grant == nil || *p.grant != b || !p.target.valid() || !p.limits.valid() {
+	if snap == nil || !p.limits.valid() {
 		return invalid
 	}
 	vs, ok := snap.VirtualServers[b.server]
@@ -66,6 +66,7 @@ func (p *singlePublication) prepare(snap *config.Snapshot, exposed string) error
 	if err := output.Err(); err != nil {
 		return invalid
 	}
+	p.prepared = b
 	p.dependency = dep
 	p.schema = bytes.Clone(vt.Tool.OutputSchema)
 	p.output = output
@@ -75,15 +76,18 @@ func (p *singlePublication) prepare(snap *config.Snapshot, exposed string) error
 
 func (p *singlePublication) resolve(snap *config.Snapshot, vs config.VirtualServer, vt config.VirtualTool) (config.Upstream, bool) {
 	b := p.binding
-	if snap.Upstreams[b.parent].Kind != "composite_rest" {
+	parent := snap.Upstreams[b.parent]
+	source, exists := snap.CompositeSources[b.parent]
+	if !exists || parent.ID != b.parent || parent.Kind != "composite_rest" || source.Digest != b.digest || source.Revision != b.revision {
 		return config.Upstream{}, false
 	}
 	if b.server != vs.Slug || b.parent != vt.UpstreamID || b.tool != vt.UpstreamName ||
-		b.digest == "" || b.revision == "" || b.dependency == "" || b.upstream == "" || b.operation == "" {
+		b.digest == "" || b.revision <= 0 || b.dependency == "" || b.upstream == "" || b.operation == "" {
 		return config.Upstream{}, false
 	}
+	target, found := snap.CompositeTargets[b.upstream]
 	up, ok := snap.Upstreams[b.upstream]
-	if !ok || up.ID != b.upstream || up.Kind != "rest" || up.REST == nil || up.Tenant == "" || up.Tenant != snap.Upstreams[b.parent].Tenant {
+	if !ok || up.ID != b.upstream || up.Kind != "rest" || up.REST == nil || !found || !target.Quota.Valid() || !composite.InScope(parent.Tenant, source.OwnerTeam, up.Tenant, target.OwnerTeam) {
 		return config.Upstream{}, false
 	}
 	op := up.REST.Operations[b.operation]
@@ -97,7 +101,7 @@ func (p *singlePublication) resolve(snap *config.Snapshot, vs config.VirtualServ
 func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs config.VirtualServer, owner Owner, vt config.VirtualTool, args, meta json.RawMessage, incoming http.Header, redactions *int) (json.RawMessage, error) {
 	denied := rejectDispatch(http.StatusForbidden, "dependency unavailable")
 	p := h.composite
-	if p == nil || p.snapshot != snap || p.grant == nil || *p.grant != p.binding || p.dependency == nil || p.dependency.Contract != p.binding.contract || !bytes.Equal(p.schema, vt.Tool.OutputSchema) || p.request == nil || p.result == nil {
+	if p == nil || p.snapshot != snap || p.prepared != p.binding || p.dependency == nil || p.dependency.Contract != p.binding.contract || !bytes.Equal(p.schema, vt.Tool.OutputSchema) || p.request == nil || p.result == nil {
 		return nil, denied
 	}
 	up, ok := p.resolve(snap, vs, vt)
@@ -233,7 +237,7 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 			}
 		}()
 	}
-	release, err := h.admitTarget(ctx, up.Tenant, up.ID, p.target)
+	release, err := h.admitTarget(ctx, up.Tenant, up.ID, p.snapshot.CompositeTargets[up.ID].Quota)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import { source, useSources } from '../requests'
 import { ErrorBox } from '../ui'
 import { btn } from '../styles'
 import UpstreamSecurity from '../invocation/UpstreamSecurity'
+import CompositeQuotaPanel from './CompositeQuotaPanel'
 import UpstreamDetailForm from './UpstreamDetailForm'
 import { UpstreamEditProvider } from './UpstreamEdit'
 
@@ -112,6 +113,7 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
         <UpstreamSecurity slug={slug} version={upstream!.version}>
           {form}
         </UpstreamSecurity>
+        {upstream?.kind === 'rest' && <CompositeQuotaPanel key={revision} slug={slug} />}
       </div>
     </UpstreamEditProvider>
   )
@@ -146,11 +148,17 @@ function CompositeDetails({ upstream }: { upstream: Upstream }) {
       ) : draft ? (
         <>
           <section className="surface-card space-y-2 p-5">
+            {draft.needsReview && (
+              <p role="status" className="font-semibold">
+                Review required. The package or a REST target has changed or is unavailable. Check
+                the mappings before saving again.
+              </p>
+            )}
             <h2 className="font-semibold">Saved configuration · revision {draft.version}</h2>
             <p>{draft.definition.description}</p>
             <dl className="grid gap-2 sm:grid-cols-[auto_1fr]">
               <dt>Owner team</dt>
-              <dd>{draft.definition.ownerTeam || 'Default'}</dd>
+              <dd>{draft.definition.ownerTeam || 'Tenant-wide'}</dd>
               <dt>Plugin version ID</dt>
               <dd className="break-all font-mono text-sm">{draft.definition.pluginId}</dd>
               <dt>Package SHA-256</dt>

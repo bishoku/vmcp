@@ -1,6 +1,6 @@
 # Composite REST için v3 geliştirme planı
 
-**Durum — C2 geliştirmesi sürüyor.** Tek WASM paketinde birden fazla tool tanımlama, yükleme ve kapsamlı listeleme hazır. Composite upstream ve tool eşlemeleri taslak olarak kaydediliyor. Sağlayıcı izni ve üretim çağrı yolu henüz geliştirme planında. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
+**Durum — C2 geliştirmesi sürüyor.** Tek WASM paketinde birden fazla tool tanımlama, yükleme ve kapsamlı listeleme hazır. Composite upstream ve tool eşlemeleri taslak olarak kaydediliyor. Bağımlılık kapsamı sahiplikten türetiliyor. REST hedef kotaları yönetim API’sinden ve ekrandan ayarlanabiliyor. Üretim çağrı yolu henüz geliştirme planında. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
 
 **C0 çalışma ortamı kararı tamamlandı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu. Henüz üretim çağrı yolu veya admin ekranı yok.
 
@@ -10,7 +10,7 @@ Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paket
 
 Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin `customer_overview` önce CRM'den hesap numarasını alır, siparişler ve ödemeleri paralel sorgular, gecikme varsa risk servisine gider. Sonuç açık sipariş sayısı, gecikmiş tutar ve gerekiyorsa risk bilgisidir. Üç veya dört HTTP isteği yapılır. Başarı ölçütü aynı işi daha az model turu ve daha az veri paylaşımıyla bitirmektir. Backend yükü ayrıca ölçülür.
 
-İlk pilot aynı tenant, aynı sahiplik ve birlikte veri paylaşımı onaylanmış salt okunur REST hedefleriyle sınırlı olsun. Sıralama, koşul ve sınırlı paralellik yeterli. Kod müşterinin deposunda kalır. vMCP içinde editör, derleyici veya script yok. Yazma, otomatik tekrar, kısmi başarı, kalıcı iş akışı, MCP hedefi ve iç içe composite sonraya kalır. Tek operasyonun alan seçimi için normal REST kullanılmaya devam eder.
+İlk pilot aynı tenant içinde sahiplik kapsamına giren salt okunur REST hedefleriyle sınırlı olsun. Sıralama, koşul ve sınırlı paralellik yeterli. Kod müşterinin deposunda kalır. vMCP içinde editör, derleyici veya script yok. Yazma, otomatik tekrar, kısmi başarı, kalıcı iş akışı, MCP hedefi ve iç içe composite sonraya kalır. Tek operasyonun alan seçimi için normal REST kullanılmaya devam eder.
 
 ## v3 ile değişen tasarım
 
@@ -20,7 +20,7 @@ Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin
 | [Hedef hazırlığı](core/internal/virtual/target.go) ve [dispatch kontrolleri](core/internal/virtual/dispatch.go) ortak | Her hedefi özgün girişten hazırla. Aynı istek içindeki tazelik bilgisini paylaş. Üst onayı ve kardeş hedef header'larını taşıma. |
 | [runREST](core/internal/virtual/rest_execution.go) yapılandırılmış sonuç, breaker ve metrik sağlıyor | Çağıranın önceden tamamladığı politika ve audit kabulünü alt hedefte de zorunlu kıl. [REST sonucunu](core/internal/restapi/execute.go) MCP'ye sarılmadan işle. |
 | [Protokol gözlemi](core/internal/audit/observation.go) payload kapsamı iki yönde kapalıyken kayıt üretmiyor | Composite adım metadata'sını payload seçiminden bağımsız koru. HTTP sonucu ve iş sonucunu ayrı göster. |
-| [v3 şeması](core/migrations/v3/00001_v3.sql) yayın iznini sunucu, upstream ve özgün tool adına bağlıyor | Yayınlanmayan bağımlılığa açık kullanım izni, paket kapsamı ve sürümlü bağlantı ekle. |
+| [v3 şeması](core/migrations/v3/00001_v3.sql) yayın iznini sunucu, upstream ve özgün tool adına bağlıyor | Alt operasyonun sahiplik kapsamını, paket kapsamını ve sürümlü bağlantıyı doğrula. |
 
 **Tek giriş yolu** — Virtual server → mevcut katalog ve çağıran kontrolleri → yayınlanmış composite tool → sınırlı host işlemi → mevcut REST yürütme → doğrulanmış tek MCP sonucu. Yeni kanal, genel isimle tool çağıran dispatcher veya vMCP'ye geri HTTP çağrısı gerekmiyor. Omni üzerinden erişim varsa aynı yayın ve politika sınırı geçerli. Yönetim önizlemesi yalnızca doğrulama yapar. Canlı test de normal yetkili girişten geçer.
 
@@ -31,10 +31,10 @@ Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin
 | Paket sürümü | İsim, ürün sürümü, SDK ve ABI sürümleri, WASM, tool bazında girdi/çıktı şemaları, mantıksal bağımlılıklar, istenen context alanları ve limitler. vMCP yüklenen paketin özetini hesaplar. |
 | `composite_rest` upstream | Seçilen kapsamlı paket kaydına ve digest değerine sabitlenir, birden fazla tool sunabilir. Her tool için mantıksal ad → kararlı REST upstream ID + özgün operasyon + beklenen sözleşme özeti eşlemesi taşır. Ortam ayarları gizli bilgi içermez. |
 | Yayın | Virtual server hangi üst tool'u hangi alias ile sunacağını mevcut yöntemle seçer. Aynı paket başka ortamda farklı hedeflere bağlanabilir. |
-| Bağımlılık kullanım izni | Sağlayıcı, belirli sunucu + composite upstream + özgün üst tool + digest + bağlantı revizyonu için belirli hedef operasyonun kullanımını onaylar. Tam bağlantı kümesi incelemeye sunulur. |
+| Bağımlılık kapsamı | Takımın composite upstream’i kendi REST kaynaklarını, takımsız composite upstream aynı tenant içindeki tüm uygun REST kaynaklarını bağlayabilir. Ayrı sağlayıcı onayı gerekmez. |
 | Çalışma planı | Snapshot paket kapsamını, bağlantıyı, yayını ve izinleri doğrular, hedeflere ve etkin politikalara salt okunur referanslar üretir. Guest yalnızca o tool'un mantıksal adlarını kullanabilir. |
 
-Örneğin risk operasyonu katalogda görünmeden yalnızca `customer_overview` tarafından kullanılabilir. Aynı paketteki başka bir tool, başka bir sunucu veya eski digest bu izni devralamaz. Genel yayın izni de otomatik kullanım izni sağlamaz. İlgili açık ret ve iptal kararları önceliklidir. Sağlayıcı iptal ekranında doğrudan ve dolaylı tüketicileri birlikte görebilmeli ve tümünü durdurabilmelidir.
+Örneğin risk operasyonu katalogda görünmeden `customer_overview` tarafından kullanılabilir. Aynı paketteki başka bir tool bu operasyonu ancak kendi manifestinde tanımlı bir bağımlılığa açıkça eşlenmişse kullanabilir. Virtual server üzerinden üst tool yayınlama ve çağırma yetkileri mevcut kurallara tabidir.
 
 Sözleşme özeti deterministik olarak yöntem, yol, parametreler, varsayılanlar, tipler ve **projeksiyon sonrası** veri şeklinden üretilsin. Gizli değer içerebilen iç kaynak hash'i dış sözleşme olarak kullanılmasın. İlk sürümde tam eşleşme aranır. Hedef adresi, sahiplik, yetki kapsamı, paylaşılan alanlar veya kod değişirse yeniden inceleme gerekir. Aynı kimliğin sır rotasyonu planı yeniler. Görünen alias değişimi hedefi değiştirmez.
 
@@ -43,13 +43,13 @@ Yayın sırasında tüm olası dallar kontrol edilir. Eksik koşullu bağımlıl
 ## Bir çağrının güven sınırı
 
 1. Üst tool için normal kimlik, yetki, kota, gerekiyorsa onay ve audit uygulanır. Host, sabit planı, son tarihi ve ortak tüketim sayaçlarını çağrıya bağlar. Yeni revizyona yarıda geçilmez.
-2. Her adımda host mantıksal adı çözer. Hem REST operasyonu hem etkin işletmeci kuralı açıkça salt okunur olmalı ve yöntem GET olmalı. Boş plan, annotation veya guest beyanı izin sağlamaz. Hedef devre dışıysa, çağıranın kısıtları karşılanmıyorsa ya da grant geçersizse istek çıkmaz.
+2. Her adımda host mantıksal adı çözer. Hem REST operasyonu hem etkin işletmeci kuralı açıkça salt okunur olmalı ve yöntem GET olmalı. Boş plan, annotation veya guest beyanı izin sağlamaz. Hedef devre dışıysa, çağıranın kısıtları karşılanmıyorsa ya da sahiplik kapsamı değişmişse istek çıkmaz.
 3. Hedefe özgü kimlik, header ve argümanlar doğrulanır. Gerçek parametrelerle uygulanamayan politikalar reddedilir. İlk sürümde ayrı doğrulayıcı, etkileşimli onay veya step-up gerektiren alt hedefleri bağlamada ve çalışırken reddet. Üst tool onayı alt işlem için kullanılamaz.
 4. Host hedef kotasını ve audit kabulünü uygular. Kuyruk ve OAuth beklemelerinden sonra, gönderimden hemen önce güncellik, iptal ve yetki tekrar sınanır. Paralel dallar yalnızca karar döndürür. Dış yanıtı tek sahibi yazar.
 5. Hedef yanıtı doğrulanır, projekte edilir, izinli alanlara indirilir ve maskelenir. Guest'e verilen şekil yeniden doğrulanır. Dönüştürülmüş sonraki giriş, hata, log ve son çıktı için de veri politikası uygulanır. Gerekli alan bozulduysa durulur. Sonuç yayına ait şemadan ve normal dış kontrollerden geçer.
 6. İlk zorunlu hatada yeni işler durur, kardeşler iptal edilir ve sonuçları toplanır. Gönderilmiş HTTP isteğinin geri alındığı varsayılmaz. Yetki, süre, zorunlu audit ve veri ihlali host için kalıcı hatadır. Guest bunları yakalayıp başarı üretemez.
 
-**Veri aktarımı** — Kod gördüğü bilgiyi dönüştürüp başka bir argümana gömebilir. Salt alan filtreleri kaynak takibi garantisi vermez. Pilot onayı, tüm görünür girdilerin tüm bağlı hedeflere ve son tüketiciye aktarılabilmesini kapsamalı. Bu kabul edilemiyorsa bağlantı reddedilmeli. Aynı tenant tek başına yeterli değildir. Kullanıcı bazlı veri sınırı olan hedeflerde kimlik ve kaynak kapsamını host veya hedef zorlamalı. Geniş servis hesabıyla bu sınır garanti edilemiyorsa operasyon uygun değildir.
+**Veri aktarımı** — Kod gördüğü bilgiyi dönüştürüp başka bir argümana gömebilir. Salt alan filtreleri kaynak takibi garantisi vermez. Eşlemeyi yapan yönetici, tüm görünür girdilerin bağlı hedeflere ve son tüketiciye aktarılabileceğini değerlendirmeli. Bu kabul edilemiyorsa bağlantı reddedilmeli. Aynı tenant tek başına yeterli değildir. Kullanıcı bazlı veri sınırı olan hedeflerde kimlik ve kaynak kapsamını host veya hedef zorlamalı. Geniş servis hesabıyla bu sınır garanti edilemiyorsa operasyon uygun değildir.
 
 ## İki depo, tek paket sözleşmesi
 
@@ -207,7 +207,7 @@ Varsayılan relax modda önce metadata korunur. Yükte bırakılan payload neden
 
 **N** başarıyla yürütülen REST adımı sayısıdır. Composite sütunu ölçüm öncesi hedeftir. Üst çift ve adım başına tek kalıcı çift varsayar. Dört adımda strict 11 / 10 eder. Metadata açıkken bu maliyet bilinçli bir dayanıklılık tercihidir. Paralellik toplam yazımı azaltmaz. Daha düşük maliyet gerekiyorsa önce aynı paralel grubun kabullerini tek kalıcı yazımda toplama deneyini ölç. Kalıcılığı gevşetme.
 
-- Yeni bağımlılık, grant, paket veya politika SELECT'i çağrı başına **0** olmalı. Normal tool yolunda paket yükleme, registry erişimi veya instance tahsisi yok. Plansız hedef için DB'ye geri düşme yok.
+- Yeni bağımlılık, kota, paket veya politika SELECT'i çağrı başına **0** olmalı. Normal tool yolunda paket yükleme, registry erişimi veya instance tahsisi yok. Plansız hedef için DB'ye geri düşme yok.
 - Uzun çağrıda mevcut istek içi 5 saniyelik oturum kontrolü yenilenebilir. JWT, onay, ret, kopma ve ilave protokol denemelerinin maliyetini ayrı ölç. Tazelik kurallarını SQL hedefi için zayıflatma.
 - Relax arka plan yazıları, WAL, kuyruk yaşı, kayıp, pool beklemesi, node revizyon yenilemesi ve snapshot yükü ayrı raporlanır. Composite olmayan mevcut iki snapshot fixture'ında 13 SELECT korunur. Composite konfigürasyonu varsa toplu yükle, bağımlılık sayısıyla sorgu sayısı artmasın.
 - [Bütçe testlerine](core/internal/e2e/tool_sql_test.go) 1, 3, 4 ve limit kadar adım, paralel akış, payload açık/kapalı ve iki audit modu ekle. Gerçek PostgreSQL ile SQL ve bağlantı edinimini say. Süre aşan ve reddedilen akışlar için ayrı beklenti yaz.
@@ -226,7 +226,7 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 
 **C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu.
 
-**C1 sonucu.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Tam eşleşen izin, aynı tenant, aynı snapshot ve iki açık salt okunur beyanı gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Üretimde yayın yükleyici henüz yoktur.
+**C1 sonucu.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Sabit eşleme, uygun sahiplik, aynı tenant, aynı snapshot ve iki açık salt okunur beyanı gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Üretimde yayın yükleyici henüz yoktur.
 
 [Adım kaydı](core/internal/audit/step.go) üst operasyonla ilişkilidir. Payload kapalıyken de kabul ve sonuç yazılır. Protokol kanıtı istenirse adımın altında ayrı tutulur. Strict adım kabulü başarısızsa HTTP çıkmaz. İzin çözümleme snapshot üzerindedir. Strict moddaki yeni adım yazıları yalnız composite çağrıya aittir.
 
@@ -234,14 +234,14 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 
 ### C1 güvenlik ve kaynak kontrolleri
 
-- [Bağımlılık sözleşmesi](core/internal/restapi/contract.go) yayın hazırlanırken hesaplanır. Sürümlü SHA-256 özeti yöntem, yol, parametre eşlemesi, gerçek varsayılan kullanımı, girdi şeması, başarı kodları, yanıt biçimi ve projekte edilmiş çıktı şemasını kapsar. Nesne anahtarları, zorunlu alanlar ve başarı kodları sıralanır. Tüm eşdeğer JSON Schema ifadelerini aynı kabul eden bir karşılaştırma yapılmaz. Gizli sabit parametreler ayrı bir iç özetle izne bağlanır. Bu özet dışarı verilmez. Kimlik bilgileri ve bağlantı adresi dış sözleşmeye girmez. Adres ve sahiplik değişiklikleri C2 bağlantı revizyonunda ayrıca izlenmelidir.
+- [Bağımlılık sözleşmesi](core/internal/restapi/contract.go) yayın hazırlanırken hesaplanır. Sürümlü SHA-256 özeti yöntem, yol, parametre eşlemesi, gerçek varsayılan kullanımı, girdi şeması, başarı kodları, yanıt biçimi ve projekte edilmiş çıktı şemasını kapsar. Nesne anahtarları, zorunlu alanlar ve başarı kodları sıralanır. Tüm eşdeğer JSON Schema ifadelerini aynı kabul eden bir karşılaştırma yapılmaz. Gizli sabit parametreler ayrı bir iç özetle eşlemeye bağlanır. Bu özet dışarı verilmez. Kimlik bilgileri ve bağlantı adresi dış sözleşmeye girmez. Adres ve sahiplik değişiklikleri C2 bağlantı revizyonunda ayrıca izlenmelidir.
 - [Çağrı doğrulaması](core/internal/virtual/single.go) beklenen sözleşme ile hedef uyuşmazsa yayını hazırlamaz. Maskeleme uygulanacak argümanlar önce doğrulanır. REST yürütücüsü gönderilecek son argümanları da denetler. Guest yalnız projeksiyon ve maskeleme sonrasında şemaya uyan yanıtı alır. Üst tool için çıktı şeması zorunludur. Maskelenmiş MCP sonucu bu şemaya uymalı ve metinle yapılandırılmış içerik aynı JSON değerini taşımalıdır.
 - [Hedef kotası](core/internal/virtual/step_limits.go) tenant ve kararlı REST upstream kimliğiyle paylaşılır. Bir hedefin farklı operasyonları ve composite yayınları aynı kotayı tüketir. Doğrudan tool çağrısı bu ek kotayı tüketmez. Eşzamanlılık pod içinde sınırlıdır. Dakikalık kota Redis varsa pod'lar arasında ortaktır, aksi halde yereldir. Dolu hedef kuyruk oluşturmadan 429 döner. Paylaşımlı sayaç arızasında composite adım 503 ile durur. Mevcut çağrıların Redis hata politikası korunur. Kota reddi adım ve üst kayda yazılır, HTTP denemesi üretilmez.
 - C1 tek adıma izin verir. Üst süre sınırı, hedefin kendi zaman aşımı, mesaj başına 256 KiB ve toplam veri bütçesi uygulanır. Toplamda girdi, mantıksal ad, argümanlar, guest'e dönen değer ve nihai guest çıktısı sayılır. C1 sahte guest süre iptalini Go context üzerinden alır. Gerçek WASM sonlandırma, protokol çerçevesi, çoklu adım ve süreç belleği C3 worker sınırında ayrıca uygulanır.
 
 ### C2 durumu — paket kaydı, yönetim API’si ve kalıcı bağlantılar
 
-[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 5'i kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
+[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 6’yı kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
 
 - `plugin_artifacts` özgün paket baytlarını tenant ve SHA-256 ile tekilleştirir. `plugin_versions` değişmez paket kimliğini, kaynak beyanını, yükleyeni ve değiştirilebilir yönetim ayarlarını taşır. `plugin_changes` her revizyondaki aktör, kapsam ve ayarları aynı transaction içinde saklar. Paket içeriği katalog ve yönetim audit payload'ına girmez.
 - [Admin API](docs/REST-API.md#composite-plugin-catalog-v3-development) yükleme, liste, detay, güncelleme ve geçmişi destekler. Kaynak için kimlik bilgisi içermeyen HTTPS repo URL'si gerekir. Kontrol düzlemi depoya bağlanmaz. C0 ve C1 manifestlerini, WASM biçimini, ABI ve import imzalarını doğrular. Yüklenen modülü başlatmaz. Pooled kullanımında kaynak kontrolü beyanı ve adminin açık durum paylaşımı kabulü gerekir. Bu beyan imzasızdır.
@@ -262,12 +262,26 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 
 - [Yönetim API’si](docs/REST-API.md#composite-rest-drafts) oluşturma öncesi takım kapsamlı seçim, kayıt, okuma ve ETag ile tam değiştirme sağlar. Sahiplik bu aşamada sabittir. Silme mevcut upstream API’sinden yapılır. Web arayüzü taslağı ve eşlemeleri salt okunur gösterir.
 - [Kayıt işlemi](core/internal/store/composite.go) tek transaction içinde upstream kimliğini, seçilen sürümü ve tüm eşlemeleri kaydeder. `composite_bindings` sürüm kimliğini SHA-256 ile birlikte sabitler. `composite_dependencies` her tool ve bağımlılık için hedef UUID, özgün operasyon, sahiplik dönemi, yapılandırma ve güvenlik revizyonları ile dış ve iç sözleşme özetlerini saklar. İç özet API’ye veya audit payload’ına girmez.
-- Her hedefte okuma ve katalog yetkisi gerekir. İlk kapsam aynı sahiplik alanındaki etkin REST kaynaklarıdır. Seçilen tool’un koşullu dalları dahil tüm bağımlılıkları birer kez bağlanır. GET ve iki ayrı salt okunur sınıflandırması ile kimlik, ek doğrulama ve onay kısıtları [ortak kuralla](core/internal/composite/policy.go) denetlenir.
-- Hedef silme, bağlantı kaldırılana kadar engellenir. Hedef operasyonun düzenlenmesi veya plugin’in kapatılması kaydedilmiş seçimi değiştirmez. Sonraki yayın adımı güncel uygunluğu ve izinleri yeniden doğrulamalıdır. Kayıt hiçbir sağlayıcı izni üretmez.
+- Her hedefte okuma ve katalog yetkisi gerekir. Hedef kapsamını composite upstream’in sahibi belirler. Seçilen tool’un koşullu dalları dahil tüm bağımlılıkları birer kez bağlanır. GET ve iki ayrı salt okunur sınıflandırması ile kimlik, ek doğrulama ve onay kısıtları [ortak kuralla](core/internal/composite/policy.go) denetlenir.
+- Hedef silme, bağlantı kaldırılana kadar engellenir. Hedef operasyonun düzenlenmesi veya plugin’in kapatılması kaydedilmiş seçimi değiştirmez. Sonraki yayın adımı güncel uygunluğu ve izinleri yeniden doğrulamalıdır. Ayrı bir sağlayıcı onay kaydı oluşturulmaz.
 - `composite_rest` taslağı veritabanında kapalıdır. Etkin snapshot’a girmez. GitOps desteği gelene kadar export ve prune bu kayıtları kapsam dışı bırakır. Önceki geliştirme şemaları için ayrı boş veritabanı gerekir.
+
+#### Sahiplik ve hedef kotası
+
+Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST hedeflerine bağlanılacağını composite upstream’in sahibi belirler. Örneğin tenant genelinde yüklenmiş bir paket CRM takımının upstream’inde kullanıldığında yalnız CRM kaynaklarına bağlanabilir.
+
+| Composite sahibi | CRM hedefi | Satış hedefi | Takımsız hedef | Başka tenant |
+|---|---|---|---|---|
+| CRM | Evet | Hayır | Hayır | Hayır |
+| Takımsız (tenant geneli) | Evet | Evet | Evet | Hayır |
+
+- Kapsam içindeki operasyonlar arasından yönetici seçim yapar. Plugin’e serbest keşif veya dinamik hedef seçimi verilmez. Tenant genelindeki bir tanıma takım hedefi eklemek için düzenleyicinin tenant düzeyinde `upstreams.rest.manage` yetkisi olmalıdır. Böylece yalnız takımsız alanı yöneten bir kullanıcı kapsamını genişletemez.
+- Paket kapanırsa, kapsam daralırsa veya hedefin sahiplik dönemi, yapılandırması ya da güvenlik revizyonu değişirse API `needsReview` döndürür. Ekran bu durumu gösterir. Yeniden kayıt güncel eşlemeyi doğrular. Bu gösterge tek başına yayın yetkisi sağlamaz.
+- [Hedef kotası API’si](docs/REST-API.md#composite-provider-quotas) ve REST detay ekranı hedef başına pod içinde eşzamanlılık ve dakikalık çağrı bütçesi tanımlar. Başlangıç değerleri 8 ve 600’dür. Üretim yüküyle tekrar değerlendirilecektir. Dakikalık bütçe sürekli dolar ve kapasitesi kadar ani yük kabul edebilir.
+- Kota kendi revizyonuyla düzenlenir. Mevcut snapshot sorgusu iki limit değerini de okur. Değişiklik sonraki snapshot ile geçerli olur. Sayaç anahtarı sabit kalır. Yeniden eşleme veya pod restartı gerekmez. Deney çağrı yolu kapsam ve kotayı snapshot’tan denetler. Üretim snapshot’ında composite yayınları henüz etkin değildir.
 
 [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) mevcut sıcak REST çağrılarında aynı sayıları doğruladı. Oturumlu ve oturumsuz çağrılar sırasıyla relax modda 1 ve 0, strict metadata kaydında 3 ve 2, strict payload kaydında 5 ve 4 SQL işlemi yapıyor. Bu sayılar çağrı sırasında beklenen işlemleri ölçer. Arka plandaki audit yazımları ve gelecekteki composite çağrılar bu ölçümün dışındadır.
 
-**Sıradaki C2 işleri.** Sağlayıcı izinlerini ve hedef kota politikasını kalıcı hale getir. İzni virtual server, composite upstream, özgün tool, paket özeti ve incelenen tam eşleme revizyonuna bağla. Ardından sabit planı snapshot üretimine taşı, geçersiz yayınları katalogdan çıkar ve ters bağımlılık indeksini oluştur. Admin ekranları bu API'leri kullanacak. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
+**Sıradaki C2 işleri.** Sabit eşlemeleri snapshot üretimine taşı. Her tool için tüm hedeflerin güncel kapsamını, sözleşmesini, sahiplik dönemini ve revizyonlarını doğrula. Geçersiz yayınları katalogdan çıkar ve ters bağımlılık indeksini oluştur. Yönetim ekranlarında paket yükleme ve eşleme düzenlemeyi tamamla. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

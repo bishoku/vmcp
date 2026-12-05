@@ -145,7 +145,9 @@ func TestCompositeScope(t *testing.T) {
 	}
 	d.Slug = "other"
 	a.want("POST", composites, d, 404)
-	a.want("GET", composites+"/summary", nil, 200)
+	if got := a.want("GET", composites+"/summary", nil, 200); got["needsReview"] != true {
+		t.Fatal("disabled package should require review", got)
+	}
 	a.want("GET", "/api/v1/upstreams/other", nil, 404)
 	a.want("POST", composites, json.RawMessage(`{"tools":[{"name":"one","name":"two"}]}`), 422)
 }
@@ -173,6 +175,14 @@ func TestCompositeDelegationAndIndependentBindings(t *testing.T) {
 			t.Fatalf("%s %s got %d %v", method, path, code, out)
 		}
 		return out
+	}
+	probe := check("POST", "/api/v1/configuration-access", map[string]any{"checks": []any{
+		map[string]any{"method": "GET", "path": "/composite-options?ownerTeam=crm"},
+		map[string]any{"method": "GET", "path": "/composite-options", "body": map[string]any{"ownerTeam": "crm"}},
+		map[string]any{"method": "PUT", "path": "/upstreams/source/composite-quota"},
+	}}, 200)
+	if !reflect.DeepEqual(probe["allowed"], []any{true, false, true}) {
+		t.Fatal(probe)
 	}
 	check("GET", "/api/v1/composite-options?ownerTeam=crm", nil, 200)
 	check("GET", "/api/v1/composite-options", nil, 403)
@@ -202,5 +212,127 @@ func TestCompositeSurvivesDeclarativePrune(t *testing.T) {
 	a.want("POST", "/api/v1/apply?prune=true&refreshTools=false", doc, 200)
 	if !reflect.DeepEqual(saved, a.want("GET", composites+"/summary", nil, 200)) {
 		t.Fatal("prune changed draft")
+	}
+}
+
+func TestCompositeOwnerScopeAndDrift(t *testing.T) {
+	a := setup(t)
+	for _, name := range []string{"crm", "sales"} {
+		a.want("POST", "/api/v1/teams", map[string]any{"slug": name, "name": name, "issuer": "https://idp.example", "group": name}, 200)
+	}
+	compositeREST(a, "crm")
+	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	d := draft(v.ID)
+	d.OwnerTeam = "sales"
+	a.want("POST", composites, d, 422)
+	d.OwnerTeam = "crm"
+	team := a.want("POST", composites, d, 201)
+	if team["needsReview"] != false {
+		t.Fatal(team)
+	}
+	d.OwnerTeam = ""
+	d.Slug = "tenant-summary"
+	tenant := a.want("POST", composites, d, 201)
+	if tenant["needsReview"] != false {
+		t.Fatal(tenant)
+	}
+	a.want("PATCH", "/api/v1/upstreams/source", map[string]any{"ownerTeam": "sales"}, 200)
+	for _, slug := range []string{"summary", "tenant-summary"} {
+		if got := a.want("GET", composites+"/"+slug, nil, 200); got["needsReview"] != true {
+			t.Fatalf("ownership change did not invalidate %s", slug)
+		}
+	}
+	match := map[string]string{"If-Match": `"1"`}
+	if code, _, out := a.do("PUT", composites+"/tenant-summary", d, match); code != 200 || out["needsReview"] != false {
+		t.Fatal(code, out)
+	}
+	d.Slug = "summary"
+	d.OwnerTeam = "crm"
+	if code, _, out := a.do("PUT", composites+"/summary", d, match); code != 422 {
+		t.Fatal(code, out)
+	}
+	a.want("PATCH", "/api/v1/upstreams/source", map[string]any{"ownerTeam": ""}, 200)
+	if code, _, out := a.do("PUT", composites+"/summary", d, match); code != 422 {
+		t.Fatal(code, out)
+	}
+}
+
+func TestCompositeProviderQuota(t *testing.T) {
+	a := setup(t)
+	ctx := t.Context()
+	compositeREST(a, "")
+	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	a.want("POST", composites, draft(v.ID), 201)
+	path := "/api/v1/upstreams/source/composite-quota"
+	a.want("GET", "/api/v1/upstreams/summary/composite-quota", nil, 404)
+	h, q := a.expect(200, "GET", path, nil)
+	if q["concurrent"] != float64(8) || q["perMinute"] != float64(600) {
+		t.Fatal(q)
+	}
+	id := q["upstreamId"].(string)
+	old, err := store.LoadSnapshot(ctx, a.pool, a.control.Store.Box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"upstreamId": id, "concurrent": 2, "perMinute": 17}
+	match := map[string]string{"If-Match": h.Get("ETag")}
+	a.want("PUT", path, body, 428)
+	reader, _ := payloadReader(t, a)
+	if code, _, _ := a.do("PUT", path, body, map[string]string{"Authorization": "Bearer " + reader, "If-Match": h.Get("ETag")}); code != 403 {
+		t.Fatal(code)
+	}
+	for _, bad := range []map[string]any{
+		{"upstreamId": id, "concurrent": 0, "perMinute": 1},
+		{"upstreamId": id, "concurrent": 4097, "perMinute": 1},
+		{"upstreamId": id, "concurrent": 1, "perMinute": 1000001},
+		{"upstreamId": id, "concurrent": 1},
+	} {
+		if code, _, out := a.do("PUT", path, bad, match); code != 422 {
+			t.Fatal(code, out)
+		}
+	}
+	if code, _, out := a.do("PUT", path, map[string]any{"upstreamId": v.ID, "concurrent": 1, "perMinute": 1}, match); code != 412 {
+		t.Fatal(code, out)
+	}
+	code, h, saved := a.do("PUT", path, body, match)
+	if code != 200 || h.Get("ETag") == match["If-Match"] || !reflect.DeepEqual(saved, a.want("GET", path, nil, 200)) {
+		t.Fatal(code, saved)
+	}
+	if code, _, _ := a.do("PUT", path, body, match); code != 412 {
+		t.Fatal(code)
+	}
+	next, err := store.LoadSnapshotWithPrevious(ctx, a.pool, a.control.Store.Box, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := next.CompositeTargets[id].Quota
+	if next.Revision <= old.Revision || limits.Concurrent != 2 || limits.PerMinute != 17 || old.CompositeTargets[id].Quota.Concurrent != 8 || next.Upstreams[id].REST != old.Upstreams[id].REST {
+		t.Fatal("quota reload must preserve compiled REST and old snapshot", limits)
+	}
+	if got := a.want("GET", composites+"/summary", nil, 200); got["needsReview"] != false {
+		t.Fatal("quota tuning invalidated binding", got)
+	}
+}
+
+func TestUnmanagedEditorCannotAcquireTenantAuthority(t *testing.T) {
+	a := setup(t)
+	a.want("POST", "/api/v1/teams", map[string]any{"slug": "crm", "name": "CRM", "issuer": "https://idp.example", "group": "owners"}, 200)
+	compositeREST(a, "crm")
+	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	tok, id := payloadReader(t, a)
+	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.read", "upstreams.catalog.read", "upstreams.connection.update", "upstreams.rest.manage"}, "unmanaged", nil, nil)
+	// Even rights over both individual workspaces are not tenant-wide authority.
+	if _, err := a.pool.Exec(t.Context(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id)
+ SELECT r.id,'control_token',$1,'team',t.id FROM authorization_roles r CROSS JOIN teams t WHERE r.slug='config-test' AND t.slug='crm'`, id); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Authorization": "Bearer " + tok}
+	d := draft(v.ID)
+	if code, _, out := a.do("POST", composites, d, headers); code != 403 {
+		t.Fatal(code, out)
+	}
+	d.OwnerTeam = "crm"
+	if code, _, out := a.do("POST", composites, d, headers); code != 201 {
+		t.Fatal(code, out)
 	}
 }

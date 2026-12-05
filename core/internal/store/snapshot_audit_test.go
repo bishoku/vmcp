@@ -11,6 +11,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/authz"
+	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/testdb"
 )
@@ -212,11 +213,25 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	if _, err = pool.Exec(ctx, `INSERT INTO virtual_servers(tenant_id,slug,name) SELECT id,'retained','Retained' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	box, _ := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	old, err := LoadSnapshot(ctx, pool, box)
-	if err != nil {
-		t.Fatal(err)
+	// Only the audit epoch schema is shared with this historical v2 fixture.
+	// Keep the same domain loader and evidence checks without querying v3 upstream columns.
+	readEpoch := func() *config.Snapshot {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		snap := &config.Snapshot{VirtualServers: map[string]config.VirtualServer{"retained": {Slug: "retained"}}}
+		if err := tx.QueryRow(ctx, "SELECT revision,vmcp_tenant_id() FROM config_revision").Scan(&snap.Revision, &snap.AuditTenant); err != nil {
+			t.Fatal(err)
+		}
+		if err := loadAuditDomains(ctx, tx, snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap
 	}
+	old := readEpoch()
 	id, _ := audit.NewID()
 	// Seed the historical schema directly. The production writer only targets v3.
 	c := old.ConsumerAudit(old.VirtualServers["retained"])
@@ -244,10 +259,7 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := LoadSnapshot(ctx, pool, box)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fresh := readEpoch()
 	if fresh.VirtualServers["retained"].AuditDomain != old.VirtualServers["retained"].AuditDomain {
 		t.Fatal("re-upgrade rewrote existing epoch")
 	}

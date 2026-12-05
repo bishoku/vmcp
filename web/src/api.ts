@@ -219,7 +219,14 @@ export interface LocalTool {
   parameters: LocalParameter[]
   response: string
 }
+export interface CompositeQuota {
+  upstreamId: string
+  revision: number
+  concurrent: number
+  perMinute: number
+}
 export interface CompositeDraft {
+  needsReview: boolean
   version: number
   sha256: string
   definition: {
@@ -1148,6 +1155,10 @@ export const api = {
     tls?: UpstreamTLSInput
     auth?: UpstreamAuthInput
   }) => request<ConnectionTestResult>('POST', '/connection-tests', input),
+  getCompositeQuota: (path: string, signal?: AbortSignal) =>
+    request<CompositeQuota>('GET', path, undefined, undefined, signal),
+  saveCompositeQuota: (path: string, { revision, ...body }: CompositeQuota) =>
+    request<CompositeQuota>('PUT', path, body, revision),
   getCompositeDraft: (slug: string, signal?: AbortSignal) =>
     request<CompositeDraft>(
       'GET',

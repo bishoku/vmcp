@@ -16,6 +16,8 @@ import (
 // tenant-wide documents must never inherit a scope from a client-supplied body.
 func controlAuditTarget(r *http.Request) (kind string) {
 	switch r.Pattern {
+	case "GET /api/v1/upstreams/{slug}/composite-quota", "PUT /api/v1/upstreams/{slug}/composite-quota":
+		return "upstream"
 	case "GET /api/v1/composite-upstreams/{slug}", "PUT /api/v1/composite-upstreams/{slug}", "GET /api/v1/upstreams/{slug}/plugin-options":
 		return "upstream"
 	case "GET /api/v1/upstreams/{slug}/invocation-security", "PUT /api/v1/upstreams/{slug}/invocation-security":

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/redis/go-redis/v9"
 )
@@ -16,7 +17,7 @@ import (
 func TestTargetAdmission(t *testing.T) {
 	h := &Handler{Limiter: ratelimit.NewLocal()}
 	ctx := context.Background()
-	limits := targetLimits{Concurrent: 1, PerMinute: 2}
+	limits := composite.Quota{Concurrent: 1, PerMinute: 2}
 	release, err := h.admitTarget(ctx, "a", "id", limits)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +66,7 @@ func (unavailableQuota) Allow(context.Context, string, int) (bool, time.Duration
 func TestTargetRejectsSharedQuotaFailure(t *testing.T) {
 	f := &ratelimit.FailOpen{Primary: unavailableQuota{}, Fallback: ratelimit.NewLocal()}
 	h := &Handler{Limiter: f}
-	_, err := h.admitTarget(context.Background(), "tenant", "id", targetLimits{Concurrent: 1, PerMinute: 1})
+	_, err := h.admitTarget(context.Background(), "tenant", "id", composite.Quota{Concurrent: 1, PerMinute: 1})
 	var limited *stepLimitError
 	if !errors.As(err, &limited) || limited.status != http.StatusServiceUnavailable || len(h.budgets) != 0 || !f.Degraded.Load() {
 		t.Fatalf("shared quota failure %v", err)
@@ -106,7 +107,7 @@ func TestSharedTargetQuota(t *testing.T) {
 		return &Handler{Limiter: &ratelimit.FailOpen{Primary: &ratelimit.Redis{Client: client, Prefix: prefix, Timeout: time.Second}, Fallback: ratelimit.NewLocal()}}
 	}
 	a, b := node(), node()
-	limits := targetLimits{Concurrent: 1, PerMinute: 1}
+	limits := composite.Quota{Concurrent: 1, PerMinute: 1}
 	release, err := a.admitTarget(t.Context(), "tenant", "one", limits)
 	if err != nil {
 		t.Fatal(err)
@@ -122,4 +123,26 @@ func TestSharedTargetQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
+}
+
+func TestQuotaChangeKeepsActiveSlotsAndConsumedTokens(t *testing.T) {
+	h := &Handler{Limiter: ratelimit.NewLocal()}
+	first, err := h.admitTarget(t.Context(), "tenant", "provider", composite.Quota{Concurrent: 2, PerMinute: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	// A new snapshot has a smaller concurrency cap and a higher refill rate.
+	// It must see work admitted under the old policy and cannot mint a fresh bucket.
+	next := composite.Quota{Concurrent: 1, PerMinute: 2}
+	for _, busy := range []bool{true, false} {
+		if !busy {
+			first()
+		}
+		_, err = h.admitTarget(t.Context(), "tenant", "provider", next)
+		var limited *stepLimitError
+		if !errors.As(err, &limited) || limited.status != http.StatusTooManyRequests || (limited.retry == 0) != busy {
+			t.Fatalf("busy=%v denial=%v", busy, err)
+		}
+	}
 }

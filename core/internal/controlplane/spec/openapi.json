@@ -886,7 +886,7 @@
       "post": {
         "operationId": "createCompositeUpstream",
         "summary": "Save a disabled composite REST draft and pin its dependency contracts",
-        "description": "Requires upstream create, connection update and REST management rights plus read and catalog access to each target. No tool is published.",
+        "description": "Requires upstream create, connection update and REST management rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide REST management rights. No tool is published.",
         "requestBody": {
           "required": true,
           "content": {
@@ -980,6 +980,74 @@
           },
           "428": {
             "description": "An explicit If-Match version is required."
+          }
+        }
+      }
+    },
+    "/api/v1/upstreams/{slug}/composite-quota": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "operationId": "getCompositeQuota",
+        "summary": "Read the shared composite quota of a REST provider",
+        "description": "Requires upstream read access. Direct calls do not consume this quota.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CompositeQuota"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveCompositeQuota",
+        "summary": "Set limits shared by all composite calls to this REST upstream",
+        "description": "Requires upstream read and REST management rights. Changes take effect on snapshot refresh.",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompositeQuotaInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CompositeQuota"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "428": {
+            "description": "An explicit quota revision is required."
           }
         }
       }
@@ -6224,6 +6292,43 @@
       }
     },
     "responses": {
+      "CompositeQuota": {
+        "description": "Current limits with their own revision and provider identity.",
+        "headers": {
+          "ETag": {
+            "$ref": "#/components/headers/ETag"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "upstreamId",
+                "revision",
+                "concurrent",
+                "perMinute"
+              ],
+              "properties": {
+                "upstreamId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "revision": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "concurrent": {
+                  "$ref": "#/components/schemas/CompositeQuotaInput/properties/concurrent"
+                },
+                "perMinute": {
+                  "$ref": "#/components/schemas/CompositeQuotaInput/properties/perMinute"
+                }
+              }
+            }
+          }
+        }
+      },
       "CompositeDraft": {
         "description": "Saved disabled composite upstream.",
         "headers": {
@@ -6238,9 +6343,14 @@
               "required": [
                 "definition",
                 "version",
-                "sha256"
+                "sha256",
+                "needsReview"
               ],
               "properties": {
+                "needsReview": {
+                  "type": "boolean",
+                  "description": "Package eligibility, ownership or provider revisions have changed. The ETag tracks edits to the definition only."
+                },
                 "definition": {
                   "$ref": "#/components/schemas/CompositeDefinition"
                 },
@@ -7736,6 +7846,35 @@
           }
         }
       },
+      "CompositeQuotaInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "upstreamId",
+          "concurrent",
+          "perMinute"
+        ],
+        "properties": {
+          "upstreamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "concurrent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096,
+            "default": 8,
+            "description": "Maximum active calls per pod."
+          },
+          "perMinute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "default": 600,
+            "description": "Token bucket capacity and refill per minute. Shared across pods with Redis."
+          }
+        }
+      },
       "CompositeDefinition": {
         "type": "object",
         "additionalProperties": false,
@@ -7800,7 +7939,7 @@
                       },
                       "operation": {
                         "type": "string",
-                        "description": "Original enabled read-only GET operation on a REST source with the same owner."
+                        "description": "Original enabled read-only GET operation within the team or tenant scope."
                       }
                     }
                   }

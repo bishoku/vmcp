@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"github.com/bishoku/vmcp/core/internal/admission"
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/correlation"
 	"github.com/bishoku/vmcp/core/internal/invocation"
 	"net/netip"
@@ -22,6 +23,8 @@ import (
 // Snapshot is the immutable, versioned configuration the data plane serves from.
 // The control plane produces it; the data plane swaps it in atomically.
 type Snapshot struct {
+	CompositeTargets   map[string]composite.Target
+	CompositeSources   map[string]composite.Source
 	Admission          admission.Settings
 	InvocationSecurity invocation.Settings
 	invocationPlans    *invocation.Plans

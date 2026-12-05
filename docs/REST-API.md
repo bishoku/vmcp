@@ -63,7 +63,7 @@ The worker does not execute drafts. The web inventory shows the saved mappings
 read-only. Use the management API to create or edit them.
 
 1. Call `GET /composite-options?ownerTeam=crm` before creation. Omit the team for
-   the default workspace. Use `GET /upstreams/{slug}/plugin-options` when editing.
+   a tenant-wide composite. Use `GET /upstreams/{slug}/plugin-options` when editing.
 2. Send the selected version ID and a complete definition to
    `POST /composite-upstreams`. For example, the following package uses the same
    logical name in two different tools. Substitute a real ID and match the
@@ -111,17 +111,49 @@ read access. All three operations require read and catalog access on each
 referenced provider. Package selection follows the draft owner's scope.
 
 Each selected tool must bind all its dependencies exactly once, including
-conditional branches. Targets must share the draft owner and be enabled REST
-sources. Use original operation names. The operation must be an enabled GET,
+conditional branches. The composite upstream owner determines eligible providers.
+A team can bind enabled REST sources owned by that team. A tenant-wide composite
+can bind enabled REST sources anywhere in the same tenant. Binding a team source
+from tenant scope requires tenant-wide `upstreams.rest.manage` on the editor.
+An unmanaged workspace role alone cannot confer that authority. No separate
+provider approval is required. A tenant-visible plugin used by a team inherits
+the team's narrower reach. Existing virtual server publication rules still apply.
+
+Use original operation names. The operation must be an enabled GET,
 explicitly read-only in both REST and invocation policy, with no identity,
 step-up or approval requirement. Saving performs no outbound requests.
 
 The stored target ID, ownership epoch, revisions and contract digests support
 future publication checks. Hidden parameter values and internal digests are
 never returned. The saved definition remains a historical selection if the
-package is disabled or the target changes. Publication will require fresh
-checks and separate provider grants. Uploading a newer package never retargets
-an existing draft.
+package is disabled or the target changes. The response sets `needsReview` if
+package eligibility, ownership epoch, provider configuration or invocation
+policy no longer matches. This advisory flag can change while the definition
+ETag stays the same. Recheck and replace the definition to pin updated targets.
+Publication must independently verify the exact contracts. Uploading a newer
+package never retargets an existing draft.
+
+## Composite provider quotas
+
+Each REST upstream has one budget shared across its operations and all
+composite consumers. Direct REST calls keep their existing admission policy.
+Edit the limits in the saved REST upstream's **Composite REST quota** section
+or use the following endpoints.
+
+- `GET /upstreams/{slug}/composite-quota` requires upstream read access.
+  Keep the returned `upstreamId` and the quota's own ETag.
+- `PUT /upstreams/{slug}/composite-quota` also requires `upstreams.rest.manage`.
+  Send that ETag in `If-Match` and supply `upstreamId`, `concurrent` and
+  `perMinute`. A stale revision or replaced provider returns 412.
+- `concurrent` defaults to 8 active calls per pod and accepts 1–4096.
+  Saturation rejects the step immediately without consuming a rate token.
+- `perMinute` defaults to 600 and accepts 1–1000000. The token bucket holds
+  up to that many tokens and refills continuously at that rate per minute.
+  Redis shares the bucket across pods when configured. Otherwise it is local.
+  Exhaustion returns 429. Failure of a configured shared limiter returns 503.
+- Changes reach the admission policy on snapshot refresh. They preserve
+  existing counter keys and do not require rebinding tools or restarting pods.
+  Drafts remain unpublished during C2.
 
 ## Endpoint overview
 

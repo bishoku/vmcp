@@ -55,7 +55,9 @@ func (s *Server) configurationAccess(probe *http.ServeMux) handlerFunc {
 				continue
 			}
 			op := target.operation
-			op.Body = check.Body
+			if op.Body == nil {
+				op.Body = check.Body
+			}
 			op.GlobalAdmin = admin
 			if check.Permission != "" {
 				allowed[i] = s.Store.Reader().ConfigurationPermission(r.Context(), policy, who, op, check.Permission) == nil

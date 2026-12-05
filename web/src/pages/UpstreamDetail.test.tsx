@@ -446,6 +446,7 @@ test('shows saved composite mappings without opening the connection editor', asy
   })
   vi.spyOn(api, 'getCompositeDraft').mockResolvedValue({
     version: 2,
+    needsReview: true,
     sha256: 'a'.repeat(64),
     definition: {
       slug: 'alpha',
@@ -461,8 +462,38 @@ test('shows saved composite mappings without opening the connection editor', asy
   })
   open()
   expect(await screen.findByText('overview')).toBeTruthy()
+  expect(screen.getByText(/Review required/)).toBeTruthy()
   expect(screen.getByText('lookup')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
   expect(screen.queryByRole('button', { name: 'Edit upstream' })).toBeNull()
   expect(api.listTools).not.toHaveBeenCalled()
+})
+
+test('edits the shared REST target quota without rewriting the upstream', async () => {
+  const { emptyREST } = await import('../connections/rest-config')
+  vi.mocked(api.getUpstream).mockResolvedValue({ ...upstream, kind: 'rest', rest: emptyREST() })
+  const quota = { upstreamId: 'source-id', revision: 3, concurrent: 8, perMinute: 600 }
+  vi.spyOn(api, 'getCompositeQuota').mockResolvedValue(quota)
+  const save = vi
+    .spyOn(api, 'saveCompositeQuota')
+    .mockResolvedValue({ ...quota, revision: 4, concurrent: 2 })
+  open()
+  const input = await screen.findByLabelText('Concurrent calls per pod')
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit upstream' }))
+  fireEvent.change(input, { target: { value: '0' } })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true),
+  )
+  fireEvent.change(input, { target: { value: '2' } })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith('/upstreams/alpha/composite-quota', {
+      ...quota,
+      concurrent: 2,
+    }),
+  )
+  expect(api.patchUpstream).not.toHaveBeenCalled()
 })

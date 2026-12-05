@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/invocation"
 	"github.com/bishoku/vmcp/core/internal/mcp"
@@ -28,7 +29,7 @@ func TestSinglePublication(t *testing.T) {
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	for _, tc := range []string{
 		"ok", "strict", "relax", "capture", "audit failure",
-		"no grant", "other digest", "other server", "old snapshot", "other tenant", "wrong name",
+		"missing source", "missing target", "other team", "other revision", "other digest", "other server", "old snapshot", "changed binding", "other tenant", "wrong name",
 		"no policy", "write", "post", "protected", "bad response", "revoked", "contract drift",
 		"masked child", "masked argument", "masked output", "missing output schema",
 		"quota", "audit quota", "no limiter", "deadline", "input budget", "reply budget", "output budget",
@@ -98,7 +99,7 @@ func TestSinglePublication(t *testing.T) {
 			if err := s.PrepareInvocationPlans(); err != nil {
 				t.Fatal(err)
 			}
-			b := singleBinding{server: "support", parent: "p", tool: "overview", digest: "abc", revision: "1", dependency: "customer", upstream: "c", operation: "lookup"}
+			b := singleBinding{server: "support", parent: "p", tool: "overview", digest: "abc", revision: 1, dependency: "customer", upstream: "c", operation: "lookup"}
 			dep, err := compiled.PrepareDependency("lookup")
 			if err != nil {
 				t.Fatal(err)
@@ -107,9 +108,24 @@ func TestSinglePublication(t *testing.T) {
 			if tc == "contract drift" {
 				b.contract.Public[0] ^= 1
 			}
-			grant := b
+			source := composite.Source{Digest: b.digest, Revision: b.revision, OwnerTeam: "crm"}
+			target := composite.Target{OwnerTeam: "crm", Quota: composite.Quota{Concurrent: 1, PerMinute: 1}}
+			if tc == "ok" {
+				source.OwnerTeam = ""
+			}
+			if tc == "other team" {
+				target.OwnerTeam = "sales"
+			}
+			if tc == "other digest" {
+				source.Digest = "old"
+			}
+			if tc == "other revision" {
+				source.Revision++
+			}
+			s.CompositeSources = map[string]composite.Source{"p": source}
+			s.CompositeTargets = map[string]composite.Target{"c": target}
 			h.Limiter = ratelimit.NewLocal()
-			h.composite = &singlePublication{binding: b, grant: &grant, target: targetLimits{Concurrent: 1, PerMinute: 1}, limits: invocationLimits{Timeout: 2 * time.Second, Bytes: 1 << 20}, request: func(ctx context.Context, input json.RawMessage) (string, json.RawMessage, error) {
+			h.composite = &singlePublication{binding: b, limits: invocationLimits{Timeout: 2 * time.Second, Bytes: 1 << 20}, request: func(ctx context.Context, input json.RawMessage) (string, json.RawMessage, error) {
 				if tc == "deadline" {
 					<-ctx.Done()
 				}
@@ -136,12 +152,12 @@ func TestSinglePublication(t *testing.T) {
 				return json.RawMessage(`{"summary":true}`), nil
 			}}
 			switch tc {
-			case "no grant":
-				h.composite.grant = nil
-			case "other digest":
-				grant.digest = "old"
+			case "missing source":
+				delete(s.CompositeSources, "p")
+			case "missing target":
+				delete(s.CompositeTargets, "c")
 			case "other server":
-				grant.server = "other"
+				h.composite.binding.server = "other"
 			case "no limiter":
 				h.Limiter = nil
 			case "deadline":
@@ -156,11 +172,14 @@ func TestSinglePublication(t *testing.T) {
 			prepErr := h.composite.prepare(s, "summary")
 			invalid := false
 			switch tc {
-			case "no grant", "other digest", "other server", "other tenant", "no policy", "write", "post", "protected", "contract drift", "missing output schema":
+			case "missing source", "missing target", "other team", "other revision", "other digest", "other server", "other tenant", "no policy", "write", "post", "protected", "contract drift", "missing output schema":
 				invalid = true
 			}
 			if (prepErr != nil) != invalid {
 				t.Fatalf("publication preparation: %v", prepErr)
+			}
+			if tc == "changed binding" {
+				h.composite.binding.operation = "redirected"
 			}
 			if tc == "old snapshot" {
 				h.composite.snapshot = &config.Snapshot{}
@@ -179,7 +198,7 @@ func TestSinglePublication(t *testing.T) {
 				installStepJournal(t, h, s, tc)
 			}
 			if tc == "quota" || tc == "audit quota" {
-				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, h.composite.target)
+				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, target.Quota)
 				if err != nil {
 					t.Fatal(err)
 				}

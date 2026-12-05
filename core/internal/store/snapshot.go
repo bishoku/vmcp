@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/localtools"
 	"github.com/bishoku/vmcp/core/internal/mcp"
@@ -136,10 +137,11 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	defer tx.Rollback(ctx) //nolint:errcheck // read-only transaction
 
 	snap := &config.Snapshot{
-		Upstreams:      map[string]config.Upstream{},
-		VirtualServers: map[string]config.VirtualServer{},
-		AgentKeys:      map[string]config.AgentKey{},
-		KeyLimits:      map[string]int{},
+		CompositeTargets: map[string]composite.Target{},
+		Upstreams:        map[string]config.Upstream{},
+		VirtualServers:   map[string]config.VirtualServer{},
+		AgentKeys:        map[string]config.AgentKey{},
+		KeyLimits:        map[string]int{},
 	}
 	if err := tx.QueryRow(ctx, `SELECT revision,vmcp_tenant_id() FROM config_revision`).Scan(&snap.Revision, &snap.AuditTenant); err != nil {
 		return nil, fmt.Errorf("read revision: %w", err)
@@ -149,7 +151,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 	rows, err := tx.Query(ctx, `
 		SELECT u.id::text, u.slug, u.url, u.fallback_urls, u.transport, u.encrypted_headers,
 		       u.ca_pem, u.tls_server_name, u.client_cert_pem, u.encrypted_client_key,
-		       u.oauth_token_url, u.oauth_client_id, u.oauth_scopes, u.oauth_audience, u.encrypted_oauth_secret, u.local_config,u.discovered_instructions,u.kind,u.encrypted_rest_config,u.tenant_id::text,u.caller_context,u.request_header_mappings,COALESCE(u.owner_team_id::text,'')
+		       u.oauth_token_url, u.oauth_client_id, u.oauth_scopes, u.oauth_audience, u.encrypted_oauth_secret, u.local_config,u.discovered_instructions,u.kind,u.encrypted_rest_config,u.tenant_id::text,u.caller_context,u.request_header_mappings,COALESCE(u.owner_team_id::text,''),u.composite_concurrent,u.composite_per_minute
 		FROM upstreams u JOIN tenants t ON t.id = u.tenant_id
 		WHERE t.slug = $1 AND u.enabled`, DefaultTenantSlug)
 	if err != nil {
@@ -159,11 +161,12 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 		var local *localtools.Config
 		var u config.Upstream
 		var owner string
+		var quota composite.Quota
 		var enc, encKey, encOAuth, encREST []byte
 		var oc oauthtoken.Config
 		if err := rows.Scan(&u.ID, &u.Slug, &u.URL, &u.FallbackURLs, &u.Transport, &enc,
 			&u.TLS.CAPEM, &u.TLS.ServerName, &u.TLS.ClientCertPEM, &encKey,
-			&oc.TokenURL, &oc.ClientID, &oc.Scopes, &oc.Audience, &encOAuth, &local, &u.Instructions, &u.Kind, &encREST, &u.Tenant, &u.CallerContext, &u.RequestHeaderMappings, &owner); err != nil {
+			&oc.TokenURL, &oc.ClientID, &oc.Scopes, &oc.Audience, &encOAuth, &local, &u.Instructions, &u.Kind, &encREST, &u.Tenant, &u.CallerContext, &u.RequestHeaderMappings, &owner, &quota.Concurrent, &quota.PerMinute); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -202,6 +205,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 			}
 		}
 		if u.Kind == "rest" {
+			snap.CompositeTargets[u.ID] = composite.Target{OwnerTeam: owner, Quota: quota}
 			raw, err := cachedOpenBound(box, boxTag, encREST, u.ID, "upstream.rest_config")
 			if err != nil {
 				rows.Close()

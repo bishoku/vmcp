@@ -39,9 +39,10 @@ type CompositeBinding struct {
 	Operation  string `json:"operation"`
 }
 type CompositeDraft struct {
-	Definition CompositeDefinition `json:"definition"`
-	Version    int64               `json:"version"`
-	Digest     string              `json:"sha256"`
+	NeedsReview bool                `json:"needsReview"`
+	Definition  CompositeDefinition `json:"definition"`
+	Version     int64               `json:"version"`
+	Digest      string              `json:"sha256"`
 }
 
 func (t *Tx) compositeOwner(ctx context.Context, slug string) (string, error) {
@@ -124,29 +125,38 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 	var out CompositeDraft
 	d := &out.Definition
 	d.Slug = slug
-	var id string
-	err := t.q.QueryRow(ctx, `SELECT u.id::text,u.name,u.description,coalesce(tm.slug,''),u.version,b.plugin_id::text,encode(b.digest,'hex')
+	var id, owner, tenant string
+	var eligible bool
+	err := t.q.QueryRow(ctx, `SELECT coalesce(u.owner_team_id::text,''),vmcp_tenant_id(),coalesce((`+eligiblePlugin+`),false),u.id::text,u.name,u.description,coalesce(tm.slug,''),u.version,b.plugin_id::text,encode(b.digest,'hex')
  FROM upstreams u JOIN composite_bindings b ON b.upstream_id=u.id
  JOIN plugin_versions p ON p.id=b.plugin_id AND p.tenant_id=u.tenant_id
  LEFT JOIN teams tm ON tm.id=u.owner_team_id
- WHERE u.tenant_id=`+tenantSQL+` AND u.slug=$1 AND u.kind='composite_rest'`, slug).Scan(&id, &d.Name, &d.Description, &d.OwnerTeam, &out.Version, &d.PluginID, &out.Digest)
+ WHERE u.tenant_id=`+tenantSQL+` AND u.slug=$1 AND u.kind='composite_rest'`, slug).Scan(&owner, &tenant, &eligible, &id, &d.Name, &d.Description, &d.OwnerTeam, &out.Version, &d.PluginID, &out.Digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, apierror.NotFound("composite upstream", slug)
 	}
 	if err != nil {
 		return out, err
 	}
-	rows, err := t.q.Query(ctx, `SELECT e.tool,e.dependency,u.slug,e.operation FROM composite_dependencies e
+	// Report drift without silently rebinding. Publication must still verify
+	// the exact pinned contracts against its own immutable snapshot.
+	out.NeedsReview = !eligible
+	rows, err := t.q.Query(ctx, `SELECT e.tool,e.dependency,u.slug,e.operation,e.target_epoch::text,
+ u.enabled AND u.kind='rest' AND u.version=e.target_version AND u.invocation_security_revision=e.target_security_revision
+ FROM composite_dependencies e
  JOIN upstreams u ON u.id=e.target_id WHERE e.upstream_id=$1 AND u.tenant_id=`+tenantSQL+` ORDER BY e.tool,e.dependency`, id)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	targets := map[string]bool{}
+	epochs := map[string]string{}
 	for rows.Next() {
 		var tool string
 		var b CompositeBinding
-		if err := rows.Scan(&tool, &b.Dependency, &b.Upstream, &b.Operation); err != nil {
+		var epoch string
+		var current bool
+		if err := rows.Scan(&tool, &b.Dependency, &b.Upstream, &b.Operation, &epoch, &current); err != nil {
 			return out, err
 		}
 		if len(d.Tools) == 0 || d.Tools[len(d.Tools)-1].Name != tool {
@@ -155,12 +165,20 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 		last := &d.Tools[len(d.Tools)-1]
 		last.Bindings = append(last.Bindings, b)
 		targets[b.Upstream] = true
+		epochs[b.Upstream] = epoch
+		out.NeedsReview = out.NeedsReview || !current
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	if _, err := t.compositeTargets(ctx, targets); err != nil {
+	resources, err := t.compositeTargets(ctx, targets)
+	if err != nil {
 		return CompositeDraft{}, err
+	}
+	for name, r := range resources {
+		if r.Epoch != epochs[name] || !composite.InScope(tenant, owner, r.Tenant, r.OwnerTeam) {
+			out.NeedsReview = true
+		}
 	}
 	return out, nil
 }
@@ -267,8 +285,16 @@ func (t *Tx) pinComposite(ctx context.Context, d CompositeDefinition, owner stri
 			p, ok := providers[b.Upstream]
 			if !ok {
 				r := targets[b.Upstream]
-				if r.OwnerTeam != owner || r.Epoch == "" {
-					return nil, invalidPlugin("target must have the same owner as the composite upstream")
+				c, _ := configurationFrom(ctx) // compositeTargets already required the editor policy.
+				if !composite.InScope(c.Policy.Tenant, owner, r.Tenant, r.OwnerTeam) || r.Epoch == "" {
+					return nil, invalidPlugin("a team composite can only bind REST targets owned by that team")
+				}
+				// An unmanaged-workspace editor with catalog visibility must not gain
+				// tenant-wide execution authority just by omitting ownerTeam.
+				if owner == "" && r.OwnerTeam != "" {
+					if err := c.require("upstreams.rest.manage", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
+						return nil, err
+					}
 				}
 				u, err := t.getUpstream(configurationInternal(ctx), b.Upstream, false)
 				if err != nil {

@@ -7,18 +7,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 )
 
-// The snapshot supplies one policy per target across all composite publications.
-// These quotas are independent of the already admitted caller and server.
-type targetLimits struct{ Concurrent, PerMinute int }
 type invocationLimits struct {
 	Timeout time.Duration
 	Bytes   int
 }
 
-func (l targetLimits) valid() bool { return l.Concurrent > 0 && l.PerMinute > 0 }
 func (l invocationLimits) valid() bool {
 	return l.Timeout > 0 && l.Timeout <= time.Minute && l.Bytes > 0 && l.Bytes <= 16<<20
 }
@@ -34,9 +31,9 @@ func (e *stepLimitError) Error() string {
 	}
 	return "dependency quota exceeded"
 }
-func (h *Handler) admitTarget(ctx context.Context, tenant, id string, l targetLimits) (func(), error) {
+func (h *Handler) admitTarget(ctx context.Context, tenant, id string, l composite.Quota) (func(), error) {
 	unavailable := &stepLimitError{status: http.StatusServiceUnavailable}
-	if !l.valid() || h.Limiter == nil {
+	if !l.Valid() || h.Limiter == nil {
 		return nil, unavailable
 	}
 	if err := checkAuthorization(ctx); err != nil {
