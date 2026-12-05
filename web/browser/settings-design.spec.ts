@@ -286,7 +286,30 @@ for (const width of [1280, 390])
     await page.getByRole('link', { name: 'Runtime protection' }).click()
     const panel = page.getByRole('region', { name: 'Concurrent request limits' })
     await panel.scrollIntoViewIfNeeded()
-    await panel.getByLabel('Concurrent requests per principal').fill('20')
+    const fields = panel.getByRole('spinbutton')
+    await expect(fields).toHaveCount(3)
+    const availableWidth = await panel.evaluate((el) => {
+      const parent = el.parentElement!
+      const style = getComputedStyle(parent)
+      return parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    })
+    expect(await panel.evaluate((el) => el.offsetWidth)).toBeCloseTo(availableWidth, 0)
+    const positions = () =>
+      fields.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top))
+    if (width >= 768) {
+      expect(new Set(await positions()).size).toBe(1)
+      // Force the middle label onto multiple lines.
+      const style = await page.addStyleTag({
+        content: 'fieldset label:nth-child(2) > span { max-width: 7ch }',
+      })
+      expect(new Set(await positions()).size).toBe(1)
+      await style.evaluate((el) => el.remove())
+    } else {
+      const [first, second, third] = await positions()
+      expect(first).toBeLessThan(second)
+      expect(second).toBeLessThan(third)
+    }
+    await panel.getByLabel('Per principal').fill('20')
     await panel.getByRole('button', { name: 'Save runtime protection' }).click()
     await expect(panel.getByRole('status')).toContainText('Runtime protection saved')
     await page.screenshot({
@@ -310,7 +333,7 @@ test('settings loads only the selected editor and guards navigation away from a 
   expect(reads).toEqual([])
   await page.getByRole('link', { name: 'Runtime protection' }).click()
   await expect(page).toHaveURL(/settings\/runtime$/)
-  const field = page.getByLabel('Concurrent requests per principal')
+  const field = page.getByLabel('Per principal')
   await field.fill('21')
   expect(reads).toEqual(['/api/v1/admission-settings'])
   const back = page

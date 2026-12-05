@@ -8,9 +8,9 @@ import { ErrorBox } from './ui'
 import { btn, input, primary } from './styles'
 
 const fields = [
-  ['total', 'Total concurrent requests'],
-  ['perServer', 'Concurrent requests per virtual server'],
-  ['perPrincipal', 'Concurrent requests per principal'],
+  ['total', 'Total per pod'],
+  ['perServer', 'Per virtual server'],
+  ['perPrincipal', 'Per principal'],
 ] as const
 export default function AdmissionSettingsPanel() {
   const access = useConfigurationPermissions('admission', '', ['read', 'update'])
@@ -70,15 +70,13 @@ export default function AdmissionSettingsPanel() {
   return (
     <ServerPanel
       title="Concurrent request limits"
-      description="Concurrency limits per data-plane pod"
+      description="Each data-plane pod enforces these limits independently. Adding replicas increases total capacity."
       icon={Gauge}
     >
       <div className="panel-body space-y-4">
         <p className="text-sm text-ink-muted">
-          Each pod protects its own capacity. Adding replicas increases the combined allowance.
-          These limits are not tenant quotas or requests-per-second limits. Active requests and open
-          streams share the allowance; disconnected tool calls retain a slot until their worker
-          finishes.
+          Active requests and open streams share the available slots. If a client disconnects, its
+          tool call keeps a slot until execution finishes.
         </p>
         {error && (
           <ErrorBox>
@@ -97,10 +95,13 @@ export default function AdmissionSettingsPanel() {
           <p className="text-sm">Loading runtime protection…</p>
         ) : (
           <>
-            <fieldset disabled={!writable || busy} className="grid gap-4 md:grid-cols-3">
+            <fieldset
+              disabled={!writable || busy}
+              className="grid min-w-0 items-end gap-4 md:grid-cols-3"
+            >
               {fields.map(([key, label]) => (
-                <label key={key} className="text-sm">
-                  {label}
+                <label key={key} className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+                  <span>{label}</span>
                   <input
                     className={input}
                     type="number"
@@ -123,8 +124,8 @@ export default function AdmissionSettingsPanel() {
               </p>
             )}
             <p className="text-xs text-ink-muted">
-              Lowering a limit blocks new requests until capacity becomes available. Running
-              operations continue.
+              Lowering a limit lets running operations finish. New requests can start when usage
+              falls below the limit.
             </p>
             {writable && (
               <button className={primary} disabled={busy || !!invalid} onClick={() => void save()}>

@@ -163,9 +163,7 @@ export default function SettingsPage({ role }: Props) {
       {section.to === '/settings/runtime' && (
         <>
           <h1 className="page-title">Runtime protection</h1>
-          <div className="max-w-3xl">
-            <AdmissionSettingsPanel />
-          </div>
+          <AdmissionSettingsPanel />
         </>
       )}
       {section.to === '/settings/audit' && (
