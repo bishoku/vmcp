@@ -92,7 +92,7 @@ tools=$(cd ../../../vmcp-tools && pwd)
   go mod edit -replace="github.com/bishoku/vmcp-tools=$tools"
   go mod tidy
   for compiler in go tinygo; do
-    "$tmp/cli" build --compiler "$compiler" --pooled
+    "$tmp/cli" build --compiler "$compiler"
     mv plugin.vmcp "$tmp/$compiler.vmcp"
   done
 )

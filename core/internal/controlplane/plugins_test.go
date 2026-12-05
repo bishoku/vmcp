@@ -13,28 +13,29 @@ import (
 	"testing"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
-// A tiny reactor with a trapping initializer. Validation must never execute it.
-func reactor(exports ...string) []byte {
+// A tiny reactor with a configurable reset result for admission and rollout tests.
+func reactor(reset byte, exports ...string) []byte {
 	wasm := []byte("\x00asm\x01\x00\x00\x00")
 	section := func(id byte, b string) { wasm = append(wasm, id, byte(len(b))); wasm = append(wasm, b...) }
-	section(1, "\x02\x60\x05\x7f\x7f\x7f\x7f\x7f\x01\x7f\x60\x00\x00")
+	section(1, "\x03\x60\x05\x7f\x7f\x7f\x7f\x7f\x01\x7f\x60\x00\x00\x60\x00\x01\x7f")
 	section(2, "\x01\x07vmcp_c0\x08exchange\x00\x00")
-	section(3, "\x01\x01")
+	section(3, "\x02\x01\x02")
 	section(5, "\x01\x00\x11")
-	table := string([]byte{byte(len(exports) + 2)}) + "\x0b_initialize\x00\x01"
+	table := string([]byte{byte(len(exports) + 3)}) + "\x0b_initialize\x00\x01"
 	for _, name := range exports {
 		table += string([]byte{byte(len(name))}) + name + "\x00\x01"
 	}
-	section(7, table+"\x06memory\x02\x00")
-	section(10, "\x01\x03\x00\x00\x0b")
+	section(7, table+"\x0avmcp_reset\x00\x02\x06memory\x02\x00")
+	section(10, "\x02\x02\x00\x0b\x04\x00\x41"+string([]byte{reset})+"\x0b")
 	return wasm
 }
 
-func testPackage(t *testing.T, profile string) []byte {
+func testPackage(t *testing.T) []byte {
 	tools := json.RawMessage(`[
  {"name":"overview","dependencies":["lookup"],"inputSchema":{"type":"object"},
  "outputSchema":{"type":"object","required":["result"],"properties":{"result":{"type":"object"}}}},
@@ -42,9 +43,9 @@ func testPackage(t *testing.T, profile string) []byte {
  "outputSchema":{"type":"object","required":["result"],"properties":{"result":{"type":"string"}}}}
  ]`)
 	raw, err := json.Marshal(map[string]any{
-		"sourceCheck": profile,
+		"sourceCheck": contract.StatelessProfile,
 		"manifest":    map[string]any{"abi": "c1", "name": "example", "tools": tools, "version": "1.0.0"},
-		"wasm":        reactor("vmcp_tool_account", "vmcp_tool_overview"),
+		"wasm":        reactor(0, "vmcp_tool_account", "vmcp_tool_overview"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,11 @@ func testPackage(t *testing.T, profile string) []byte {
 }
 
 func upload(t *testing.T, a *api, auth, metadata string, raw []byte, want int) plugins.Version {
+	t.Helper()
+	return uploadExpect(t, a, auth, metadata, raw, want, "")
+}
+
+func uploadExpect(t *testing.T, a *api, auth, metadata string, raw []byte, want int, detail string) plugins.Version {
 	t.Helper()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
@@ -87,6 +93,9 @@ func upload(t *testing.T, a *api, auth, metadata string, raw []byte, want int) p
 	if resp.StatusCode != want {
 		t.Fatalf("upload got %d want %d: %s", resp.StatusCode, want, b)
 	}
+	if detail != "" && !bytes.Contains(b, []byte(detail)) {
+		t.Fatalf("expected %q in upload response: %s", detail, b)
+	}
 	var v plugins.Version
 	if want == 201 {
 		if err = json.Unmarshal(b, &v); err != nil {
@@ -114,7 +123,7 @@ func TestPluginLifecycle(t *testing.T) {
 		a.want("POST", "/api/v1/upstreams", up, 201)
 	}
 	reader, _ := payloadReader(t, a)
-	raw := testPackage(t, "go-stateless-c0")
+	raw := testPackage(t)
 	upload(t, a, reader, tenantUpload, raw, 403)
 	before, err := store.Revision(ctx, a.pool)
 	if err != nil {
@@ -218,7 +227,7 @@ func TestPluginLifecycle(t *testing.T) {
 
 func TestPluginInvalidUpload(t *testing.T) {
 	a := setup(t)
-	raw := testPackage(t, "")
+	raw := testPackage(t)
 	for _, meta := range []string{`{"scope":"tenant"}`, teamUpload, strings.Replace(tenantUpload, "git.example", "user:secret@git.example", 1), strings.Replace(tenantUpload, "project", "project?token=x", 1), strings.Replace(tenantUpload, "tenant", "team", 1), `{"scope":"tenant","Scope":"team","repository":"https://git.example/org/project"}`} {
 		upload(t, a, token, meta, raw, 422)
 	}
@@ -232,6 +241,16 @@ func TestPluginInvalidUpload(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &badImport); err != nil {
 		t.Fatal(err)
+	}
+	uploadExpect(t, a, token, tenantUpload, bytes.Replace(raw, []byte(contract.StatelessProfile), nil, 1), 422, "vmcp-tools build")
+	for _, replacement := range []string{"nope_reset\x00\x02", "vmcp_reset\x00\x01"} {
+		bad := badImport
+		bad.WASM = bytes.Replace(bad.WASM, []byte("vmcp_reset\x00\x02"), []byte(replacement), 1)
+		payload, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uploadExpect(t, a, token, tenantUpload, payload, 422, "vmcp_reset() i32")
 	}
 	badImport.WASM = bytes.Replace(badImport.WASM, []byte("vmcp_c0"), []byte("network"), 1)
 	denied, err := json.Marshal(badImport)
@@ -272,7 +291,7 @@ func TestPluginScopeChangesAndAudit(t *testing.T) {
 	a.expect(200, "PUT", "/api/v1/audit-settings", settings)
 	a.want("POST", "/api/v1/teams", map[string]any{"slug": "crm", "name": "CRM", "issuer": "https://idp.example", "group": "owners"}, 200)
 	a.want("POST", "/api/v1/upstreams", map[string]any{"slug": "owned", "name": "owned", "url": a.fixture.URL, "ownerTeam": "crm"}, 201)
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	path := "/api/v1/plugins/" + v.ID
 	cfg := v.Configuration
 	cfg.Scope = "team"
@@ -303,17 +322,14 @@ func TestPluginScopeChangesAndAudit(t *testing.T) {
 	}
 }
 
-func TestPluginLegacyCatalogOnly(t *testing.T) {
+func TestPluginLegacyRequiresRebuild(t *testing.T) {
 	a := setup(t)
 	a.want("POST", "/api/v1/upstreams", map[string]any{"slug": "owned", "name": "Owner", "url": a.fixture.URL}, 201)
-	raw, err := json.Marshal(map[string]any{"manifest": map[string]any{"abi": "c0", "name": "legacy", "version": "1", "dependencies": []string{"lookup"}}, "wasm": reactor("run")})
+	raw, err := json.Marshal(map[string]any{"manifest": map[string]any{"abi": "c0", "name": "legacy", "version": "1", "dependencies": []string{"lookup"}}, "wasm": reactor(0, "run")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := upload(t, a, token, tenantUpload, raw, 201)
-	if v.BindingEligible || v.Tools == nil || len(v.Tools) != 0 {
-		t.Fatal(v)
-	}
+	uploadExpect(t, a, token, tenantUpload, raw, 422, "vmcp-tools build")
 	if items := a.want("GET", "/api/v1/upstreams/owned/plugin-options", nil, 200)["items"].([]any); len(items) != 0 {
 		t.Fatal(items)
 	}

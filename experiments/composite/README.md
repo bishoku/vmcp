@@ -37,7 +37,7 @@ To measure without the race detector, build the example and run
 ```sh
 tools=$(cd ../../../vmcp-tools && pwd)
 (cd "$tools" && go build -o bin/vmcp-tools ./cmd/vmcp-tools)
-(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build --compiler go --pooled)
+(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build --compiler go)
 export VMCP_C0_PACKAGE="$tools/cmd/vmcp-tools/template/plugin.vmcp"
 VMCP_C0_SAMPLE=1 go test -count=1 -v -run TestSample -bench Overview -cpu 1,4 .
 ```
@@ -201,7 +201,7 @@ GOMAXPROCS=4 VMCP_C0_LOAD=optimized /usr/bin/time -l /tmp/vmcp-c0-load.test -tes
 
 `New` always uses isolated execution, including for checked packages.
 `NewPooled` requires explicit host options and the unsigned
-`sourceCheck: go-stateless-c0` declaration from `vmcp-tools build --pooled`.
+`sourceCheck: go-stateless-c0` declaration from `vmcp-tools build`.
 Anyone can forge this field. Trust in reviewed code is a prerequisite.
 The stateful probe deliberately forges it to exercise reuse. A pool offers
 no confidentiality boundary between callers of the same publication.

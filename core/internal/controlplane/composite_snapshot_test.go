@@ -27,7 +27,7 @@ func TestCompositeSnapshotPublication(t *testing.T) {
 	a := setup(t)
 	ctx := t.Context()
 	compositeREST(a, "")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	d := draft(v.ID)
 	a.want("POST", composites, d, 201)
 	path := "/api/v1/upstreams/summary"
@@ -176,7 +176,7 @@ func TestCompositeSnapshotOwnerApprovalAndTransfer(t *testing.T) {
 		a.want("POST", "/api/v1/teams", map[string]any{"slug": team, "name": team, "issuer": "https://idp.example", "group": team}, 200)
 	}
 	compositeREST(a, "crm")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	d := draft(v.ID)
 	d.OwnerTeam = "crm"
 	a.want("POST", composites, d, 201)

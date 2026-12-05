@@ -56,8 +56,12 @@ If another ingress fronts the console, allow 17 MiB request bodies on
 A `c1` package exposes one or more named tools. Each entry in `tools` declares
 its own schemas and logical dependencies. The output schema describes the MCP
 object containing `result`. The package-level dependency list is a summary only.
-An enabled version with named tools has `bindingEligible: true`. Legacy `c0`
-uploads remain visible to admins with an empty tool list and cannot be selected.
+An enabled version with named tools has `bindingEligible: true`. New uploads
+require ABI `c1`, the unsigned `go-stateless-c0` source declaration and a
+`vmcp_reset() i32` export. The API returns 422 for incompatible packages.
+Update the SDK entry points and rebuild a new version with `vmcp-tools build`.
+Upload validates signatures without running guest code. Each gateway tests
+reset before publication. The declaration does not establish provenance.
 
 Upstream editors with read and connection update permission can call
 `GET /upstreams/{slug}/plugin-options`. Each item contains the version ID,

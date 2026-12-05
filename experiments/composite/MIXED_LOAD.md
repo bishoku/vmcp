@@ -132,7 +132,7 @@ tmp=$(mktemp -d)
 tools=$(cd ../../../vmcp-tools && pwd)
 (cd "$tools" && go build -o "$tmp/cli" ./cmd/vmcp-tools)
 "$tmp/cli" init "$tmp/example"
-(cd "$tmp/example" && go mod edit -replace="github.com/bishoku/vmcp-tools=$tools" && go mod tidy && "$tmp/cli" build --compiler go --pooled)
+(cd "$tmp/example" && go mod edit -replace="github.com/bishoku/vmcp-tools=$tools" && go mod tidy && "$tmp/cli" build --compiler go)
 ./build-mixed.sh "$tmp/mixed.test"
 ./run-mixed.sh "$tmp/mixed.test" "$tmp/example/plugin.vmcp" "$tmp/results"
 python3 summarize-mixed.py "$tmp/results"

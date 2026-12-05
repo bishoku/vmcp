@@ -6,6 +6,7 @@ cmp contract/package.go ../../core/internal/plugincontract/package.go
 cmp contract/exchange.go ../../core/internal/plugincontract/exchange.go
 cmp contract/package.go "$tools/internal/contract/package.go"
 cmp contract/exchange.go "$tools/internal/contract/exchange.go"
+cmp ../../core/internal/plugincontract/wasi.go "$tools/internal/contract/wasi.go"
 for file in schema.go plugin.go; do
  cmp "../../core/internal/toolschema/$file" "$tools/internal/toolschema/$file"
 done
@@ -21,14 +22,14 @@ trap 'rm -rf "$tmp"' EXIT
  "$tmp/cli" build --compiler go --raw
  mv plugin.vmcp raw.vmcp
  printf 'package main\nvar previousCustomer string\n' > retained.go
- if "$tmp/cli" build --compiler go --pooled >check.log 2>&1; then
-   echo "pooled build accepted package state" >&2
+ if "$tmp/cli" build --compiler go >check.log 2>&1; then
+   echo "build accepted package state" >&2
    exit 1
  fi
  grep -q 'rejects package variables' check.log
  mv retained.go retained.go.disabled
  "$tmp/cli" check --compiler go
- "$tmp/cli" build --compiler go --pooled
+ "$tmp/cli" build --compiler go
  "$tmp/cli" validate plugin.vmcp
  "$tmp/cli" mock --package plugin.vmcp
 )
@@ -43,7 +44,7 @@ if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
   cd "$tmp/example"
   "$tmp/cli" check
   "$tmp/cli" mock
-  "$tmp/cli" build --pooled
+  "$tmp/cli" build
   "$tmp/cli" validate plugin.vmcp
   "$tmp/cli" mock --package plugin.vmcp
  )

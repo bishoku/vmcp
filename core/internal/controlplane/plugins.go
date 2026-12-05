@@ -144,6 +144,9 @@ func inspectPlugin(ctx context.Context, raw []byte) (plugins.Version, error) {
 	if !pluginJSON(raw, &p) || !plugins.ValidIdentifier(p.Manifest.Name) || !plugins.ValidIdentifier(p.Manifest.Version) {
 		return v, pluginError("invalid plugin package or manifest")
 	}
+	if err := contract.CheckProfile(p); err != nil {
+		return v, pluginError(err.Error())
+	}
 	for _, name := range p.Manifest.Dependencies {
 		if !plugins.ValidIdentifier(name) {
 			return v, pluginError("invalid dependency name")
@@ -170,6 +173,9 @@ func inspectPlugin(ctx context.Context, raw []byte) (plugins.Version, error) {
 	code, err := contract.Compile(ctx, runtime, p)
 	if err != nil {
 		return v, pluginError("invalid WASM, manifest, ABI or imports")
+	}
+	if err := contract.CheckReset(code); err != nil {
+		return v, pluginError(err.Error())
 	}
 	// Compare signatures with the trusted host implementation, including WASI.
 	_, err = wasi_snapshot_preview1.Instantiate(ctx, runtime)

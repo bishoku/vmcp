@@ -25,11 +25,14 @@ with plugins. Only enable this for trusted packages. Scale the gateway itself.
 
 ## Package transition
 
-Until the admin schema switches to a single mode, build the current vmcp-tools
-template with `vmcp-tools build --pooled`. Existing projects need the template's
+Build the current vmcp-tools template with `vmcp-tools build`. Both build and
+source-based mock always check the target dependency graph. Existing projects need the template's
 `vmcp_reset() i32` wrapper and current SDK. Test the actual artifact with
 `vmcp-tools mock --package plugin.vmcp`. Publish a new immutable package version
 when changing the artifact. The source marker is an unsigned declaration.
+Upload rejects legacy c0, unchecked packages and missing or incompatible reset
+exports. Existing checked c1 artifacts with the reset export need no rebuild.
+The CLI mock and gateway also exercise reset on a disposable instance.
 
 In the current admin screen explicitly enable pooled reuse and accept shared
 state. Legacy isolated selections stay pending with `reuse_not_approved`.

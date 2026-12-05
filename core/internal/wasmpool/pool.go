@@ -10,6 +10,7 @@ import (
 
 	"time"
 
+	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 )
@@ -75,8 +76,7 @@ func New(parent context.Context, plugin Plugin, cfg Config, b *Budget, r wazero.
 	if cfg.InstanceBytes > b.limit || uint64(cfg.MinIdle) > b.limit/cfg.InstanceBytes {
 		return nil, ErrCapacity
 	}
-	f := code.ExportedFunctions()["vmcp_reset"]
-	if f == nil || len(f.ParamTypes()) != 0 || len(f.ResultTypes()) != 1 || f.ResultTypes()[0] != api.ValueTypeI32 || code.ExportedMemories()["memory"] == nil {
+	if contract.CheckReset(code) != nil || code.ExportedMemories()["memory"] == nil {
 		b.event(parent, "invalid_reset_export")
 		return nil, ErrReset
 	}

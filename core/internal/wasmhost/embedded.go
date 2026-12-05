@@ -98,7 +98,7 @@ func (l *Library) acquire(ctx context.Context, k packageKey, load func(context.C
 		return nil, nil, err
 	}
 	var pkg contract.Package
-	if len(raw) > contract.MaxPackage || digestOf(raw) != k.digest || !toolschema.UnambiguousJSON(raw) || contract.Decode(raw, &pkg) != nil || pkg.Manifest.ABI != "c1" || pkg.SourceCheck != contract.StatelessProfile || contract.ValidateManifest(pkg) != nil {
+	if len(raw) > contract.MaxPackage || digestOf(raw) != k.digest || !toolschema.UnambiguousJSON(raw) || contract.Decode(raw, &pkg) != nil || contract.CheckProfile(pkg) != nil || contract.ValidateManifest(pkg) != nil {
 		return nil, nil, composite.ErrRejected
 	}
 	cp := &compiledPackage{key: codeKey{sha256.Sum256(pkg.WASM), k.memory}, version: pkg.Manifest.Version, tools: map[string]embeddedTool{}, refs: 1}

@@ -1,7 +1,6 @@
 package controlplane_test
 
 import (
-	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"log/slog"
@@ -139,11 +138,12 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 	v := upload(t, a, token, tenantUpload, raw, 201)
 	cfg := v.Configuration
 	cfg.Settings.TimeoutMS = 20000
-	if v.SourceCheck == "go-stateless-c0" {
-		cfg.Settings.Mode = "pooled"
-		cfg.Settings.AcceptSharedState = true
-		cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
+	if v.SourceCheck != contract.StatelessProfile {
+		t.Fatal("missing checked source profile")
 	}
+	cfg.Settings.Mode = "pooled"
+	cfg.Settings.AcceptSharedState = true
+	cfg.Settings.Pool = &plugins.Pool{Instances: 1, Waiting: 1, IdleSeconds: 60, LifetimeSeconds: 300, Uses: 100}
 	if code, _, out := a.do("PUT", "/api/v1/plugins/"+v.ID, cfg, map[string]string{"If-Match": `"1"`}); code != 200 {
 		t.Fatal(code, out)
 	}
@@ -173,10 +173,10 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 		t.Fatal(err)
 	}
 	next := upload(t, a, token, tenantUpload, nextRaw, 201)
-	// Preserve the tool exports but remove the reset entry point. Upload
-	// accepts legacy modules, while embedded preparation must refuse reuse.
+	// A valid reset signature passes static upload checks. A nonzero result
+	// must still prevent publication when the gateway probes the module.
 	pkg.Manifest.Version = "9.8.8"
-	pkg.WASM = bytes.ReplaceAll(pkg.WASM, []byte("vmcp_reset"), []byte("nope_reset"))
+	pkg.WASM = reactor(1, "vmcp_tool_account", "vmcp_tool_overview")
 	invalidRaw, err := json.Marshal(pkg)
 	if err != nil {
 		t.Fatal(err)

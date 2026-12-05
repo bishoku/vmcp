@@ -24,3 +24,22 @@ func CheckWASI(code wazero.CompiledModule, host api.Module) error {
 	}
 	return nil
 }
+
+// CheckProfile applies to finished artifacts. A source manifest alone has no
+// sourceCheck. The declaration is unsigned and still requires trusted authors.
+func CheckProfile(p Package) error {
+	if p.Manifest.ABI != "c1" || p.SourceCheck != StatelessProfile {
+		return errors.New("expected a checked c1 package. Update the SDK entry points and rebuild a new version with vmcp-tools build")
+	}
+	return nil
+}
+
+// CheckReset inspects the ABI without executing untrusted code. The gateway
+// separately probes the result before publishing an instance pool.
+func CheckReset(code wazero.CompiledModule) error {
+	f := code.ExportedFunctions()["vmcp_reset"]
+	if f == nil || len(f.ParamTypes()) != 0 || !bytes.Equal(f.ResultTypes(), []byte{api.ValueTypeI32}) {
+		return errors.New("expected vmcp_reset() i32. Export sdk.Reset as in the current template and rebuild a new version with vmcp-tools build")
+	}
+	return nil
+}

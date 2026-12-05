@@ -34,7 +34,7 @@ func TestCompositePersistence(t *testing.T) {
 	a := setup(t)
 	ctx := t.Context()
 	compositeREST(a, "")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	d := draft(v.ID)
 	h, created := a.expect(201, "POST", composites, d)
 	path := composites + "/summary"
@@ -120,7 +120,7 @@ func TestCompositeScope(t *testing.T) {
 	a := setup(t)
 	a.want("POST", "/api/v1/teams", map[string]any{"slug": "crm", "name": "CRM", "issuer": "https://idp.example", "group": "owners"}, 200)
 	compositeREST(a, "crm")
-	v := upload(t, a, token, teamUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, teamUpload, testPackage(t), 201)
 	for suffix, n := range map[string]int{"": 0, "?ownerTeam=crm": 1} {
 		if items := a.want("GET", "/api/v1/composite-options"+suffix, nil, 200)["items"].([]any); len(items) != n {
 			t.Fatal(items)
@@ -160,7 +160,7 @@ func TestCompositeDelegationAndIndependentBindings(t *testing.T) {
 	if err := a.pool.QueryRow(t.Context(), "SELECT id::text FROM teams WHERE slug='crm'").Scan(&team); err != nil {
 		t.Fatal(err)
 	}
-	raw := bytes.Replace(testPackage(t, ""), []byte(`"lookup"`), []byte(`"customer"`), 1)
+	raw := bytes.Replace(testPackage(t), []byte(`"lookup"`), []byte(`"customer"`), 1)
 	v := upload(t, a, token, teamUpload, raw, 201)
 	d := draft(v.ID)
 	d.OwnerTeam = "crm"
@@ -217,7 +217,7 @@ func TestCompositeDelegationAndIndependentBindings(t *testing.T) {
 func TestCompositeSurvivesDeclarativePrune(t *testing.T) {
 	a := setup(t)
 	compositeREST(a, "")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	saved := a.want("POST", composites, draft(v.ID), 201)
 	doc := a.want("GET", "/api/v1/export", nil, 200)
 	if ups := doc["upstreams"].([]any); len(ups) != 1 || ups[0].(map[string]any)["slug"] != "source" {
@@ -235,7 +235,7 @@ func TestCompositeOwnerScopeAndDrift(t *testing.T) {
 		a.want("POST", "/api/v1/teams", map[string]any{"slug": name, "name": name, "issuer": "https://idp.example", "group": name}, 200)
 	}
 	compositeREST(a, "crm")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	d := draft(v.ID)
 	d.OwnerTeam = "sales"
 	a.want("POST", composites, d, 422)
@@ -275,7 +275,7 @@ func TestRESTProviderQuota(t *testing.T) {
 	a := setup(t)
 	ctx := t.Context()
 	compositeREST(a, "")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	a.want("POST", composites, draft(v.ID), 201)
 	path := "/api/v1/upstreams/source/rest-quota"
 	a.want("GET", "/api/v1/upstreams/summary/rest-quota", nil, 404)
@@ -335,7 +335,7 @@ func TestUnmanagedEditorCannotAcquireTenantAuthority(t *testing.T) {
 	a := setup(t)
 	a.want("POST", "/api/v1/teams", map[string]any{"slug": "crm", "name": "CRM", "issuer": "https://idp.example", "group": "owners"}, 200)
 	compositeREST(a, "crm")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	tok, id := payloadReader(t, a)
 	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.read", "upstreams.catalog.read", "upstreams.connection.update", "upstreams.rest.manage"}, "unmanaged", nil, nil)
 	// Even rights over both individual workspaces are not tenant-wide authority.
@@ -357,7 +357,7 @@ func TestUnmanagedEditorCannotAcquireTenantAuthority(t *testing.T) {
 func TestCompositeManagementViews(t *testing.T) {
 	a := setup(t)
 	compositeREST(a, "")
-	v := upload(t, a, token, tenantUpload, testPackage(t, ""), 201)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	d := draft(v.ID)
 	a.want("POST", composites, d, 201)
 	a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": true}, 200)
