@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/composite"
@@ -40,7 +41,7 @@ func (q *runtimeTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.T
 }
 func (*runtimeTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *interruptedREST, enable func(bool)) {
+func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *interruptedREST, enable func(bool), changeSettings func() int) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	trace := &runtimeTrace{}
@@ -65,17 +66,44 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if st := embedded.Report(s, nil); st.Configured || st.Ready != 0 || st.Reasons["disabled"] != 2 {
+		t.Fatal(st)
+	}
 	done := make(chan struct{})
 	go func() { defer close(done); m.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	wait := func(n int) {
 		t.Helper()
-		eventuallyWorker(t, 25*time.Second, func() bool {
+		awaitEmbedded(t, 25*time.Second, func() bool {
 			st := embedded.Report(s, m)
-			return st.Ready == n && st.Pending == 0
+			return st.Ready == n && st.Pending == 0 && len(s.Snapshot().Publications.Active) == n
 		})
 	}
 	wait(2)
+	// A second gateway has room for exactly the two original warm pools.
+	// Use its own connection pool so the SQL trace measures one gateway.
+	small := &snapshot.Syncer{Pool: a.pool, Box: s.Box, Log: s.Log, PollInterval: 100 * time.Millisecond}
+	limited, err := wasmpool.NewBudget(128 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := embedded.Attach(small, limited, 1)
+	otherCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	if err := small.Start(otherCtx); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); other.Run(otherCtx) }()
+	defer func() {
+		stop()
+		<-stopped
+		if err := limited.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	awaitEmbedded(t, 25*time.Second, func() bool { return len(small.Snapshot().Publications.Active) == 2 })
+	originalSmall := small.Snapshot()
 	snap := s.Snapshot()
 	sessions := virtual.NewManager()
 	defer sessions.Close()
@@ -120,15 +148,38 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventuallyWorker(t, 5*time.Second, func() bool { return s.Snapshot().Revision >= rev })
+	awaitEmbedded(t, 5*time.Second, func() bool { return s.Snapshot().Revision >= rev })
 	for _, p := range snap.Publications.Active {
 		if p.Name == "account" && m.Lookup(p.Ticket) != old {
 			t.Fatal("unrelated edit replaced live handle")
 		}
 	}
+	quotaPath := "/api/v1/upstreams/source/composite-quota"
+	h, q := a.expect(200, "GET", quotaPath, nil)
+	if code, _, out := a.do("PUT", quotaPath, map[string]any{"upstreamId": q["upstreamId"], "concurrent": 3, "perMinute": 120}, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+		t.Fatal(code, out)
+	}
+	awaitEmbedded(t, 5*time.Second, func() bool {
+		active := s.Snapshot().Publications.Active
+		if len(active) != 2 {
+			return false
+		}
+		for _, p := range active {
+			if p.Dependencies["customer"].Quota.Concurrent != 3 {
+				return false
+			}
+			if p.Name == "account" && m.Lookup(p.Ticket) != old {
+				t.Fatal("quota update replaced pool")
+			}
+		}
+		return true
+	})
 	trace.foreground.Store(0)
 	for name, want := range map[string]string{"customer": "abc", "overview": "high"} {
 		out, err := client.CallTool(ctx, name, json.RawMessage(`{"id":"a"}`))
+		if name == "overview" && (!strings.Contains(string(out), `"orders":3`) || !strings.Contains(string(out), `"overdue":6`)) {
+			t.Fatal(string(out), err)
+		}
 		if err != nil || !strings.Contains(string(out), want) || strings.Contains(string(out), "secret") {
 			t.Fatal(name, string(out), err)
 		}
@@ -140,12 +191,71 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	// using the resident verified package even with artifact reads blocked.
 	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "extra", "name": "Extra", "authRequired": false, "tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "extra_account"}}}, 201)
 	wait(3)
+	awaitEmbedded(t, 10*time.Second, func() bool {
+		st := embedded.Report(small, other)
+		return st.Ready == 2 && st.Pending == 1 && st.Reasons["capacity"] == 1
+	})
+	for _, p := range originalSmall.Publications.Active {
+		if other.Lookup(p.Ticket) == nil {
+			t.Fatal("capacity pressure displaced an existing publication")
+		}
+	}
 	if n := trace.artifacts.Load(); n != 1 {
 		t.Fatalf("expected one background artifact read across three publications, got %d", n)
 	}
-	t.Log("three publications, one background package read, zero foreground SQL across both public tools")
+	t.Log("on the traced gateway, three publications, one background package read, zero foreground SQL across both public tools")
 	if err := lock.Rollback(ctx); err != nil {
 		t.Fatal(err)
+	}
+	timeout := changeSettings()
+	awaitEmbedded(t, 25*time.Second, func() bool {
+		next := small.Snapshot()
+		if len(next.Publications.Active) != 2 || len(next.Publications.Pending) != 1 {
+			return false
+		}
+		for _, p := range next.Publications.Active {
+			if p.Settings.TimeoutMS != timeout {
+				return false
+			}
+		}
+		return embedded.Report(small, other).Reasons["capacity"] == 1
+	})
+	for _, p := range originalSmall.Publications.Active {
+		if other.Lookup(p.Ticket) != nil {
+			t.Fatal("limited gateway retained old settings")
+		}
+	}
+	awaitEmbedded(t, 25*time.Second, func() bool {
+		active := s.Snapshot().Publications.Active
+		if len(active) != 3 {
+			return false
+		}
+		for _, p := range active {
+			if p.Settings.TimeoutMS != timeout {
+				return false
+			}
+		}
+		return true
+	})
+	for _, p := range snap.Publications.Active {
+		if m.Lookup(p.Ticket) != nil {
+			t.Fatal("old settings still callable")
+		}
+	}
+	if _, err := old.Invoke(ctx, nil, nil); !errors.Is(err, composite.ErrUnavailable) {
+		t.Fatal("old settings handle survived", err)
+	}
+	old = nil
+	for _, p := range s.Snapshot().Publications.Active {
+		if p.Exposed == "customer" {
+			old = m.Lookup(p.Ticket)
+		}
+	}
+	if old == nil {
+		t.Fatal("missing replacement")
+	}
+	if out, err := client.CallTool(ctx, "customer", json.RawMessage(`{"id":"a"}`)); err != nil || !strings.Contains(string(out), "abc") {
+		t.Fatal(string(out), err)
 	}
 	interrupted := make(chan error, 1)
 	go func() {
@@ -172,9 +282,12 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 		t.Fatal("call not drained")
 	}
 	wait(0)
-	eventuallyWorker(t, 5*time.Second, func() bool { return budget.Reserved() == 0 })
+	awaitEmbedded(t, 5*time.Second, func() bool {
+		return budget.Reserved() == 0 && limited.Reserved() == 0 && embedded.Report(small, other).Ready == 0
+	})
 	enable(true)
 	wait(3)
+	awaitEmbedded(t, 25*time.Second, func() bool { st := embedded.Report(small, other); return st.Ready == 2 && st.Reasons["capacity"] == 1 })
 	if _, err := old.Invoke(ctx, nil, nil); !errors.Is(err, composite.ErrUnavailable) {
 		t.Fatal("stale handle revived", err)
 	}

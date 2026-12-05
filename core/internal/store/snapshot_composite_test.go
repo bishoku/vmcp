@@ -8,7 +8,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/restapi"
 )
 
-func TestWorkerBindingIdentity(t *testing.T) {
+func TestRuntimeBindingIdentity(t *testing.T) {
 	makeCandidate := func() *candidate {
 		deps := map[string]composite.Dependency{}
 		for _, name := range []string{"orders", "payments"} {
@@ -36,7 +36,7 @@ func TestWorkerBindingIdentity(t *testing.T) {
 	d.Quota.Concurrent++
 	next.plan.Dependencies["orders"] = d
 	if digest(next) != original {
-		t.Fatal("gateway revision, quota or new prepared pointers changed worker identity")
+		t.Fatal("gateway revision, quota or new prepared pointers changed runtime identity")
 	}
 	for name, change := range map[string]func(*composite.Dependency){
 		"target":            func(d *composite.Dependency) { d.Target = "other" },
@@ -52,7 +52,7 @@ func TestWorkerBindingIdentity(t *testing.T) {
 			change(&d)
 			c.plan.Dependencies["orders"] = d
 			if digest(c) == original {
-				t.Fatal("changed dependency retained worker identity")
+				t.Fatal("changed dependency retained runtime identity")
 			}
 		})
 	}

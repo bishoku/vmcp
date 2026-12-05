@@ -2,7 +2,7 @@
 
 The data plane runs checked WASM reactors locally using Wazero. Ordinary REST
 and MCP calls bypass this runtime. The external worker pilot is no longer a
-gateway execution option. Its sources and tests remain temporarily for comparison.
+gateway execution option. The external binary and protocol have been removed.
 
 ## Enable a development gateway
 
@@ -36,7 +36,9 @@ state. Legacy isolated selections stay pending with `reuse_not_approved`.
 The embedded runtime honors package memory, time, exchange size, total steps,
 step parallelism, idle timeout, lifetime and use count. The pilot's fixed
 instance count and waiting fields no longer control scheduling. Dynamic pools
-grow within the gateway budget. A busy gateway can refuse work. Never replay
+grow within the gateway budget. A busy gateway can refuse work. If the sum of warm targets exceeds the
+budget, additional publications stay pending with reason `capacity`. Check
+each replica independently. Never replay
 an interrupted call automatically. A provider may already have completed it.
 
 Reset clears SDK-owned state. It cannot guarantee that every byte of the
@@ -73,8 +75,9 @@ composite publication does not make ordinary tools unavailable. Check
 package or reset rejection, preparation timeout, artifact access or capacity.
 The management catalog describes desired state. MCP discovery reflects local
 readiness. Use the [OpenTelemetry pool metrics](OBSERVABILITY.md#embedded-wasm-pools)
-for actual memory reservations and idle deficits. Legacy worker probe and
-lease dashboards do not describe this runtime.
+for actual memory reservations and idle deficits. The bundled dashboard shows pool
+activity, plugin memory and failures. Alerts cover pending publications,
+capacity rejections and reset failures.
 
 For the integration test, set `VMCP_TEST_DATABASE_URL` to a disposable
 PostgreSQL server and `VMCP_TEST_RESET_PLUGIN` to the absolute path of the

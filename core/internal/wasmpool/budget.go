@@ -68,7 +68,7 @@ func (b *Budget) attach(p *Pool) error {
 	}
 	n := uint64(p.cfg.MinIdle) * p.cfg.InstanceBytes
 	if n > b.limit-b.floor.Load() {
-		return errors.New("aggregate WASM minIdle exceeds gateway budget")
+		return ErrCapacity
 	}
 	b.floor.Add(n)
 	b.pools[p] = struct{}{}

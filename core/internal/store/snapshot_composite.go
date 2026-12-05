@@ -24,7 +24,7 @@ type candidate struct {
 }
 type candidates map[composite.ToolKey]*candidate
 
-// Read metadata once per enabled parent. Artifact loading belongs to worker
+// Read metadata once per enabled parent. Artifact loading belongs to background
 // preparation outside the repeatable-read transaction.
 func loadCompositePlans(ctx context.Context, tx pgx.Tx, s *config.Snapshot) (candidates, error) {
 	c := &s.Publications

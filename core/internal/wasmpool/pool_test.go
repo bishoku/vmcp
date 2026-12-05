@@ -217,6 +217,12 @@ func TestAggregateWarmTarget(t *testing.T) {
 	if q, err := New(t.Context(), Plugin{"sample", "1"}, c, b, r, m); err == nil {
 		q.Close()
 		t.Fatal("impossible combined warm target accepted")
+	} else if !errors.Is(err, ErrCapacity) {
+		t.Fatalf("combined warm target: %v", err)
+	}
+	c.MinIdle = 2
+	if _, err := New(t.Context(), Plugin{"sample", "1"}, c, b, r, m); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("single warm target: %v", err)
 	}
 	if b.WarmTarget() != b.limit {
 		t.Fatal(b.WarmTarget())

@@ -1,8 +1,9 @@
 # Composite REST C0 experiment
 
-**Runtime decision.** Run wazero in a dedicated worker pod for both modes.
-See the [mixed gateway measurements and worker limits](MIXED_LOAD.md).
-See [compiled code sharing and TinyGo](SHARING.md) for the current worker cache and compiler comparison. The earlier samples below document how the decision evolved.
+**Historical benchmark.** The standalone worker simulation reproduces the
+[C0 mixed load](MIXED_LOAD.md) and [code sharing](SHARING.md) measurements.
+The shipping gateway uses the [embedded runtime](../../docs/composite-embedded.md).
+No component in this experiment is deployed with vMCP.
 
 This standalone module exercises an experimental Go WASI reactor with wazero.
 There is no production route, database access, live HTTP, admin UI or plugin

@@ -133,7 +133,7 @@ func LoadSnapshotWithPrevious(ctx context.Context, pool *pgxpool.Pool, box *secr
 }
 
 // LoadSnapshotForRuntime admits only acknowledged publications. ready must be
-// a local lookup, without I/O or worker initialization inside this transaction.
+// a local lookup, without I/O or runtime initialization inside this transaction.
 func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secrets.Box, previous *config.Snapshot, ready func(composite.Ticket) bool) (*config.Snapshot, error) {
 	boxTag := sha256.Sum256([]byte(fmt.Sprintf("%p", box)))
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})

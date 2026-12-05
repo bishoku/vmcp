@@ -64,7 +64,7 @@ type omniPublishedCatalog struct {
 }
 
 // Cache only published metadata, never credentials, authorization decisions or schemas.
-// Worker readiness can change discovery at the same DB revision. Identify the
+// Local publication readiness can change discovery at the same DB revision. Identify the
 // exact snapshot without retaining its credentials after replacement.
 func (h *Handler) publishedOmni(snap *config.Snapshot) (*omniPublishedCatalog, error) {
 	h.omniMu.Lock()

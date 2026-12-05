@@ -666,7 +666,7 @@ paths:
     put:
       operationId: updatePlugin
       summary: Replace scope, enabled state and desired execution settings
-      description: Platform administrators only. Package bytes and repository are immutable. Settings revision identifies desired configuration and does not confirm worker activation.
+      description: Platform administrators only. Package bytes and repository are immutable. Settings revision identifies desired configuration and does not confirm activation on each gateway.
       parameters:
         - { name: If-Match, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -1276,7 +1276,7 @@ paths:
         Only the given fields change. Within `headers`, a `null` value deletes that single header,
         so one secret can be rotated without resending the others.
         Composite REST accepts only `enabled`. Enabling requests publication through the
-        selected virtual servers. Discovery requires valid bindings and a ready worker.
+        selected virtual servers. Discovery requires valid bindings and a prepared plugin on the serving gateway.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
@@ -3502,7 +3502,7 @@ components:
               concurrent: { $ref: "#/components/schemas/CompositeQuotaInput/properties/concurrent" }
               perMinute: { $ref: "#/components/schemas/CompositeQuotaInput/properties/perMinute" }
     CompositeDraft:
-      description: Saved composite upstream with configuration diagnostics. Worker readiness is independent.
+      description: Saved composite upstream with configuration diagnostics. Gateway readiness is independent.
       headers:
         ETag: { $ref: "#/components/headers/ETag" }
       content:

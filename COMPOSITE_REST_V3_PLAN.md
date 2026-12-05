@@ -47,9 +47,11 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 - **E1 başladı.** [Snapshot yöneticisi](core/internal/embedded/manager.go) yayınları arka planda hazırlar. [Gömülü yürütücü](core/internal/wasmhost/embedded.go) aynı paketin metadata kaydını ve uyumlu WASM kodunu paylaşır. Gateway doğrudan Go callback kullanır. Worker bağlantısı, lease ve sabit iki paralel adım sınırı gateway yolundan çıktı.
 - Canlı havuz paylaşımında aynı sunucu, üst upstream, yetki ve sahiplik sınırları, maskeleme, tam bağımlılık özeti ve kesintisiz uygunluk başlangıcı aranır. Ayrı grant içeren yayınlar paylaşmaz. Bir üye çekilince grup iptal edilir. Başka sunucular veya farklı REST eşlemeleri aynı kodu kullanabilir.
 - PostgreSQL ve TinyGo entegrasyonunda üç yayın için tek arka plan paket okuması gözlendi. Paket tablosu kilitliyken iki public çağrı, ilgisiz revizyon ve yeni sunucu yayını çalıştı. Bellek içi oturum ve relax audit ile bu iki çağrıda ön plan SQL sayısı sıfırdı. Yetki çekilince çalışan REST iptal edildi ve eski tanıtıcı tekrar kullanılamadı.
-- **E1 devamı.** Eski pilotun kalan test kapsamını gömülü yola taşı, kullanılmayan worker binary ve protokolünü kaldır. Sürüm geçişi, çoklu pod yakınsaması ve doğrudan REST ile ortak hedef kotası çalışmalarını tamamla.
+- **E1 devamı.** Worker binary, protokol ve eski izleme kuralları kaldırıldı. Gateway testleri özel CA, kota ve ayar değişikliklerini kapsıyor.
+- Aynı veritabanını izleyen iki bağımsız gateway yöneticisiyle kapasite ve iptal sınandı. 512 MiB bütçede üç yayın açılırken 128 MiB bütçede iki sıcak yayın korunuyor ve üçüncü yayın `capacity` nedeniyle bekliyor. Ayar değişiminde eski erişimler kapanıyor. Devre dışı bırakma iki bütçeyi de boşaltıyor. Test tek süreçte çalışıyor.
+- **E1 kalan işler.** Farklı paket sürümleri arasında geçişi, gerçek pod’lar arasında gecikmeli yakınsamayı ve doğrudan REST ile ortak hedef kotasını tamamla.
 - **E2.** Tek modeli CLI, kabul doğrulaması, ilk v3 migration, API ve admin ekranına taşı. Kaynak kontrolünü standartlaştır. Eski paketler için yeniden derleme mesajı göster. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle, toplam sıcak bütçe ve yaşam döngüsü ayarlarını göster.
-- **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle. Worker'a özgü panelleri kaldır.
+- **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle.
 - **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
 
 ### E0 yerel doğrulama
@@ -125,7 +127,7 @@ SDK ve CLI aynı araç sürümüyle yayınlanabilir. vMCP bağımsız sürümlen
 
 ## C0 deneylerinin sonucu
 
-[İlk karışık yük deneyi](experiments/composite/MIXED_LOAD.md) CPU yoğun guest kodunun normal trafiği etkileyebildiğini gösterdi. Ayrı worker ek CPU aldı ve o deneyde gerçek RPC yoktu. Bu nedenle sonucu eşit kaynakla tekrarlayacağız. [Kod paylaşımı deneyi](experiments/composite/SHARING.md) aynı artifact için fayda gösterdi. 100 farklı plugin ayrıca ölçülecek. [Eski pilot kılavuzu](docs/composite-worker.md) yalnız geçiş öncesi kurulumu anlatır.
+[İlk karışık yük deneyi](experiments/composite/MIXED_LOAD.md) CPU yoğun guest kodunun normal trafiği etkileyebildiğini gösterdi. Ayrı worker ek CPU aldı ve o deneyde gerçek RPC yoktu. Bu nedenle sonucu eşit kaynakla tekrarlayacağız. [Kod paylaşımı deneyi](experiments/composite/SHARING.md) aynı artifact için fayda gösterdi. 100 farklı plugin ayrıca ölçülecek.
 
 ## Admin ekranı ve kullanım kapsamı
 
@@ -287,45 +289,9 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 
 Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerinden iki tool içeren TinyGo paketi yüklendi. Pooled moda geçildi, bir tool eşlendi ve sanal sunucudaki alias yönetim ekranında doğrulandı. Bu test WASM yürütmesini kapsamıyor.
 
-## C3 ilk uygulama
+## C3 pilotundan geçiş
 
-- Gateway paketi arka planda yükler. Worker mTLS ve HTTP/2 üzerinden hazırlık onayı verir. Çağrı sırasında paket okunmaz. Mevcut REST ve MCP çağrıları bu yola girmez.
-- Uyumlu yayınlar derlenmiş kodu paylaşır. Isolated her çağrıya yeni instance verir. Pooled yalnız aynı yayında, tek çağrıya tahsis edilen instance’ları tekrar kullanır.
-- Worker yalnız mantıksal ad ve argüman gönderir. Gateway eşlemeyi, yetkiyi, kotayı ve şemayı kontrol eder. Paralel adımların sonuçlarını maskeleyip istek sırasıyla döndürür. Bağlantı koparsa çağrıyı baştan çalıştırmaz.
-- İlk pilotta gateway başına tek worker, iki yayın, toplam 128 MiB doğrusal bellek rezervasyonu, bir etkin çağrı, sekiz bekleyen çağrı ve iki paralel REST adımı vardır.
-
-**SQL regresyon kontrolü**
-
-[SQL bütçe testi](core/internal/e2e/tool_sql_test.go) worker bağlantısı tanımlıyken normal araçların hazır durumunu bile sorgulamadığını kontrol eder. Isınmış çağrıda, oturum doğrulama penceresi içinde gözlenen ön plan SQL sayıları aşağıdadır. Arka plan yazımları bu ölçüme dahil değildir.
-
-| Audit | Oturumlu REST / MCP | Stateless REST / MCP |
-|---|---:|---:|
-| Relax, payload açık veya kapalı | 1 / 1 | 0 / 0 |
-| Strict, yalnız metadata | 3 / 3 | 2 / 2 |
-| Strict, payload açık | 5 / 5 | 4 / 6 |
-
-[Composite entegrasyon testi](core/internal/controlplane/composite_worker_test.go) paket tablosu okumaya kilitliyken aynı paketten iki tool çağırır. Bu kontrol paket okumasının çağrı yoluna taşınmasını yakalar. Çok adımlı çağrının toplam audit ve yetki SQL maliyeti ayrıca ölçülecek.
-
-**C3 gözlemlenebilirliği**
-
-- Data-plane `/readyz` yanıtındaki `composite` alanı yerel yayınları, bekleme nedenlerini ve son worker kapasite ölçümünü gösterir. Worker arızası tek başına normal trafiği durdurmaz. Hazırlık onayı ile gözlem örneği birbirinden bağımsızdır.
-- Worker kapasitesi arka planda mTLS üzerinden alınır. Geçersiz veya eski ölçüm gizlenir. Metrikler ve ek hazır durum alanı belleği kullanır. Mevcut temel hazır durum sorguları değişmedi.
-- Grafana ve Prometheus kuralları erişim kaybı, bekleyen yayın ve çağrı reddini izler. Yayın ayrıntıları gateway loglarında kalır. [İşletim kılavuzu](docs/composite-worker.md).
-- Composite REST adımları data-plane üzerinde hedef upstream’in TLS ayarlarıyla çalışır. [Kurum CA kurulumu](docs/Upstream-TLS.md) için Linux sistem deposu ve upstream’e özel CA yolları entegrasyon testine eklendi.
-
-**C3 yayınların yeniden kullanımı**
-
-- Her snapshot güncel yetkileri ve REST eşlemelerini doğrular. Yayın kesintisiz uygun kaldıysa ve kimliği değişmediyse mevcut worker onayı korunur. İlgisiz upstream değişikliği paketi tekrar okutmaz, pooled instance’ı düşürmez ve keşifte kesinti oluşturmaz.
-- Yayın kimliği tenant, sanal sunucu, alias, tool, sahiplik dönemleri, kimlik doğrulama, maskeleme, izin sürümü, composite upstream sürümü, plugin ve ayar revizyonları ile doğrulanmış bağımlılıklara bağlıdır. Composite upstream sürümü ortak olduğu için tanımın düzenlenmesi aynı upstream’deki diğer tool’ları da yeniden hazırlatabilir.
-- Hedef kotası gateway’de güncel plandan uygulanır. Worker onayı süreli kalır. Bir snapshot’ta erişimi kesilmiş yayın daha sonra geri geldiğinde eski onayı devralmaz. Böylece arka plan işlemi ara değişikliği kaçırsa bile eski pooled durumuna dönülmez.
-- Paket okuması ve devam eden çağrıların gönderim kontrolleri güncel genel revizyona bağlıdır. Çağrı sırasında revizyon değişirse işlem yine kesilebilir. Yeni çağrılar yeni planı kullanır.
-- Entegrasyon testi paket tablosu kilitliyken bağımsız upstream ekler ve sağlayıcı kotasını değiştirir. İki yayın aynı worker onayıyla çalışır. Ayar değişikliği eski onayları düşürür. Kapasite doluyken eklenen üçüncü yayın bekler.
-
-**Worker kaybı ve geri dönüş (C3)**
-
-- Yenileme başarısız olduğunda gateway yayını keşiften çeker, eski çağrı tanıtıcısını kapatır ve çalışan REST isteklerini iptal eder. Kesilen çağrı otomatik tekrarlanmaz. Sağlayıcı işlemi tamamlamış olabilir. Gateway bu belirsizliği 503 yanıtında ve audit kaydında belirtir.
-- Bağlantı geri geldiğinde hâlâ istenen yayının aynı makbuzu doğrulanırsa paket okunmadan yeni yerel tanıtıcı oluşturulur. `vmcp_composite_leases_recovered_total` bu dönüşleri sayar. Worker makbuzu kaybettiyse hazırlık arka planda tekrarlanır. Tool çağrı yoluna SQL eklenmez.
-- Ayrı worker süreciyle aktif ve kuyruktaki çağrılar, bağlantının kapanması, tek yönde sessiz veri kaybı ve trafiksiz yeniden başlatma sınanır. Süreler ve işletim ayrıntıları [worker kılavuzunda](docs/composite-worker.md).
+Ayrı süreç, mTLS protokolü ve süreli yayın onayları kaldırıldı. [Gateway testi](core/internal/controlplane/composite_embedded_test.go) kota değişiminde havuzun korunmasını, ayar değişiminde eski erişimin kapanmasını ve iptal sırasında tekrar çağrı yapılmamasını doğrular. [Kurulum kılavuzu](docs/composite-embedded.md) güncel ayarları açıklar.
 
 **Devam planı** üstteki E0–E4 sırasıdır. Çok adımlı SQL bütçesi ve strict protokol kaydının mantıksal adımla birleştirilmesi de izlenecek.
 

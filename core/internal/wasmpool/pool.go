@@ -66,10 +66,13 @@ type Pool struct {
 // and enable WithCloseOnContextDone for guest deadlines.
 func New(parent context.Context, plugin Plugin, cfg Config, b *Budget, r wazero.Runtime, code wazero.CompiledModule) (*Pool, error) {
 	if plugin.ID == "" || plugin.Version == "" || b == nil || r == nil || code == nil || cfg.MinIdle < 0 ||
-		cfg.InstanceBytes == 0 || cfg.InstanceBytes > b.limit || uint64(cfg.MinIdle) > b.limit/cfg.InstanceBytes ||
+		cfg.InstanceBytes == 0 ||
 		cfg.RetainBytes == 0 || cfg.RetainBytes > cfg.InstanceBytes || cfg.IdleTimeout <= 0 ||
 		cfg.Lifetime <= 0 || cfg.ResetTimeout <= 0 || cfg.InitTimeout <= 0 || cfg.MaxUses == 0 {
-		return nil, errors.New("invalid WASM pool configuration or impossible minIdle")
+		return nil, errors.New("invalid WASM pool configuration")
+	}
+	if cfg.InstanceBytes > b.limit || uint64(cfg.MinIdle) > b.limit/cfg.InstanceBytes {
+		return nil, ErrCapacity
 	}
 	f := code.ExportedFunctions()["vmcp_reset"]
 	if f == nil || len(f.ParamTypes()) != 0 || len(f.ResultTypes()) != 1 || f.ResultTypes()[0] != api.ValueTypeI32 || code.ExportedMemories()["memory"] == nil {

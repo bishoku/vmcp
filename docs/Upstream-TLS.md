@@ -40,8 +40,8 @@ rules apply to direct REST calls and composite steps.
   For one service, scope that trust to its own `tls.caPem`. Hostname and
   validity checks still apply.
 - A nonempty upstream `tls.caPem` replaces system trust for that provider.
-  Include every required trust anchor there. The worker's private mTLS
-  channel uses its own configured CA files. Keep REST keys on the gateway.
+  Include every required trust anchor there. Composite steps use the same gateway REST
+  transport and trust settings. Plugins never receive the provider's TLS keys.
 
 ## Rules
 

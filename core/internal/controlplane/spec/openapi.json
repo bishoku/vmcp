@@ -1327,7 +1327,7 @@
       "put": {
         "operationId": "updatePlugin",
         "summary": "Replace scope, enabled state and desired execution settings",
-        "description": "Platform administrators only. Package bytes and repository are immutable. Settings revision identifies desired configuration and does not confirm worker activation.",
+        "description": "Platform administrators only. Package bytes and repository are immutable. Settings revision identifies desired configuration and does not confirm activation on each gateway.",
         "parameters": [
           {
             "name": "If-Match",
@@ -2495,7 +2495,7 @@
         ],
         "operationId": "patchUpstream",
         "summary": "Partially update an upstream (JSON Merge Patch, RFC 7396)",
-        "description": "Only the given fields change. Within `headers`, a `null` value deletes that single header,\nso one secret can be rotated without resending the others.\nComposite REST accepts only `enabled`. Enabling requests publication through the\nselected virtual servers. Discovery requires valid bindings and a ready worker.\n",
+        "description": "Only the given fields change. Within `headers`, a `null` value deletes that single header,\nso one secret can be rotated without resending the others.\nComposite REST accepts only `enabled`. Enabling requests publication through the\nselected virtual servers. Discovery requires valid bindings and a prepared plugin on the serving gateway.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
@@ -6409,7 +6409,7 @@
         }
       },
       "CompositeDraft": {
-        "description": "Saved composite upstream with configuration diagnostics. Worker readiness is independent.",
+        "description": "Saved composite upstream with configuration diagnostics. Gateway readiness is independent.",
         "headers": {
           "ETag": {
             "$ref": "#/components/headers/ETag"

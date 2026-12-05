@@ -9,7 +9,7 @@ import (
 )
 
 // CheckWASI compares the allowed imports to the actual host signatures before
-// a package is accepted or a worker reports a publication ready.
+// a package is accepted or the gateway reports a publication ready.
 func CheckWASI(code wazero.CompiledModule, host api.Module) error {
 	exports := host.ExportedFunctionDefinitions()
 	for _, f := range code.ImportedFunctions() {

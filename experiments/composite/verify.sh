@@ -32,10 +32,10 @@ trap 'rm -rf "$tmp"' EXIT
  "$tmp/cli" validate plugin.vmcp
  "$tmp/cli" mock --package plugin.vmcp
 )
-verify_worker() {
- (cd ../../core && VMCP_TEST_PLUGIN="$tmp/example/plugin.vmcp" go test -count=1 -race ./internal/workerwire ./internal/wasmworker)
+verify_embedded() {
+ (cd ../../core && VMCP_TEST_RESET_PLUGIN="$tmp/example/plugin.vmcp" go test -count=1 -race ./internal/wasmpool ./internal/wasmhost ./internal/embedded)
 }
-verify_worker
+verify_embedded
 VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .
 VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -v ./...
 if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
@@ -47,6 +47,6 @@ if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
   "$tmp/cli" validate plugin.vmcp
   "$tmp/cli" mock --package plugin.vmcp
  )
- verify_worker
+ verify_embedded
  VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -run 'Test(Example|Pool|Worker|SharedCode)' .
 fi

@@ -19,8 +19,8 @@ Platform administrators can register a CLI package in a fresh v3 installation.
 Open **Upstreams → Manage plugins → Upload plugin**. Select the CLI package,
 provide its HTTPS repository URL and choose tenant or team visibility.
 **Manage version** shows the requested limits, change history and affected
-tools, including virtual server aliases. Worker execution and GitOps
-import/export of packages remain pending.
+tools, including virtual server aliases. See [gateway readiness](composite-embedded.md)
+for live execution status. GitOps import/export of packages remains pending.
 
 ```sh
 curl --fail-with-body -H "Authorization: Bearer $VMCP_ADMIN_TOKEN" \

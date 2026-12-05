@@ -402,7 +402,7 @@ func TestCompositeManagementViews(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	check(initial, "Configured · worker required")
+	check(initial, "Configured · check gateway readiness")
 	if _, err := a.pool.Exec(t.Context(), `UPDATE composite_dependencies SET internal_digest=decode(repeat('00',32),'hex') WHERE tool='account'`); err != nil {
 		t.Fatal(err)
 	}

@@ -370,7 +370,7 @@
     },
     {
       "id": 17,
-      "title": "Composite worker availability and publications",
+      "title": "Gateway composite publications",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -383,11 +383,6 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "targets": [
-        {
-          "expr": "vmcp_composite_worker_up and (vmcp_composite_configured == 1)",
-          "refId": "A",
-          "legendFormat": "Worker up {{instance}}"
-        },
         {
           "expr": "vmcp_composite_publications_ready",
           "refId": "B",
@@ -429,7 +424,7 @@
     },
     {
       "id": 19,
-      "title": "Worker linear memory reservation in MiB",
+      "title": "Gateway WASM reservations in MiB",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -443,20 +438,25 @@
       },
       "targets": [
         {
-          "expr": "vmcp_composite_memory_reserved_bytes / 1048576",
+          "expr": "vmcp_wasm_reserved_bytes / 1048576",
           "refId": "A",
-          "legendFormat": "Reserved {{instance}}"
+          "legendFormat": "reserved {{instance}}"
         },
         {
-          "expr": "vmcp_composite_memory_limit_bytes / 1048576",
+          "expr": "vmcp_wasm_budget_bytes / 1048576",
           "refId": "B",
-          "legendFormat": "Limit {{instance}}"
+          "legendFormat": "budget {{instance}}"
+        },
+        {
+          "expr": "vmcp_wasm_warm_target_bytes / 1048576",
+          "refId": "C",
+          "legendFormat": "warm_target {{instance}}"
         }
       ]
     },
     {
       "id": 20,
-      "title": "Worker calls and queue capacity",
+      "title": "WASM instances by plugin",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -470,30 +470,30 @@
       },
       "targets": [
         {
-          "expr": "vmcp_composite_calls_active",
+          "expr": "vmcp_wasm_plugin_active",
           "refId": "A",
-          "legendFormat": "Active {{instance}}"
+          "legendFormat": "active {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "vmcp_composite_calls_limit",
+          "expr": "vmcp_wasm_plugin_idle",
           "refId": "B",
-          "legendFormat": "Active limit {{instance}}"
+          "legendFormat": "idle {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "vmcp_composite_calls_waiting",
+          "expr": "vmcp_wasm_plugin_creating",
           "refId": "C",
-          "legendFormat": "Waiting {{instance}}"
+          "legendFormat": "creating {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "vmcp_composite_waiting_limit",
+          "expr": "vmcp_wasm_plugin_idle_deficit",
           "refId": "D",
-          "legendFormat": "Queue limit {{instance}}"
+          "legendFormat": "idle_deficit {{instance}} {{plugin_id}} {{plugin_version}}"
         }
       ]
     },
     {
       "id": 21,
-      "title": "Composite exchange failures in five minutes",
+      "title": "WASM memory by plugin in MiB",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -507,55 +507,30 @@
       },
       "targets": [
         {
-          "expr": "increase(vmcp_composite_invoke_busy_total[5m])",
+          "expr": "vmcp_wasm_plugin_reserved_bytes / 1048576",
           "refId": "A",
-          "legendFormat": "busy {{instance}}"
+          "legendFormat": "reserved {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "increase(vmcp_composite_invoke_timeout_total[5m])",
+          "expr": "vmcp_wasm_plugin_linear_bytes / 1048576",
           "refId": "B",
-          "legendFormat": "timeout {{instance}}"
+          "legendFormat": "linear {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "increase(vmcp_composite_invoke_canceled_total[5m])",
+          "expr": "vmcp_wasm_plugin_idle_bytes / 1048576",
           "refId": "C",
-          "legendFormat": "canceled {{instance}}"
+          "legendFormat": "idle {{instance}} {{plugin_id}} {{plugin_version}}"
         },
         {
-          "expr": "increase(vmcp_composite_invoke_unavailable_total[5m])",
+          "expr": "vmcp_wasm_plugin_largest_bytes / 1048576",
           "refId": "D",
-          "legendFormat": "unavailable {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_invoke_receipt_total[5m])",
-          "refId": "E",
-          "legendFormat": "receipt {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_invoke_tls_total[5m])",
-          "refId": "F",
-          "legendFormat": "tls {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_invoke_protocol_total[5m])",
-          "refId": "G",
-          "legendFormat": "protocol {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_invoke_rejected_total[5m])",
-          "refId": "H",
-          "legendFormat": "rejected {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_invoke_other_total[5m])",
-          "refId": "I",
-          "legendFormat": "other {{instance}}"
+          "legendFormat": "largest {{instance}} {{plugin_id}} {{plugin_version}}"
         }
       ]
     },
     {
       "id": 22,
-      "title": "Composite publication failures in five minutes",
+      "title": "WASM failures and rejections in five minutes",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -569,19 +544,14 @@
       },
       "targets": [
         {
-          "expr": "increase(vmcp_composite_prepare_failed_total[5m])",
+          "expr": "increase(vmcp_wasm_failures_total[5m])",
           "refId": "A",
-          "legendFormat": "Preparation {{instance}}"
+          "legendFormat": "{{reason}} {{instance}}"
         },
         {
-          "expr": "increase(vmcp_composite_leases_lost_total[5m])",
+          "expr": "increase(vmcp_wasm_plugin_events_total{event=~\"rejected|call_failed|init_failed|refill_blocked\"}[5m])",
           "refId": "B",
-          "legendFormat": "Lost lease {{instance}}"
-        },
-        {
-          "expr": "increase(vmcp_composite_release_failed_total[5m])",
-          "refId": "C",
-          "legendFormat": "Release {{instance}}"
+          "legendFormat": "{{event}} {{instance}} {{plugin_id}} {{plugin_version}}"
         }
       ]
     }

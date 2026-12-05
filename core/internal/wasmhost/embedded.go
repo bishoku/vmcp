@@ -119,7 +119,7 @@ func (l *Library) acquire(ctx context.Context, k packageKey, load func(context.C
 	}
 	c := l.modules[cp.key]
 	if c == nil {
-		r, m, err := Compile(ctx, pkg, k.memory)
+		r, m, err := compile(ctx, pkg, k.memory)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -168,7 +168,7 @@ func (e *Embedded) Invoke(ctx context.Context, name string, input json.RawMessag
 	defer cancel()
 	var out json.RawMessage
 	err := e.pool.Run(ctx, func(ctx context.Context, m api.Module) error {
-		x := NewExchange(input, batch, t.allowed, e.limits.Calls, e.limits.Bytes)
+		x := newExchange(input, batch, t.allowed, e.limits.Calls, e.limits.Bytes)
 		result, err := x.Execute(x.Bind(ctx), m.ExportedFunction("vmcp_tool_"+name))
 		if err != nil {
 			return err

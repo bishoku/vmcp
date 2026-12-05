@@ -260,7 +260,7 @@ func (t *Tx) reviewSelections(ctx context.Context, id, owner string, d *Composit
 		case blocked[x.Tool]:
 			x.Status = "Review dependencies"
 		default:
-			x.Status = "Configured · worker required"
+			x.Status = "Configured · check gateway readiness"
 		}
 		d.Selections = append(d.Selections, x)
 	}

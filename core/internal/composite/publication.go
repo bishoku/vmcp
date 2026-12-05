@@ -38,7 +38,7 @@ type Dependency struct {
 type Plan struct {
 	Ticket
 	// Revision still fences artifact reads and every dispatch, including when
-	// the worker receipt survives an unrelated configuration update.
+	// the prepared handle survives an unrelated configuration update.
 	Revision      int64
 	Settings      plugins.Settings
 	Input, Output *toolschema.Compiled
@@ -46,7 +46,7 @@ type Plan struct {
 }
 
 // Catalog is immutable after snapshot construction. Pending plans are available
-// to worker preparation only. Reverse indexes also retain invalid bindings.
+// to runtime preparation only. Reverse indexes also retain invalid bindings.
 type Catalog struct {
 	Pending, Active map[PublicationKey]Plan
 	ByTool          map[ToolKey][]PublicationKey
@@ -57,7 +57,7 @@ type Catalog struct {
 
 // Continue reuses identity only across consecutive eligible snapshots. A removed,
 // denied or changed publication must not regain an old pooled instance if it
-// returns before the asynchronous worker manager notices the intermediate state.
+// returns before the embedded manager notices the intermediate state.
 func (p *Plan) Continue(previous Catalog) {
 	old, ok := previous.Active[p.PublicationKey]
 	if !ok {

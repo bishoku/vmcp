@@ -55,8 +55,7 @@ func (h *Handler) admitTarget(ctx context.Context, tenant, id string, l composit
 	return release, nil
 }
 
-// C1 admits exactly one call. Bound every guest message and their aggregate.
-// The worker enforces its own wire framing and process limits separately.
+// Bound individual guest messages as well as the aggregate exchange.
 const maxGuestMessage = 256 << 10
 
 type messageBudget int

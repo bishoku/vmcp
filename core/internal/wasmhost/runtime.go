@@ -1,5 +1,5 @@
 // Package wasmhost runs checked reactors in the gateway. It has no dependency
-// on the pilot worker transport, the database or REST credentials.
+// on the database or REST credentials.
 package wasmhost
 
 import (
@@ -25,7 +25,7 @@ type code struct {
 }
 
 func digestOf(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
-func Compile(ctx context.Context, p contract.Package, memory int) (wazero.Runtime, wazero.CompiledModule, error) {
+func compile(ctx context.Context, p contract.Package, memory int) (wazero.Runtime, wazero.CompiledModule, error) {
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(memory*16)).WithCloseOnContextDone(true))
 	success := false
 	defer func() {
@@ -50,7 +50,7 @@ func Compile(ctx context.Context, p contract.Package, memory int) (wazero.Runtim
 	return r, m, nil
 }
 
-func NewExchange(input json.RawMessage, batch composite.Batch, allowed map[string]bool, callsLimit, bytesLimit int) *contract.Exchange {
+func newExchange(input json.RawMessage, batch composite.Batch, allowed map[string]bool, callsLimit, bytesLimit int) *contract.Exchange {
 	remaining := callsLimit
 	return &contract.Exchange{Input: input, Limit: bytesLimit, Batch: func(ctx context.Context, calls []contract.Call) ([]json.RawMessage, error) {
 		if len(calls) == 0 || len(calls) > remaining {
