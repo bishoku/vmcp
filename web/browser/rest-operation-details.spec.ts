@@ -4,7 +4,7 @@ import { upstream } from '../src/connections/fixtures'
 import type { RESTOperation, Upstream } from '../src/api'
 import { auditSettings } from './audit-fixtures'
 
-async function setup(page: Page, role: 'reader' | 'administrator') {
+async function setup(page: Page, role: 'reader' | 'administrator', many = false) {
   const op: RESTOperation = {
     name: 'browse',
     description: 'Directory',
@@ -52,7 +52,16 @@ async function setup(page: Page, role: 'reader' | 'administrator') {
       requireIdentity: false,
       allowInsecureHttp: false,
       timeoutSeconds: 10,
-      operations: [op, { ...op, name: 'second' }],
+      operations: many
+        ? Array.from({ length: 120 }, (_, i) => ({
+            ...op,
+            name: 'browse_' + i,
+            description: 'Directory ' + i,
+            enabled: i !== 119,
+            method: i % 2 ? 'POST' : 'GET',
+            readOnly: i % 2 === 0,
+          }))
+        : [op, { ...op, name: 'second' }],
     },
   }
   const executions: string[] = []
@@ -117,6 +126,9 @@ test('convert a saved JSON operation, inspect its draft, save and test text', as
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
   await page.getByRole('button', { name: 'Edit operation browse', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
+  await editor.getByRole('button', { name: 'MCP preview', exact: true }).click()
+  await expect(editor.getByLabel('MCP tool definition')).toBeVisible()
+  await editor.getByRole('button', { name: 'Request & tool', exact: true }).click()
   await editor.getByRole('button', { name: 'Edit path parameter path', exact: true }).press('Enter')
   const row = editor.getByRole('group', { name: 'Parameter 2', exact: true })
   await expect(row.locator('summary').first()).toBeFocused()
@@ -165,4 +177,40 @@ test('convert a saved JSON operation, inspect its draft, save and test text', as
   await execute()
   await expect(page.getByLabel('Agent result')).toHaveJSProperty('textContent', 'first\nsecond')
   expect(state.executions).toEqual(['application/json', 'text/plain'])
+})
+
+test('filter 120 operations, inspect and select saved tests without executing', async ({
+  page,
+}) => {
+  const state = await setup(page, 'administrator', true)
+  const list = page.getByRole('region', { name: 'REST operations', exact: true })
+  await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+  await page.getByRole('button', { name: 'View REST operations (120)' }).click()
+  await expect(list).toBeVisible()
+  await expect(list.getByRole('article')).toHaveCount(20)
+  await list
+    .getByRole('navigation', { name: 'operations pages' })
+    .getByRole('button', { name: 'Next', exact: true })
+    .click()
+  await expect(list.getByRole('button', { name: 'Details browse_20', exact: true })).toBeVisible()
+  await list.getByLabel('Operation status').selectOption('disabled')
+  await expect(list.getByRole('button', { name: 'Details browse_119' })).toBeVisible()
+  await expect(list.getByRole('button', { name: /Preview or test saved/ })).toHaveCount(0)
+  await list.getByRole('button', { name: 'Clear operation filters' }).click()
+  await list.getByLabel('HTTP method').selectOption('GET')
+  await list.getByLabel('REST classification').selectOption('read')
+  await list.getByLabel('Find an operation').fill('directory 118 repo')
+  await list.getByRole('button', { name: 'Preview or test saved browse_118' }).click()
+  const panel = page.getByRole('region', { name: 'Operation preview & test' })
+  await expect(panel.getByRole('combobox')).toHaveValue('browse_118')
+  await panel.getByLabel('Tool arguments (JSON)').fill('{"repo":"sample"}')
+  await panel.getByRole('combobox').selectOption('browse_0')
+  await expect(panel.getByLabel('Tool arguments (JSON)')).toHaveValue('{}')
+  await panel.getByRole('combobox').selectOption('browse_118')
+  await expect(panel.getByLabel('Tool arguments (JSON)')).toHaveValue('{"repo":"sample"}')
+  await page.setViewportSize({ width: 390, height: 900 })
+  await list.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect(state.executions).toHaveLength(0)
+  expect(state.writes()).toBe(0)
 })

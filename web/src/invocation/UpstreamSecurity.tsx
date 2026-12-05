@@ -24,7 +24,7 @@ import { useUpstreamEdit, useUpstreamSection } from '../pages/upstream-edit-sess
 import Services from './Services'
 
 const ToolSecurity = createContext<{
-  renderLink: (name: string) => ReactNode
+  renderLink: (name: string, compact?: boolean) => ReactNode
   dirty: boolean
   open: () => void
 } | null>(null)
@@ -40,8 +40,8 @@ export function InvocationSecurityLink() {
   )
 }
 
-export function ToolInvocationPolicy({ name }: { name: string }) {
-  return useContext(ToolSecurity)?.renderLink(name) ?? null
+export function ToolInvocationPolicy({ name, compact }: { name: string; compact?: boolean }) {
+  return useContext(ToolSecurity)?.renderLink(name, compact) ?? null
 }
 
 export default function UpstreamSecurity({
@@ -306,15 +306,18 @@ function Editor({
       destination?.querySelector('summary')?.focus({ preventScroll: true })
     })
   }
-  const renderLink = (name: string) => {
+  const renderLink = (name: string, compact = false) => {
     if (!saved || (!saved.tools.includes(name) && !toolRule(policy, name))) return null
     const specific = toolRule(policy, name)
     return (
       <div className="space-y-1">
-        <p className="text-xs text-ink-muted">
-          {specific ? 'Tool-specific invocation policy' : 'Uses upstream invocation default'}
-        </p>
+        {!compact && (
+          <p className="text-xs text-ink-muted">
+            {specific ? 'Tool-specific invocation policy' : 'Uses upstream invocation default'}
+          </p>
+        )}
         <button
+          aria-label={'View invocation policy for ' + name}
           className="text-xs font-medium text-accent-700 underline"
           onClick={() => {
             setQuery(name)
@@ -323,7 +326,11 @@ function Editor({
             open(name)
           }}
         >
-          View invocation policy for {name}
+          {compact
+            ? specific
+              ? 'Tool-specific invocation policy'
+              : 'Uses upstream invocation default'
+            : 'View invocation policy for ' + name}
         </button>
       </div>
     )

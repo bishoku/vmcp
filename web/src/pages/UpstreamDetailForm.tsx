@@ -23,7 +23,7 @@ import { useNotifications } from '../notifications'
 import { EmptyState } from '../Feedback'
 import { source, useSources } from '../requests'
 import { useOperation, useUnsaved } from '../interaction'
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent } from 'react'
 import {
   Activity,
   Cable,
@@ -144,6 +144,7 @@ export default function UpstreamDetailForm({
   const [requestHeaderMappings, setRequestHeaderMappings] = useState<RequestHeaderMapping[]>(
     upstream?.requestHeaderMappings ?? [],
   )
+  const operationsHeading = useRef<HTMLElement>(null)
   const [restBlocked, setRestBlocked] = useState(false)
   const [name, setName] = useState(upstream?.name ?? '')
   const [url, setUrl] = useState(upstream?.url ?? '')
@@ -550,18 +551,33 @@ export default function UpstreamDetailForm({
                 icon={KeyRound}
               />
               <SummaryTile
-                label={kind === 'rest' ? 'Defined tools' : 'Discovered tools'}
+                label={kind === 'rest' ? 'Enabled REST tools' : 'Discovered tools'}
                 value={
                   kind === 'rest'
                     ? rest.operations.filter((op) => op.enabled).length
                     : (upstream?.toolCount ?? '—')
                 }
                 detail={
-                  kind === 'rest'
-                    ? 'Enabled REST operations'
-                    : upstream
-                      ? 'Last saved discovery count'
-                      : 'Available after saving & discovery'
+                  kind === 'rest' ? (
+                    <button
+                      type="button"
+                      className="text-accent-700 underline"
+                      onClick={() => {
+                        const heading = operationsHeading.current
+                        if (!heading) return
+                        const group = heading.closest('details')
+                        if (group) group.open = true
+                        heading.focus({ preventScroll: true })
+                        heading.scrollIntoView({ block: 'start' })
+                      }}
+                    >
+                      View REST operations ({rest.operations.length})
+                    </button>
+                  ) : upstream ? (
+                    'Last saved discovery count'
+                  ) : (
+                    'Available after saving & discovery'
+                  )
                 }
                 icon={Wrench}
               />
@@ -1282,30 +1298,35 @@ export default function UpstreamDetailForm({
           )}
           {kind === 'rest' && (
             <ConfigurationGroup
+              summaryRef={operationsHeading}
               title="REST operations"
               description={`${rest.operations.length} operations · Define requests and preview their MCP tools`}
               defaultOpen
             >
-              {upstream && !editing && access.can('catalog.refresh') && (
-                <button
-                  className={btn}
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      try {
-                        setErr('')
-                        await api.refreshTools(upstream.slug)
-                        notify({ title: 'REST tools refreshed', description: upstream.name })
-                      } catch (error) {
-                        setErr(errMsg(error))
-                      }
-                    })
-                  }
-                >
-                  Refresh Tools
-                </button>
-              )}
               <RESTUpstreamEditor
+                refresh={
+                  upstream &&
+                  !editing &&
+                  access.can('catalog.refresh') && (
+                    <button
+                      className={btn}
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          try {
+                            setErr('')
+                            await api.refreshTools(upstream.slug)
+                            notify({ title: 'REST tools refreshed', description: upstream.name })
+                          } catch (error) {
+                            setErr(errMsg(error))
+                          }
+                        })
+                      }
+                    >
+                      Refresh Tools
+                    </button>
+                  )
+                }
                 value={rest}
                 onChange={
                   editable && !busy && access.can('rest.manage') && access.can('credentials.update')

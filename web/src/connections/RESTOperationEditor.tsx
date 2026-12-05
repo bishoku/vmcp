@@ -10,13 +10,14 @@ import { flushSync } from 'react-dom'
 import { useConfirm } from '../confirmation'
 import MockRulesEditor from './MockRulesEditor'
 import SchemaEditor from './SchemaEditor'
+import RESTToolPreview from './RESTToolPreview'
 import { Wrench } from 'lucide-react'
 import type { RESTOperation } from '../api'
 import { FormField } from '../FormField'
 import Select from '../Select'
 import { Switch } from '../SelectionControls'
 import { useUnsaved } from '../interaction'
-import { btn, input } from '../styles'
+import { btn, input, primary } from '../styles'
 import { ServerPanel } from './ServerPanels'
 import { pathParameters, schemaObject, responseSelectionError } from './rest-tool-preview'
 
@@ -39,7 +40,9 @@ export default function RESTOperationEditor({
   names: string[]
 }) {
   // Invalid JSON remains local until corrected. Navigation must explicitly discard it.
-  const [view, setView] = useState<'tool' | 'parameters' | 'schemas' | 'advanced' | 'mock'>('tool')
+  const [view, setView] = useState<
+    'tool' | 'parameters' | 'schemas' | 'advanced' | 'mock' | 'preview'
+  >('tool')
   const [parameterQuery, setParameterQuery] = useState('')
   const [body, setBody] = useState(json(operation.bodySchema))
   const [response, setResponse] = useState(json(operation.responseSchema))
@@ -62,14 +65,21 @@ export default function RESTOperationEditor({
     !!operation.responseFields?.length ||
     !!operation.responseFieldPaths?.length ||
     !!errors.responseSchema
-  const invalid =
-    operation.parameters.some((parameter) => !!parameterValueError(parameter, operation.path)) ||
-    Object.values(errors).some(Boolean) ||
-    !!responseSelectionError(
+  const invalidSections = [
+    operation.parameters.some((p) => !!parameterValueError(p, operation.path)) ? 'Parameters' : '',
+    responseSelectionError(
       operation.responseSchema,
       operation.responseFields,
       operation.responseFieldPaths,
     )
+      ? 'Request & response schemas'
+      : '',
+    errors.mock ? 'Mock responses' : '',
+    Object.entries(errors).some(([key, value]) => key !== 'mock' && value)
+      ? 'Advanced settings'
+      : '',
+  ].filter(Boolean)
+  const invalid = invalidSections.length > 0
   // Valid edits belong to the parent's draft, which is cleaned on Save. Only
   // unparsed local text needs a separate navigation guard.
   useUnsaved(invalid ? { body, response, headers, statuses, parametersJSON } : null)
@@ -126,7 +136,11 @@ export default function RESTOperationEditor({
       title="Request & tool"
       description={
         onChange
-          ? 'Define the HTTP request, then choose which inputs and response fields the tool exposes.'
+          ? [
+              operation.method + ' ' + operation.path,
+              operation.name || 'Unnamed tool',
+              operation.enabled ? 'Enabled' : 'Disabled',
+            ].join(' · ')
           : 'Saved operation definition'
       }
       icon={Wrench}
@@ -142,11 +156,12 @@ export default function RESTOperationEditor({
             'schemas',
             ...(mockMode ? ['mock' as const] : []),
             'advanced',
+            'preview',
           ] as const
         ).map((tab) => (
           <button
             key={tab}
-            className={btn}
+            className={view === tab ? primary : btn}
             aria-pressed={view === tab}
             onClick={() => setView(tab)}
           >
@@ -158,11 +173,25 @@ export default function RESTOperationEditor({
                   ? 'Request & response schemas'
                   : tab === 'mock'
                     ? 'Mock responses'
-                    : 'Advanced settings'}
+                    : tab === 'preview'
+                      ? 'MCP preview'
+                      : 'Advanced settings'}
           </button>
         ))}
       </nav>
-      <fieldset disabled={!onChange} className="panel-body layout-stack min-w-0">
+      {invalid && (
+        <p role="status" className="panel-inset py-2 text-sm text-amber-700">
+          Check {invalidSections.join(', ')} before applying this operation.
+        </p>
+      )}
+      <div hidden={view !== 'preview'} className="panel-body">
+        <RESTToolPreview operation={operation} invalid={invalid} />
+      </div>
+      <fieldset
+        hidden={view === 'preview'}
+        disabled={!onChange}
+        className="panel-body layout-stack min-w-0"
+      >
         <div hidden={view !== 'tool'} className="layout-stack">
           <div className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
             <FormField name={field('method')} label="HTTP method">

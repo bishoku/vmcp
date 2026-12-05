@@ -9,7 +9,7 @@ export function SummaryTile({
 }: {
   label: string
   value: ReactNode
-  detail: string
+  detail: ReactNode
   icon: LucideIcon
 }) {
   return (

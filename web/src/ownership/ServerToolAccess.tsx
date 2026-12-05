@@ -77,10 +77,11 @@ export default function ServerToolAccess({
         {server.tools.length} saved tools · {available} approval-cleared · {missing.length} awaiting
         request · {pending} pending approval
       </p>
-      <p className="supporting-copy text-ink-muted">
-        Saving tool selections does not submit access requests. Approval-cleared tools can still be
-        hidden by policy, disabled upstreams or discovery failures.
-      </p>
+      {candidates.length > 0 && (
+        <p className="supporting-copy text-ink-muted">
+          Save selections before requesting access. Approval is separate from policy and discovery.
+        </p>
+      )}
       {server.tools.length > 0 && available === 0 && (
         <p role="status" className="text-sm text-amber-700">
           No saved tools have cleared upstream approval. Agents cannot list these tools until
@@ -94,7 +95,7 @@ export default function ServerToolAccess({
         View requests and decisions
       </Link>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {canEdit && (
+      {canEdit && candidates.length > 0 && (
         <>
           <div className="flex flex-wrap gap-2">
             <Button

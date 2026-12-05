@@ -395,6 +395,12 @@ Settings, kullanıcının okuyabildiği bölümleri iki grupta listeler. Her bö
 
 Audit ayarları depolama, gövde kaydı, maskeleme, önizleme, Omni tanılama ve dışa aktarma bölümlerine ayrılır. Bölümler tek taslağı paylaşır ve aynı politika revizyonuyla birlikte kaydedilir. Önizleme düzenlenen kuralları kullanır. Sunucu listeleri ancak önizleme açıldığında yüklenir.
 
+## REST operasyonları ve sanal sunucu kataloğu
+
+REST listesi ile sanal sunucunun seçili araçları ve kayıtlı yetenekleri, yüklenmiş veri üzerinde filtrelenir ve 20 satırlık sayfalarda gösterilir. REST editöründeki MCP önizlemesi taslağı kullanır. Listeden test paneline geçiş kayıtlı operasyonu seçer. Gerçek istek ayrıca onaylanır.
+
+Sanal sunucuda araç düzenlemeleri kaynak ve araç kimliğiyle eşleşir. Filtreler ve sayfalama kaydedilen seçimi daraltmaz. Filtreler temizlendiğinde sürükleme veya sıra numarasıyla taşıma kullanılabilir. Kayıtlı yetenekler görünümü keşif, açıklama değişikliği ve onay durumlarını gösterir. Çalışma anındaki erişim denetimi değişmez.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.

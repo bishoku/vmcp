@@ -342,3 +342,33 @@ for (const width of [390, 1440])
       animations: 'disabled',
     })
   })
+
+for (const width of [390, 1440])
+  test('compose and find tools across an 80-tool selection at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 960 })
+    const writes = await login(page, '/virtual-servers/new', true)
+    await page.getByRole('button', { name: 'Go to capability composition' }).click()
+    await expect(page.getByRole('heading', { name: 'Capability composition' })).toBeFocused()
+    if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
+    await page.getByLabel('Tool upstream').selectOption('alpha')
+    await page.getByRole('button', { name: 'Add all 80 remaining tools' }).click()
+    await page.getByLabel('Hide selected tools').check()
+    await expect(page.getByText('All matching tools are already selected.')).toBeVisible()
+    if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
+    const panel = page.getByRole('region', { name: 'Exposed tools (80)' })
+    await expect(panel.getByRole('button', { name: /^Configure alpha/ })).toHaveCount(20)
+    await panel.getByLabel('Search exposed tools').fill('operation-79')
+    await panel.getByRole('button', { name: 'Configure alpha/operation-79' }).click()
+    await panel.getByLabel('Alias for alpha/operation-79').fill('customer_report')
+    await panel.getByRole('button', { name: 'Clear tool filters' }).click()
+    await panel.getByLabel('Search exposed tools').fill('customer_report')
+    await expect(panel.getByLabel('Alias for alpha/operation-79')).toHaveValue('customer_report')
+    await panel.getByRole('button', { name: 'Clear tool filters' }).click()
+    await panel.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({
+      path: test.info().outputPath('composition.png'),
+      animations: 'disabled',
+    })
+    expect(writes).toHaveLength(0)
+  })

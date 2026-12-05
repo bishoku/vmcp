@@ -19,6 +19,7 @@ const subscribeDesktop = (notify: () => void) => {
 }
 
 type Props = {
+  compact?: boolean
   name: string
   identity: string
   exposedName: string
@@ -35,36 +36,55 @@ export default function DescriptionOverride(props: Props) {
   const effective = props.value || props.upstream
   return (
     <div className="min-w-0 space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <TagBadge label={props.value ? 'Description override' : 'Upstream description'} />
-        {props.drift && <TagBadge label="Upstream changed" />}
-      </div>
-      <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-muted [overflow-wrap:anywhere]">
-        {effective || 'No description provided.'}
-      </p>
-      <FormField
-        name={props.name}
-        label="Description"
-        hint={
-          props.onChange
-            ? 'Changes apply to this draft. Save the virtual server to publish them.'
-            : undefined
-        }
-      >
+      {props.compact && !props.onChange ? (
         <button
           type="button"
-          className={btn + ' text-xs'}
-          aria-label={`${props.onChange ? 'Edit' : 'Inspect'} description for ${props.identity}`}
+          className="block w-full min-w-0 text-left text-xs text-accent-700"
+          aria-label={'Inspect description for ' + props.identity}
           onClick={() => setOpen(true)}
         >
-          {props.onChange ? (
-            <Pencil aria-hidden="true" className="icon-inline" />
-          ) : (
-            <FileText aria-hidden="true" className="icon-inline" />
-          )}
-          {props.onChange ? 'Edit description' : 'Inspect description'}
+          <span className="line-clamp-1 break-all text-ink-muted">
+            {effective || 'No description'}
+          </span>
+          <span className="underline">
+            {props.value ? 'Inspect override' : 'Inspect description'}
+          </span>
+          {props.drift && <span className="ml-2 text-amber-700">Upstream changed</span>}
         </button>
-      </FormField>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <TagBadge label={props.value ? 'Description override' : 'Upstream description'} />
+            {props.drift && <TagBadge label="Upstream changed" />}
+          </div>
+          <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-muted [overflow-wrap:anywhere]">
+            {effective || 'No description provided.'}
+          </p>
+          <FormField
+            name={props.name}
+            label="Description"
+            hint={
+              props.onChange
+                ? 'Changes apply to this draft. Save the virtual server to publish them.'
+                : undefined
+            }
+          >
+            <button
+              type="button"
+              className={btn + ' text-xs'}
+              aria-label={`${props.onChange ? 'Edit' : 'Inspect'} description for ${props.identity}`}
+              onClick={() => setOpen(true)}
+            >
+              {props.onChange ? (
+                <Pencil aria-hidden="true" className="icon-inline" />
+              ) : (
+                <FileText aria-hidden="true" className="icon-inline" />
+              )}
+              {props.onChange ? 'Edit description' : 'Inspect description'}
+            </button>
+          </FormField>
+        </>
+      )}
       {open && (
         <DescriptionEditor
           {...props}

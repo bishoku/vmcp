@@ -1,3 +1,4 @@
+import { Checkbox } from '../SelectionControls'
 import { useEffect, useId, useState } from 'react'
 import { Wrench } from 'lucide-react'
 import type { Tool, ToolCatalogEntry, ToolSelection, Upstream } from '../api'
@@ -34,6 +35,7 @@ export default function ToolPicker({
     [query, setQuery] = useState('')
   const [opened, setOpened] = useState<Record<string, boolean>>({}),
     [limits, setLimits] = useState<Record<string, number>>({})
+  const [hideSelected, setHideSelected] = useState(false)
   const [groupLimit, setGroupLimit] = useState(10)
   const [expanded, setExpanded] = useState(() => window.matchMedia('(min-width: 1280px)').matches)
   useEffect(() => {
@@ -169,10 +171,20 @@ export default function ToolPicker({
               ))}
             </Select>
           </label>
-          {(scope || query) && (
+          <Checkbox
+            variant="plain"
+            label="Hide selected tools"
+            checked={hideSelected}
+            onChange={(e) => {
+              setHideSelected(e.target.checked)
+              setLimits({})
+            }}
+          />
+          {(scope || query || hideSelected) && (
             <Button
               onClick={() => {
                 setScope('')
+                setHideSelected(false)
                 setQuery('')
                 reset()
               }}
@@ -203,6 +215,7 @@ export default function ToolPicker({
             const remaining = group.tools.filter(
               (tool) => !used.has(identity({ upstream: group.slug, tool: tool.name })),
             )
+            const listed = hideSelected ? remaining : group.tools
             const limit = limits[group.slug] ?? 25
             return (
               <details
@@ -234,7 +247,12 @@ export default function ToolPicker({
                       ? `Add ${remaining.length} matching tools`
                       : `Add all ${remaining.length} remaining tools`}
                   </Button>
-                  {group.tools.slice(0, limit).map((tool) => {
+                  {hideSelected && group.tools.length > 0 && !remaining.length && (
+                    <p className="text-sm text-ink-muted">
+                      All matching tools are already selected.
+                    </p>
+                  )}
+                  {listed.slice(0, limit).map((tool) => {
                     const added = used.has(identity({ upstream: group.slug, tool: tool.name }))
                     return (
                       <button
@@ -254,10 +272,10 @@ export default function ToolPicker({
                       </button>
                     )
                   })}
-                  {group.tools.length > limit && (
+                  {listed.length > limit && (
                     <LoadMore
                       shown={Math.min(limit, group.tools.length)}
-                      total={group.tools.length}
+                      total={listed.length}
                       noun="tools"
                       label="Show 25 more tools"
                       onLoad={() =>

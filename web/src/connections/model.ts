@@ -20,6 +20,7 @@ export function catalogExposedName(selection: CatalogSelection): string {
   return `vmcp://${upstream}/resource/${encoded}`
 }
 export interface Capability {
+  approvalStatus?: string
   source?: 'local'
   kind: 'tool' | 'resource' | 'template' | 'prompt'
   original: string
@@ -45,6 +46,7 @@ export function capabilitiesOf(server: VirtualServer): Capability[] {
         server.policy?.default ??
         'allow',
       missing: tool.orphaned,
+      approvalStatus: tool.approvalStatus,
       description: tool.description,
       upstreamDescription: tool.upstreamDescription,
       descriptionDrift: tool.descriptionDrift,
