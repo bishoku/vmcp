@@ -12,6 +12,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/localtools"
@@ -272,6 +273,9 @@ func (t *Tx) UpstreamConnInfo(ctx context.Context, slug string) (*UpstreamConn, 
 	r, err := t.getUpstream(ctx, slug, false)
 	if err != nil {
 		return nil, err
+	}
+	if r.Kind == "composite_rest" {
+		return nil, invalidPlugin("composite drafts have no direct connection")
 	}
 	return &UpstreamConn{RequestHeaderMappings: r.RequestHeaderMappings, CallerContext: r.CallerContext, Version: r.Version, Enabled: r.Enabled, Kind: r.Kind, REST: r.rest, URL: r.URL, FallbackURLs: r.FallbackURLs, Transport: r.Transport, Headers: r.headers, TLS: r.tls, OAuth: r.oauthPtr(), ToolCount: r.ToolCount}, nil
 }
@@ -619,6 +623,10 @@ func (t *Tx) DeleteUpstream(ctx context.Context, slug string, force bool, ifMatc
 			slug, strings.Join(users, ", ")))
 	}
 	_, err = t.q.Exec(ctx, `DELETE FROM upstreams WHERE id = $1::uuid`, cur.id)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == "composite_target_fk" {
+		return apierror.InUse("remove composite dependency bindings before deleting this upstream")
+	}
 	return err
 }
 

@@ -219,11 +219,31 @@ export interface LocalTool {
   parameters: LocalParameter[]
   response: string
 }
-export interface Upstream {
+export interface CompositeDraft {
+  version: number
+  sha256: string
+  definition: {
+    slug: string
+    name: string
+    description?: string
+    ownerTeam?: string
+    pluginId: string
+    tools: {
+      name: string
+      bindings: { dependency: string; upstream: string; operation: string }[]
+    }[]
+  }
+}
+
+export type Upstream = UpstreamBase &
+  (
+    | { kind?: 'mcp' | 'rest' | 'local'; transport: 'streamable_http' | 'sse' }
+    | { kind: 'composite_rest'; transport: 'none' }
+  )
+interface UpstreamBase {
   ownerTeam?: string
   requestHeaderMappings?: RequestHeaderMapping[]
   callerContext?: CallerContextConfig
-  kind?: 'mcp' | 'rest' | 'local'
   local?: { tools: LocalTool[] }
   rest?: RESTConfig
   version: number
@@ -233,7 +253,6 @@ export interface Upstream {
   url: string
   fallbackUrls: string[]
   health: { state: 'unknown' | 'healthy' | 'degraded' | 'unhealthy'; nodes: NodeHealth[] }
-  transport: 'streamable_http' | 'sse'
   enabled: boolean
   headerNames: string[]
   tls: UpstreamTLS
@@ -1129,6 +1148,14 @@ export const api = {
     tls?: UpstreamTLSInput
     auth?: UpstreamAuthInput
   }) => request<ConnectionTestResult>('POST', '/connection-tests', input),
+  getCompositeDraft: (slug: string, signal?: AbortSignal) =>
+    request<CompositeDraft>(
+      'GET',
+      `/composite-upstreams/${encodeURIComponent(slug)}`,
+      undefined,
+      undefined,
+      signal,
+    ),
   getUpstream: (slug: string, signal?: AbortSignal) =>
     request<Upstream>(
       'GET',

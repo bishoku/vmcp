@@ -69,7 +69,7 @@ export default function UpstreamDetailForm({
   onSaved,
   onReload,
 }: {
-  upstream: Upstream | null
+  upstream: Exclude<Upstream, { kind: 'composite_rest' }> | null
   onClose: () => void
   onReload: (upstream: Upstream) => void
   onSaved: (saved: Upstream) => void

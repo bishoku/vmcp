@@ -50,7 +50,7 @@ export const server: VirtualServer = {
     },
   ],
 }
-export const upstream: Upstream = {
+export const upstream: Exclude<Upstream, { kind: 'composite_rest' }> = {
   slug: 'alpha',
   name: 'Alpha',
   version: 2,

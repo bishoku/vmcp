@@ -104,6 +104,9 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 	}
 
 	tenant := authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}
+	if op.Family == "composite" {
+		return t.checkComposite(ctx, c)
+	}
 	if op.Family == "plugins" {
 		if !op.GlobalAdmin {
 			return apierror.Forbidden("platform admin required for plugin management")

@@ -129,6 +129,9 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		for _, u := range ups {
+			if u.Kind == "composite_rest" {
+				continue
+			}
 			doc.Upstreams = append(doc.Upstreams, exportUpstream{OwnerTeam: u.OwnerTeam, RequestHeaderMappings: u.RequestHeaderMappings, CallerContext: u.CallerContext, Kind: u.Kind, Local: u.Local, REST: u.REST, Slug: u.Slug, Name: u.Name, Description: u.Description, URL: u.URL, FallbackURLs: u.FallbackURLs, Transport: u.Transport, Enabled: u.Enabled})
 			if u.TLS.CAPEM != "" || u.TLS.ServerName != "" || u.TLS.ClientCertPEM != "" {
 				doc.Upstreams[len(doc.Upstreams)-1].TLS = &exportTLS{u.TLS.CAPEM, u.TLS.ServerName, u.TLS.ClientCertPEM}
@@ -430,7 +433,7 @@ func (s *Server) applyConfig(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			for _, u := range ups {
-				if !upSlugs[u.Slug] {
+				if u.Kind != "composite_rest" && !upSlugs[u.Slug] {
 					// Selections in the document were already validated, so force only
 					// removes selections owned by virtual servers that are being pruned.
 					if err := tx.DeleteUpstream(ctx, u.Slug, true, nil); err != nil {

@@ -436,3 +436,33 @@ test('authors and tries a local tool before saving its source', async () => {
   )
   expect(preview).toHaveBeenCalledTimes(2)
 })
+
+test('shows saved composite mappings without opening the connection editor', async () => {
+  vi.mocked(api.getUpstream).mockResolvedValue({
+    ...upstream,
+    kind: 'composite_rest',
+    transport: 'none',
+    enabled: false,
+  })
+  vi.spyOn(api, 'getCompositeDraft').mockResolvedValue({
+    version: 2,
+    sha256: 'a'.repeat(64),
+    definition: {
+      slug: 'alpha',
+      name: 'Alpha',
+      pluginId: 'plugin-id',
+      tools: [
+        {
+          name: 'overview',
+          bindings: [{ dependency: 'customer', upstream: 'crm', operation: 'lookup' }],
+        },
+      ],
+    },
+  })
+  open()
+  expect(await screen.findByText('overview')).toBeTruthy()
+  expect(screen.getByText('lookup')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
+  expect(screen.queryByRole('button', { name: 'Edit upstream' })).toBeNull()
+  expect(api.listTools).not.toHaveBeenCalled()
+})

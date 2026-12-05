@@ -44,7 +44,7 @@ func current(ctx context.Context, q reader) (int, error) {
 	if err := q.QueryRow(ctx, "SELECT major,version,coalesce((to_jsonb(s)->>'baseline')::int,0) FROM vmcp_schema s WHERE singleton").Scan(&major, &version, &baseline); err != nil {
 		return 0, fmt.Errorf("invalid vMCP schema marker: %w", err)
 	}
-	if baseline != 4 {
+	if baseline != 5 {
 		return 0, ErrBaseline
 	}
 	if major != 3 || version < 1 {

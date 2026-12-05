@@ -165,6 +165,15 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 			return op, false
 		}
 		return op, len(parts) == 1 || (len(parts) == 2 && parts[1] == "shared-services")
+	case "composite-options":
+		op.Family = "composite"
+		op.Verb = "options"
+		op.Body = map[string]any{"ownerteam": r.URL.Query().Get("ownerTeam")}
+		return op, r.Pattern == "GET /api/v1/composite-options"
+	case "composite-upstreams":
+		op.Family = "composite"
+		op.Verb = map[string]string{"POST /api/v1/composite-upstreams": "create", "GET /api/v1/composite-upstreams/{slug}": "read", "PUT /api/v1/composite-upstreams/{slug}": "update"}[r.Pattern]
+		return op, op.Verb != ""
 	case "plugins":
 		op.Family = "plugins"
 		return op, pluginRoute(r)

@@ -1,7 +1,7 @@
 import { EmptyState, LoadingState } from '../Feedback'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, ApiError, type Upstream } from '../api'
+import { api, ApiError, type Upstream, type CompositeDraft } from '../api'
 import { source, useSources } from '../requests'
 import { ErrorBox } from '../ui'
 import { btn } from '../styles'
@@ -11,6 +11,9 @@ import { UpstreamEditProvider } from './UpstreamEdit'
 
 export default function UpstreamDetail({ create = false }: { create?: boolean }) {
   const { slug = '' } = useParams()
+  return <UpstreamPage key={create ? 'create:' : slug} slug={slug} create={create} />
+}
+function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
   const navigate = useNavigate()
   const [items, setItems] = useState<Upstream[]>([])
   const [replacement, setReplacement] = useState<Upstream | null>(null)
@@ -77,6 +80,7 @@ export default function UpstreamDetail({ create = false }: { create?: boolean })
       </div>
     )
 
+  if (upstream?.kind === 'composite_rest') return <CompositeDetails upstream={upstream} />
   const form = (
     <>
       {readError && (
@@ -110,5 +114,83 @@ export default function UpstreamDetail({ create = false }: { create?: boolean })
         </UpstreamSecurity>
       </div>
     </UpstreamEditProvider>
+  )
+}
+
+function CompositeDetails({ upstream }: { upstream: Upstream }) {
+  const [draft, setDraft] = useState<CompositeDraft>()
+  const { load, loading, readError } = useSources(() => [
+    source(
+      'Composite mappings',
+      (signal) => api.getCompositeDraft(upstream.slug, signal),
+      setDraft,
+    ),
+  ])
+  useEffect(() => {
+    void load()
+  }, [load])
+  return (
+    <div className="page-layout">
+      <Link className={btn} to="/upstreams">
+        Back to upstreams
+      </Link>
+      <h1 className="page-title">{upstream.name}</h1>
+      <p>
+        Composite REST draft. These tools are unpublished. Use the management API to edit the
+        mappings.
+      </p>
+      {readError ? (
+        <ErrorBox title="Mappings could not be loaded" onRetry={load} busy={loading}>
+          {readError}
+        </ErrorBox>
+      ) : draft ? (
+        <>
+          <section className="surface-card space-y-2 p-5">
+            <h2 className="font-semibold">Saved configuration · revision {draft.version}</h2>
+            <p>{draft.definition.description}</p>
+            <dl className="grid gap-2 sm:grid-cols-[auto_1fr]">
+              <dt>Owner team</dt>
+              <dd>{draft.definition.ownerTeam || 'Default'}</dd>
+              <dt>Plugin version ID</dt>
+              <dd className="break-all font-mono text-sm">{draft.definition.pluginId}</dd>
+              <dt>Package SHA-256</dt>
+              <dd className="break-all font-mono text-sm">{draft.sha256}</dd>
+            </dl>
+          </section>
+          {draft.definition.tools.map((tool) => (
+            <section key={tool.name} className="surface-card space-y-3 p-5">
+              <h2 className="break-all font-semibold">{tool.name}</h2>
+              <table className="w-full table-fixed text-left text-sm">
+                <thead>
+                  <tr>
+                    <th>Dependency</th>
+                    <th>REST upstream</th>
+                    <th>Operation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tool.bindings.map((b) => (
+                    <tr key={b.dependency} className="break-all border-t border-line">
+                      <td className="py-2">{b.dependency}</td>
+                      <td>
+                        <Link
+                          className="underline"
+                          to={`/upstreams/${encodeURIComponent(b.upstream)}`}
+                        >
+                          {b.upstream}
+                        </Link>
+                      </td>
+                      <td>{b.operation}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+        </>
+      ) : (
+        <LoadingState label="Loading mappings…" detail="Reading the saved composite definition." />
+      )}
+    </div>
   )
 }

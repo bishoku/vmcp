@@ -43,9 +43,22 @@ const eligiblePlugin = `p.enabled AND json_array_length(p.tools)>0 AND u.tenant_
 
 // PluginOptions requires editor authorization for slug in the same read transaction.
 func (t *Tx) PluginOptions(ctx context.Context, slug string) ([]plugins.Option, error) {
+	return t.pluginOptions(ctx, `SELECT tenant_id,owner_team_id FROM upstreams WHERE slug=$1`, slug)
+}
+
+// NewPluginOptions uses the same predicate before an upstream ID exists.
+func (t *Tx) NewPluginOptions(ctx context.Context, team string) ([]plugins.Option, error) {
+	owner, err := t.compositeOwner(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	return t.pluginOptions(ctx, `SELECT `+tenantSQL+` AS tenant_id,nullif($1,'')::uuid AS owner_team_id`, owner)
+}
+
+func (t *Tx) pluginOptions(ctx context.Context, source, arg string) ([]plugins.Option, error) {
 	rows, err := t.q.Query(ctx, `SELECT p.id::text,p.name,p.version,encode(p.digest,'hex'),p.tools
- FROM plugin_versions p JOIN upstreams u ON `+eligiblePlugin+`
- WHERE p.tenant_id=`+tenantSQL+` AND u.slug=$1 ORDER BY p.name,p.uploaded_at DESC,p.id`, slug)
+ FROM plugin_versions p JOIN (`+source+`) u ON `+eligiblePlugin+`
+ WHERE p.tenant_id=`+tenantSQL+` ORDER BY p.name,p.uploaded_at DESC,p.id`, arg)
 	if err != nil {
 		return nil, err
 	}

@@ -137,3 +137,21 @@ test('failed refresh retains cards and viewer mutation controls remain disabled'
   expect(screen.getByRole('article', { name: 'Alpha' })).toBeTruthy()
   expect(api.refreshTools).not.toHaveBeenCalled()
 })
+
+test('composite drafts have no discovery or connection controls', async () => {
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { ...upstream, kind: 'composite_rest', transport: 'none', enabled: false },
+  ])
+  render(
+    <MemoryRouter>
+      <Upstreams />
+    </MemoryRouter>,
+  )
+  await screen.findByRole('link', { name: 'View ' + upstream.name })
+  expect(screen.queryByText('Connection endpoint')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Refresh capabilities for/ })).toBeNull()
+  fireEvent.change(screen.getByLabelText('Upstream transport'), {
+    target: { value: 'composite_rest' },
+  })
+  expect(screen.getByRole('link', { name: 'View ' + upstream.name })).toBeTruthy()
+})

@@ -1,6 +1,6 @@
 # Composite REST için v3 geliştirme planı
 
-**Durum — C2 geliştirmesi sürüyor.** Tek WASM paketinde birden fazla tool tanımlama, yükleme ve kapsamlı listeleme hazır. Kalıcı bağlantı, sağlayıcı izni ve üretim çağrı yolu henüz geliştirme planında. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
+**Durum — C2 geliştirmesi sürüyor.** Tek WASM paketinde birden fazla tool tanımlama, yükleme ve kapsamlı listeleme hazır. Composite upstream ve tool eşlemeleri taslak olarak kaydediliyor. Sağlayıcı izni ve üretim çağrı yolu henüz geliştirme planında. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
 
 **C0 çalışma ortamı kararı tamamlandı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu. Henüz üretim çağrı yolu veya admin ekranı yok.
 
@@ -239,9 +239,9 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 - [Hedef kotası](core/internal/virtual/step_limits.go) tenant ve kararlı REST upstream kimliğiyle paylaşılır. Bir hedefin farklı operasyonları ve composite yayınları aynı kotayı tüketir. Doğrudan tool çağrısı bu ek kotayı tüketmez. Eşzamanlılık pod içinde sınırlıdır. Dakikalık kota Redis varsa pod'lar arasında ortaktır, aksi halde yereldir. Dolu hedef kuyruk oluşturmadan 429 döner. Paylaşımlı sayaç arızasında composite adım 503 ile durur. Mevcut çağrıların Redis hata politikası korunur. Kota reddi adım ve üst kayda yazılır, HTTP denemesi üretilmez.
 - C1 tek adıma izin verir. Üst süre sınırı, hedefin kendi zaman aşımı, mesaj başına 256 KiB ve toplam veri bütçesi uygulanır. Toplamda girdi, mantıksal ad, argümanlar, guest'e dönen değer ve nihai guest çıktısı sayılır. C1 sahte guest süre iptalini Go context üzerinden alır. Gerçek WASM sonlandırma, protokol çerçevesi, çoklu adım ve süreç belleği C3 worker sınırında ayrıca uygulanır.
 
-### C2 durumu — paket kaydı ve admin API
+### C2 durumu — paket kaydı, yönetim API’si ve kalıcı bağlantılar
 
-[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 4'ü kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
+[İlk v3 migration](core/migrations/v3/00001_v3.sql) artık geliştirme şeması 5'i kurar. Önceki v3 geliştirme veritabanı korunmalı ve ayrı, boş bir veritabanıyla başlanmalıdır. v2 üzerine kurulum ve eski v3 şemasını otomatik dönüştürme yoktur.
 
 - `plugin_artifacts` özgün paket baytlarını tenant ve SHA-256 ile tekilleştirir. `plugin_versions` değişmez paket kimliğini, kaynak beyanını, yükleyeni ve değiştirilebilir yönetim ayarlarını taşır. `plugin_changes` her revizyondaki aktör, kapsam ve ayarları aynı transaction içinde saklar. Paket içeriği katalog ve yönetim audit payload'ına girmez.
 - [Admin API](docs/REST-API.md#composite-plugin-catalog-v3-development) yükleme, liste, detay, güncelleme ve geçmişi destekler. Kaynak için kimlik bilgisi içermeyen HTTPS repo URL'si gerekir. Kontrol düzlemi depoya bağlanmaz. C0 ve C1 manifestlerini, WASM biçimini, ABI ve import imzalarını doğrular. Yüklenen modülü başlatmaz. Pooled kullanımında kaynak kontrolü beyanı ve adminin açık durum paylaşımı kabulü gerekir. Bu beyan imzasızdır.
@@ -252,12 +252,22 @@ PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_te
 
 - Paket birlikte sürümlenir. C1 manifestindeki her tool kendi adını, açıklamasını, girdi ve çıktı şemalarını ve mantıksal REST bağımlılıklarını taşır. CLI ve yükleyici her ad için parametresiz ve dönüşsüz `vmcp_tool_<ad>` export'unu arar. Eski C0 paketleri için `bindingEligible=false` döner.
 - Örnekte `overview` müşteri, sipariş, ödeme ve risk verilerini kullanır. Aynı WASM içindeki `account` yalnız müşteri verisini okuyabilir. Paket genelindeki birleşik liste bilgi amaçlıdır. Bir tool'un sağlayıcı izni diğerine geçmez.
-- Upstream tanımında aynı sabit sürümden istenen alt küme seçilebilecek. Her eşleme sürüm kimliği, tool adı ve mantıksal bağımlılık adıyla belirlenecek. Dışarıya yayınlanan ad değişse bile çağrılacak export sabittir. İstemci argümanları export seçemez.
+- Upstream tanımında aynı sabit sürümden istenen alt küme seçilir. Her eşleme sürüm kimliği, tool adı ve mantıksal bağımlılık adıyla belirlenir. Dışarıya yayınlanan ad değişse bile çağrılacak export sabittir. İstemci argümanları export seçemez.
 - Mevcut upstream için `GET /api/v1/upstreams/{slug}/plugin-options` okuma ve bağlantı düzenleme yetkisi ister. Liste ve doğrudan ID çözümleme aynı takım filtresini kullanır. Seçim yayın veya sağlayıcı izni vermez.
 - Deney worker'ında uyumlu yayınlar derlenmiş modülü paylaşır. Isolated her çağrıda yeni instance açar. Pooled her yayına ayrı havuz ayırır. Çok sayıda tool için havuz ve bellek bütçesi pod genelinde uygulanır. Paket kapsamı ve admin limitleri sürüme aittir.
 
+#### Kalıcı composite upstream tanımı
+
+Örneğin `account.customer` bağımlılığı `crm-api/lookup`, aynı paketteki `overview.customer` ise `crm-api/summary` operasyonuna bağlanabilir. Geliştirici mantıksal adı SDK içinde kullanır. Ortama özgü hedefi upstream yöneticisi belirler. Pod yeniden başladığında bu seçim korunur. Yeni plugin yüklemek mevcut bağlantıyı değiştirmez.
+
+- [Yönetim API’si](docs/REST-API.md#composite-rest-drafts) oluşturma öncesi takım kapsamlı seçim, kayıt, okuma ve ETag ile tam değiştirme sağlar. Sahiplik bu aşamada sabittir. Silme mevcut upstream API’sinden yapılır. Web arayüzü taslağı ve eşlemeleri salt okunur gösterir.
+- [Kayıt işlemi](core/internal/store/composite.go) tek transaction içinde upstream kimliğini, seçilen sürümü ve tüm eşlemeleri kaydeder. `composite_bindings` sürüm kimliğini SHA-256 ile birlikte sabitler. `composite_dependencies` her tool ve bağımlılık için hedef UUID, özgün operasyon, sahiplik dönemi, yapılandırma ve güvenlik revizyonları ile dış ve iç sözleşme özetlerini saklar. İç özet API’ye veya audit payload’ına girmez.
+- Her hedefte okuma ve katalog yetkisi gerekir. İlk kapsam aynı sahiplik alanındaki etkin REST kaynaklarıdır. Seçilen tool’un koşullu dalları dahil tüm bağımlılıkları birer kez bağlanır. GET ve iki ayrı salt okunur sınıflandırması ile kimlik, ek doğrulama ve onay kısıtları [ortak kuralla](core/internal/composite/policy.go) denetlenir.
+- Hedef silme, bağlantı kaldırılana kadar engellenir. Hedef operasyonun düzenlenmesi veya plugin’in kapatılması kaydedilmiş seçimi değiştirmez. Sonraki yayın adımı güncel uygunluğu ve izinleri yeniden doğrulamalıdır. Kayıt hiçbir sağlayıcı izni üretmez.
+- `composite_rest` taslağı veritabanında kapalıdır. Etkin snapshot’a girmez. GitOps desteği gelene kadar export ve prune bu kayıtları kapsam dışı bırakır. Önceki geliştirme şemaları için ayrı boş veritabanı gerekir.
+
 [SQL bütçe testi](core/internal/e2e/tool_sql_test.go) mevcut sıcak REST çağrılarında aynı sayıları doğruladı. Oturumlu ve oturumsuz çağrılar sırasıyla relax modda 1 ve 0, strict metadata kaydında 3 ve 2, strict payload kaydında 5 ve 4 SQL işlemi yapıyor. Bu sayılar çağrı sırasında beklenen işlemleri ölçer. Arka plandaki audit yazımları ve gelecekteki composite çağrılar bu ölçümün dışındadır.
 
-**Sıradaki C2 işleri.** Composite upstream bağlantılarını, sağlayıcı izinlerini ve hedef kota politikasını kalıcı hale getir. Yeni upstream formunda da sahip takım üzerinden seçim sağla. Kaydetme sırasında sürüm, kapsam ve seçili tool adlarını yeniden doğrula. Ardından sabit planı snapshot üretimine taşı, geçersiz yayınları katalogdan çıkar ve ters bağımlılık indeksini oluştur. Admin ekranları bu API'leri kullanacak. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
+**Sıradaki C2 işleri.** Sağlayıcı izinlerini ve hedef kota politikasını kalıcı hale getir. İzni virtual server, composite upstream, özgün tool, paket özeti ve incelenen tam eşleme revizyonuna bağla. Ardından sabit planı snapshot üretimine taşı, geçersiz yayınları katalogdan çıkar ve ters bağımlılık indeksini oluştur. Admin ekranları bu API'leri kullanacak. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

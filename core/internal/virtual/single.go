@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/toolschema"
@@ -87,9 +88,7 @@ func (p *singlePublication) resolve(snap *config.Snapshot, vs config.VirtualServ
 	}
 	op := up.REST.Operations[b.operation]
 	plan, err := snap.InvocationPlan(up.ID, b.operation)
-	r := plan.Rule
-	if err != nil || op == nil || !op.Definition.Enabled || op.Definition.Method != http.MethodGet || !op.Definition.ReadOnly ||
-		r.ReadOnly == nil || !*r.ReadOnly || r.Identity != nil || r.StepUp != nil || len(r.ApprovalServices) != 0 {
+	if err != nil || !composite.Allowed(op, plan) {
 		return config.Upstream{}, false
 	}
 	return up, true

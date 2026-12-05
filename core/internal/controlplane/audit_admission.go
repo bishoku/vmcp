@@ -210,13 +210,13 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 		e.Scope = "reads"
 	}
 	// Object context comes from matched routes, never arbitrary body data.
-	if strings.HasPrefix(r.URL.Path, "/api/v1/upstreams/") {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/upstreams/") || strings.HasPrefix(r.URL.Path, "/api/v1/composite-upstreams/") {
 		e.Upstream = r.PathValue("slug")
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/virtual-servers/") {
 		e.VirtualServer = r.PathValue("slug")
 	}
-	excluded := pluginRoute(r) || r.Pattern == "GET /api/v1/upstreams/{slug}/plugin-options" || r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
+	excluded := strings.HasPrefix(r.URL.Path, "/api/v1/composite-") || pluginRoute(r) || r.Pattern == "GET /api/v1/upstreams/{slug}/plugin-options" || r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
 	if excluded {
 		e.Scope = ""
 	}

@@ -17,6 +17,15 @@ type DependencyContract struct {
 	private [32]byte
 }
 
+// InternalDigest binds hidden defaults as well as the public contract.
+// Store it only in internal configuration. Never expose it in API or audit data.
+func (c DependencyContract) InternalDigest() [32]byte {
+	var b [64]byte
+	copy(b[:32], c.Public[:])
+	copy(b[32:], c.private[:])
+	return sha256.Sum256(b[:])
+}
+
 // PrepareDependency is only needed for bound operations. Ordinary REST tools
 // retain no extra validator or digest. The snapshot owns this immutable plan.
 type PreparedDependency struct {

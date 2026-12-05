@@ -55,6 +55,74 @@ Upstream editors with read and connection update permission can call
 name, version, digest (`sha256`) and tools. The upstream owner determines team
 scope. Listing does not grant access to any provider or publish a tool.
 
+## Composite REST drafts
+
+A draft is a disabled upstream. Saving one records the exact package version,
+the selected subset of tools and the REST operation for each logical dependency.
+The worker does not execute drafts. The web inventory shows the saved mappings
+read-only. Use the management API to create or edit them.
+
+1. Call `GET /composite-options?ownerTeam=crm` before creation. Omit the team for
+   the default workspace. Use `GET /upstreams/{slug}/plugin-options` when editing.
+2. Send the selected version ID and a complete definition to
+   `POST /composite-upstreams`. For example, the following package uses the same
+   logical name in two different tools. Substitute a real ID and match the
+   dependencies declared by that package.
+
+```json
+{
+  "slug": "customer-services",
+  "name": "Customer services",
+  "ownerTeam": "crm",
+  "pluginId": "ba36324b-18f4-4e46-acb2-4778243d5977",
+  "tools": [
+    {
+      "name": "account",
+      "bindings": [
+        { "dependency": "customer", "upstream": "crm-api", "operation": "lookup" }
+      ]
+    },
+    {
+      "name": "overview",
+      "bindings": [
+        { "dependency": "customer", "upstream": "crm-api", "operation": "summary" },
+        { "dependency": "orders", "upstream": "orders-api", "operation": "list" }
+      ]
+    }
+  ]
+}
+```
+
+3. Read `GET /composite-upstreams/customer-services`. The response contains
+   `definition`, the draft revision in `version`, and the package `sha256`.
+   Retain the ETag. For replacement, send only the edited `definition` to
+   `PUT /composite-upstreams/customer-services` with that ETag in `If-Match`.
+   Keep the slug and owner. Each successful replacement pins the current
+   contracts again and removes omitted tools. Missing or stale versions return
+   428 or 412 respectively. A failed save preserves the previous definition.
+4. Delete through `DELETE /upstreams/customer-services`. Remove or replace
+   references before deleting a provider, even with `force=true`. Drafts are
+   excluded from declarative export and prune.
+
+Creating or replacing requires the corresponding upstream permission plus
+`upstreams.connection.update` and `upstreams.rest.manage`. Reading a definition
+requires upstream read and connection update permissions. Updates also require
+read access. All three operations require read and catalog access on each
+referenced provider. Package selection follows the draft owner's scope.
+
+Each selected tool must bind all its dependencies exactly once, including
+conditional branches. Targets must share the draft owner and be enabled REST
+sources. Use original operation names. The operation must be an enabled GET,
+explicitly read-only in both REST and invocation policy, with no identity,
+step-up or approval requirement. Saving performs no outbound requests.
+
+The stored target ID, ownership epoch, revisions and contract digests support
+future publication checks. Hidden parameter values and internal digests are
+never returned. The saved definition remains a historical selection if the
+package is disabled or the target changes. Publication will require fresh
+checks and separate provider grants. Uploading a newer package never retargets
+an existing draft.
+
 ## Endpoint overview
 
 | Area | Endpoints |

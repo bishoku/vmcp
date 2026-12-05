@@ -16,7 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
-    baseline integer NOT NULL DEFAULT 4 CHECK (baseline = 4),
+    baseline integer NOT NULL DEFAULT 5 CHECK (baseline = 5),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -548,8 +548,9 @@ CREATE TABLE upstreams (
     owner_team_id uuid,
     invocation_security_revision bigint DEFAULT 0 NOT NULL,
     local_config jsonb,
-    CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text]))),
-    CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])))
+    CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text, 'composite_rest'::text]))),
+    CONSTRAINT composite_draft_only CHECK (kind <> 'composite_rest' OR (NOT enabled AND url='' AND transport='none')),
+    CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])) OR (kind='composite_rest' AND transport='none'))
 );
 
 CREATE TABLE virtual_catalog (
@@ -1510,6 +1511,7 @@ CREATE TABLE plugin_versions (
  uploaded_by jsonb NOT NULL,
  uploaded_at timestamptz NOT NULL DEFAULT now(),
  CHECK ((scope='tenant' AND team_id IS NULL) OR (scope='team' AND team_id IS NOT NULL)),
+ UNIQUE(id,digest),
  FOREIGN KEY (tenant_id,digest) REFERENCES plugin_artifacts(tenant_id,digest)
 );
 CREATE UNIQUE INDEX plugin_tenant_version ON plugin_versions(tenant_id,name,version) WHERE scope='tenant';
@@ -1525,6 +1527,32 @@ CREATE TABLE plugin_changes (
 );
 CREATE TRIGGER plugin_revision AFTER INSERT OR UPDATE OR DELETE ON plugin_versions
  FOR EACH ROW EXECUTE FUNCTION bump_config_revision();
+
+-- Drafts share upstream identity, ownership, optimistic version and revision triggers.
+-- Pin the exact package bytes even if a future catalog edit tries to change the digest.
+CREATE TABLE composite_bindings (
+ upstream_id uuid PRIMARY KEY REFERENCES upstreams(id) ON DELETE CASCADE,
+ plugin_id uuid NOT NULL,
+ digest bytea NOT NULL,
+ FOREIGN KEY(plugin_id,digest) REFERENCES plugin_versions(id,digest) ON DELETE RESTRICT
+);
+CREATE INDEX composite_plugin_users ON composite_bindings(plugin_id);
+CREATE TABLE composite_dependencies (
+ upstream_id uuid NOT NULL REFERENCES composite_bindings(upstream_id) ON DELETE CASCADE,
+ tool text NOT NULL,
+ dependency text NOT NULL,
+ target_id uuid NOT NULL,
+ operation text NOT NULL,
+ target_version bigint NOT NULL,
+ target_security_revision bigint NOT NULL,
+ target_epoch uuid NOT NULL,
+ public_digest bytea NOT NULL CHECK (octet_length(public_digest)=32),
+ internal_digest bytea NOT NULL CHECK (octet_length(internal_digest)=32),
+ PRIMARY KEY(upstream_id,tool,dependency),
+ CONSTRAINT composite_target_fk FOREIGN KEY(target_id) REFERENCES upstreams(id) ON DELETE RESTRICT,
+ CHECK (target_id<>upstream_id)
+);
+CREATE INDEX composite_target_users ON composite_dependencies(target_id,operation);
 
 INSERT INTO vmcp_schema (major,version) VALUES (3,1);
 END
