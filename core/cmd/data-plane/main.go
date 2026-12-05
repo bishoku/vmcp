@@ -28,6 +28,8 @@ import (
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/bishoku/vmcp/core/internal/virtual"
+	"github.com/bishoku/vmcp/core/internal/workerclient"
+	"github.com/bishoku/vmcp/core/internal/workerwire"
 )
 
 const sessionIdleTTL = 30 * time.Minute
@@ -121,6 +123,18 @@ func run(sdk *telemetry.SDK) error {
 			}
 			oauthtoken.Retain(configs)
 		},
+	}
+	var worker *workerclient.Manager
+	if address := os.Getenv("VMCP_COMPOSITE_WORKER_ADDR"); address != "" {
+		id, err := workerwire.LoadIdentity(os.Getenv("VMCP_COMPOSITE_CLIENT_CERT"), os.Getenv("VMCP_COMPOSITE_CLIENT_KEY"), os.Getenv("VMCP_COMPOSITE_WORKER_CA"), os.Getenv("VMCP_COMPOSITE_WORKER_DNS"))
+		if err != nil {
+			return fmt.Errorf("composite worker identity: %w", err)
+		}
+		client, err := workerwire.NewClient(address, id)
+		if err != nil {
+			return err
+		}
+		worker = workerclient.Attach(syncer, client)
 	}
 	if err := syncer.Start(ctx); err != nil {
 		return err
@@ -249,6 +263,13 @@ func run(sdk *telemetry.SDK) error {
 		return nil
 	}, Snap: syncer, Sessions: sessions, Delivery: deliveryStore, Log: log, TrustedProxies: trusted, Audit: auditor, Breakers: breakers, Limiter: limiter,
 		JWT: jwt, PublicURL: config.Env("VMCP_PUBLIC_URL", "")}
+	if worker != nil {
+		virtualHandler.CompositeWorker = worker.Lookup
+		workerCtx, stopWorker := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); defer lifecycle.Guard(workerCtx, "composite worker"); worker.Run(workerCtx) }()
+		defer func() { stopWorker(); <-done }()
+	}
 	virtualHandler.RunSubscriptions(ctx)
 	virtualHandler.Register(mux)
 	omniSecret := config.Env("VMCP_OMNI_SECRET", "")

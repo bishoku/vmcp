@@ -144,7 +144,7 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 	// Replace target headers and meta while retaining the parent guard and deadline.
 	ctx, stop := target.bind(ctx)
 	defer stop()
-	projected, err := h.singleStep(ctx, vs, owner, up, p, input, &budget)
+	projected, err := h.dependencyStep(ctx, vs, owner, up, p.binding.operation, p.dependency, p.snapshot.CompositeTargets[up.ID].Quota, input, budget.take)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +161,10 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
+	return compositeResult(ctx, vs, p.output, output, redactions)
+}
+
+func compositeResult(ctx context.Context, vs config.VirtualServer, schema *toolschema.Compiled, output json.RawMessage, redactions *int) (json.RawMessage, error) {
 	raw, err := (restapi.OperationResult{Value: output}).MCP()
 	if err != nil {
 		return nil, err
@@ -173,7 +177,7 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 		}
 		*redactions += n
 	}
-	if !p.validResult(raw) {
+	if !validCompositeResult(schema, raw) {
 		return nil, errors.New("invalid composite result")
 	}
 	if err := ctx.Err(); err != nil {
@@ -184,14 +188,14 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 
 // A text-only client must see the same validated document. Masking the JSON
 // encoded text can invalidate it or change it differently from structuredContent.
-func (p *singlePublication) validResult(raw json.RawMessage) bool {
+func validCompositeResult(schema *toolschema.Compiled, raw json.RawMessage) bool {
 	var envelope struct {
 		Structured json.RawMessage `json:"structuredContent"`
 		Content    []struct {
 			Text string `json:"text"`
 		} `json:"content"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil || len(envelope.Content) != 1 || len(envelope.Structured) == 0 || p.output.Validate(envelope.Structured) != nil {
+	if json.Unmarshal(raw, &envelope) != nil || len(envelope.Content) != 1 || len(envelope.Structured) == 0 || schema.Validate(envelope.Structured) != nil {
 		return false
 	}
 	text := []byte(envelope.Content[0].Text)
@@ -210,8 +214,7 @@ func (p *singlePublication) validResult(raw json.RawMessage) bool {
 
 // The logical step always has metadata when journaling is active. Optional
 // protocol evidence is a child of the step and retains its own HTTP outcome.
-func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, p *singlePublication, input json.RawMessage, budget *messageBudget) (out json.RawMessage, err error) {
-	name := p.binding.operation
+func (h *Handler) dependencyStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, name string, dependency *restapi.PreparedDependency, quota composite.Quota, input json.RawMessage, take func(context.Context, int) error) (out json.RawMessage, err error) {
 	var e audit.Event
 	if runtime, ok := h.Audit.(*audit.Runtime); ok {
 		ctx, e, err = runtime.AdmitStep(ctx, up.Slug, up.AuditDomain, name)
@@ -237,7 +240,7 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 			}
 		}()
 	}
-	release, err := h.admitTarget(ctx, up.Tenant, up.ID, p.snapshot.CompositeTargets[up.ID].Quota)
+	release, err := h.admitTarget(ctx, up.Tenant, up.ID, quota)
 	if err != nil {
 		return nil, err
 	}
@@ -264,10 +267,10 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 			return nil, errors.New("dependency masking failed")
 		}
 	}
-	if err := budget.take(ctx, len(out)); err != nil {
+	if err := take(ctx, len(out)); err != nil {
 		return nil, err
 	}
-	if err := p.dependency.ValidateProjected(out); err != nil {
+	if err := dependency.ValidateProjected(out); err != nil {
 		return nil, err
 	}
 	return out, nil

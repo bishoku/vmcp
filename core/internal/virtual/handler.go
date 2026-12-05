@@ -23,10 +23,12 @@ import (
 	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/audit"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/delivery"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
+	"github.com/bishoku/vmcp/core/internal/workerwire"
 
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/resilience"
@@ -48,7 +50,8 @@ type SnapshotProvider interface {
 
 // Handler serves /mcp/v1/virtual/{slug}.
 type Handler struct {
-	composite          *singlePublication // C1 test fixture only. No production loader yet.
+	composite          *singlePublication // C1 test fixture only.
+	CompositeWorker    func(composite.Ticket) *workerwire.Remote
 	OmniAllowAnonymous bool
 	omniMu             sync.Mutex
 	omniPublished      *omniPublishedCatalog
@@ -622,7 +625,19 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	var result json.RawMessage
 	var err error
 	if up.Kind == "composite_rest" {
-		result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
+		if h.CompositeWorker != nil {
+			result, err = h.callComposite(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
+		} else {
+			result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
+		}
+		if errors.Is(err, workerwire.ErrBusy) || errors.Is(err, workerwire.ErrUnavailable) {
+			if !finish("error", "composite worker unavailable") {
+				http.Error(w, "audit outcome unavailable", 503)
+				return
+			}
+			writeMessage(w, 503, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "composite worker unavailable"))
+			return
+		}
 	} else {
 		result, err = h.callResilient(ctx, sess, up, vt, args)
 	}
@@ -703,7 +718,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		writeMessage(w, http.StatusOK, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "upstream unavailable"))
 		return
 	}
-	// callSingle already masked and validated both MCP representations.
+	// Composite execution already masked and validated both MCP representations.
 	if up.Kind != "composite_rest" && vs.PII != nil {
 		masked, n, err := vs.PII.MaskJSON(result)
 		if err != nil {

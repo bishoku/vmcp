@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 tools=$(cd "${1:?provide vmcp-tools checkout path}" && pwd)
-cmp contract/package.go ../../core/internal/controlplane/plugincontract/package.go
+cmp contract/package.go ../../core/internal/plugincontract/package.go
+cmp contract/exchange.go ../../core/internal/plugincontract/exchange.go
 cmp contract/package.go "$tools/internal/contract/package.go"
 cmp contract/exchange.go "$tools/internal/contract/exchange.go"
 for file in schema.go plugin.go; do
@@ -31,6 +32,10 @@ trap 'rm -rf "$tmp"' EXIT
  "$tmp/cli" validate plugin.vmcp
  "$tmp/cli" mock --package plugin.vmcp
 )
+verify_worker() {
+ (cd ../../core && VMCP_TEST_PLUGIN="$tmp/example/plugin.vmcp" go test -count=1 -race ./internal/workerwire ./internal/wasmworker)
+}
+verify_worker
 VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .
 VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -v ./...
 if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
@@ -42,5 +47,6 @@ if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
   "$tmp/cli" validate plugin.vmcp
   "$tmp/cli" mock --package plugin.vmcp
  )
+ verify_worker
  VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -run 'Test(Example|Pool|Worker|SharedCode)' .
 fi

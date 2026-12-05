@@ -1,7 +1,6 @@
 package controlplane
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -12,7 +11,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/audit"
-	contract "github.com/bishoku/vmcp/core/internal/controlplane/plugincontract"
+	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/tetratelabs/wazero"
@@ -177,16 +176,8 @@ func inspectPlugin(ctx context.Context, raw []byte) (plugins.Version, error) {
 	if err != nil {
 		return v, err
 	}
-	exports := runtime.Module(wasi_snapshot_preview1.ModuleName).ExportedFunctionDefinitions()
-	for _, f := range code.ImportedFunctions() {
-		mod, name, _ := f.Import()
-		if mod != wasi_snapshot_preview1.ModuleName {
-			continue
-		}
-		want := exports[name]
-		if want == nil || !bytes.Equal(f.ParamTypes(), want.ParamTypes()) || !bytes.Equal(f.ResultTypes(), want.ResultTypes()) {
-			return v, pluginError("invalid WASI signature")
-		}
+	if err := contract.CheckWASI(code, runtime.Module(wasi_snapshot_preview1.ModuleName)); err != nil {
+		return v, pluginError(err.Error())
 	}
 	v.Name = p.Manifest.Name
 	v.Version = p.Manifest.Version

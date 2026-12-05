@@ -47,7 +47,7 @@ If another ingress fronts the console, allow 17 MiB request bodies on
   acceptance. A pooled instance may retain previous callers' data.
 - `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
   oldest revision as `?before=N` for earlier entries. The settings revision tracks
-  desired configuration. It does not attest that workers have restarted.
+  desired configuration. Check each gateway for readiness after a change.
 
 A `c1` package exposes one or more named tools. Each entry in `tools` declares
 its own schemas and logical dependencies. The output schema describes the MCP
@@ -156,7 +156,7 @@ Replacing a definition preserves activation. Changing a package or pinned edge
 revokes pending and approved grants for affected tools.
 
 Only a worker acknowledgement for the exact publication makes the tool discoverable.
-**This build has no production WASM worker.** Valid selections remain pending.
+Configure the [dedicated worker pilot](composite-worker.md) on each gateway. Without a ready worker, valid selections remain pending.
 The management catalog can show selectable tools while MCP discovery omits them.
 
 The REST provider quota panel lists visible dependent tools and operations.

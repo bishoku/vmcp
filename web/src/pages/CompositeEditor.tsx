@@ -464,7 +464,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
       </header>
       <p>
         Configuration status reflects saved mappings and visible virtual servers. Discovery requires
-        a ready worker. This build has no production WASM worker.
+        a ready worker on the gateway. This view does not report live worker readiness.
       </p>
       {error && <ErrorBox>{error}</ErrorBox>}
       {notice && <p role="status">{notice}</p>}

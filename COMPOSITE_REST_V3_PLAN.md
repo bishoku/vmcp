@@ -1,6 +1,6 @@
 # Composite REST için v3 geliştirme planı
 
-**Durum — C2 yönetim ve snapshot çalışmaları tamamlandı.** Yönetim ekranları paket yüklemeyi, kapsam ve limit ayarlarını, tool bazlı REST eşlemelerini ve yayın durumunun incelenmesini destekliyor. C3’te gateway ile WASM worker bağlanacak. Worker hazır olana kadar composite tool’lar MCP keşfine açılmıyor. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
+**Durum — C3 pilotu başladı.** Virtual server üzerinden gerçek WASM paketleri çalıştırılabiliyor. Her gateway için ayrı worker açıkça yapılandırılıyor. [Kurulum, limitler ve doğrulama](docs/composite-worker.md). Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
 
 **C0 çalışma ortamı kararı tamamlandı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu.
 
@@ -175,9 +175,9 @@ Pooled seçilirse admin ayrıca aşağıdaki alanları düzenler. İlk sürümde
 
 Bunlar deney değerleridir. Ürün varsayılanları yük testinden sonra seçilir. UI birim, izin verilen aralık ve varsayılanı gösterir. API aynı kuralları zorlar. Negatif, taşan veya çelişen değer reddedilir. Sıfıra yalnızca bekleme kuyruğunu kapatırken izin verilir. Platformun CPU, toplam eşzamanlılık ve süreç bellek korumaları admin ayarlarının dışında kalır.
 
-C2'de admin yetkisi, kalıcı değerler, değişiklik geçmişi ve etkilenen upstream listesi eklenir. C3'te worker pod'u başlangıçta limit revizyonunu okuyup sabitler. Gateway hazır worker ile aynı etkin revizyonu kullanır. İlk yüklemede yeni paket hazırlanırken ilk limitler alınabilir. Sonraki düzenlemeler için ekranda **yeniden başlatma gerekiyor** gösterilir. Pod başına etkin revizyon raporlanana kadar tüm pod'ların yeni değeri kullandığı varsayılmaz. Kademeli dağıtımda eski ve yeni limitler geçici olarak birlikte uygulanabilir. Audit etkin revizyonu kaydeder. Derleme önbelleği farklı bellek sınırlarını karıştırmamalıdır. Çağrı başına SQL eklenmez.
+C3 pilotunda kaynak limitleri yayın hazırlanırken sabitlenir. Ayar değişikliği yeni revizyonun hazırlanmasını tetikler. Yeni değerler worker onayından sonra geçerli olur. Yönetim ekranı istenen değerleri gösterir. Pod başına etkin revizyon ve audit görünürlüğü ayrıca tamamlanmalıdır.
 
-Yeniden başlatma istisnası yalnızca kaynak limitleri içindir. Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Acil limit düşüşünde admin paketi durdurup tüm pod'lar güncellendikten sonra açabilir. Kabul testinde iki pod'da farklı revizyonlar, yeniden başlatma sonrası yakınsama ve bu sırada iptalin çalışması doğrulanır.
+Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Kademeli dağıtımda iki pod farklı revizyonlardayken iptal ve yakınsama ayrıca sınanmalıdır.
 
 ## Saklama ve etkinleştirme
 
@@ -221,7 +221,7 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 | C0 — Sözleşme ve deney | vMCP host deneyi ve ortak örnekler, araç deposunda SDK ve paketleyen CLI prototipi | Yerel paket host tarafından okunuyor, 3/4 çağrı doğru, iptal ve izolasyon ile iki modun maliyeti ölçülmüş |
 | C1 — Tek bağımlılık (tamamlandı) | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i ve CLI üzerinde derlenmiş paket testi | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
 | C2 — Admin yükleme ve kapsam | v3 şeması, yükleme, çalışma modu ve limit düzenleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
-| C3 — Gerçek paket | Worker protokolü, dağıtım ve yerleştirme, paket modunun yayın başına uygulanması, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda aynı senaryoların worker ile karşılaştırılması | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
+| C3 — Gerçek paket | Worker protokolü, dağıtım ve yerleştirme, paket modunun yayın başına uygulanması, yayın hazırlığında admin limitleri, paralellik ve node hazırlığı. Araç deposunda aynı senaryoların worker ile karşılaştırılması | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
 | C4 — Yayın ve pilot | Bağlantı ve izin farkı, yayın, adım görünümü, devre dışı bırakma, sürüm değiştirme ve iki depo için kullanım kılavuzu | İki node, ağ kopması, kapsam kaybı, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
 
 **C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu.
@@ -288,7 +288,7 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 - [Snapshot yükleyicisi](core/internal/store/snapshot_composite.go) etkin composite varsa iki toplu SELECT çalıştırır. Paket baytlarını okumaz. Aynı hedef operasyonu snapshot başına bir kez hazırlar. Normal çağrı yolunda ek SQL yoktur.
 - Her tool için kapsam, dönem, iki revizyon, iki sözleşme özeti, salt okunurluk, eksiksiz eşleme ve kota doğrulanır. Tek eşleme hatası ilgili tool’u kapatır. Sağlayıcı revizyonları upstream düzeyindedir. Değiştiklerinde o sağlayıcıyı kullanan tüm eşlemeler yeniden incelenir.
 - Ters indeksler paket ve hedef operasyondan kaynak tool’a, oradan sanal sunucu ve alias bilgisine gider. Geçersiz eşlemeler de izlenir. Her revizyonda tutarlı snapshot yeniden kurulur.
-- Geçerli yayın önce bekler. Worker aynı snapshot, dönemler, eşleme, paket ve ayar sürümü için hazır olduğunu bildirdiğinde keşfe açılır. Pod içi hazır durumu değişirse aynı DB revizyonunda yeniden yükleme istenebilir. C3 worker bağlantısına kadar üretimde araçlar bekler. Derlenmiş modülün yeniden kullanımı bu yayın onayından bağımsızdır.
+- Geçerli yayın önce bekler. Worker aynı snapshot, dönemler, eşleme, paket ve ayar sürümü için hazır olduğunu bildirdiğinde keşfe açılır. Pod içi hazır durumu değişirse aynı DB revizyonunda yeniden yükleme istenebilir. Worker yapılandırılmamışsa araçlar bekler. Derlenmiş modülün yeniden kullanımı bu yayın onayından bağımsızdır.
 
 [PostgreSQL 17 entegrasyon testi](core/internal/controlplane/composite_snapshot_test.go) kapalı composite ile 13 SELECT, bir ve iki etkin composite ile 15 SELECT ölçtü. Bunlar snapshot yükleme maliyetidir. [Mevcut çağrı bütçesi](core/internal/e2e/tool_sql_test.go) sıcak oturumlu ve stateless çağrılarda sırasıyla relax için 1/0, strict metadata için 3/2 ve strict payload için 5/4 kaldı. Arka plan audit yazıları bu sayılara dahil değildir.
 
@@ -301,6 +301,29 @@ Paket kapsamı hangi upstream’in paketi seçebileceğini belirler. Hangi REST 
 
 Yerel tarayıcı doğrulamasında Nginx, kontrol düzlemi ve PostgreSQL üzerinden iki tool içeren TinyGo paketi yüklendi. Pooled moda geçildi, bir tool eşlendi ve sanal sunucudaki alias yönetim ekranında doğrulandı. Bu test WASM yürütmesini kapsamıyor.
 
-**Sıradaki aşama.** Gerçek WASM ile gateway bağlantısı C3 kapsamındadır. Strict protokol kaydını mantıksal adımla birleştirme ve çok adımlı SQL ölçümleri yayın hedefleri arasında kalır.
+## C3 ilk uygulama
+
+- Gateway paketi arka planda yükler. Worker mTLS ve HTTP/2 üzerinden hazırlık onayı verir. Çağrı sırasında paket okunmaz. Mevcut REST ve MCP çağrıları bu yola girmez.
+- Uyumlu yayınlar derlenmiş kodu paylaşır. Isolated her çağrıya yeni instance verir. Pooled yalnız aynı yayında, tek çağrıya tahsis edilen instance’ları tekrar kullanır.
+- Worker yalnız mantıksal ad ve argüman gönderir. Gateway eşlemeyi, yetkiyi, kotayı ve şemayı kontrol eder. Paralel adımların sonuçlarını maskeleyip istek sırasıyla döndürür. Bağlantı koparsa çağrıyı baştan çalıştırmaz.
+- İlk pilotta gateway başına tek worker, iki yayın, toplam 128 MiB doğrusal bellek rezervasyonu, bir etkin çağrı, sekiz bekleyen çağrı ve iki paralel REST adımı vardır. İlgisiz ayar değişiklikleri de yeni yayın onayı gerektirebilir.
+
+**SQL regresyon kontrolü**
+
+[SQL bütçe testi](core/internal/e2e/tool_sql_test.go) worker bağlantısı tanımlıyken normal araçların hazır durumunu bile sorgulamadığını kontrol eder. Isınmış çağrıda, oturum doğrulama penceresi içinde gözlenen ön plan SQL sayıları aşağıdadır. Arka plan yazımları bu ölçüme dahil değildir.
+
+| Audit | Oturumlu REST / MCP | Stateless REST / MCP |
+|---|---:|---:|
+| Relax, payload açık veya kapalı | 1 / 1 | 0 / 0 |
+| Strict, yalnız metadata | 3 / 3 | 2 / 2 |
+| Strict, payload açık | 5 / 5 | 4 / 6 |
+
+[Composite entegrasyon testi](core/internal/controlplane/composite_worker_test.go) paket tablosu okumaya kilitliyken aynı paketten iki tool çağırır. Bu kontrol paket okumasının çağrı yoluna taşınmasını yakalar. Çok adımlı çağrının toplam audit ve yetki SQL maliyeti ayrıca ölçülecek.
+
+**Sıradaki çalışmalar**
+
+1. Worker kaybı, yeniden başlatma ve çağrı sırasında iptali ayrı süreçlerle sınamak. Hazırlık gecikmesini ve kapasite nedeniyle bekleyen yayınları görünür yapmak.
+2. İlgisiz revizyonlarda güvenli yeniden kullanımı, pod yerleşimini ve dağıtımı tamamlamak.
+3. Strict protokol kaydını mantıksal adımla birleştirmeyi değerlendirmek. Çok adımlı SQL bütçesini ölçmek. Gerçek karışık yük altında iki modun gecikmesini, belleği ve normal tool trafiğini karşılaştırmak.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.
