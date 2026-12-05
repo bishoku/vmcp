@@ -319,3 +319,68 @@ func TestCompressedCapturePreservesMaskedEvidence(t *testing.T) {
 		t.Fatal("compressed evidence mismatch", err)
 	}
 }
+
+func TestExportTenantBoundaryAndRevocationBeforeFreeze(t *testing.T) {
+	r, _ := payloadRuntime(t)
+	ctx := t.Context()
+	pool := r.Strict.Pool
+	pub := &payloadPublisher{}
+	exporter, err := NewPublishingExporter(pool, "boundary", pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exporter.Box = r.Box
+	if err = exporter.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE audit_export_state SET include_payload=true")
+	exec("INSERT INTO audit_events(tenant_id,virtual_server,method,status) VALUES('foreign','','private','ok')")
+	if worked, err := exporter.Step(ctx); err != nil || worked {
+		t.Fatal("foreign discovery", worked, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_deliveries").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	// A receipt queued before the tenant check must not be claimable either.
+	exec("INSERT INTO audit_deliveries(consumer,event_id) SELECT 'boundary',event_id FROM audit_events")
+	e, err := r.Admit(ctx, Event{Scope: "virtual", RawPayload: []byte(`{"value":"local"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE audit_payloads SET tenant_id='foreign' WHERE event_id=$1", e.EventID)
+	if worked, err := exporter.Step(ctx); !worked || err == nil || len(pub.bodies) != 0 {
+		t.Fatal("mismatched payload", worked, err)
+	}
+	exec("UPDATE audit_payloads SET tenant_id=vmcp_tenant_id() WHERE event_id=$1", e.EventID)
+	exec("UPDATE audit_deliveries SET next_attempt=now()")
+	lease, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := exporter.claimOne(ctx, lease)
+	if err != nil || claim.id != e.EventID {
+		t.Fatal("claim", err)
+	}
+	exec("UPDATE audit_export_state SET include_payload=false")
+	if _, err = exporter.freeze(ctx, claim, lease); err == nil {
+		t.Fatal("froze payload after revocation")
+	}
+	exec("UPDATE audit_deliveries SET lease_until=now()-interval '1 minute'")
+	if worked, err := exporter.Step(ctx); err != nil || !worked || len(pub.bodies) != 1 {
+		t.Fatal(worked, err)
+	}
+	var metadata map[string]json.RawMessage
+	if err = json.Unmarshal(pub.bodies[0], &metadata); err != nil || metadata["payload"] != nil || string(metadata["tenant_id"]) != "\"default\"" {
+		t.Fatal("unexpected delivery", err)
+	}
+	if worked, err := exporter.Step(ctx); err != nil || worked {
+		t.Fatal("foreign receipt claimed", worked, err)
+	}
+}

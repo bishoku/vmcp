@@ -261,6 +261,28 @@ func TestPayloadAPIUsesProducerSnapshotAcrossProjectTransfer(t *testing.T) {
 			t.Fatalf("event %s got %d want %d", id, code, want)
 		}
 	}
+	checkPage := func(op string, want int) {
+		t.Helper()
+		code, _, body := a.do("GET", "/api/v1/audit-events?operationId="+op, nil, hdr)
+		if code != 200 {
+			t.Fatal(code, body)
+		}
+		items := body["items"].([]any)
+		if len(items) != want {
+			t.Fatalf("operation %s count=%d want=%d", op, len(items), want)
+		}
+		for _, item := range items {
+			row := item.(map[string]any)
+			if row["capabilities"].(map[string]any)["canReadPayload"] != true {
+				t.Fatal("payload capability missing")
+			}
+			if _, ok := row["reason"]; ok {
+				t.Fatal("detail disclosed")
+			}
+		}
+	}
+	checkPage(event.OperationID, 2)
+	checkPage(next.OperationID, 0)
 	read(event.EventID, 200)
 	read(audit.OutcomeID(event.OperationID), 200)
 	read(next.EventID, 404)
@@ -270,6 +292,27 @@ func TestPayloadAPIUsesProducerSnapshotAcrossProjectTransfer(t *testing.T) {
 	read(event.EventID, 404)
 	read(audit.OutcomeID(event.OperationID), 404)
 	read(next.EventID, 200)
+	checkPage(event.OperationID, 0)
+	checkPage(next.OperationID, 1)
+	if _, err = a.pool.Exec(ctx, "UPDATE audit_payloads SET tenant_id='foreign' WHERE event_id=$1", next.EventID); err != nil {
+		t.Fatal(err)
+	}
+	read(next.EventID, 404)
+	if _, err = a.pool.Exec(ctx, "DELETE FROM audit_payloads WHERE event_id=$1", next.EventID); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body := a.do("GET", "/api/v1/audit-events/"+next.EventID+"/payload", nil, hdr)
+	if code != 200 || body["state"] != "expired" || body["content"] != nil {
+		t.Fatal(code, body)
+	}
+	if _, err = a.pool.Exec(ctx, "UPDATE authorization_assignments SET enabled=false WHERE principal_id=$1", tokenID); err != nil {
+		t.Fatal(err)
+	}
+	read(next.EventID, 404)
+	code, _, _ = a.do("GET", "/api/v1/audit-events?operationId="+next.OperationID, nil, hdr)
+	if code != 403 {
+		t.Fatal("revoked list access", code)
+	}
 }
 
 func TestOmittedPayloadRetainsAuthorizationAndState(t *testing.T) {
