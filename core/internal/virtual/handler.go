@@ -793,6 +793,15 @@ func (h *Handler) rateLimited(ctx context.Context, vs config.VirtualServer, snap
 
 var errCircuitOpen = errors.New("circuit open")
 
+// Breaker health is independent of tool success. A REST tool error has a nil
+// Go error, while local authorization and audit failures must not trip the breaker.
+func breakerOutcome(ctx context.Context, err error) resilience.Outcome {
+	if errors.Is(err, errAuthorizationChanged) || errors.Is(err, audit.ErrUnavailable) {
+		return resilience.Ignore
+	}
+	return resilience.Classify(ctx, err)
+}
+
 // callResilient retries only when the operator explicitly permits replay.
 // Approval-bound calls and REST calls remain non-replayable.
 func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Upstream, vt config.VirtualTool, args json.RawMessage) (json.RawMessage, error) {
@@ -837,10 +846,7 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 		} else {
 			res, err = h.callUpstream(ctx, sess, up, vt.UpstreamName, args)
 		}
-		outcome := resilience.Classify(ctx, err)
-		if errors.Is(err, errAuthorizationChanged) || errors.Is(err, audit.ErrUnavailable) {
-			outcome = resilience.Ignore
-		}
+		outcome := breakerOutcome(ctx, err)
 		complete(outcome)
 		if outcome != resilience.Failed {
 			return res, err

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/callercontext"
@@ -165,11 +164,17 @@ func (c *Compiled) Preview(base, name string, args json.RawMessage, common map[s
 	}
 	return result, nil
 }
-func failure(message string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"isError": true, "content": []any{map[string]string{"type": "text", "text": message}}})
-	return raw
+
+// Execute preserves the MCP contract shared by virtual calls and management tests.
+func (c *Compiled) Execute(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (json.RawMessage, error) {
+	result, err := c.execute(ctx, base, name, args, headers, tl, identity, authorize)
+	if err != nil {
+		return nil, err
+	}
+	return result.mcp()
 }
-func (c *Compiled) Execute(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (auditResult json.RawMessage, auditErr error) {
+
+func (c *Compiled) execute(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (result operationResult, executionErr error) {
 	req, err := c.Build(base, name, args, headers, identity)
 	if err != nil {
 		return failure(err.Error()), nil
@@ -189,28 +194,15 @@ func (c *Compiled) Execute(ctx context.Context, base, name string, args json.Raw
 	}
 	complete, startErr := audit.Observe(ctx, req.Method, map[string]any{"operation": name, "path": req.URL.Path, "query": req.URL.Query(), "body": requestBody})
 	if startErr != nil {
-		return nil, startErr
+		return operationResult{}, startErr
 	}
-	op := c.Operations[name].Definition
-	var observedResponse json.RawMessage
-	var observedStatus int
-	defer func() {
-		if !observing {
-			return
-		}
-		content := auditResult
-		if observedStatus != 0 {
-			var body any = string(observedResponse)
-			if op.ResponseFormat != "text" && json.Valid(observedResponse) {
-				body = observedResponse
-			}
-			content, _ = json.Marshal(map[string]any{"statusCode": observedStatus, "body": body})
-		}
-		if e := complete(content, auditErr); e != nil {
-			auditResult = nil
-			auditErr = e
-		}
-	}()
+	op := c.Operations[name]
+	var observed responseObservation
+	if observing {
+		defer func() {
+			result, executionErr = observed.finish(complete, result, executionErr)
+		}()
+	}
 
 	var tokenSource *oauthtoken.Source
 	var token string
@@ -229,28 +221,29 @@ func (c *Compiled) Execute(ctx context.Context, base, name string, args json.Raw
 	}
 	hc, err := tl.Client()
 	if err != nil {
-		return nil, &ExecutionError{Stage: "tls_configuration", cause: err}
+		return operationResult{}, &ExecutionError{Stage: "tls_configuration", cause: err}
 	}
 	client := netpolicy.Client(hc)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if authorize != nil {
 		if err := authorize(); err != nil {
-			return nil, err
+			return operationResult{}, err
 		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, &ExecutionError{Stage: "request", cause: err}
+		return operationResult{}, &ExecutionError{Stage: "request", cause: err}
 	}
 	defer resp.Body.Close()
-	observedStatus = resp.StatusCode
+	observed.status = resp.StatusCode
+	observed.text = op.Definition.ResponseFormat == "text"
 	if resp.StatusCode == 401 && tokenSource != nil {
 		tokenSource.Invalidate(token)
 	} // Never replay an operation, including after token renewal.
-	if resp.StatusCode < 200 || resp.StatusCode > 299 || (len(op.SuccessStatuses) > 0 && !slices.Contains(op.SuccessStatuses, resp.StatusCode)) {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || (len(op.Definition.SuccessStatuses) > 0 && !slices.Contains(op.Definition.SuccessStatuses, resp.StatusCode)) {
 		if observing {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
-			observedResponse = body
+			observed.body = body
 		}
 		return failure(fmt.Sprintf("REST service returned HTTP %d", resp.StatusCode)), nil
 	}
@@ -258,29 +251,36 @@ func (c *Compiled) Execute(ctx context.Context, base, name string, args json.Raw
 	if err != nil || len(raw) > MaxResponseBytes {
 		return failure("REST response exceeded the size limit or could not be read; operation may have completed"), nil
 	}
-	observedResponse = raw
-	var value any
-	if op.ResponseFormat == "text" {
-		if !utf8.Valid(raw) {
-			return failure("REST service returned invalid UTF-8 text"), nil
-		}
-		value = string(raw)
-	} else if resp.StatusCode != 204 {
-		if decodeJSON(raw, &value) != nil {
-			return failure("REST service returned invalid JSON"), nil
-		}
-	}
-	if err := c.Operations[name].Output.Validate(value); err != nil {
-		return failure("REST response does not match the configured schema" + responseSchemaHint(err) + "; operation may have completed"), nil
-	}
-	value, err = c.Operations[name].Projection.apply(value, 0)
-	if err != nil {
-		return failure("REST response cannot be projected; operation may have completed"), nil
-	}
+	observed.body = raw
+	return op.decodeResponse(resp.StatusCode, raw), nil
+}
 
-	structured := map[string]any{"result": value}
-	text, _ := json.Marshal(structured)
-	return json.Marshal(map[string]any{"structuredContent": structured, "content": []any{map[string]string{"type": "text", "text": string(text)}}})
+// responseObservation stays separate from the projected value returned to callers.
+// An HTTP response takes precedence over the tool outcome for upstream audit.
+type responseObservation struct {
+	status int
+	text   bool
+	body   json.RawMessage
+}
+
+func (o responseObservation) finish(complete func(json.RawMessage, error) error, result operationResult, executionErr error) (operationResult, error) {
+	var content json.RawMessage
+	if o.status != 0 {
+		var body any
+		if !o.text && json.Valid(o.body) {
+			body = o.body
+		} else {
+			body = string(o.body)
+		}
+		content, _ = json.Marshal(map[string]any{"statusCode": o.status, "body": body})
+	} else if result.toolError != "" {
+		// Token failures have no HTTP response. Preserve their audit classification.
+		content = encodeToolError(result.toolError)
+	}
+	if err := complete(content, executionErr); err != nil {
+		return operationResult{}, err
+	}
+	return result, executionErr
 }
 
 // Decode one JSON value without rounding large integer IDs.
