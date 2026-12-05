@@ -2,7 +2,7 @@
   "title": "vMCP operations",
   "uid": "vmcp-operations",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "templating": {
     "list": [
       {
@@ -245,6 +245,126 @@
         {
           "expr": "vmcp_breakers_open",
           "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Audit loss and omissions over 5 minutes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "increase(vmcp_audit_dropped_total[5m])",
+          "refId": "A",
+          "legendFormat": "Whole events {{job}} {{instance}}"
+        },
+        {
+          "expr": "increase(vmcp_audit_payloads_omitted_total[5m])",
+          "refId": "B",
+          "legendFormat": "Payloads {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Pending audit bytes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_audit_pending_bytes",
+          "refId": "A",
+          "legendFormat": "Queued and flushing {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Strict audit failures over 5 minutes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "increase(vmcp_audit_strict_blocked_admissions_total[5m])",
+          "refId": "A",
+          "legendFormat": "Blocked admissions {{job}} {{instance}}"
+        },
+        {
+          "expr": "increase(vmcp_audit_strict_failed_outcomes_total[5m])",
+          "refId": "B",
+          "legendFormat": "Unconfirmed outcomes {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Mean strict queue wait in milliseconds",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "1000 * rate(vmcp_audit_strict_queue_wait_seconds_total[5m]) / (rate(vmcp_audit_strict_dequeued_total[5m]) > 0)",
+          "refId": "A",
+          "legendFormat": "Before write {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Relax backlog age in seconds",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_audit_relax_oldest_pending_seconds",
+          "refId": "A",
+          "legendFormat": "Oldest pending estimate {{job}} {{instance}}"
         }
       ]
     }

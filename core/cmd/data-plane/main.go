@@ -269,15 +269,8 @@ func run(sdk *telemetry.SDK) error {
 		status := syncer.Status()
 		stats := pool.Stat()
 		a := auditor.Stats()
-		gauges := map[string]float64{"streams_active": float64(virtualHandler.ActiveStreams()), "sessions_active": float64(sessions.Len()), "snapshot_age_seconds": status.Age.Seconds(), "snapshot_revision": float64(status.Revision), "snapshot_refresh_seconds": syncer.RefreshDuration().Seconds(), "listener_reconnects_total": float64(syncer.ListenerReconnects()), "pool_acquired": float64(stats.AcquiredConns()), "pool_max": float64(stats.MaxConns()), "pool_acquire_seconds_total": stats.AcquireDuration().Seconds(), "pool_empty_acquires_total": float64(stats.EmptyAcquireCount()), "pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount()), "audit_failed_writes_total": float64(a.FailedWrites), "audit_dropped_total": float64(a.Dropped), "audit_queue_pending": float64(a.Pending)}
-		gauges["audit_strict_queue_wait_seconds_total"] = float64(a.QueueWaitNanos) / 1e9
-		gauges["audit_strict_dequeued_total"] = float64(a.Dequeued)
-		gauges["audit_strict_batches_total"] = float64(a.Batches)
-		gauges["audit_strict_failed_outcomes_total"] = float64(a.FailedOutcomes)
-		gauges["audit_strict_blocked_admissions_total"] = float64(a.BlockedAdmissions)
-		gauges["audit_payloads_omitted_total"] = float64(a.PayloadsOmitted)
-		gauges["audit_pending_bytes"] = float64(a.PendingBytes)
-		gauges["audit_relax_oldest_pending_seconds"] = float64(a.OldestPendingAgeSeconds)
+		gauges := map[string]float64{"streams_active": float64(virtualHandler.ActiveStreams()), "sessions_active": float64(sessions.Len()), "snapshot_age_seconds": status.Age.Seconds(), "snapshot_revision": float64(status.Revision), "snapshot_refresh_seconds": syncer.RefreshDuration().Seconds(), "listener_reconnects_total": float64(syncer.ListenerReconnects()), "pool_acquired": float64(stats.AcquiredConns()), "pool_max": float64(stats.MaxConns()), "pool_acquire_seconds_total": stats.AcquireDuration().Seconds(), "pool_empty_acquires_total": float64(stats.EmptyAcquireCount()), "pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount())}
+		a.AppendTo(gauges)
 		if journal != pool {
 			js := journal.Stat()
 			gauges["audit_pool_acquire_seconds_total"] = js.AcquireDuration().Seconds()

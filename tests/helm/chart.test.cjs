@@ -58,6 +58,18 @@ test('monitoring requires CRDs and packages the existing dashboards and alert gr
  const docs=render({},['-f',chart+'/examples/monitoring.yaml','--api-versions','monitoring.coreos.com/v1/ServiceMonitor','--api-versions','monitoring.coreos.com/v1/PrometheusRule']);
  assert.equal(docs.filter(d=>d.kind==='ServiceMonitor').length,2);assert.ok(docs.find(d=>d.kind==='PrometheusRule').spec.groups.length);
  const dashboards=docs.find(d=>d.kind==='ConfigMap'&&d.metadata.name.endsWith('dashboards'));assert.equal(JSON.parse(dashboards.data['operations.json']).uid,'vmcp-operations');
+ const rules=docs.find(d=>d.kind==='PrometheusRule').spec.groups.flatMap(g=>g.rules);
+ for(const [alert,metric,severity] of [
+  ['VMCPAuditLoss','audit_dropped_total','critical'],
+  ['VMCPAuditPayloadOmitted','audit_payloads_omitted_total','warning'],
+  ['VMCPAuditAdmissionBlocked','audit_strict_blocked_admissions_total','warning'],
+  ['VMCPAuditOutcomeFailure','audit_strict_failed_outcomes_total','critical'],
+ ]){
+  const rule=rules.find(r=>r.alert===alert);
+  assert.equal(rule.labels.severity,severity);
+  assert.equal(rule.expr,`increase(vmcp_${metric}[5m]) > 0`);
+  assert.ok(dashboards.data['operations.json'].includes('vmcp_'+metric));
+ }
  for(const file of ['alerts.yml','dashboard.json','mcp-dashboard.json'])assert.equal(fs.readFileSync(chart+'/files/'+file,'utf8'),fs.readFileSync('deploy/observability/'+file,'utf8'));
 });
 test('all optional pinned dependencies render together',()=>{

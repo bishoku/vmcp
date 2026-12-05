@@ -15,6 +15,18 @@ groups:
         expr: increase(vmcp_audit_dropped_total[5m]) > 0
         labels: {severity: critical}
         annotations: {summary: "Best-effort audit events were dropped"}
+      - alert: VMCPAuditPayloadOmitted
+        expr: increase(vmcp_audit_payloads_omitted_total[5m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Relax audit omitted payloads under queue pressure. Check omitted_overload records and whole-event loss."}
+      - alert: VMCPAuditAdmissionBlocked
+        expr: increase(vmcp_audit_strict_blocked_admissions_total[5m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Strict audit prevented dispatch. Check database availability and writer pressure."}
+      - alert: VMCPAuditOutcomeFailure
+        expr: increase(vmcp_audit_strict_failed_outcomes_total[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "Strict audit could not confirm an outcome. Reconcile by operation ID before retrying side effects."}
       - alert: VMCPPoolSaturation
         expr: vmcp_pool_acquired / vmcp_pool_max > 0.9
         for: 1m

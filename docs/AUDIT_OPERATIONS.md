@@ -97,3 +97,23 @@ for the 500-row chronological candidate scan, 504 shared buffer hits and 0.115 m
 execution on the development machine. This is a candidate-scan measurement, not
 an enterprise benchmark of deletion, legal-hold joins, WAL or sink throughput.
 Reproduce with `go test -race -v ./internal/audit -run TestRetentionIndexPlan`.
+
+## Writer pressure alerts
+
+Both planes expose process counters without querying the journal on scrape.
+Check each replica and correlate with pool saturation, pending bytes and the
+age of the oldest pending event. The supplied rules use five-minute increases.
+
+* **VMCPAuditPayloadOmitted** warns that relax shed content. Inspect
+  `omitted_overload` records and reduce capture volume or restore write capacity.
+  A queued omission can still be lost before commit.
+* **VMCPAuditLoss** signals whole events dropped. Record the affected interval
+  as a possible evidence gap. Process crashes can lose queued events silently.
+* **VMCPAuditAdmissionBlocked** warns that strict could not admit work. Check
+  capacity, database health and write errors before increasing concurrency.
+* **VMCPAuditOutcomeFailure** needs immediate reconciliation. The upstream
+  may have acted. Check incomplete admissions and upstream records before
+  considering any retry. Never automatically repeat the tool call.
+
+Tune thresholds against sustained deployment traffic. Process counters reset
+on restart and cannot establish completeness.

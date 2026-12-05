@@ -147,15 +147,13 @@ func run(sdk *telemetry.SDK) error {
 		a := readAudit()
 		stats := pool.Stat()
 		gauges := map[string]float64{
-			"audit_payloads_omitted_total":  float64(a.PayloadsOmitted),
-			"audit_dropped_total":           float64(a.Dropped),
-			"audit_pending_bytes":           float64(a.PendingBytes),
 			"pool_acquired":                 float64(stats.AcquiredConns()),
 			"pool_max":                      float64(stats.MaxConns()),
 			"pool_acquire_seconds_total":    stats.AcquireDuration().Seconds(),
 			"pool_empty_acquires_total":     float64(stats.EmptyAcquireCount()),
 			"pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount()),
 		}
+		a.AppendTo(gauges)
 		pendingMetrics.AppendTo(gauges)
 		return gauges
 	})
