@@ -293,6 +293,7 @@ func run(sdk *telemetry.SDK) error {
 		stats := pool.Stat()
 		a := auditor.Stats()
 		gauges := map[string]float64{"streams_active": float64(virtualHandler.ActiveStreams()), "sessions_active": float64(sessions.Len()), "snapshot_age_seconds": status.Age.Seconds(), "snapshot_revision": float64(status.Revision), "snapshot_refresh_seconds": syncer.RefreshDuration().Seconds(), "listener_reconnects_total": float64(syncer.ListenerReconnects()), "pool_acquired": float64(stats.AcquiredConns()), "pool_max": float64(stats.MaxConns()), "pool_acquire_seconds_total": stats.AcquireDuration().Seconds(), "pool_empty_acquires_total": float64(stats.EmptyAcquireCount()), "pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount())}
+		gauges["snapshot_observed_revision"] = float64(status.ObservedRevision)
 		a.AppendTo(gauges)
 		cs := embedded.Report(syncer, runtime)
 		gauges["composite_publications_ready"] = float64(cs.Ready)

@@ -81,3 +81,26 @@ func TestSnapshotRevokesSharedGroupAndPendingPreparation(t *testing.T) {
 		t.Fatal("incorrect withdrawal boundary")
 	}
 }
+
+func TestAuthorizationLossCancelsEveryScopeAndPreparation(t *testing.T) {
+	s := &snapshot.Syncer{}
+	m := Attach(s, nil, 0)
+	prep, abort := context.WithCancel(t.Context())
+	defer abort()
+	m.abort = abort
+	for _, server := range []string{"one", "two"} {
+		ticket := composite.Ticket{PublicationKey: composite.PublicationKey{Server: server}}
+		life, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		m.live[ticket] = &publication{group: &group{life: life, cancel: cancel}}
+	}
+	s.OnAuthorizationLost()
+	if prep.Err() == nil || len(m.wake) != 1 {
+		t.Fatal("preparation or retirement left pending")
+	}
+	for ticket, p := range m.live {
+		if s.CompositeReady(ticket) || p.life.Err() == nil {
+			t.Fatal("stale scope survived", ticket.Server)
+		}
+	}
+}

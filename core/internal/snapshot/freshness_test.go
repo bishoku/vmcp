@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 )
 
@@ -101,5 +102,116 @@ func TestReadinessReloadAtSameRevision(t *testing.T) {
 	s.refresh(t.Context())
 	if loads != 2 || s.Snapshot() == first {
 		t.Fatal("expected one rebuild for coalesced readiness changes")
+	}
+}
+
+func TestCompositeExpiryDoesNotWaitForRefresh(t *testing.T) {
+	lost := make(chan struct{}, 2)
+	s := &Syncer{MaxAuthorizationAge: 100 * time.Millisecond, OnAuthorizationLost: func() { lost <- struct{}{} }}
+	defer s.stopExpiry()
+	if !s.confirm(t.Context(), &state{snapshot: &config.Snapshot{}, confirmedAt: time.Now()}) {
+		t.Fatal("initial confirmation failed")
+	}
+	select {
+	case <-lost:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expiry depended on refresh progress")
+	}
+	if s.Ready() {
+		t.Fatal("expired snapshot ready")
+	}
+	s.expire()
+	if len(lost) != 0 {
+		t.Fatal("repeated invalidation")
+	}
+}
+
+func TestCompositeConfirmationGapAndRecovery(t *testing.T) {
+	now := time.Now()
+	lost := 0
+	s := &Syncer{now: func() time.Time { return now }, MaxAuthorizationAge: time.Hour, OnAuthorizationLost: func() { lost++ }, wake: make(chan struct{}, 1)}
+	defer s.stopExpiry()
+	snap := &config.Snapshot{Revision: 1}
+	snap.Publications.Active = map[composite.PublicationKey]composite.Plan{{}: {}}
+	confirm := func(snapshot *config.Snapshot) bool {
+		return s.confirm(t.Context(), &state{snapshot: snapshot, confirmedAt: now, observedRevision: snapshot.Revision})
+	}
+	if !confirm(snap) {
+		t.Fatal("initial confirmation failed")
+	}
+	now = now.Add(40 * time.Minute)
+	if !confirm(snap) {
+		t.Fatal("renewal failed")
+	}
+	now = now.Add(25 * time.Minute)
+	s.expire()
+	if lost != 0 {
+		t.Fatal("old timer canceled renewed authorization")
+	}
+	now = now.Add(time.Hour)
+	if confirm(snap) || lost != 1 || s.Ready() || len(s.wake) != 1 {
+		t.Fatal("late confirmation revived retired publications")
+	}
+	if !confirm(&config.Snapshot{Revision: 1}) || !s.Ready() {
+		t.Fatal("same revision could not recover")
+	}
+	now = now.Add(time.Hour)
+	s.expire()
+	if lost != 2 {
+		t.Fatal("expiry not armed after recovery")
+	}
+}
+
+func TestCompositeFailedNewRevisionInterruptsBeforeExpiry(t *testing.T) {
+	lost := 0
+	s := &Syncer{Log: slog.Default(), OnAuthorizationLost: func() { lost++ }, revision: func(context.Context) (int64, error) { return 2, nil }, load: func(context.Context) (*config.Snapshot, error) { return nil, errors.New("blocked reload") }}
+	s.current.Store(&state{snapshot: &config.Snapshot{Revision: 1}, confirmedAt: time.Now(), observedRevision: 1})
+	s.refresh(t.Context())
+	s.refresh(t.Context())
+	if lost != 1 || !s.Ready() || s.Status().ObservedRevision != 2 {
+		t.Fatal("failed newer revision must interrupt composite work once while preserving the ordinary freshness policy")
+	}
+}
+
+func TestCompositePausesDuringNewRevisionLoad(t *testing.T) {
+	s := &Syncer{Log: slog.Default(), revision: func(context.Context) (int64, error) { return 2, nil }}
+	s.current.Store(&state{snapshot: &config.Snapshot{Revision: 1}, confirmedAt: time.Now(), observedRevision: 1})
+	s.load = func(context.Context) (*config.Snapshot, error) {
+		if s.CompositeSnapshot() != nil || !s.Ready() || s.Status().ObservedRevision != 2 {
+			t.Fatal("revision gap was not fenced independently of ordinary calls")
+		}
+		return &config.Snapshot{Revision: 2}, nil
+	}
+	s.refresh(t.Context())
+	if next := s.CompositeSnapshot(); next == nil || next.Revision != 2 {
+		t.Fatal("new snapshot not available")
+	}
+}
+
+func TestCompositeRenewalUsesExistingRevisionRead(t *testing.T) {
+	now := time.Now()
+	reads, lost := 0, 0
+	s := &Syncer{now: func() time.Time { return now }, MaxAuthorizationAge: time.Hour, OnAuthorizationLost: func() { lost++ },
+		revision: func(context.Context) (int64, error) { reads++; return 7, nil },
+		load: func(context.Context) (*config.Snapshot, error) {
+			t.Fatal("unchanged revision reloaded")
+			return nil, nil
+		}}
+	defer s.stopExpiry()
+	initial := &state{snapshot: &config.Snapshot{Revision: 7}, confirmedAt: now.Add(-time.Hour), observedRevision: 7}
+	if !s.confirm(t.Context(), initial) || s.Ready() {
+		t.Fatal("slow startup must allow recovery without admitting stale calls")
+	}
+	for range 4 {
+		s.refresh(t.Context())
+		for range 100 {
+			if s.CompositeSnapshot() != initial.snapshot {
+				t.Fatal("fresh snapshot unavailable")
+			}
+		}
+		now = now.Add(20 * time.Minute)
+	}
+	if reads != 4 || lost != 1 {
+		t.Fatal(reads, lost)
 	}
 }

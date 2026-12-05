@@ -89,29 +89,41 @@ func Attach(s *snapshot.Syncer, b *wasmpool.Budget, minIdle int) *Manager {
 		groups: map[composite.Ticket]*group{},
 	}
 	s.CompositeReady = func(t composite.Ticket) bool { return m.local(t) != nil }
+	previousLost := s.OnAuthorizationLost
+	s.OnAuthorizationLost = func() {
+		m.invalidate(nil)
+		if previousLost != nil {
+			previousLost()
+		}
+	}
 	previous := s.OnChange
 	s.OnChange = func(next *config.Snapshot) {
 		// Revoke immediately even if another package is still compiling. Closing
 		// modules and draining host work must never block the snapshot publisher.
-		m.mu.Lock()
-		if m.abort != nil && !wanted(next, m.preparing) {
-			m.abort()
-		}
-		for t, p := range m.live {
-			if !wanted(next, t) {
-				p.cancel()
-			}
-		}
-		m.mu.Unlock()
+		m.invalidate(next)
 		if previous != nil {
 			previous(next)
 		}
-		select {
-		case m.wake <- struct{}{}:
-		default:
-		}
 	}
 	return m
+}
+
+func (m *Manager) invalidate(next *config.Snapshot) {
+	m.mu.Lock()
+	if m.abort != nil && !wanted(next, m.preparing) {
+		m.abort()
+	}
+	for t, p := range m.live {
+		if !wanted(next, t) {
+			p.cancel()
+		}
+	}
+	m.mu.Unlock()
+
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
 }
 
 func wanted(s *config.Snapshot, t composite.Ticket) bool {
@@ -125,14 +137,6 @@ func wanted(s *config.Snapshot, t composite.Ticket) bool {
 	return ok && p.Ticket == t
 }
 
-func (m *Manager) current() *config.Snapshot {
-	s, err := m.s.AuthorizedSnapshot()
-	if err != nil || m.s.Status().ObservedRevision > s.Revision {
-		return nil
-	}
-	return s
-}
-
 func (m *Manager) local(t composite.Ticket) *publication {
 	m.mu.RLock()
 	p := m.live[t]
@@ -144,7 +148,7 @@ func (m *Manager) local(t composite.Ticket) *publication {
 }
 
 func (m *Manager) Lookup(t composite.Ticket) composite.Invoker {
-	s := m.current()
+	s := m.s.CompositeSnapshot()
 	if s == nil {
 		return nil
 	}
@@ -237,7 +241,7 @@ func (m *Manager) Run(ctx context.Context) {
 		// Release withdrawn groups even while authorization is catching up.
 		s := m.s.Snapshot()
 		m.retire(s)
-		if s != nil && m.current() == s {
+		if s != nil && m.s.CompositeSnapshot() == s {
 			m.reconcile(ctx, s)
 		}
 	}
@@ -263,7 +267,7 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 	}()
 	for _, plans := range []map[composite.PublicationKey]composite.Plan{s.Publications.Pending, s.Publications.Active} {
 		for _, plan := range plans {
-			if ctx.Err() != nil || m.current() != s {
+			if ctx.Err() != nil || m.s.CompositeSnapshot() != s {
 				return
 			}
 			if changed && time.Now().After(flush) {
@@ -280,7 +284,7 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 				continue
 			}
 			m.mu.Lock()
-			if m.current() != s {
+			if m.s.CompositeSnapshot() != s {
 				m.mu.Unlock()
 				return
 			}
@@ -303,12 +307,13 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 			m.preparing, m.abort = t, cancel
 			m.mu.Unlock()
 			engine, reason := m.prepare(prep, plan)
-			cancel()
 			m.mu.Lock()
+			interrupted := errors.Is(prep.Err(), context.Canceled)
+			cancel()
 			m.abort = nil
 			// Recheck after I/O under the same lock used by the revocation hook.
 			// A late result must not resurrect a removed or replaced ticket.
-			if ctx.Err() != nil || !wanted(m.current(), t) {
+			if interrupted || ctx.Err() != nil || !wanted(m.s.CompositeSnapshot(), t) {
 				m.mu.Unlock()
 				if engine != nil {
 					_ = engine.Close()
@@ -393,7 +398,7 @@ func Report(s *snapshot.Syncer, m *Manager) Status {
 		for _, p := range plans {
 			reason := "disabled"
 			if m != nil {
-				if m.current() != snap {
+				if m.s.CompositeSnapshot() != snap {
 					st.Pending++
 					st.Reasons["snapshot"]++
 					continue

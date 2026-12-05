@@ -106,6 +106,14 @@ Bounded asynchronous log and trace batches can drop telemetry during
 outages. Collector availability is independent of readiness and durable audit.
 Each process allows up to three seconds for telemetry shutdown.
 
+For each gateway, compare `vmcp_snapshot_observed_revision` with
+`vmcp_snapshot_revision`. A persistent positive difference means the gateway
+has seen a newer revision than it has loaded. Check `vmcp_composite_pending_snapshot`
+and the local ready endpoint. Also compare revisions across replicas and watch
+`vmcp_snapshot_age_seconds`. A disconnected replica can have equal local
+revision gauges while other replicas have advanced. These observations use
+the existing in-memory snapshot.
+
 ## Embedded WASM pools
 
 The [embedded gateway](composite-embedded.md) exports these series when its

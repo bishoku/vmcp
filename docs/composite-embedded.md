@@ -104,3 +104,27 @@ For the integration test, set `VMCP_TEST_DATABASE_URL` to a disposable
 PostgreSQL server and `VMCP_TEST_RESET_PLUGIN` to the absolute path of the
 checked two-tool TinyGo template package. From core run
 `go test -race -count=1 -run TestEmbeddedComposite ./internal/controlplane`.
+
+## Test replica convergence
+
+Run the following from the repository root with Docker, kind, kubectl, OpenSSL
+and Go installed. Use a checked two-tool TinyGo template package with reset.
+
+```sh
+VMCP_TEST_RESET_PLUGIN=/absolute/path/plugin.vmcp scripts/test-composite-pods.sh
+```
+
+The script creates a disposable single-node kind cluster with a separate
+kubeconfig, PostgreSQL 17, two production gateway processes in distinct pods
+and a test pod hosting the control API and REST fixture. It removes the
+cluster on exit. The credentials and database permission changes belong
+only to this isolated fixture. The script requires Docker support for
+`docker save --platform` and uses the default kind pod and service networks.
+
+The test cuts one gateway's PostgreSQL connections, including LISTEN, and
+blocks reconnects. It checks recovery both with an unchanged revision and
+after disabling the plugin. A separate case lets the gateway read the revision
+but denies reading upstream configuration during a provider permission change.
+The test checks cancellation at the provider, denial without another REST
+request, explicit binding review and successful recovery. It uses stateless
+MCP and a five-second freshness limit. See the [authorization rules](AUTHORIZATION_CONSISTENCY.md).

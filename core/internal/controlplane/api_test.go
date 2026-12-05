@@ -37,7 +37,15 @@ type api struct {
 
 func setup(t *testing.T, configure ...func(*controlplane.Server)) *api {
 	t.Helper()
-	url := testdb.New(t)
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		t.Fatal(err)
+	}
+	return setupDatabase(t, testdb.New(t), base64.StdEncoding.EncodeToString(k), configure...)
+}
+
+func setupDatabase(t *testing.T, url, key string, configure ...func(*controlplane.Server)) *api {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := store.Migrate(ctx, url); err != nil {
 		cancel()
@@ -50,9 +58,7 @@ func setup(t *testing.T, configure ...func(*controlplane.Server)) *api {
 	}
 	t.Cleanup(pool.Close)
 	t.Cleanup(cancel)
-	k := make([]byte, 32)
-	_, _ = rand.Read(k)
-	box, err := secrets.NewBox(base64.StdEncoding.EncodeToString(k))
+	box, err := secrets.NewBox(key)
 	if err != nil {
 		t.Fatal(err)
 	}

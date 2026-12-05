@@ -10,6 +10,30 @@ An unchanged, successfully queried revision renews confirmation. A newer revisio
 
 A revocation normally propagates via notifications or polling. Under notification loss, database outage or a failed credential load, a node cannot authorize indefinitely from an old snapshot: it refuses new admission at the freshness deadline. Use the same bound on all nodes. Very short values increase database work and can reduce availability during ordinary query latency.
 
+### Composite execution on multiple gateways
+
+Each gateway independently enforces the last confirmed configuration. A pod
+that cannot observe a revocation can still admit work until its local freshness
+deadline. Set the same `VMCP_AUTH_MAX_STALE` on every replica. The five seconds
+used in the pod test is an explicit override of the 30-second default.
+
+Once a newer revision is observed, the gateway pauses new composite dispatch
+and further REST steps until it loads the revision. Even an unrelated edit can
+briefly make a call unavailable. A successful reload keeps continuously eligible
+pools. If loading the newer revision fails, the gateway cancels outstanding
+composite work and retires the pools, even within the normal freshness window.
+Ordinary REST and MCP admission retains its existing freshness policy.
+
+If the database is unreachable, an independent local timer interrupts composite
+work at expiry, including when the revision query itself is blocked. Cancellation
+cannot undo an already completed provider action. The gateway never replays it.
+After an interruption, recovery requires current authorization and fresh pools,
+including when the database revision stayed unchanged. Discovery may still
+describe the last loaded catalog during a reload. Dispatch checks local eligibility
+again before using a published tool.
+
+See the [two-pod exercise](composite-embedded.md#test-replica-convergence).
+
 ## Session ownership and authoritative termination
 
 Every shared-session request queries PostgreSQL, even when the node already holds the session and upstream connections. Successful checks are never shared across incoming requests. Pool acquisition and store operations have a five-second timeout, further bounded by the caller's deadline. Database read failures return 503; the local cache never supplies authorization fallback. Use the writable primary or an equivalently consistent endpoint, not an asynchronously replicated read endpoint.

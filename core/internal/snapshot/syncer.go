@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +37,12 @@ type Syncer struct {
 	CompositeReady      func(composite.Ticket) bool
 	readiness           atomic.Uint64
 	OnChange            func(*config.Snapshot)
+	// OnAuthorizationLost interrupts long-lived composite work even when
+	// refresh is blocked. It must only invalidate in-memory handles.
+	OnAuthorizationLost func()
+	fenceMu             sync.Mutex
+	expiry              *time.Timer
+	fenced              bool
 	now                 func() time.Time
 	revision            func(context.Context) (int64, error)
 	load                func(context.Context) (*config.Snapshot, error)
@@ -99,6 +106,18 @@ func (s *Syncer) AuthorizedSnapshot() (*config.Snapshot, error) {
 	}
 	return st.snapshot, nil
 }
+
+// CompositeSnapshot checks both freshness and the observed revision in
+// one atomic read. A newer revision can change any REST dependency. Pause
+// dispatch while loading it, but retain pools until eligibility is known.
+func (s *Syncer) CompositeSnapshot() *config.Snapshot {
+	st := s.current.Load()
+	if st == nil || st.observedRevision > st.snapshot.Revision || s.clock().Sub(st.confirmedAt) >= s.maxAge() {
+		return nil
+	}
+	return st.snapshot
+}
+
 func (s *Syncer) Ready() bool { _, err := s.AuthorizedSnapshot(); return err == nil }
 func (s *Syncer) Status() Status {
 	status := Status{MaxAge: s.maxAge(), Reason: "snapshot not loaded"}
@@ -138,7 +157,9 @@ func (s *Syncer) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.current.Store(&state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
+	if !s.confirm(ctx, &state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision}) {
+		return ErrAuthorizationStale
+	}
 	s.Log.Info("snapshot loaded", "revision", snap.Revision,
 		"upstreams", len(snap.Upstreams), "virtual_servers", len(snap.VirtualServers))
 
@@ -160,7 +181,73 @@ func (s *Syncer) CompositeReadinessChanged() {
 	}
 }
 
+// Only the refresh loop publishes confirmations. The independent timer can
+// interrupt a blocked database read. Both paths check the same deadline under
+// fenceMu so a late timer cannot revoke a newly confirmed generation.
+func (s *Syncer) invalidateLocked() {
+	if s.fenced {
+		return
+	}
+	s.fenced = true
+	s.OnAuthorizationLost()
+}
+
+func (s *Syncer) expire() {
+	s.fenceMu.Lock()
+	defer s.fenceMu.Unlock()
+	if st := s.current.Load(); st != nil && s.clock().Sub(st.confirmedAt) >= s.maxAge() {
+		s.invalidateLocked()
+	}
+}
+
+func (s *Syncer) confirm(ctx context.Context, next *state) bool {
+	if s.OnAuthorizationLost == nil {
+		s.current.Store(next)
+		return true
+	}
+	s.fenceMu.Lock()
+	defer s.fenceMu.Unlock()
+	now := s.clock()
+	if prev := s.current.Load(); prev != nil && now.Sub(prev.confirmedAt) >= s.maxAge() {
+		s.invalidateLocked()
+	}
+	remaining := s.maxAge() - now.Sub(next.confirmedAt)
+	if remaining <= 0 {
+		s.invalidateLocked()
+		if s.current.Load() == nil {
+			// Preserve the initial snapshot for inspection and let polling
+			// recover a slow startup. Its original timestamp denies admission.
+			s.current.Store(next)
+			return true
+		}
+		return false
+	}
+	if s.fenced && len(next.snapshot.Publications.Active) > 0 {
+		// The load may have raced expiry and captured the retired handles as
+		// ready. Rebuild once with those handles withdrawn before serving again.
+		s.CompositeReadinessChanged()
+		return false
+	}
+	s.current.Store(next)
+	s.fenced = false
+	if s.expiry == nil {
+		s.expiry = time.AfterFunc(remaining, func() { defer lifecycle.Guard(ctx, "snapshot expiry"); s.expire() })
+	} else {
+		s.expiry.Reset(remaining)
+	}
+	return true
+}
+
+func (s *Syncer) stopExpiry() {
+	s.fenceMu.Lock()
+	defer s.fenceMu.Unlock()
+	if s.expiry != nil {
+		s.expiry.Stop()
+	}
+}
+
 func (s *Syncer) loop(ctx context.Context) {
+	defer s.stopExpiry()
 	t := time.NewTicker(s.PollInterval)
 	defer t.Stop()
 	for {
@@ -192,6 +279,11 @@ func (s *Syncer) refresh(ctx context.Context) {
 			copy.observedRevision = observed
 			copy.refreshError = err.Error()
 			s.current.Store(&copy)
+			if observed > cur.snapshot.Revision && s.OnAuthorizationLost != nil {
+				s.fenceMu.Lock()
+				s.invalidateLocked()
+				s.fenceMu.Unlock()
+			}
 		}
 		if ctx.Err() == nil {
 			s.Log.WarnContext(ctx, "snapshot refresh failed; confirmation not renewed", "err", err)
@@ -209,12 +301,17 @@ func (s *Syncer) refresh(ctx context.Context) {
 	}
 	generation := s.readiness.Load()
 	if cur != nil && cur.snapshot.Revision == rev && cur.readiness == generation {
-		s.current.Store(&state{readiness: generation, snapshot: cur.snapshot, confirmedAt: started, observedRevision: rev})
+		s.confirm(ctx, &state{readiness: generation, snapshot: cur.snapshot, confirmedAt: started, observedRevision: rev})
 		return
 	}
 	if cur != nil && rev < cur.snapshot.Revision {
 		fail(rev, errors.New("configuration revision moved backwards"))
 		return
+	}
+	if cur != nil && rev > cur.observedRevision {
+		observed := *cur
+		observed.observedRevision = rev
+		s.current.Store(&observed)
 	}
 	load := s.load
 	if load == nil {
@@ -240,7 +337,9 @@ func (s *Syncer) refresh(ctx context.Context) {
 		fail(rev, errors.New("loaded snapshot precedes observed revision"))
 		return
 	}
-	s.current.Store(&state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision})
+	if !s.confirm(ctx, &state{readiness: generation, snapshot: snap, confirmedAt: started, observedRevision: snap.Revision}) {
+		return
+	}
 	if s.OnChange != nil {
 		s.OnChange(snap)
 	}
