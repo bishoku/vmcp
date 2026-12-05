@@ -194,6 +194,9 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 		t.Fatal(err)
 	}
 	t.Logf("AUDIT_BASELINE %s", raw)
+	if os.Getenv("VMCP_AUDIT_LAYOUT") == "1" {
+		measureJournalLayout(t, e)
+	}
 	if r.Success == 0 || r.Failed+r.Dropped != 0 || r.Dispatches != int64(r.Success) || r.SQL <= 0 || r.WALBytes <= 0 || !r.Evidence {
 		t.Error("invalid baseline: inspect errors, drops, dispatches and audit evidence")
 	}
