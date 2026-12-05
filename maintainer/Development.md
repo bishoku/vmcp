@@ -8,10 +8,20 @@ core/              Go module (github.com/bishoku/vmcp/core)
   cmd/             control-plane, data-plane, fixture-mcp
   internal/        store, controlplane, virtual (data plane), upstream (MCP clients), mcp, policy, pii, resilience,
                    ratelimit, health, tlsconf, oidc, secrets, ...
-  migrations/      goose SQL migrations (embedded)
+  migrations/      historical v2 fixtures for regression tests
+  migrations/v3/   forward-only v3 SQL migrations (embedded, contiguous from 00001)
 web/               React + Vite + Tailwind UI
 deploy/            Docker Compose
 ```
+
+## Database changes
+
+Add new installation changes under `core/migrations/v3`. The first file creates
+the schema marker. Subsequent files use consecutive five-digit prefixes and
+contain transactional SQL only. The runner owns the transaction, advisory lock
+and revision update. Keep released revisions immutable. Do not add a path that
+runs the parent directory's Goose history in production. Historical tests use
+that package to construct real v2 fixtures, including the refusal test.
 
 ## Run tests
 

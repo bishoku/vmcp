@@ -1,5 +1,9 @@
 # vMCP Helm chart
 
+> **V3 requires a separate empty database.** Upgrade procedures do not cross
+> the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
+> Follow the [v3 installation instructions](../../../docs/Deployment.md#v3-installation-boundary).
+
 The chart deploys HTTP MCP API planes, the management UI, optional independent
 audit exporters, and an optional dedicated-tenant router. It supports external
 infrastructure and pinned optional PostgreSQL, Redis, Kafka and RabbitMQ subcharts.

@@ -181,7 +181,7 @@ func (s *Store) AuthorizationStatus(ctx context.Context, trustedIssuer string) (
 		if err := t.q.QueryRow(ctx, `SELECT revision FROM authorization_state WHERE singleton`).Scan(&out.AuthorizationRevision); err != nil {
 			return err
 		}
-		if err := t.q.QueryRow(ctx, `SELECT COALESCE(max(version_id),0) FROM goose_db_version WHERE is_applied`).Scan(&out.SchemaVersion); err != nil {
+		if err := t.q.QueryRow(ctx, `SELECT version FROM vmcp_schema WHERE singleton`).Scan(&out.SchemaVersion); err != nil {
 			return err
 		}
 		// Counts contain neither subjects, claim values, raw bodies nor credentials.

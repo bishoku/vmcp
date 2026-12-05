@@ -11,7 +11,7 @@ import (
 func TestConversationMigrationPreservesKeysAndAudit(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -25,7 +25,7 @@ func TestConversationMigrationPreservesKeysAndAudit(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO agent_keys(tenant_id,slug,key_hash,key_prefix)SELECT id,'existing',decode('01','hex'),'prefix' FROM tenants WHERE slug='default';INSERT INTO audit_events(virtual_server,method,status)VALUES('existing','tools/call','ok')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var mapping, id string
@@ -42,7 +42,7 @@ func TestConversationMigrationPreservesKeysAndAudit(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE virtual_server='existing'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("rollback deleted audit")
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }

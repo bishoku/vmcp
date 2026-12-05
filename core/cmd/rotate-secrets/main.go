@@ -35,7 +35,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	if err := store.CheckTenant(ctx, pool); err != nil {
+	if err := store.CheckSchema(ctx, pool); err != nil {
 		return err
 	}
 	// Identifiers are compile-time constants, never administrator input. Each

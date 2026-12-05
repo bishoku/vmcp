@@ -63,7 +63,7 @@ func TestRestrictedExportRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rp.Close()
-	if err = store.CheckTenant(ctx, rp); err != nil {
+	if err = store.CheckSchema(ctx, rp); err != nil {
 		t.Fatal(err)
 	}
 	worker, err := audit.NewPublishingExporter(rp, "restricted", discard{})

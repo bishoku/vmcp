@@ -354,7 +354,8 @@ class Installer:
         self.sql('GRANT USAGE ON SCHEMA public TO vmcp_control,vmcp_data,vmcp_export;\n'
                  'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO vmcp_control,vmcp_data;\n'
                  'GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO vmcp_control,vmcp_data;\n'
-                 'GRANT SELECT ON tenant_runtime_identity,tenants,audit_events TO vmcp_export;\n'
+                 'REVOKE INSERT,UPDATE,DELETE ON vmcp_schema FROM vmcp_control,vmcp_data;\n'
+                 'GRANT SELECT ON vmcp_schema,tenant_runtime_identity,tenants,audit_events TO vmcp_export;\n'
                  'GRANT SELECT,INSERT,UPDATE ON audit_export_state,audit_deliveries TO vmcp_export;\n')
 
     def brokers(self):

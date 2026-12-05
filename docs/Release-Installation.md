@@ -1,5 +1,9 @@
 # Install a published release
 
+> **V3 requires a separate empty database.** Upgrade procedures do not cross
+> the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
+> Follow the [v3 installation instructions](Deployment.md#v3-installation-boundary).
+
 Use a published release to install versioned container images and a packaged Helm
 chart without building vMCP. You do not need Docker Hub publishing credentials,
 GitHub Actions access or a repository publishing token.

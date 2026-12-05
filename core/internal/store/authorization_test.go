@@ -39,10 +39,10 @@ func TestAuthorizationMigrationAndPolicyLoading(t *testing.T) {
 	if _, err = pool.Exec(ctx, `INSERT INTO audit_events(method,status,virtual_server) VALUES('legacy-check','ok','old-server')`); err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(ctx, url); err != nil {
+	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(ctx, url); err != nil {
+	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal("repeat migration", err)
 	}
 	p, err := LoadAuthorization(ctx, pool)
@@ -147,7 +147,7 @@ func TestAuthorizationMigrationAndPolicyLoading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(ctx, url); err != nil {
+	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE method='legacy-check'`).Scan(&count); err != nil || count != 1 {

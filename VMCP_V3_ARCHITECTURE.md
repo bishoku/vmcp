@@ -4,6 +4,14 @@
 
 [Faz 1 takibi](https://github.com/bishoku/vmcp/issues/180) · [Referans sonuçlar](benchmark/audit/README.md) · [Kabul koşulları](maintainer/V3_AUDIT_BASELINE.md)
 
+## Kurulum kararı
+
+**V3 ayrı ve boş bir PostgreSQL veritabanına kurulur.** V2 üzerinde yerinde yükseltme, otomatik veri aktarımı veya aynı veritabanında karma sürüm çalıştırma desteklenmez. V2 verileri ve anahtarları mevcut ortamda kalır. V3 bu geçmişi okuyamaz. Mevcut kurulumlar için bu bilinçli bir uyumluluk kırılmasıdır.
+
+[Faz 2](https://github.com/bishoku/vmcp/issues/182) bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile başlar. İlk adım mevcut çalışma davranışını korur. Audit günlüğünün fiziksel tasarımı sonraki adımdır. V2’nin 49 SQL dosyası geçmiş sürüm testleri için korunur. V3 uygulamalarına yalnızca yeni paketin SQL dosyaları gömülür. Yeni kurulumda kullanıcı tablosu varsa işlem herhangi bir DDL veya veri yazımı öncesinde durur. Bu kontrol diğer şemaları ve migration geçmişi eksik kısmi kurulumları da kapsar. Geçerli v3 kurulumunda yalnızca bekleyen v3 değişiklikleri uygulanır. Kontrol tool çağrısı yoluna SQL eklemez.
+
+[Kurulum ve işletim adımları](docs/Deployment.md#v3-installation-boundary) eski ortamı koruma, yeni kimlik bilgileri ve trafik geçişini kapsar.
+
 ## Ürün hedefi
 
 Bir tool çağrısının beklediği veritabanı işini azaltırken hangi işlemin, kimin adına, hangi yetki ve konfigürasyonla kabul edildiğini ve nasıl sonuçlandığını kanıtlayabilmeliyiz. Operatör bir kesintiden sonra sonucu bilinmeyen işlemleri bulabilmeli. Geçmiş erişim sınırları ekip değişikliklerinden etkilenmemeli.
@@ -98,10 +106,10 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | Faz | Teslim ve çıkış koşulu |
 |---|---|
 | 1. Sözleşme ve referans ölçümü | [Karar ve güvenlik sözleşmesi](maintainer/V3_AUDIT_BASELINE.md), [tekrarlanabilir benchmark](benchmark/audit/README.md). Küçük/büyük içerik, uzak DB gecikmesi, sabit trafik, yük, SQL, WAL, alan ve hata ölçümleri. Mevcut garanti ve belirsizlikler kayıtlı. |
-| 2. Journal | Şema, yazıcı ve okuma yetkisi prototipi. Replay, tenant izolasyonu, erişim transferi, şifreleme ve crash testleri geçmeden varsayılan yapılmaz. |
+| 2. Temiz kurulum ve journal | Şema, yazıcı ve okuma yetkisi prototipi. Replay, tenant izolasyonu, erişim transferi, şifreleme ve crash testleri geçmeden varsayılan yapılmaz. |
 | 3. Sıcak yol | Aynı güvenlik sınırında atomik batch, havuz ve backpressure. Eşdeğerliği kanıtlanan yazımlar gruplanır. Faz 1 ile aynı yükte karşılaştırılır. |
 | 4. Okuma ve işletim | Audit ekranları, arama, korelasyon, export, makbuzlar, legal hold, retention, anahtar rotasyonu ve arşiv. Gecikme ve yeniden oluşturma tatbikatı. |
-| 5. Geçiş | v2 geçmişi için salt okunur uyumluluk ve kontrollü taşıma seçeneklerini karşılaştır. Aktif eski kayıtlar için sonuç tamamlama, export ve retention devam eder. Kesim öncesi writer'ları boşalt, sınırı kaydet, kimlik ve erişim sayımlarını karşılaştır. Yeni kanıtı kaybetmeden geri dönüş kanıtlanmadıkça yerinde downgrade vaat edilmez. |
-| 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, yükseltme ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
+| 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
+| 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
 Her faz bağımsız issue ve PR ile ilerler. Tasarım değişikliklerinde ölçüm, tehdit modeli ve geçiş etkisi birlikte gözden geçirilir.

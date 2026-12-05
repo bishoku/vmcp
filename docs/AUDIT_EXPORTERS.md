@@ -86,7 +86,7 @@ Provision the exporter LOGIN out of band and grant it membership in
 executed once by the database owner after migrations. The export role can read
 identity tables and audit events, and maintain delivery receipts. It cannot delete
 audit evidence or manage legal holds. Existing installations should apply the
-new `SELECT` grants on `tenant_runtime_identity` and `tenants` to their export
+new `SELECT` grants on `vmcp_schema`, `tenant_runtime_identity` and `tenants` to their export
 role; do not rerun `CREATE ROLE` statements against existing roles.
 
 ## HTTPS

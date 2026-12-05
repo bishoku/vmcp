@@ -12,7 +12,7 @@ import (
 func TestClaimSessionMigrationRollbackRetainsOnlyLegacyRows(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := Connect(ctx, url)
@@ -41,7 +41,7 @@ func TestClaimSessionMigrationRollbackRetainsOnlyLegacyRows(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM browser_sessions WHERE id='new'`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("reference record survived downgrade", count, err)
 	}
-	if err = Migrate(ctx, url); err != nil {
+	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var version int

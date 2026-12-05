@@ -12,6 +12,10 @@ through virtual MCP servers or a shared Omni discovery endpoint.
 
 </div>
 
+> **v3 development builds require a fresh PostgreSQL database.** Keep existing
+> v2 deployments on their matching binaries and database. Read the
+> [installation boundary](docs/Deployment.md#v3-installation-boundary) before deploying this branch.
+
 ## Why vMCP?
 
 Give each agent the capabilities it needs without distributing upstream credentials.

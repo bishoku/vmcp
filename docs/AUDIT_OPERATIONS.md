@@ -12,8 +12,8 @@ Run `go run ./cmd/audit-exporter` from `core/` as a separate service, injecting
 trusted server certificate. Gateway egress controls apply to the destination.
 Provision a restricted export identity using `deploy/postgres/audit-roles.sql`;
 provision its LOGIN, password/certificate and network access out of band.
-The export role includes SELECT access to `tenant_runtime_identity` and `tenants`
-for startup identity checks. Existing export roles need those two grants applied;
+The export role includes SELECT access to `vmcp_schema`, `tenant_runtime_identity` and `tenants`
+for startup identity checks. Existing export roles need these grants applied;
 do not replace restricted runtime identities with database-owner access.
 The worker has its own two-connection pool, no request-path dependency and no
 payload logging. One JSON database row is POSTed with its event UUID as the
