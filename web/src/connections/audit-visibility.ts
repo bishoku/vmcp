@@ -26,6 +26,7 @@ const metadataKeys: (keyof AuditEvent)[] = [
   'status',
   'reason',
   'durationMs',
+
   'redactions',
   'conversationId',
   'rootConversationId',
@@ -64,6 +65,16 @@ export function visibleAuditEvent(event: AuditEvent): AuditEvent {
     ) as unknown as AuditCapabilities
     if (typeof event.capabilities.authorizationRevision === 'number')
       visible.capabilities.authorizationRevision = event.capabilities.authorizationRevision
+  }
+  if (event.step) {
+    const { method, dispatched, offsetUs, durationUs, httpStatus, failedAt } = event.step
+    visible.step = {
+      method,
+      dispatched,
+      offsetUs,
+      durationUs,
+      ...(visible.capabilities?.canReadDetails ? { httpStatus, failedAt } : {}),
+    }
   }
   if (visible.capabilities?.canReadIdentities !== true) {
     delete visible.actorId

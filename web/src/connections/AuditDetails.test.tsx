@@ -270,3 +270,37 @@ test('composite metadata links to the HTTP attempt without downloading bodies', 
   expect(screen.getByText(/No linked HTTP attempt/)).toBeTruthy()
   expect(payload).not.toHaveBeenCalled()
 })
+
+test('merged dependency exposes HTTP timing and permission-scoped attributes without fetching payloads', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const child = records(true, true).map((r, i) => ({
+    ...r,
+    id: r.id + 2,
+    eventId: 'child' + i,
+    operationId: 'child',
+    parentOperationId: 'operation',
+    method: 'composite/step',
+    upstream: 'billing',
+    tool: 'payments',
+    step: {
+      method: 'GET',
+      dispatched: i === 1,
+      httpStatus: i ? 200 : undefined,
+      durationUs: 370,
+      offsetUs: 10,
+      failedAt: 'validation',
+    },
+    capabilities: { ...r.capabilities!, canReadDetails: true },
+  }))
+  const { rerender } = render(view([...records(), ...child]))
+  fireEvent.click(screen.getByRole('button', { name: /billing.payments/ }))
+  expect(screen.getByText('370 µs')).toBeTruthy()
+  expect(screen.getByText('HTTP 200')).toBeTruthy()
+  expect(screen.getByText('validation')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: 'Load audit payload' })).toHaveLength(2)
+  rerender(view([...records(), ...child.map((r) => ({ ...r, capabilities: caps() }))]))
+  expect(screen.queryByText('HTTP 200')).toBeNull()
+  expect(document.body.textContent).not.toContain('validation')
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  expect(payload).not.toHaveBeenCalled()
+})
