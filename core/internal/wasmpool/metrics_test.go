@@ -104,6 +104,10 @@ func TestGatewayTelemetry(t *testing.T) {
 	if !found {
 		t.Fatal("missing aggregated OTLP gauge")
 	}
+	p.Retire()
+	if !strings.Contains(scrape(), `vmcp_wasm_plugin_draining_pools{plugin_id="sample",plugin_version="1"} 1`) {
+		t.Fatal("missing draining pool")
+	}
 	p.Close()
 	if !strings.Contains(scrape(), `vmcp_wasm_plugin_events_total{event="created",plugin_id="sample",plugin_version="1"} 2`) {
 		t.Fatal("counter decreased when a sibling pool closed")

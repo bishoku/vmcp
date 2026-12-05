@@ -80,7 +80,6 @@ func (b *Budget) detach(p *Pool) {
 	defer b.mu.Unlock()
 	delete(b.pools, p)
 	b.forget(p)
-	b.floor.Add(-(uint64(p.cfg.MinIdle) * p.cfg.InstanceBytes))
 }
 
 // Under pressure reclaim the oldest surplus first. A snapshot lets us avoid
@@ -91,7 +90,7 @@ func (b *Budget) detach(p *Pool) {
 func (b *Budget) reserve(ctx context.Context, requester *Pool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || requester.life.Err() != nil {
 		return false
 	}
 	n := requester.cfg.InstanceBytes

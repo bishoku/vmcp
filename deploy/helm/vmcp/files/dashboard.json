@@ -456,7 +456,7 @@
     },
     {
       "id": 20,
-      "title": "WASM instances by plugin",
+      "title": "WASM instances and draining pools by plugin",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -488,6 +488,11 @@
           "expr": "vmcp_wasm_plugin_idle_deficit",
           "refId": "D",
           "legendFormat": "idle_deficit {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_draining_pools",
+          "refId": "E",
+          "legendFormat": "draining pools {{instance}} {{plugin_id}} {{plugin_version}}"
         }
       ]
     },

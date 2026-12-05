@@ -151,6 +151,10 @@ func (l *Library) release(k packageKey) error {
 	return c.runtime.Close(context.Background())
 }
 
+// Retire releases idle capacity. Close waits for borrowed instances before
+// dropping the package reference, including when another version shares code.
+func (e *Embedded) Retire() { e.pool.Retire() }
+
 func (e *Embedded) Close() error {
 	e.closeOnce.Do(func() { e.pool.Close(); e.closeErr = e.release() })
 	return e.closeErr

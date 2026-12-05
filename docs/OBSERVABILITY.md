@@ -124,6 +124,7 @@ version's observations. A later activation starts fresh counters.
 |---|---|
 | `budget_bytes`, `reserved_bytes`, `warm_target_bytes` | Pod linear memory limit, current reservations and sum of minIdle times each instance ceiling. The target is already accounted for when warm instances exist |
 | `plugin_active`, `plugin_idle`, `plugin_creating` | Non-idle live instances including reset or disposal, ready idle instances and ongoing initialization |
+| `plugin_draining_pools` | Retired pools awaiting cleanup by plugin version. Compare with active instances and reserved bytes during a switch. The series disappears after the last pool for that version closes |
 | `plugin_min_idle`, `plugin_idle_deficit` | Target and missing warm instances across scopes |
 | `plugin_reserved_bytes` | Sum of instance ceilings including initialization |
 | `plugin_linear_bytes`, `plugin_idle_bytes`, `plugin_largest_bytes` | Last observed linear memory across instances, idle subset and largest individual size. Samples at creation and return can lag growth during a call |

@@ -31,7 +31,7 @@ type Config struct {
 // sizes at exclusive lifecycle boundaries. It can lag growth during a call.
 // ReservedBytes includes instances under construction. Neither measures RSS.
 type Stats struct {
-	MinIdle, Idle, Active, Creating, Deficit                              int
+	MinIdle, Idle, Active, Creating, Deficit, Draining                    int
 	ReservedBytes, LinearBytes, IdleBytes, LargestBytes                   uint64
 	Created, Reused, InitFailures, ResetFailures, Rejected, RefillBlocked uint64
 	Expired, Oversized, FailedCalls, Reclaimed                            uint64
@@ -58,6 +58,7 @@ type Pool struct {
 	idle    []*instance
 	live    map[*instance]struct{}
 	counts  Stats
+	retired sync.Once
 	closed  sync.Once
 }
 
@@ -103,7 +104,11 @@ func (p *Pool) Stats() Stats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.counts
-	s.MinIdle = p.cfg.MinIdle
+	if p.life.Err() == nil {
+		s.MinIdle = p.cfg.MinIdle
+	} else {
+		s.Draining = 1
+	}
 	s.Idle = len(p.idle)
 	s.Deficit = max(0, s.MinIdle-s.Idle)
 	s.Active = len(p.live) - s.Idle
@@ -125,23 +130,27 @@ func (p *Pool) signal() {
 	}
 }
 
-// Close prevents admission before waiting. Cancellation interrupts active
-// guest calls and prefill. Never close a borrowed module under its caller.
-func (p *Pool) Close() { p.closed.Do(p.drain) }
+// Retire stops admission and refill, releasing the warm target and idle
+// modules without waiting for borrowed instances. Close must still be called.
+func (p *Pool) Retire() {
+	p.retired.Do(func() {
+		p.mu.Lock()
+		p.cancel()
+		idle := p.idle
+		p.idle = nil
+		p.mu.Unlock()
+		p.budget.floor.Add(-(uint64(p.cfg.MinIdle) * p.cfg.InstanceBytes))
+		for _, i := range idle {
+			p.drop(i)
+		}
+	})
+}
 
-func (p *Pool) drain() {
-	defer p.budget.detach(p)
-	p.mu.Lock()
-	p.cancel()
-	p.mu.Unlock()
-	p.wg.Wait()
-	p.mu.Lock()
-	idle := p.idle
-	p.idle = nil
-	p.mu.Unlock()
-	for _, i := range idle {
-		p.drop(i)
-	}
+// Close joins all host callbacks before detaching the budget and allowing
+// the caller to release shared compiled code.
+func (p *Pool) Close() {
+	p.Retire()
+	p.closed.Do(func() { p.wg.Wait(); p.budget.detach(p) })
 }
 
 func (p *Pool) drop(i *instance) {
@@ -343,6 +352,11 @@ func (p *Pool) reset(parent context.Context, i *instance) error {
 func (p *Pool) park(i *instance) bool {
 	size := uint64(i.m.Memory().Size())
 	p.mu.Lock()
+	if p.life.Err() != nil {
+		p.mu.Unlock()
+		p.drop(i)
+		return false
+	}
 	if size > p.cfg.RetainBytes {
 		p.counts.Oversized++
 		p.mu.Unlock()

@@ -456,3 +456,64 @@ func TestRejectImpossibleRetentionAfterProbe(t *testing.T) {
 		t.Fatal("failed probe leaked budget")
 	}
 }
+
+func TestRetireReleasesIdleButKeepsBorrowedReservation(t *testing.T) {
+	c := config()
+	c.MinIdle = 1
+	b := budget(t, 2*c.InstanceBytes)
+	p := start(t, c, b)
+	wait(t, p, func(s Stats) bool { return s.Idle == 1 })
+	release, finish := context.WithCancel(context.Background())
+	defer finish()
+	entered := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- p.Run(t.Context(), func(ctx context.Context, m api.Module) error {
+			close(entered)
+			<-ctx.Done()
+			<-release.Done()
+			if m.IsClosed() {
+				return errors.New("borrowed module closed before callback returned")
+			}
+			return ctx.Err()
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing borrower")
+	}
+	wait(t, p, func(s Stats) bool { return s.Idle == 1 && s.Active == 1 })
+	p.Retire()
+	p.Retire()
+	if s := p.Stats(); s.Draining != 1 || s.MinIdle != 0 || s.Deficit != 0 || s.Idle != 0 || s.Active != 1 || b.WarmTarget() != 0 || b.Reserved() != c.InstanceBytes {
+		t.Fatal(s, b.WarmTarget(), b.Reserved())
+	}
+	if err := p.Run(t.Context(), noop); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() { p.Close(); close(closed) }()
+	next := start(t, c, b)
+	wait(t, next, func(s Stats) bool { return s.Idle == 1 })
+	if b.Reserved() != 2*c.InstanceBytes {
+		t.Fatal("lost reservation")
+	}
+	select {
+	case <-closed:
+		t.Fatal("close returned during callback")
+	default:
+	}
+	finish()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("close did not finish")
+	}
+	if b.Reserved() != c.InstanceBytes || b.WarmTarget() != c.InstanceBytes {
+		t.Fatal("incorrect replacement budget")
+	}
+}

@@ -45,6 +45,27 @@ Reset clears SDK-owned state. It cannot guarantee that every byte of the
 previous request disappears from guest memory. Do not deploy a package whose
 security requirements prohibit reuse.
 
+## Switch or roll back a version
+
+Upload the new package as a separate version. Check its settings and shared
+state approval, then select it on the composite upstream and save the REST
+bindings. Upload alone leaves the active version unchanged. To roll back,
+select the previous version and save again. Check grants after either change.
+
+Each gateway switches when it observes the new snapshot. It withdraws the old
+handles and cancels outstanding work. A tool may briefly disappear from discovery
+until the new package passes preparation. An unapproved, invalid or over-budget
+replacement stays pending. There is no automatic fallback or replay. Check
+`pendingReasons` on each replica. A rollback uses fresh instance memory.
+
+Idle instances and the retiring pool's warm target are released first.
+Outstanding callbacks can take time to unwind after cancellation. Their memory
+remains charged until disposal, and the last reference to compiled code is
+released only after the pool drains. With sufficient headroom the new version
+can serve during cleanup. Otherwise preparation retries as capacity returns.
+Gateway shutdown waits for retirement. Track `vmcp_wasm_plugin_draining_pools`
+alongside reserved bytes and active instances by version.
+
 ## Preparation and revocation
 
 - The background reconciler reads a pinned artifact under the snapshot revision

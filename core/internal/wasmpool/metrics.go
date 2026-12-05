@@ -63,6 +63,7 @@ func (b *Budget) sample() map[Plugin]Stats {
 		s.MinIdle += v.MinIdle
 		s.Idle += v.Idle
 		s.Active += v.Active
+		s.Draining += v.Draining
 		s.Creating += v.Creating
 		// A surplus in one security scope cannot cover another scope's deficit.
 		s.Deficit += v.Deficit
@@ -96,7 +97,7 @@ func (b *Budget) observe(m metric.Meter) error {
 	}
 	var all []metric.Observable
 	gauges := map[string]metric.Int64ObservableGauge{}
-	for _, name := range []string{"budget_bytes", "reserved_bytes", "warm_target_bytes", "plugin_active", "plugin_idle", "plugin_creating", "plugin_min_idle", "plugin_idle_deficit", "plugin_reserved_bytes", "plugin_linear_bytes", "plugin_idle_bytes", "plugin_largest_bytes"} {
+	for _, name := range []string{"budget_bytes", "reserved_bytes", "warm_target_bytes", "plugin_draining_pools", "plugin_active", "plugin_idle", "plugin_creating", "plugin_min_idle", "plugin_idle_deficit", "plugin_reserved_bytes", "plugin_linear_bytes", "plugin_idle_bytes", "plugin_largest_bytes"} {
 		g, err := m.Int64ObservableGauge(prefix + name)
 		if err != nil {
 			return err
@@ -117,7 +118,7 @@ func (b *Budget) observe(m metric.Meter) error {
 			id, version := attribute.String("plugin_id", k.ID), attribute.String("plugin_version", k.Version)
 			labels := metric.WithAttributes(id, version)
 			for name, v := range map[string]int64{
-				"active": int64(s.Active), "idle": int64(s.Idle), "creating": int64(s.Creating),
+				"draining_pools": int64(s.Draining), "active": int64(s.Active), "idle": int64(s.Idle), "creating": int64(s.Creating),
 				"min_idle": int64(s.MinIdle), "idle_deficit": int64(s.Deficit),
 				"reserved_bytes": int64(s.ReservedBytes), "linear_bytes": int64(s.LinearBytes),
 				"idle_bytes": int64(s.IdleBytes), "largest_bytes": int64(s.LargestBytes),

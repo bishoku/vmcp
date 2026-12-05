@@ -1,7 +1,9 @@
 package controlplane_test
 
 import (
+	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
 	"github.com/bishoku/vmcp/core/internal/store"
@@ -157,7 +160,46 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 		},
 	}, 201)
 	s := &snapshot.Syncer{Pool: a.pool, Box: a.control.Store.Box, Log: slog.Default(), PollInterval: 100 * time.Millisecond}
-	testEmbeddedGateway(t, a, s, failures, enable, func() int {
+	// Add a valid WASM custom section so both the package and compiled-code
+	// keys change. Keep the tool ABI and REST contracts identical.
+	var pkg contract.Package
+	if err := contract.Decode(raw, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	pkg.Manifest.Version = "9.8.7"
+	pkg.WASM = append(pkg.WASM, 0, 4, 2, 'v', '2', 1)
+	nextRaw, err := json.Marshal(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := upload(t, a, token, tenantUpload, nextRaw, 201)
+	// Preserve the tool exports but remove the reset entry point. Upload
+	// accepts legacy modules, while embedded preparation must refuse reuse.
+	pkg.Manifest.Version = "9.8.8"
+	pkg.WASM = bytes.ReplaceAll(pkg.WASM, []byte("vmcp_reset"), []byte("nope_reset"))
+	invalidRaw, err := json.Marshal(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := upload(t, a, token, tenantUpload, invalidRaw, 201)
+	switchTo := func(id string) {
+		path := composites + "/summary"
+		h, _ := a.expect(200, "GET", path, nil)
+		d.PluginID = id
+		if code, _, out := a.do("PUT", path, d, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+			t.Fatal(code, out)
+		}
+	}
+	approve := func(version plugins.Version) {
+		settings := version.Configuration
+		settings.Settings = cfg.Settings
+		if code, _, out := a.do("PUT", "/api/v1/plugins/"+version.ID, settings, map[string]string{"If-Match": `"1"`}); code != 200 {
+			t.Fatal(code, out)
+		}
+	}
+	approve(invalid)
+	rollout := versionSwitch{original: v.ID, next: next.ID, invalid: invalid.ID, selectVersion: switchTo, approve: func() { approve(next) }}
+	testEmbeddedGateway(t, a, s, failures, enable, rollout, func() int {
 		cfg.Settings.TimeoutMS++
 		path := "/api/v1/plugins/" + v.ID
 		h, _ := a.expect(200, "GET", path, nil)

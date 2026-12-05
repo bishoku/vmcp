@@ -11,6 +11,8 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/wasmhost"
@@ -67,6 +69,8 @@ type Manager struct {
 	minIdle   int
 	library   wasmhost.Library
 	wake      chan struct{}
+	drained   chan struct{}
+	closing   sync.WaitGroup
 	mu        sync.RWMutex
 	live      map[composite.Ticket]*publication
 	failed    map[composite.Ticket]failure
@@ -79,7 +83,7 @@ type Manager struct {
 // Run owns group creation, retirement and readiness notifications.
 func Attach(s *snapshot.Syncer, b *wasmpool.Budget, minIdle int) *Manager {
 	m := &Manager{
-		s: s, budget: b, minIdle: minIdle, wake: make(chan struct{}, 1),
+		s: s, budget: b, minIdle: minIdle, wake: make(chan struct{}, 1), drained: make(chan struct{}, 1),
 		live:   map[composite.Ticket]*publication{},
 		failed: map[composite.Ticket]failure{},
 		groups: map[composite.Ticket]*group{},
@@ -187,12 +191,30 @@ func (m *Manager) retire(s *config.Snapshot) {
 	if refresh {
 		m.s.CompositeReadinessChanged()
 	}
+	// Never wait for a slow host callback on the sole preparation loop.
+	// Retire synchronously so replacement probes can use idle capacity.
 	for _, p := range old {
-		_ = p.engine.Close()
+		p.engine.Retire()
+		remaining := p.engine.Stats()
+		m.closing.Go(func() {
+			defer lifecycle.Guard(p.life, "embedded pool retirement")
+			if err := p.engine.Close(); err != nil && m.s.Log != nil {
+				m.s.Log.Error("could not close retired WASM runtime")
+			}
+			// Idle reservations were already returned before reconciliation.
+			if remaining.Active == 0 && remaining.Creating == 0 {
+				return
+			}
+			select {
+			case m.drained <- struct{}{}:
+			default:
+			}
+		})
 	}
 }
 
 func (m *Manager) Run(ctx context.Context) {
+	defer m.closing.Wait()
 	defer m.retire(nil)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -202,15 +224,35 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-m.wake:
 		case <-tick.C:
+		case <-m.drained:
+			// A borrowed reservation may now be free. Retry only capacity failures.
+			m.mu.Lock()
+			for t, f := range m.failed {
+				if f.reason == "capacity" {
+					delete(m.failed, t)
+				}
+			}
+			m.mu.Unlock()
 		}
-		if s := m.current(); s != nil {
+		// Release withdrawn groups even while authorization is catching up.
+		s := m.s.Snapshot()
+		m.retire(s)
+		if s != nil && m.current() == s {
 			m.reconcile(ctx, s)
 		}
 	}
 }
 
 func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
-	m.retire(s)
+	// A reset probe runs without tool or caller context. Within this snapshot
+	// pass its failure applies to every eligible sibling with the same bytes
+	// and memory ceiling. Avoid reading and compiling a broken package per alias.
+	type probeKey struct {
+		digest string
+		memory int
+	}
+	rejected := map[probeKey]failure{}
+
 	// Coalesce readiness rebuilds. Never issue a snapshot reload per tool.
 	changed := false
 	flush := time.Now().Add(time.Second)
@@ -251,6 +293,12 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 				m.mu.Unlock()
 				continue
 			}
+			key := probeKey{t.Digest, plan.Settings.MemoryMiB}
+			if failed, ok := rejected[key]; ok && reuseApproved(plan.Settings) {
+				m.failed[t] = failed
+				m.mu.Unlock()
+				continue
+			}
 			prep, cancel := context.WithTimeout(ctx, 15*time.Second)
 			m.preparing, m.abort = t, cancel
 			m.mu.Unlock()
@@ -273,6 +321,9 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 					delay = 5 * time.Second
 				}
 				m.failed[t] = failure{reason, s.Revision, time.Now().Add(delay)}
+				if reason == "reset" {
+					rejected[key] = m.failed[t]
+				}
 			} else {
 				delete(m.failed, t)
 				life, stop := context.WithCancel(ctx)
@@ -286,10 +337,14 @@ func (m *Manager) reconcile(ctx context.Context, s *config.Snapshot) {
 	}
 }
 
+func reuseApproved(s plugins.Settings) bool {
+	return s.Mode == "pooled" && s.AcceptSharedState && s.Pool != nil
+}
+
 func (m *Manager) prepare(ctx context.Context, p composite.Plan) (*wasmhost.Embedded, string) {
 	s := p.Settings
 	// Never silently reuse a legacy isolated publication's request memory.
-	if s.Mode != "pooled" || !s.AcceptSharedState || s.Pool == nil {
+	if !reuseApproved(s) {
 		return nil, "reuse_not_approved"
 	}
 	memory := uint64(s.MemoryMiB) << 20

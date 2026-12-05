@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func (q *runtimeTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.T
 }
 func (*runtimeTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *interruptedREST, enable func(bool), changeSettings func() int) {
+func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *interruptedREST, enable func(bool), rollout versionSwitch, changeSettings func() int) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	trace := &runtimeTrace{}
@@ -294,4 +295,124 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	if blocked.attempts.Load() != 1 {
 		t.Fatal("replayed request")
 	}
+
+	rollout.exercise(t, ctx, s, m, budget, client, trace)
+}
+
+type versionSwitch struct {
+	original, next, invalid string
+	selectVersion           func(string)
+	approve                 func()
+}
+
+func (v versionSwitch) exercise(t *testing.T, ctx context.Context, s *snapshot.Syncer, m *embedded.Manager, b *wasmpool.Budget, client *upstream.Client, trace *runtimeTrace) {
+	ready := func(id string) composite.Invoker {
+		var inv composite.Invoker
+		awaitEmbedded(t, 35*time.Second, func() bool {
+			active := s.Snapshot().Publications.Active
+			if len(active) != 3 {
+				return false
+			}
+			for _, p := range active {
+				if p.PluginID != id || m.Lookup(p.Ticket) == nil {
+					return false
+				}
+				if p.Exposed == "customer" {
+					inv = m.Lookup(p.Ticket)
+				}
+			}
+			return inv != nil
+		})
+		return inv
+	}
+	stale := func(inv composite.Invoker) {
+		t.Helper()
+		if _, err := inv.Invoke(ctx, nil, nil); !errors.Is(err, composite.ErrUnavailable) {
+			t.Fatal("retired handle accepted", err)
+		}
+	}
+	call := func() {
+		t.Helper()
+		before := trace.foreground.Load()
+		out, err := client.CallTool(ctx, "customer", json.RawMessage(`{"id":"a"}`))
+		if err != nil || !strings.Contains(string(out), "abc") || trace.foreground.Load() != before {
+			t.Fatal("unexpected result or foreground SQL", string(out), err)
+		}
+	}
+	old := ready(v.original)
+	// Model a host callback that observes cancellation but needs time to
+	// unwind. Its instance must stay reserved while the new version serves.
+	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := old.Invoke(ctx, json.RawMessage(`{"id":"a"}`), func(step context.Context, _ []composite.Call) ([]json.RawMessage, error) {
+			close(entered)
+			<-step.Done()
+			close(canceled)
+			<-release
+			return nil, step.Err()
+		})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing old callback")
+	}
+	v.selectVersion(v.next)
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("old callback was not canceled")
+	}
+	stale(old)
+	// A selected version without reuse approval stays hidden. Never fall back.
+	awaitEmbedded(t, 10*time.Second, func() bool {
+		st := embedded.Report(s, m)
+		return st.Ready == 0 && st.Reasons["reuse_not_approved"] == 3 && b.Reserved() == 64<<20 && b.WarmTarget() == 0
+	})
+	if tools, err := client.ListTools(ctx); err != nil || len(tools) != 0 {
+		t.Fatal("unprepared replacement visible", tools, err)
+	}
+	v.approve()
+	next := ready(v.next)
+	// Measure before calling. Borrowing can trigger an extra minIdle refill.
+	awaitEmbedded(t, 5*time.Second, func() bool { return b.WarmTarget() == 192<<20 && b.Reserved() == 256<<20 })
+	call()
+	unblock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, composite.ErrUnavailable) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("retired call did not exit")
+	}
+	reads := trace.artifacts.Load()
+	v.selectVersion(v.invalid)
+	awaitEmbedded(t, 35*time.Second, func() bool {
+		st := embedded.Report(s, m)
+		return st.Ready == 0 && st.Reasons["reset"] == 3 && b.Reserved() == 0 && b.WarmTarget() == 0
+	})
+	if n := trace.artifacts.Load() - reads; n != 1 {
+		t.Fatalf("reset rejection read the same package %d times", n)
+	}
+	stale(next)
+	if tools, err := client.ListTools(ctx); err != nil || len(tools) != 0 {
+		t.Fatal("failed version exposed tools", tools, err)
+	}
+	v.selectVersion(v.original)
+	restored := ready(v.original)
+	// Only the three fresh warm reservations may survive rollback.
+	awaitEmbedded(t, 5*time.Second, func() bool { return b.Reserved() == 192<<20 && b.WarmTarget() == 192<<20 })
+	if restored == old {
+		t.Fatal("rollback revived old instance")
+	}
+	stale(old)
+	stale(next)
+	call()
 }
