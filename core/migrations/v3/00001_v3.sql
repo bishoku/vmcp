@@ -791,6 +791,12 @@ CREATE INDEX audit_events_key_idx ON audit_events USING btree (agent_key, id DES
 
 CREATE UNIQUE INDEX audit_events_operation_stage_idx ON audit_events USING btree (operation_id, stage) WHERE (stage = ANY (ARRAY['admission'::text, 'outcome'::text]));
 
+-- Linked reads also need mutations and standalone facts. Leave the lifecycle
+-- index and its uniqueness checks untouched. Ordinary admission/outcome
+-- writes add no entries to this complementary index.
+CREATE INDEX audit_events_fact_operation_idx ON audit_events (operation_id)
+    WHERE operation_id IS NOT NULL AND stage NOT IN ('admission','outcome');
+
 CREATE INDEX audit_events_parent_operation_idx ON audit_events USING btree (parent_operation_id) WHERE (parent_operation_id IS NOT NULL);
 
 CREATE INDEX audit_events_pending_idx ON audit_events USING btree (ts, operation_id) WHERE (stage = 'admission'::text);

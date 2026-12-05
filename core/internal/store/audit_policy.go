@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
-	"github.com/bishoku/vmcp/core/internal/authz"
 	"slices"
 	"strings"
+
+	"github.com/bishoku/vmcp/core/internal/authz"
 )
 
 type auditPolicyKey struct{}
@@ -75,8 +76,13 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 		anyTenant = "TRUE"
 	}
 	domainWhere := "d.event_id=" + alias + ".event_id AND d.domain_kind IN ('consumer','target')"
-	resource := alias + `.access_class='resource' AND EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + ` AND NOT (` + anyDomain + `))`
-	tenantCase := alias + `.access_class='tenant' AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND ` + anyTenant
+	// A page normally needs very few events. A correlated aggregate checks
+	// all relevant domains in one indexed lookup and returns NULL for none.
+	// Coalesce inside each grant above so a missing field cannot pass bool_and.
+	resource := alias + ".access_class='resource' AND COALESCE((SELECT bool_and(" + anyDomain + ") FROM audit_access_domains d WHERE " + domainWhere + "),FALSE)"
+	// Keep this existence probe correlated too. Otherwise PostgreSQL may
+	// hash every domain before returning even the first tenant event.
+	tenantCase := alias + ".access_class='tenant' AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE " + domainWhere + " OFFSET 0) AND " + anyTenant
 	legacyGrant := "FALSE"
 	if permission == "audit.legacy.events.read" {
 		legacyGrant = anyTenant

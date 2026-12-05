@@ -108,6 +108,9 @@ func TestSQLBudget(t *testing.T) {
 		body         any
 		budget       limits
 	}{
+		// Both pages need one journal query in addition to the shared request work.
+		{"GET", "audit-events?limit=10", nil, limits{8, 8, 8}},
+		{"GET", "audit-events?groupBy=conversation&limit=10", nil, limits{8, 8, 8}},
 		{"GET", "virtual-servers/chat", nil, limits{10, 10, 10}},
 		{"GET", "upstreams/crm", nil, limits{17, 19, 17}},
 		{"GET", "me/permissions", nil, limits{5, 5, 5}},

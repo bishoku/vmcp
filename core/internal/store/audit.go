@@ -2,14 +2,18 @@ package store
 
 import (
 	"context"
-	"github.com/bishoku/vmcp/core/internal/correlation"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bishoku/vmcp/core/internal/authz"
+	"github.com/bishoku/vmcp/core/internal/correlation"
 )
 
 // AuditEvent is the API read model of an audit row.
 type AuditEvent struct {
+	// Used only for the independent policy checks and redaction in the API.
+	Access authz.AuditPayload `json:"-"`
 	correlation.IDs
 	Mode                 string  `json:"auditMode"`
 	PolicyRevision       int64   `json:"policyRevision"`
@@ -64,7 +68,13 @@ type AuditFilter struct {
 // ListAudit returns events newest first.
 func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEvent, bool, error) {
 	where, args := auditWhere(ctx, f, false)
-	q := `SELECT tenant_id,event_id::text,operation_id::text,request_id::text,trace_id,schema_version,actor_type,actor_id,issuer,action,target,config_revision,stage,id, ts, virtual_server, agent_key, client_ip, method, subject, tool, upstream, status, reason, duration_ms, redactions,audit_mode,policy_revision,scope,boundary,direction,parent_operation_id::text,payload_state,payload_original_bytes,payload_stored_bytes,payload_redactions,conversation_id,root_conversation_id,turn_id,conversation_group_id,correlation_status FROM audit_events`
+	q := `SELECT tenant_id,event_id::text,operation_id::text,request_id::text,trace_id,
+ schema_version,actor_type,actor_id,issuer,action,target,config_revision,stage,id,ts,
+ virtual_server,agent_key,client_ip,method,subject,tool,upstream,status,reason,
+ duration_ms,redactions,audit_mode,policy_revision,scope,boundary,direction,
+ parent_operation_id::text,payload_state,payload_original_bytes,payload_stored_bytes,
+ payload_redactions,conversation_id,root_conversation_id,turn_id,conversation_group_id,
+ correlation_status,access_class,` + auditDomainsSQL + ` FROM audit_events`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -78,9 +88,21 @@ func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEv
 	out := []AuditEvent{}
 	for rows.Next() {
 		var e AuditEvent
-		if err := rows.Scan(&e.TenantID, &e.EventID, &e.OperationID, &e.RequestID, &e.TraceID, &e.SchemaVersion, &e.ActorType, &e.ActorID, &e.Issuer, &e.Action, &e.Target, &e.Revision, &e.Stage, &e.ID, &e.Time, &e.VirtualServer, &e.AgentKey, &e.ClientIP, &e.Method, &e.Subject, &e.Tool, &e.Upstream, &e.Status, &e.Reason, &e.DurationMS, &e.Redactions, &e.Mode, &e.PolicyRevision, &e.Scope, &e.Boundary, &e.Direction, &e.ParentOperationID, &e.PayloadState, &e.PayloadOriginalBytes, &e.PayloadStoredBytes, &e.PayloadRedactions, &e.ConversationID, &e.RootConversationID, &e.TurnID, &e.ConversationGroupID, &e.CorrelationStatus); err != nil {
+		if err := rows.Scan(
+			&e.TenantID, &e.EventID, &e.OperationID, &e.RequestID, &e.TraceID,
+			&e.SchemaVersion, &e.ActorType, &e.ActorID, &e.Issuer, &e.Action, &e.Target, &e.Revision, &e.Stage, &e.ID, &e.Time,
+			&e.VirtualServer, &e.AgentKey, &e.ClientIP, &e.Method, &e.Subject, &e.Tool, &e.Upstream, &e.Status, &e.Reason,
+			&e.DurationMS, &e.Redactions, &e.Mode, &e.PolicyRevision, &e.Scope, &e.Boundary, &e.Direction,
+			&e.ParentOperationID, &e.PayloadState, &e.PayloadOriginalBytes, &e.PayloadStoredBytes,
+			&e.PayloadRedactions, &e.ConversationID, &e.RootConversationID, &e.TurnID, &e.ConversationGroupID,
+			&e.CorrelationStatus, &e.Access.Classification, &e.Access.Domains,
+		); err != nil {
 			return nil, false, err
 		}
+		e.Access.Tenant = e.TenantID
+		e.Access.Direction = e.Direction
+		e.Access.CaptureScope = e.Scope
+		e.Access.DeniedDiagnostics = e.Scope == "omni_diagnostics"
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -93,9 +115,20 @@ func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEv
 	return out, more, nil
 }
 
+// Expose the two disjoint partial indexes to the planner. The lifecycle
+// index remains unique. Repeated mutations and standalone facts use the
+// smaller non-unique index. Neither branch can match a null operation ID.
+const operationEvents = `(
+ SELECT event_id,operation_id,parent_operation_id,tenant_id,scope FROM audit_events
+ WHERE operation_id IS NOT NULL AND stage IN ('admission','outcome')
+ UNION ALL
+ SELECT event_id,operation_id,parent_operation_id,tenant_id,scope FROM audit_events
+ WHERE operation_id IS NOT NULL AND stage NOT IN ('admission','outcome')
+)`
+
 func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, queryArgs) {
 	var args queryArgs
-	where := []string{"tenant_id=vmcp_tenant_id()"}
+	where := []string{"tenant_id=(SELECT vmcp_tenant_id())"}
 	if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
 		where = append(where, args.auditPermissionSQL(p.policy, p.who, "audit.events.read"))
 		if f.ActorID != "" || f.Subject != "" || f.AgentKey != "" {
@@ -111,15 +144,23 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 	// Classify the whole call by its recorded origin. Upstream attempts inherit
 	// membership through an explicit parent operation, never a shared trace ID
 	// or virtual-server name (administrative routes can carry those too).
+	// Keep parent lookups correlated (OFFSET 0). Otherwise even a ten-row
+	// page can build a hash of every matching parent in the journal.
+	const parent = `SELECT 1 FROM ` + operationEvents + ` parent
+ WHERE parent.operation_id=audit_events.parent_operation_id
+   AND parent.tenant_id=audit_events.tenant_id AND `
 	switch f.Activity {
 	case "virtual":
-		where = append(where, `(scope='virtual' OR (scope='upstream' AND EXISTS(SELECT 1 FROM audit_events parent WHERE parent.operation_id=audit_events.parent_operation_id AND parent.scope='virtual')))`)
+		where = append(where, `(scope='virtual' OR (scope='upstream' AND EXISTS(`+parent+`parent.scope='virtual' OFFSET 0)))`)
 	case "control":
-		where = append(where, `(scope IN ('control','reads') OR (scope='upstream' AND EXISTS(SELECT 1 FROM audit_events parent WHERE parent.operation_id=audit_events.parent_operation_id AND parent.scope IN ('control','reads'))))`)
+		where = append(where, `(scope IN ('control','reads') OR (scope='upstream' AND EXISTS(`+parent+`parent.scope IN ('control','reads') OFFSET 0)))`)
 	case "system":
 		where = append(where, `scope='system'`)
 	case "omni":
-		where = append(where, `(scope IN ('omni','omni_diagnostics','omni_embedding','omni_rerank') OR EXISTS(SELECT 1 FROM audit_events parent WHERE parent.operation_id=audit_events.parent_operation_id AND (parent.scope='omni' OR (parent.scope='virtual' AND EXISTS(SELECT 1 FROM audit_events root WHERE root.operation_id=parent.parent_operation_id AND root.scope='omni')))))`)
+		where = append(where, `(scope IN ('omni','omni_diagnostics','omni_embedding','omni_rerank')
+ OR EXISTS(`+parent+`(parent.scope='omni' OR (parent.scope='virtual' AND EXISTS(
+ SELECT 1 FROM `+operationEvents+` root WHERE root.operation_id=parent.parent_operation_id
+ AND root.tenant_id=parent.tenant_id AND root.scope='omni' OFFSET 0))) OFFSET 0))`)
 	case "upstream":
 		where = append(where, `scope='upstream'`)
 	}
@@ -128,22 +169,26 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 		if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
 			outcomeScope = " AND (" + args.auditPermissionSQLFor(p.policy, p.who, "audit.events.read", "o") + ")"
 		}
-		where = append(where, `stage='admission' AND NOT EXISTS(SELECT 1 FROM audit_events o WHERE o.operation_id=audit_events.operation_id AND o.stage='outcome'`+outcomeScope+`)`)
+		where = append(where, `stage='admission' AND NOT EXISTS(SELECT 1 FROM audit_events o WHERE o.operation_id=audit_events.operation_id AND o.tenant_id=audit_events.tenant_id AND o.stage='outcome'`+outcomeScope+`)`)
 	}
 	for column, value := range map[string]string{"conversation_id": f.ConversationID, "root_conversation_id": f.RootConversationID, "turn_id": f.TurnID, "conversation_group_id": f.ConversationGroupID} {
 		if value != "" {
 			add(column+" = ?", value)
 		}
 	}
-	for column, value := range map[string]string{"stage": f.Stage, "operation_id": f.OperationID, "request_id": f.RequestID, "actor_id": f.ActorID} {
+	if f.OperationID != "" {
+		where = append(where, `event_id IN (WITH RECURSIVE linked(id) AS (
+ SELECT `+args.bind(f.OperationID)+`::uuid
+ UNION
+ SELECT e.operation_id FROM audit_events e JOIN linked l ON e.parent_operation_id=l.id
+ WHERE e.operation_id IS NOT NULL AND e.tenant_id=(SELECT vmcp_tenant_id())
+ ) SELECT matched.event_id FROM linked l CROSS JOIN LATERAL (
+   SELECT e.event_id FROM `+operationEvents+` e WHERE e.operation_id=l.id OFFSET 0
+ ) matched)`)
+	}
+	for column, value := range map[string]string{"stage": f.Stage, "request_id": f.RequestID, "actor_id": f.ActorID} {
 		if value != "" {
-			if column == "operation_id" {
-				args = append(args, value)
-				n := strconv.Itoa(len(args))
-				where = append(where, "operation_id IN (WITH RECURSIVE linked(id) AS (SELECT $"+n+"::uuid UNION SELECT e.operation_id FROM audit_events e JOIN linked l ON e.parent_operation_id=l.id WHERE e.operation_id IS NOT NULL) SELECT id FROM linked)")
-			} else {
-				add(column+" = ?", value)
-			}
+			add(column+" = ?", value)
 		}
 	}
 	if f.VirtualServer != "" {
@@ -196,13 +241,48 @@ func (t *Tx) ListAuditConversations(ctx context.Context, f AuditFilter, limit in
 	if p, ok := ctx.Value(auditPolicyKey{}).(auditPolicy); ok {
 		actor = `CASE WHEN bool_and(` + args.auditPermissionSQL(p.policy, p.who, "audit.identities.read") + `) THEN max(actor_id) ELSE '' END`
 	}
-	q := `SELECT conversation_group_id,max(COALESCE(NULLIF(root_conversation_id,''),conversation_id)),` + actor + `,min(ts),max(ts),max(id),count(*),count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL),count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL AND stage='outcome' AND status IN ('error','tool_error','denied')),count(DISTINCT conversation_id) FILTER(WHERE conversation_id<>'') FROM audit_events WHERE ` + strings.Join(where, " AND ") + ` GROUP BY tenant_id,conversation_group_id`
+	// Only the newest matching, visible event represents a group. Apply the
+	// cursor to those heads, never to the history used for totals or identity
+	// redaction. Inline the same visibility predicate at all three lookups.
+	// Keep the head comparison outside the lateral lookup (OFFSET 0) so
+	// PostgreSQL can memoize the newest ID by group, independent of candidate ID.
+	cursor := ""
 	if f.BeforeID > 0 {
-		args = append(args, f.BeforeID)
-		q += " HAVING max(id)<$" + strconv.Itoa(len(args))
+		cursor = " WHERE candidate.id < " + args.bind(f.BeforeID)
 	}
-	args = append(args, limit+1)
-	q += " ORDER BY max(id) DESC LIMIT $" + strconv.Itoa(len(args))
+	pageSize := args.bind(limit + 1)
+	q := `WITH visible AS NOT MATERIALIZED (
+ SELECT id,event_id,tenant_id,access_class,conversation_group_id,root_conversation_id,
+        conversation_id,actor_id,ts,operation_id,parent_operation_id,stage,status
+ FROM audit_events WHERE ` + strings.Join(where, " AND ") + `
+), candidates AS (
+ SELECT candidate.conversation_group_id, candidate.id, latest.id AS latest_id
+ FROM visible candidate
+ CROSS JOIN LATERAL (
+   SELECT newest.id FROM visible newest
+   WHERE newest.conversation_group_id=candidate.conversation_group_id
+   ORDER BY newest.id DESC LIMIT 1
+ ) latest
+ ` + cursor + `
+ ORDER BY candidate.id DESC OFFSET 0
+), heads AS (
+ -- The candidate itself is visible, so latest_id cannot be smaller.
+ -- Testing for no newer ID avoids the very low equality selectivity
+ -- estimate that can trigger expensive JIT compilation for small pages.
+ SELECT conversation_group_id,id FROM candidates WHERE latest_id <= id
+ ORDER BY id DESC LIMIT ` + pageSize + `
+)
+SELECT summary.* FROM heads CROSS JOIN LATERAL (
+ SELECT conversation_group_id,max(COALESCE(NULLIF(root_conversation_id,''),conversation_id)),
+        ` + actor + `,min(ts),max(ts),max(id),count(*),
+        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL),
+        count(DISTINCT operation_id) FILTER(WHERE parent_operation_id IS NULL
+          AND stage='outcome' AND status IN ('error','tool_error','denied')),
+        count(DISTINCT conversation_id) FILTER(WHERE conversation_id<>'')
+ FROM visible audit_events
+ WHERE conversation_group_id=heads.conversation_group_id
+ GROUP BY tenant_id,conversation_group_id
+) summary ORDER BY heads.id DESC`
 	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err

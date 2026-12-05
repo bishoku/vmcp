@@ -58,7 +58,7 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 		t.Fatal("filter after pagination", page)
 	}
 	first := items[0].(map[string]any)
-	for _, key := range []string{"actorId", "issuer", "agentKey", "subject", "clientIp", "reason", "target"} {
+	for _, key := range []string{"Access", "access", "Domains", "domains", "actorId", "issuer", "agentKey", "subject", "clientIp", "reason", "target"} {
 		if _, exists := first[key]; exists {
 			t.Fatal("sensitive metadata delivered", key, first)
 		}
