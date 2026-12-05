@@ -273,41 +273,62 @@ func TestAuthorizationChangeDuringDialPreventsToolDispatch(t *testing.T) {
 }
 
 func TestAuthorizationChangeStopsIdempotentRetry(t *testing.T) {
-	r := newRig(t)
-	provider := &checkedSnapshot{}
-	original := r.handler.Snap.Snapshot()
-	provider.snap.Store(original)
-	r.handler.Snap = provider
-	var calls atomic.Int32
-	fake := &fakeUpstream{name: "retrying"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		b, _ := io.ReadAll(req.Body)
-		req.Body = io.NopCloser(strings.NewReader(string(b)))
-		var msg mcp.Message
-		_ = json.Unmarshal(b, &msg)
-		if msg.Method == mcp.MethodToolsCall {
-			calls.Add(1)
-			next := *original
-			next.Revision++
-			provider.snap.Store(&next)
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = conn.Close()
+	for _, mode := range []string{"revision", "remote termination"} {
+		t.Run(mode, func(t *testing.T) {
+			r := newRig(t)
+			sessions := newMemorySessions()
+			if mode == "remote termination" {
+				r.handler.Sessions.Store = sessions
 			}
-			return
-		}
-		fake.ServeHTTP(w, req)
-	}))
-	defer server.Close()
-	original.Upstreams["u-gh"] = config.Upstream{ID: "u-gh", URL: server.URL}
-	vs := original.VirtualServers["support"]
-	vs.Tools[0].Tool.Annotations = json.RawMessage(`{"idempotentHint":true}`)
-	original.InvocationSecurity.Upstreams = map[string]invocation.UpstreamPolicy{"u-gh": {Rule: invocation.Rule{Retry: "once"}}}
-	original.VirtualServers["support"] = vs
-	sid := r.initialize(t)
-	resp, _ := r.rpc(t, "support", sid, mcp.MethodToolsCall, mcp.CallToolParams{Name: "github__create_issue", Arguments: json.RawMessage(`{}`)})
-	if resp.StatusCode != 409 || calls.Load() != 1 {
-		t.Fatalf("unauthorized retry: status=%d calls=%d", resp.StatusCode, calls.Load())
+			var sessionID atomic.Value
+
+			provider := &checkedSnapshot{}
+			original := r.handler.Snap.Snapshot()
+			provider.snap.Store(original)
+			r.handler.Snap = provider
+			var calls atomic.Int32
+			fake := &fakeUpstream{name: "retrying"}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				b, _ := io.ReadAll(req.Body)
+				req.Body = io.NopCloser(strings.NewReader(string(b)))
+				var msg mcp.Message
+				_ = json.Unmarshal(b, &msg)
+				if msg.Method == mcp.MethodToolsCall {
+					calls.Add(1)
+					if mode == "remote termination" {
+						if err := sessions.Delete(req.Context(), sessionID.Load().(string)); err != nil {
+							t.Error(err)
+						}
+					} else {
+						next := *original
+						next.Revision++
+						provider.snap.Store(&next)
+					}
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				fake.ServeHTTP(w, req)
+			}))
+			defer server.Close()
+			original.Upstreams["u-gh"] = config.Upstream{ID: "u-gh", URL: server.URL}
+			vs := original.VirtualServers["support"]
+			vs.Tools[0].Tool.Annotations = json.RawMessage(`{"idempotentHint":true}`)
+			original.InvocationSecurity.Upstreams = map[string]invocation.UpstreamPolicy{"u-gh": {Rule: invocation.Rule{Retry: "once"}}}
+			original.VirtualServers["support"] = vs
+			sid := r.initialize(t)
+			sessionID.Store(sid)
+			resp, _ := r.rpc(t, "support", sid, mcp.MethodToolsCall, mcp.CallToolParams{Name: "github__create_issue", Arguments: json.RawMessage(`{}`)})
+			want := 409
+			if mode == "remote termination" {
+				want = 404
+			}
+			if resp.StatusCode != want || calls.Load() != 1 {
+				t.Fatalf("unauthorized retry: status=%d calls=%d", resp.StatusCode, calls.Load())
+			}
+		})
 	}
 }
 

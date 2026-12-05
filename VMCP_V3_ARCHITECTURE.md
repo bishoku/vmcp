@@ -280,38 +280,40 @@ yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
 
 ## Composite REST öncesi önerilen sıra
 
-Bu bölüm tasarım önerisidir. Aktif ürün yolu virtual server üzerinden
+P0 mevcut çağrı yoluna uygulandı. P1 tasarım önerisidir. Aktif ürün yolu virtual server üzerinden
 `tools/call` olarak kalır. Bir kez çözülen dış tool kendi izinli REST
 bağımlılıklarını aynı çağrı içinde kullanır. Yeni giriş kanalı, dahili HTTP
 döngüsü veya alt operasyonları agent kataloğuna ekleme gereği yoktur.
 
-### P0 — Mevcut çağrı yolunu paralel kullanıma hazırla
+### P0 — Yetki, oturum ve hedef hazırlığı
 
-1. **Yetki kararı ve yanıt yazımı.** [HTTP](core/internal/virtual/handler.go),
-   SSE ve Omni kontrolleri ile [step-up](core/internal/virtual/invocation_security.go)
-   bugün yanıt yazabiliyor. Doğrulama sonucu durum kodu, güvenli hata ve
-   gerekiyorsa challenge taşısın. Yanıtı yalnızca giriş katmanı yazsın.
-   Mevcut protokol davranışını, onay bağlamını ve audit sonucunu testlerle
-   koru. Paralel retler tek dış yanıt üretmeli.
-2. **Yetki tazeliği ve SQL bütçesi.** Snapshot geçerliliğini ve revizyonu
-   dispatch öncesinde, token beklemesi sonrasında da denetle. Aynı istekte
-   eşzamanlı oturum doğrulamalarını birleştir. Mevcut 50 ms pencereyi
-   uzatma. İptal, süre dolumu, revizyon değişimi ve geçersiz kılma sırasında
-   eski doğrulama sonucunu yeniden kullanma. PostgreSQL oturumunda pencere
-   geçince yeniden okuma gerekebilir. Uzun zincirlerde sabit sıfır ek SQL
-   istenirse önce oturum iptalinin yayılım garantisi ayrıca tasarlanmalı.
-3. **Hedefe özel REST hazırlığı.** [runREST](core/internal/virtual/rest_execution.go)
-   ve [ExecuteOperation](core/internal/restapi/execute.go) korunsun.
-   Caller metadata, header eşleme, kimlik, timeout ve sağlayıcı bağlamını
-   her hedef için orijinal güvenilir girdiden ayrı hazırla. Üst çağrının
-   dinamik header veya onayını başka hedefe taşıma. Projeksiyon sonrası
-   değeri MCP biçimine çevirmeden kullan. Girdi ve çıktı maskelemesinin
-   nerede uygulandığını açık tut. İki paralel hedefte veri karışmasını,
-   iptali ve yetki kaybından sonra yeni HTTP isteği çıkmadığını test et.
+1. [Dispatch kontrolü](core/internal/virtual/dispatch.go) ve
+   [çağrı politikası](core/internal/virtual/invocation_security.go) ret
+   kararını çağırana döndürüyor. HTTP, SSE ve Omni yürütme kodu aynı
+   yanıta paralel yazmıyor. OAuth challenge ve MCP hata bilgisi korunuyor.
+   Onaylanan kural yürütmede tekrar kullanılıyor.
+2. PostgreSQL oturumu her yeni istekte okunuyor. Tek istekte başarılı
+   oturum doğrulaması en fazla **5 saniye** paylaşılıyor. Başka düğümde
+   kapatılan oturum devam eden istekte bu süre boyunca geçerli görünebilir.
+   Yerel silme, snapshot tazeliği, revizyon, anahtar ve token süresi ile
+   step-up bu pencereye bağlı değil. MCP bağlantı kurulumu ve tekrar deneme
+   yeni kontrol gerektiriyor. JWT iptal kontrolünün kısa penceresi 50 ms.
+   [Yetki tutarlılığı](docs/AUTHORIZATION_CONSISTENCY.md) ayrıntıları içeriyor.
+3. [Hedef hazırlığı](core/internal/virtual/target.go) her hedefin metadata
+   ve header seçimini orijinal girdiden yapıyor. Onay ve iletim aynı seçimi
+   kullanıyor. Hedef çağrısı üst süre sınırına ve iptaline uyuyor.
+   [runREST](core/internal/virtual/rest_execution.go) sağlayıcıyı hedef
+   üzerinden belirliyor. Kimlik doğrulanmış çağırandan geliyor. Mevcut PII
+   kontrolleri tool sınırında kalıyor. Plugin'e aktarılacak ara değerlerin
+   ayrıca denetlenmesi P1 kapsamında.
 
-Her adımda doğrudan REST için mevcut SQL bütçesi, hata yanıtları, breaker,
-audit ve oturum testleri korunur. Paralel ve gecikmeli senaryolarda oturum
-okumalarını, yetki okumalarını ve zorunlu audit yazımlarını ayrı say.
+[SQL bütçe testi](core/internal/e2e/tool_sql_test.go) normal REST ve MCP
+çağrılarında mevcut sınırları koruyor. Isınmış agent key çağrısında relax
+için ön planda oturumlu 1, stateless 0 SQL var. Arka plan audit yazımları
+ayrı. Strict REST metadata için 3/2, içerik açıkken 5/4 SQL ölçüldü.
+Uzun çağrılarda süre dolumu, yeniden bağlantı, tekrar deneme ve JWT iptal
+sorguları ek okuma gerektirebilir. Bu sayılar composite alt adımlarının
+kalıcı audit maliyetini kapsamıyor.
 
 ### P1 — Plugin öncesi sözleşme ve küçük doğrulama
 

@@ -31,3 +31,15 @@ func TestCallerMetaPreservesProgressAndIsolatesRequests(t *testing.T) {
 		t.Fatal("parent context mutated")
 	}
 }
+
+func TestSwitchTargetReplacesCallerMeta(t *testing.T) {
+	ctx := WithRelay(t.Context(), Relay{Meta: json.RawMessage(`{"progressToken":"gateway"}`)})
+	first := WithCallerMeta(ctx, json.RawMessage(`{"private/context":{"secret":"one"}}`))
+	second := WithCallerMeta(first, json.RawMessage(`{"other/context":{},"progressToken":"spoof"}`))
+	if got := string(relayFrom(second).Meta); got != `{"other/context":{},"progressToken":"gateway"}` {
+		t.Fatal(got)
+	}
+	if got := string(relayFrom(WithCallerMeta(first, nil)).Meta); got != `{"progressToken":"gateway"}` {
+		t.Fatal(got)
+	}
+}

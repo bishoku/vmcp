@@ -110,3 +110,60 @@ func TestRESTTransportFailureNeverEntersMCPRetry(t *testing.T) {
 		t.Fatal("transport failures did not open the breaker")
 	}
 }
+
+// Advance only the request's session clock while the real OAuth client waits.
+// The second guard must notice policy changes even inside the session window.
+func TestRESTDispatchAfterTokenWait(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		wait         time.Duration
+		loads, calls int32
+	}{
+		{"warm", time.Second, 0, 1}, {"revision", time.Second, 0, 0}, {"terminated", 5 * time.Second, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, g, sessions, h, sid := sessionGuardFixture(t)
+			start := time.Now()
+			var elapsed atomic.Int64
+			g.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+			g.sessionAt = start
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/token" {
+					switch tc.name {
+					case "revision":
+						h.Snap.(*checkedSnapshot).snap.Store(&config.Snapshot{Revision: 2})
+					case "terminated":
+						if err := sessions.Delete(ctx, sid); err != nil {
+							t.Error(err)
+						}
+					}
+					elapsed.Store(int64(tc.wait))
+					_, _ = w.Write([]byte(`{"access_token":"fixture","token_type":"Bearer","expires_in":3600}`))
+					return
+				}
+				calls.Add(1)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+			compiled, err := restapi.Compile(srv.URL, restapi.Config{
+				Auth:              restapi.Auth{Type: "oauth2", TokenURL: srv.URL + "/token", ClientID: t.Name(), ClientSecret: "fixture", TokenAuthMethod: "client_secret_basic"},
+				AllowInsecureHTTP: true, TimeoutSeconds: 3, Operations: []restapi.Operation{{Name: "read", Enabled: true, Method: "GET", Path: "/read"}},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			up := config.Upstream{ID: "target", Slug: "target", Kind: "rest", URL: srv.URL, REST: compiled}
+			err = h.runREST(ctx, up, "read", json.RawMessage(`{}`), restapi.Identity{}, func(result restapi.OperationResult) error {
+				if result.IsError() {
+					t.Error("unexpected tool failure")
+				}
+				return nil
+			})
+			if (tc.calls == 1 && err != nil) || (tc.calls == 0 && !errors.Is(err, errAuthorizationChanged)) || calls.Load() != tc.calls || sessions.loads.Load() != tc.loads || elapsed.Load() == 0 {
+				t.Fatalf("err=%v calls=%d session reads=%d", err, calls.Load(), sessions.loads.Load())
+			}
+		})
+	}
+}

@@ -217,11 +217,16 @@ func (h *Handler) omniTarget(w http.ResponseWriter, r *http.Request) (omniInput,
 
 // Public access is a DP decision; the private bridge secret cannot grant publication.
 func (h *Handler) authenticateOmni(auth *Handler, w http.ResponseWriter, r *http.Request, v config.VirtualServer, snap *config.Snapshot) (Owner, bool) {
+	owner, d := h.verifyOmni(auth, r, v, snap)
+	return respondOwner(w, owner, d)
+}
+
+func (h *Handler) verifyOmni(auth *Handler, r *http.Request, v config.VirtualServer, snap *config.Snapshot) (Owner, *denial) {
 	public := h.OmniAllowAnonymous && v.OmniEnabled && !v.AuthRequired
 	if public && r.Header.Get("Authorization") == "" {
-		return Owner{Mode: "anonymous"}, true
+		return Owner{Mode: "anonymous"}, nil
 	}
-	return auth.authenticateRuntime(w, r, v, snap, !public)
+	return auth.verifyCredential(r, v, snap, !public, false)
 }
 
 func (h *Handler) omniSchema(w http.ResponseWriter, r *http.Request) {
@@ -267,21 +272,19 @@ func (h *Handler) omniInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = context.WithValue(ctx, omniContextKey{}, true)
 	ctx = context.WithValue(ctx, authorizationGuardKey{}, func(c context.Context) error {
-		current, ok := h.requestSnapshot(w, r.WithContext(c))
-		if !ok {
-			return errAuthorizationChanged
+		current, d := h.dispatchSnapshot(snap.Revision)
+		if d != nil {
+			return d
 		}
-		if current.Revision != snap.Revision {
-			http.Error(w, "configuration changed; retry", 409)
-			return errAuthorizationChanged
-		}
-		verified, ok := h.authenticateOmni(h, w, r.WithContext(c), v, current)
-		if !ok {
-			return errAuthorizationChanged
+		verified, d := h.verifyOmni(h, r.WithContext(c), v, current)
+		if d != nil {
+			return d
 		}
 		if verified != owner {
-			http.Error(w, "authorization changed", 403)
-			return errAuthorizationChanged
+			return rejectDispatch(403, "authorization changed")
+		}
+		if _, d = h.dispatchSnapshot(snap.Revision); d != nil {
+			return d
 		}
 		return nil
 	})

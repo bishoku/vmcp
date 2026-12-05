@@ -115,8 +115,6 @@ func (s *Session) conn(upstreamID string) *upstreamConn {
 	return uc
 }
 
-type dialHookKey struct{}
-
 // client returns the initialized upstream client, creating it on first use.
 func (s *Session) client(ctx context.Context, up config.Upstream) (upstream.Conn, func(), error) {
 	uc := s.conn(up.ID)
@@ -160,10 +158,10 @@ func (s *Session) client(ctx context.Context, up config.Upstream) (upstream.Conn
 		}
 	}
 	if uc.current == nil {
-		if onDial, ok := ctx.Value(dialHookKey{}).(func()); ok {
-			onDial()
-		}
 		c, err := dial(ctx, up, s.preferences, candidates)
+		// Invalidate after the wait so a concurrent check during the dial
+		// cannot satisfy the post-connect authorization check.
+		invalidateDispatch(ctx)
 		if err != nil {
 			return nil, nil, err
 		}

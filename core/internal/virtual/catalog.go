@@ -262,11 +262,12 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 		}
 	}
 	raw, _ := json.Marshal(params)
-	if !h.enforceInvocation(ctx, w, msg, snap, vs, sess.owner, object.UpstreamID, "", raw, params["_meta"]) {
+	rule, decisionErr := h.decideInvocation(ctx, msg, snap, vs, sess.owner, object.UpstreamID, "", raw, params["_meta"], nil)
+	if decisionErr != nil {
+		writeDenial(w, decisionErr)
 		return
 	}
-	rule, _ := snap.InvocationSecurity.Effective(object.UpstreamID, "")
-	ctx = invocationGuard(ctx, w, msg, rule)
+	ctx = invocationGuard(ctx, msg, rule)
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	ev := audit.Event{RequestID: telemetry.RequestID(ctx), Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method, ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: msg.Method, Target: vs.Slug, Upstream: up.Slug, TraceID: audit.TraceFrom(ctx)}
@@ -342,6 +343,10 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 		}
 	} else {
 		h.record(ctx, ev)
+	}
+	if errors.Is(err, errAuthorizationChanged) {
+		writeDenial(w, err)
+		return
 	}
 	if err != nil {
 		fail(mcp.CodeInternalError, "catalog operation failed or content cannot be inspected")

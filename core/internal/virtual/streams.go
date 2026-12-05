@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
@@ -124,7 +124,8 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 			}
 		}()
 		recorder := newCapture()
-		guarded := h.authorizationContext(ctx, recorder, r.WithContext(ctx), snap, vs, sess.owner)
+		// The request guard survives detachment and never captures the HTTP writer.
+		guarded := ctx
 		var incoming mcp.CallToolParams
 		_ = json.Unmarshal(msg.Params, &incoming)
 		var meta map[string]json.RawMessage
@@ -236,46 +237,6 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 		w.Header().Set("X-Request-Id", op.ID)
 	}
 	h.serveStream(w, r, sess, op.Stream, 0, true)
-}
-
-func (h *Handler) authorizationContext(ctx context.Context, w http.ResponseWriter, r *http.Request, snap *config.Snapshot, vs config.VirtualServer, owner Owner) context.Context {
-	var lastVerified atomic.Int64
-	lastVerified.Store(time.Now().UnixNano())
-	ctx = context.WithValue(ctx, dialHookKey{}, func() {
-		lastVerified.Store(0)
-	})
-	return context.WithValue(ctx, authorizationGuardKey{}, func(dispatchCtx context.Context) error {
-		request := r.WithContext(dispatchCtx)
-		current, ok := h.requestSnapshot(w, request)
-		if !ok {
-			return errAuthorizationChanged
-		}
-		if current.Revision != snap.Revision {
-			http.Error(w, "configuration changed; retry", 409)
-			return errAuthorizationChanged
-		}
-		sid := r.Header.Get("Mcp-Session-Id")
-		if sid != "" && h.Sessions.Store == nil {
-			if live := h.Sessions.Get(sid); live == nil || live.owner != owner {
-				http.Error(w, "session unavailable", 503)
-				return errAuthorizationChanged
-			}
-		}
-		if last := lastVerified.Load(); last > 0 && time.Since(time.Unix(0, last)) < 50*time.Millisecond {
-			return nil
-		}
-		verified, ok := h.authenticate(w, request, vs, current)
-		if !ok || verified != owner {
-			return errAuthorizationChanged
-		}
-		live, err := h.Sessions.Resolve(dispatchCtx, sid)
-		if err != nil || live == nil || live.owner != owner {
-			http.Error(w, "session unavailable", 503)
-			return errAuthorizationChanged
-		}
-		lastVerified.Store(time.Now().UnixNano())
-		return nil
-	})
 }
 
 func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {

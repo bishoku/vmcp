@@ -23,17 +23,16 @@ type retryInvocationKey struct{}
 // InvocationOperationKey is client metadata, not an authorization credential.
 const InvocationOperationKey = "io.vmcp/operationId"
 
-func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, snap *config.Snapshot, vs config.VirtualServer, owner Owner, upstream, tool string, raw, meta json.RawMessage, executionContext ...any) bool {
+func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *config.Snapshot, vs config.VirtualServer, owner Owner, upstream, tool string, raw, meta json.RawMessage, target *targetContext) (invocation.Rule, error) {
 	rule, err := snap.InvocationSecurity.Effective(upstream, tool)
-	deny := func(status int, reason string, data any) bool {
+	deny := func(status int, reason string, data any) *denial {
 		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: owner.Issuer, Subject: owner.Subject, Status: "denied", Reason: reason})
 		response := mcp.NewErrorResponse(msg.ID, -32004, reason)
 		response.Error.Data, _ = json.Marshal(data)
-		writeMessage(w, status, response)
-		return false
+		return &denial{status: status, message: reason, rpc: response}
 	}
 	if err != nil {
-		return deny(403, "invalid invocation policy", nil)
+		return invocation.Rule{}, deny(403, "invalid invocation policy", nil)
 	}
 	id, _ := ctx.Value(assuranceKey{}).(invocation.Identity)
 	if id.Mode == "" {
@@ -41,41 +40,47 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 	}
 	protected := rule.StepUp != nil || len(rule.ApprovalServices) > 0 || (rule.Identity != nil && rule.Identity.Source == "caller_context")
 	if !protected {
-		return true
+		return rule, nil
 	}
 	if rule.Identity == nil {
-		return deny(403, "identity source required", nil)
+		return invocation.Rule{}, deny(403, "identity source required", nil)
 	}
 	external := rule.Identity.Source == "caller_context"
 	if !external && (id.Mode != "oauth" || id.Subject == "") {
-		return deny(403, "user authentication required", nil)
+		return invocation.Rule{}, deny(403, "user authentication required", nil)
 	}
 	if !external && rule.StepUp != nil && !rule.StepUp.Satisfied(id, time.Now()) {
 		if owner.Mode != "oauth" {
-			return deny(403, "user authentication required", nil)
+			return invocation.Rule{}, deny(403, "user authentication required", nil)
 		}
-		w.Header().Set("WWW-Authenticate", rule.StepUp.Challenge())
-		return deny(401, "insufficient_user_authentication", rule.StepUp)
+		d := deny(401, "insufficient_user_authentication", rule.StepUp)
+		d.challenge = rule.StepUp.Challenge()
+		return invocation.Rule{}, d
 	}
 	if len(rule.ApprovalServices) == 0 && !external {
-		return true
+		return rule, nil
 	}
 	if external && owner.Mode != "agent-key" && owner.Mode != "oauth" {
-		return deny(403, "application authentication required", nil)
+		return invocation.Rule{}, deny(403, "application authentication required", nil)
 	}
 	var metadata map[string]json.RawMessage
 	_ = json.Unmarshal(meta, &metadata)
 	var operation string
 	_ = json.Unmarshal(metadata[InvocationOperationKey], &operation)
 	if !audit.ValidID(operation) {
-		return deny(200, "operation ID required", map[string]any{"metadataKey": InvocationOperationKey, "notExecuted": true})
+		return invocation.Rule{}, deny(200, "operation ID required", map[string]any{"metadataKey": InvocationOperationKey, "notExecuted": true})
 	}
 	digest, details, err := invocation.Content(raw, rule.ShareFields)
 	if err != nil {
-		return deny(200, "invalid invocation content", nil)
+		return invocation.Rule{}, deny(200, "invalid invocation content", nil)
 	}
-	if len(executionContext) > 0 {
-		bound, _ := json.Marshal([]any{digest, executionContext})
+	if target != nil {
+		// Preserve the approval digest wire format for existing tools.
+		executionContext := []any{target.meta, target.headers}
+		bound, err := json.Marshal([]any{digest, executionContext})
+		if err != nil {
+			return invocation.Rule{}, deny(200, "invalid invocation context", nil)
+		}
 		sum := sha256.Sum256(bound)
 		digest = hex.EncodeToString(sum[:])
 	}
@@ -84,21 +89,28 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 	if external {
 		up, ok := snap.Upstreams[upstream]
 		if !ok || up.CallerContext == nil || !up.CallerContext.Enabled {
-			return deny(403, "caller context not configured", nil)
+			return invocation.Rule{}, deny(403, "caller context not configured", nil)
 		}
-		selected, _, e := up.CallerContext.Prepare(meta, up.Kind)
-		if e != nil {
-			return deny(403, "invalid caller context", nil)
+		var selected json.RawMessage
+		if target != nil {
+			selected = target.meta
+		} else {
+			// Catalog calls have no prepared tool target.
+			var e error
+			selected, _, e = up.CallerContext.Prepare(meta, up.Kind)
+			if e != nil {
+				return invocation.Rule{}, deny(403, "invalid caller context", nil)
+			}
 		}
 		var namespaces map[string]map[string]string
 		if json.Unmarshal(selected, &namespaces) != nil {
-			return deny(403, "caller context required", nil)
+			return invocation.Rule{}, deny(403, "caller context required", nil)
 		}
 		req.CallerContext = map[string]string{}
 		for _, field := range rule.Identity.Fields {
 			value := namespaces[up.CallerContext.MetaKey][field]
 			if value == "" {
-				return deny(403, "required identity context missing", nil)
+				return invocation.Rule{}, deny(403, "required identity context missing", nil)
 			}
 			req.CallerContext[field] = value
 		}
@@ -116,7 +128,7 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 
 		svc, ok := snap.InvocationSecurity.Service(upstream, name)
 		if !ok {
-			return deny(503, "approval service unavailable", nil)
+			return invocation.Rule{}, deny(503, "approval service unavailable", nil)
 		}
 		req.Requirements.Approval = slices.Contains(rule.ApprovalServices, name)
 		serviceRequest := req
@@ -125,33 +137,33 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 		}
 		d, e := invocation.Call(ctx, svc, serviceRequest)
 		if e != nil {
-			return deny(503, "approval service unavailable", nil)
+			return invocation.Rule{}, deny(503, "approval service unavailable", nil)
 		}
 		if d.Status != "allowed" {
-			return deny(200, d.Status, map[string]any{"service": name, "decision": d, "operationId": operation, "notExecuted": true})
+			return invocation.Rule{}, deny(200, d.Status, map[string]any{"service": name, "decision": d, "operationId": operation, "notExecuted": true})
 		}
 		if external && name == rule.Identity.Service {
 			if d.VerifiedUser == nil || d.VerifiedUser.Subject == "" || d.VerifiedUser.Issuer == "" {
-				return deny(403, "identity service did not verify a user", nil)
+				return invocation.Rule{}, deny(403, "identity service did not verify a user", nil)
 			}
 			req.User = d.VerifiedUser
 			if rule.StepUp != nil && !externalAssurance(*rule.StepUp, *req.User) {
-				return deny(403, "identity service assurance insufficient", nil)
+				return invocation.Rule{}, deny(403, "identity service assurance insufficient", nil)
 			}
 		}
 	}
-	if checkAuthorization(ctx) != nil {
-		return false
+	if err := checkAuthorization(ctx); err != nil {
+		return invocation.Rule{}, err
 	}
 	// Reservation is permanent: ambiguous dispatches must be reconciled, never
 	// silently re-executed. A new operation requires a new human approval.
 	binding, _ := json.Marshal(req)
 	sum := sha256.Sum256(binding)
 	if h.ReserveInvocation == nil {
-		return deny(503, "invocation replay protection unavailable", nil)
+		return invocation.Rule{}, deny(503, "invocation replay protection unavailable", nil)
 	}
 	if err := h.ReserveInvocation(ctx, operation, hex.EncodeToString(sum[:])); err != nil {
-		return deny(409, "operation already dispatched or unavailable", map[string]any{"operationId": operation})
+		return invocation.Rule{}, deny(409, "operation already dispatched or unavailable", map[string]any{"operationId": operation})
 	}
 	req.Phase = "consume"
 	for _, name := range services {
@@ -163,19 +175,19 @@ func (h *Handler) enforceInvocation(ctx context.Context, w http.ResponseWriter, 
 		svc, _ := snap.InvocationSecurity.Service(upstream, name) // All services were resolved during check.
 		d, e := invocation.Call(ctx, svc, serviceRequest)
 		if e != nil || d.Status != "allowed" {
-			return deny(403, "approval consumption failed", nil)
+			return invocation.Rule{}, deny(403, "approval consumption failed", nil)
 		}
 		if external && name == rule.Identity.Service && (d.VerifiedUser == nil || d.VerifiedUser.Subject != req.User.Subject || d.VerifiedUser.Issuer != req.User.Issuer || (rule.StepUp != nil && !externalAssurance(*rule.StepUp, *d.VerifiedUser))) {
-			return deny(403, "verified user changed before execution", nil)
+			return invocation.Rule{}, deny(403, "verified user changed before execution", nil)
 		}
 		h.record(ctx, audit.Event{Access: snap.ConsumerAudit(vs), Time: time.Now().UTC(), Revision: snap.Revision, VirtualServer: vs.Slug, Method: msg.Method, Tool: tool, ActorType: owner.Mode, ActorID: owner.CredentialID, Issuer: req.User.Issuer, Subject: req.User.Subject, Status: "ok", Reason: fmt.Sprintf("invocation approval service=%s approval=%s operation=%s policy=%d", name, d.ApprovalID, operation, snap.InvocationSecurity.Revision)})
 	}
-	return true
+	return rule, nil
 }
 
 // Keep assurance freshness live while connecting to an upstream. A cached JWT
 // signature or a long-running initialization must not extend the MFA window.
-func invocationGuard(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, rule invocation.Rule) context.Context {
+func invocationGuard(ctx context.Context, msg *mcp.Message, rule invocation.Rule) context.Context {
 	if rule.StepUp == nil || rule.Identity == nil || rule.Identity.Source != "oauth_subject" {
 		return ctx
 	}
@@ -188,11 +200,9 @@ func invocationGuard(ctx context.Context, w http.ResponseWriter, msg *mcp.Messag
 			}
 		}
 		if !rule.StepUp.Satisfied(id, time.Now()) {
-			w.Header().Set("WWW-Authenticate", rule.StepUp.Challenge())
 			response := mcp.NewErrorResponse(msg.ID, -32004, "insufficient_user_authentication")
 			response.Error.Data, _ = json.Marshal(rule.StepUp)
-			writeMessage(w, 401, response)
-			return errAuthorizationChanged
+			return &denial{status: 401, message: "insufficient_user_authentication", challenge: rule.StepUp.Challenge(), rpc: response}
 		}
 		return nil
 	})

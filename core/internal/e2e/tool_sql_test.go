@@ -26,7 +26,7 @@ type budgetSnapshot struct{ s *config.Snapshot }
 func (b budgetSnapshot) Snapshot() *config.Snapshot                    { return b.s }
 func (b budgetSnapshot) AuthorizedSnapshot() (*config.Snapshot, error) { return b.s, nil }
 
-// Slow requests can legitimately refresh authorization after the 50 ms
+// Slow requests can legitimately refresh the session after the five-second
 // freshness window. Count actual session reads so only those reads can be
 // charged separately, never arbitrary extra queries on a slow CI worker.
 type budgetSessions struct {
@@ -176,7 +176,7 @@ func TestToolCallSQLBudget(t *testing.T) {
 					invoke()
 					sql, acquires := queries.queries.Load()-q, pool.Stat().AcquireCount()-a
 					var refresh int64
-					if profile.modern == "0" && time.Since(start) >= 50*time.Millisecond {
+					if profile.modern == "0" && time.Since(start) >= 5*time.Second {
 						refresh = max(0, tracked.loads.Load()-loads-1)
 					}
 					t.Logf("%s SQL=%d acquires=%d session refreshes=%d", tc.name, sql, acquires, refresh)

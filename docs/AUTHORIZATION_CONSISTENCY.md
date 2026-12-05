@@ -12,7 +12,22 @@ A revocation normally propagates via notifications or polling. Under notificatio
 
 ## Session ownership and authoritative termination
 
-Every shared-session request queries PostgreSQL, even when the node already holds the session and upstream connections. There is **no positive cache lease** for session validity. Pool acquisition and store operations have a five-second timeout, further bounded by the caller's deadline. Database read failures return 503; the local cache never supplies authorization fallback. Use the writable primary or an equivalently consistent endpoint, not an asynchronously replicated read endpoint.
+Every shared-session request queries PostgreSQL, even when the node already holds the session and upstream connections. Successful checks are never shared across incoming requests. Pool acquisition and store operations have a five-second timeout, further bounded by the caller's deadline. Database read failures return 503; the local cache never supplies authorization fallback. Use the writable primary or an equivalently consistent endpoint, not an asynchronously replicated read endpoint.
+
+Within one admitted virtual tool request, including its detached SSE work,
+parallel dispatch checks share a successful PostgreSQL session lookup for
+up to **five seconds** from the start of the read. A remote DELETE can
+therefore take that long to affect further dispatches in the same request.
+Local removal is checked on every dispatch. Opening an MCP connection or
+retrying forces revalidation. A refresh in progress cannot override that
+invalidation. Waiting callers can cancel independently.
+
+This window covers only session existence and ownership. Each dispatch
+still checks the confirmed snapshot and its revision. Agent key expiry,
+verified token expiry and OAuth step-up remain local checks. The short
+interval for repeated JWT revocation checks within a virtual request
+remains 50 ms. Omni retains its own credential checks. The SSE delivery
+poll and reconnect checks are independent of the dispatch window.
 
 Ownership is persisted as authentication mode, principal, immutable key/binding ID, and, for OAuth, verified issuer and subject. Two subjects sharing a binding cannot use each other's sessions. A new token for the same identity can resume the session. Changing authentication mode or deleting/recreating a key or binding with the same slug requires a new session. Credentials, expiry, grants and IP restrictions are checked again on each request.
 
@@ -30,6 +45,11 @@ A call dispatched before a revocation, credential rotation or DELETE may finish 
 
 ## Upgrade and rollback
 
+Use the [fresh installation procedure](Deployment.md#v3-installation-boundary).
+The historical upgrade notes below apply only to v2.
+
+### Historical v2 upgrade and rollback
+
 Migration `00017_session_ownership.sql` adds ownership and termination columns. Existing sessions receive `owner_mode='legacy'`: their original OAuth subject cannot be recovered safely, so current nodes reject them and clients must initialize new sessions. Upgrade tests preserve the old lifecycle fields; rollback drops the new fields and does not preserve tombstones or identity ownership enforcement.
 
 Drain all old data-plane binaries, apply migrations through the control plane, then replace all data-plane nodes before restoring traffic. Mixed versions cannot enforce this contract because old binaries ignore ownership and tombstones. Treat rollback as a coordinated maintenance operation: drain traffic, discard existing session rows, and reconnect clients before restoring traffic. Back up configuration and secrets before schema changes.
@@ -38,6 +58,7 @@ Drain all old data-plane binaries, apply migrations through the control plane, t
 
 - `core/internal/snapshot/freshness_test.go`: unchanged confirmations, database failure, decryption/load failure, observed revision rollback, exact expiry, slow-query timing and recovery.
 - `core/internal/snapshot/syncer_test.go`: real PostgreSQL ciphertext corruption expires authorization and repair restores it.
+- `core/internal/virtual/dispatch_test.go` covers concurrent checks, invalidation during refresh, cancellation, expiry and JWT revocation.
 - `core/internal/virtual/consistency_test.go`: warm-cache store failures and termination, visible DELETE failure, all-method stale rejection, generation coverage, leased-client retirement and configuration change during upstream initialization without tool dispatch.
 - `core/internal/e2e/consistency_test.go`: independent nodes with warm caches, key revocation, grant changes, endpoint/header rotation, immediate cross-node termination, persisted OAuth ownership, subject/issuer isolation and replacement binding identity.
 - `core/internal/store/migrations_test.go`: upgrade and rollback from schemas 15 and 16, with explicit legacy ownership defaults.

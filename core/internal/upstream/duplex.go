@@ -153,20 +153,27 @@ func SetLoggingLevel(ctx context.Context, c Conn, level string) error {
 // WithCallerMeta preserves gateway-owned progress correlation while adding only
 // the selected upstream's namespaced caller context. It never mutates a client.
 func WithCallerMeta(ctx context.Context, selected json.RawMessage) context.Context {
-	if len(selected) == 0 {
+	relay := relayFrom(ctx)
+	if len(selected) == 0 && len(relay.Meta) == 0 {
 		return ctx
 	}
-	relay := relayFrom(ctx)
-	meta := map[string]json.RawMessage{}
-	_ = json.Unmarshal(relay.Meta, &meta)
-	if meta == nil {
-		meta = map[string]json.RawMessage{}
+	// Only the gateway's progress token survives a switch of target.
+	var previous struct {
+		Progress json.RawMessage `json:"progressToken"`
 	}
+	_ = json.Unmarshal(relay.Meta, &previous)
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(selected, &fields)
-	for k, v := range fields {
-		meta[k] = v
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
 	}
-	relay.Meta, _ = json.Marshal(meta)
+	delete(fields, "progressToken")
+	if len(previous.Progress) > 0 {
+		fields["progressToken"] = previous.Progress
+	}
+	relay.Meta = nil
+	if len(fields) > 0 {
+		relay.Meta, _ = json.Marshal(fields)
+	}
 	return WithRelay(ctx, relay)
 }
