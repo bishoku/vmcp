@@ -2,7 +2,13 @@ import type { InvocationRule } from '../api'
 import { DetailRow } from '../connections/ServerPanels'
 import { identityLabels, retrySummary } from './policy'
 
-export default function PolicySummary({ rule }: { rule: InvocationRule }) {
+export default function PolicySummary({
+  rule,
+  inheritsREST,
+}: {
+  rule: InvocationRule
+  inheritsREST?: boolean
+}) {
   return (
     <dl className="divide-y divide-line">
       <DetailRow label="User identity">
@@ -20,7 +26,11 @@ export default function PolicySummary({ rule }: { rule: InvocationRule }) {
       </DetailRow>
       <DetailRow label="Automatic retry">{retrySummary(rule)}</DetailRow>
       <DetailRow label="Read-only classification">
-        {rule.readOnly ? 'Operator classified read-only' : 'Not classified read-only'}
+        {inheritsREST && rule.readOnly === undefined
+          ? 'Use saved REST operation'
+          : rule.readOnly
+            ? 'Operator classified read-only'
+            : 'Not classified read-only'}
       </DetailRow>
       {!!rule.identity?.fields?.length && (
         <DetailRow label="Caller context fields">{rule.identity.fields.join(', ')}</DetailRow>

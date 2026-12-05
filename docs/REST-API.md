@@ -138,7 +138,8 @@ provider approval is required. A tenant-visible plugin used by a team inherits
 the team's narrower reach. Existing virtual server publication rules still apply.
 
 Use original operation names. The operation must be an enabled GET,
-explicitly read-only in both REST and invocation policy, with no identity,
+marked read-only on the REST operation. Invocation security inherits this setting.
+An effective false override excludes the operation. Targets must have no identity,
 step-up or approval requirement. Saving performs no outbound requests.
 
 The stored target ID, ownership epoch, revisions and contract digests support

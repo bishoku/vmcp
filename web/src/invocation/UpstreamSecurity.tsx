@@ -45,10 +45,12 @@ export function ToolInvocationPolicy({ name }: { name: string }) {
 }
 
 export default function UpstreamSecurity({
+  rest,
   slug,
   version,
   children,
 }: {
+  rest?: import('../api').RESTConfig
   slug: string
   version: number
   children: ReactNode
@@ -60,6 +62,7 @@ export default function UpstreamSecurity({
   ])
   return (
     <Editor
+      restReadOnly={rest ? new Map(rest.operations.map((op) => [op.name, op.readOnly])) : undefined}
       slug={slug}
       path={path}
       version={version}
@@ -76,6 +79,7 @@ function toolRule(policy: UpstreamInvocationPolicy, name: string): InvocationRul
 }
 
 function Editor({
+  restReadOnly,
   slug,
   path,
   version,
@@ -86,6 +90,7 @@ function Editor({
   slug: string
   path: string
   version: number
+  restReadOnly?: ReadonlyMap<string, boolean>
   readable: boolean
   writable: boolean
   children: ReactNode
@@ -204,7 +209,7 @@ function Editor({
     if (!saved || (!saved.tools.includes(name) && !toolRule(policy, name))) return null
     const specific = toolRule(policy, name)
     const inCatalog = saved.tools.includes(name)
-    const effective = effectivePolicy(policy, specific)
+    const effective = effectivePolicy(policy, specific, restReadOnly?.get(name))
     return (
       <div className="space-y-2">
         <h4 className="text-sm font-medium">Effective invocation policy</h4>
@@ -255,8 +260,12 @@ function Editor({
   const affected =
     saved && dirty
       ? saved.tools.flatMap((name) => {
-          const before = effectivePolicy(saved.policy, toolRule(saved.policy, name)).rule
-          const next = effectivePolicy(policy, toolRule(policy, name))
+          const before = effectivePolicy(
+            saved.policy,
+            toolRule(saved.policy, name),
+            restReadOnly?.get(name),
+          ).rule
+          const next = effectivePolicy(policy, toolRule(policy, name), restReadOnly?.get(name))
           const after = next.rule
           const recipients = referencedServices([after])
           return next.error ||
@@ -363,7 +372,10 @@ function Editor({
                   }
                 >
                   <div className="panel-body space-y-3">
-                    <PolicySummary rule={effectivePolicy(policy).rule} />
+                    <PolicySummary
+                      inheritsREST={!!restReadOnly}
+                      rule={effectivePolicy(policy).rule}
+                    />
                     {editable && defaultConfigured && (
                       <Button
                         variant="danger-outline"
@@ -486,6 +498,7 @@ function Editor({
                 )}
                 {editable && target !== undefined && (
                   <RuleEditor
+                    restReadOnly={restReadOnly}
                     key={target ?? ''}
                     doc={{ ...saved, policy }}
                     tool={target}

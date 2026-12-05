@@ -20,7 +20,7 @@ func compositeREST(a *api, team string) {
 	path := "/api/v1/upstreams/source/invocation-security"
 	old := a.want("GET", path, nil, 200)
 	read := map[string]any{"readOnly": true}
-	a.want("PUT", path, map[string]any{"upstreamId": old["upstreamId"], "revision": old["revision"], "policy": map[string]any{"tools": map[string]any{"first": read, "second": read, "unsafe": read}}}, 200)
+	a.want("PUT", path, map[string]any{"upstreamId": old["upstreamId"], "revision": old["revision"], "policy": map[string]any{"tools": map[string]any{"unclassified": map[string]bool{"readOnly": false}, "unsafe": read}}}, 200)
 }
 
 func draft(id string) store.CompositeDefinition {

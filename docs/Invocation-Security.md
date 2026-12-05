@@ -408,7 +408,9 @@ the draft and require explicit reconciliation.
   verification bound calls remain non-replayable. A hint from the upstream is not
   authorization. No idempotency-key guarantee is implied.
 - `readOnly`: boolean operator classification for virtual-server `read_only`
-  filters. Absent inherits, then defaults to false. An explicit tool false removes
+  filters. Tool rules override upstream rules. When both are absent, REST uses the saved
+  operation flag and other tools default to false. Composite targets additionally
+  require the REST flag itself. An explicit tool false removes
   an inherited classification. This setting never enables retry by itself.
 
 The existing upstream-scoped PUT document, global admin configuration and GitOps

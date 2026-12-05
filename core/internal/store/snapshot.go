@@ -351,7 +351,11 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 			rows.Close()
 			return nil, ruleErr
 		}
-		allowed, reason := policies[slug].Decide(tool.Name, plan.Rule.ReadOnly)
+		readOnly := plan.Rule.ReadOnly
+		if up.Kind == "rest" && up.REST != nil {
+			readOnly = up.REST.Operations[name].EffectiveReadOnly(readOnly)
+		}
+		allowed, reason := policies[slug].Decide(tool.Name, readOnly)
 		if allowed && !ownership.allowTool(slug, upID, grant) {
 			allowed = false
 			reason = "upstream owner approval required"

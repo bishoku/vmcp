@@ -12,7 +12,7 @@ import (
 func Allowed(op *restapi.PreparedOperation, plan invocation.Plan) bool {
 	r := plan.Rule
 	return op != nil && op.Definition.Enabled && op.Definition.Method == http.MethodGet && op.Definition.ReadOnly &&
-		r.ReadOnly != nil && *r.ReadOnly && r.Identity == nil && r.StepUp == nil && len(r.ApprovalServices) == 0
+		*op.EffectiveReadOnly(r.ReadOnly) && r.Identity == nil && r.StepUp == nil && len(r.ApprovalServices) == 0
 }
 
 // InScope uses stable team IDs. A composite without an owner team is tenant-wide.

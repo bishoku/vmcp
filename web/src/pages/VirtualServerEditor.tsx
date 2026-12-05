@@ -939,8 +939,9 @@ export default function VirtualServerEditor({
                             </label>
                             <p className="mt-1 text-xs text-ink-muted">
                               Read-only lets through only tools classified as read-only by an
-                              operator in the upstream invocation policy. Upstream hints alone do
-                              not grant access.
+                              operator. REST operations inherit their saved classification unless
+                              overridden in invocation security. Upstream hints alone do not grant
+                              access.
                             </p>
                           </div>
                         </ServerPanel>
@@ -1232,7 +1233,8 @@ function Row({
         </div>
         {mode === 'read_only' && (
           <p className="text-xs text-ink-muted">
-            Requires an operator read-only classification in the upstream invocation policy.
+            Uses the tool rule, then the upstream rule, then the saved REST operation
+            classification.
             {readOnlyHint ? ' The upstream also advertises a read-only hint.' : ''}
           </p>
         )}

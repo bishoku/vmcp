@@ -77,8 +77,8 @@ func TestCompositePods(t *testing.T) {
 	policy := func(allow bool) {
 		current := a.want("GET", security, nil, 200)
 		rules := map[string]any{}
-		if allow {
-			rules["tools"] = map[string]any{"first": map[string]bool{"readOnly": true}}
+		if !allow {
+			rules["tools"] = map[string]any{"first": map[string]bool{"readOnly": false}}
 		}
 		a.want("PUT", security, map[string]any{"upstreamId": current["upstreamId"], "revision": current["revision"], "policy": rules}, 200)
 	}

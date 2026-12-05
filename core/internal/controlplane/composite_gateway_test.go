@@ -113,7 +113,6 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 		"responseSchema":     map[string]any{"type": "object", "properties": map[string]any{"account": str, "private": str}},
 		"responseFieldPaths": [][]string{{"account"}},
 	}}
-	rules := map[string]any{"first": map[string]bool{"readOnly": true}}
 	bindings := []store.CompositeBinding{{Dependency: "customer", Upstream: "source", Operation: "first"}}
 	for _, name := range []string{"orders", "payments", "risk"} {
 		typ := "integer"
@@ -123,7 +122,6 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 		ops = append(ops, map[string]any{"name": name, "method": "GET", "path": "/" + name, "enabled": true, "readOnly": true,
 			"parameters":     query("account"),
 			"responseSchema": map[string]string{"type": typ}})
-		rules[name] = map[string]bool{"readOnly": true}
 		bindings = append(bindings, store.CompositeBinding{Dependency: name, Upstream: "source", Operation: name})
 	}
 	provider := map[string]any{"slug": "source", "name": "Source", "kind": "rest", "url": source.URL, "rest": map[string]any{"operations": ops}}
@@ -131,9 +129,6 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 		provider["tls"] = map[string]any{"caPem": ca.caPEM}
 	}
 	a.want("POST", "/api/v1/upstreams", provider, 201)
-	security := "/api/v1/upstreams/source/invocation-security"
-	old := a.want("GET", security, nil, 200)
-	a.want("PUT", security, map[string]any{"upstreamId": old["upstreamId"], "revision": old["revision"], "policy": map[string]any{"tools": rules}}, 200)
 	v := upload(t, a, token, tenantUpload, raw, 201)
 	cfg := v.Configuration
 	cfg.Settings.TimeoutMS = 20000

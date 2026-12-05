@@ -279,6 +279,11 @@ export default function RESTOperationEditor({
               checked={operation.readOnly}
               onChange={(event) => set({ readOnly: event.target.checked })}
             />
+            <p className="text-xs text-ink-muted">
+              Sets the default for read-only filters. Composite dependencies require this setting
+              and an effective read-only classification. Invocation security can override the
+              default.
+            </p>
           </div>
         </div>
         <section

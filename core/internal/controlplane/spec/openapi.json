@@ -6777,7 +6777,7 @@
           },
           "readOnly": {
             "type": "boolean",
-            "description": "Operator classification for read-only tool filters, independent of retry. Absent inherits the upstream setting, default false. Does not prevent an upstream from writing; constrain its credentials."
+            "description": "Operator classification for read-only tool filters, independent of retry. Tool overrides upstream. If both are absent, use the saved REST operation flag or default to false for other tools. Does not prevent an upstream from writing; constrain its credentials."
           },
           "identity": {
             "type": "object",

@@ -475,3 +475,11 @@ func (c Config) MockOperations() []mockupstream.Operation {
 	}
 	return out
 }
+
+// EffectiveReadOnly resolves the operator classification without trusting discovery hints.
+func (op *PreparedOperation) EffectiveReadOnly(override *bool) *bool {
+	if override != nil || op == nil {
+		return override
+	}
+	return &op.Definition.ReadOnly
+}

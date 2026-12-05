@@ -30,7 +30,7 @@ func TestSinglePublication(t *testing.T) {
 	for _, tc := range []string{
 		"ok", "strict", "relax", "capture", "audit failure",
 		"missing source", "missing target", "other team", "other revision", "other digest", "other server", "old snapshot", "changed binding", "other tenant", "wrong name",
-		"no policy", "write", "post", "protected", "bad response", "revoked", "contract drift",
+		"policy veto", "write", "post", "protected", "bad response", "revoked", "contract drift",
 		"masked child", "masked argument", "masked output", "missing output schema",
 		"quota", "audit quota", "no limiter", "deadline", "input budget", "reply budget", "output budget",
 	} {
@@ -88,8 +88,8 @@ func TestSinglePublication(t *testing.T) {
 			s.VirtualServers["support"] = config.VirtualServer{Slug: "support", PII: mask, Tools: []config.VirtualTool{{UpstreamID: "p", UpstreamName: "overview", Tool: mcp.Tool{Name: "summary", OutputSchema: output, InputSchema: json.RawMessage(`{"type":"object"}`)}}}}
 			ro := true
 			rule := invocation.Rule{ReadOnly: &ro}
-			if tc == "no policy" {
-				rule.ReadOnly = nil
+			if tc == "policy veto" {
+				rule.ReadOnly = new(false)
 			}
 			if tc == "protected" {
 				rule.Identity = &invocation.IdentityPolicy{Source: "oauth_subject"}
@@ -173,7 +173,7 @@ func TestSinglePublication(t *testing.T) {
 			prepErr := h.composite.prepare(s, "summary")
 			invalid := false
 			switch tc {
-			case "missing source", "missing target", "other team", "other revision", "other digest", "other server", "other tenant", "no policy", "write", "post", "protected", "contract drift", "missing output schema":
+			case "missing source", "missing target", "other team", "other revision", "other digest", "other server", "other tenant", "policy veto", "write", "post", "protected", "contract drift", "missing output schema":
 				invalid = true
 			}
 			if (prepErr != nil) != invalid {

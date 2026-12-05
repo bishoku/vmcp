@@ -201,3 +201,23 @@ func TestCompositeSnapshotOwnerApprovalAndTransfer(t *testing.T) {
 	a.want("PATCH", "/api/v1/upstreams/source", map[string]any{"ownerTeam": "crm"}, 200)
 	check(false, "composite dependency requires review")
 }
+
+func TestRESTReadOnlySnapshot(t *testing.T) {
+	a := setup(t)
+	compositeREST(a, "")
+	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "vs", "name": "VS", "tools": []map[string]string{
+		{"upstream": "source", "tool": "first", "alias": "inherited"},
+		{"upstream": "source", "tool": "unclassified", "alias": "denied"},
+	}}, 201)
+	if _, err := a.pool.Exec(t.Context(), `UPDATE virtual_servers SET tool_policy='{"default":"read_only"}' WHERE slug='vs'`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.LoadSnapshotForRuntime(t.Context(), a.pool, a.control.Store.Box, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.VirtualServers["vs"]
+	if len(v.Tools) != 1 || v.Tools[0].Tool.Name != "inherited" || v.Blocked["denied"] == "" {
+		t.Fatalf("unexpected REST classification: %v", v.Blocked)
+	}
+}

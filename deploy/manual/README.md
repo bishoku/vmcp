@@ -46,10 +46,10 @@ Her REST upstream için aşağıdaki adımları uygula.
 2. İki operasyonu da seç. İsimleri ve query parametrelerini koru. Her operasyonu
    etkinleştir ve **Read-only operation** kutusunu işaretle. İçe aktarma GET
    işlemlerinde bile bu kararı otomatik vermiyor. Yanıtı yeniden şekillendirme.
-3. Upstream'i kaydet. **Invocation security** ayarlarında **Read-only classification**
-   değerini **Classify as read-only** yap. Bu iki örnek servisin tamamı salt
-   okunur olduğundan upstream varsayılanında uygulayabilirsin. Tool bazında
-   aksi yönde bir kural bırakma. Ek kimlik veya onay koşulu ekleme.
+3. **Invocation security** altında ikinci bir işaretleme gerekmez. Tool kuralı
+   upstream kuralından önce gelir. İkisi de boşsa REST seçimi geçerlidir.
+   Etkin kural **Not read-only** ise veya kimlik, ek doğrulama ya da onay
+   gerekiyorsa operasyon listelenmez.
 4. Kaydet ve upstream'in etkin olduğunu doğrula. Composite eşlemesine geçmeden
    önce bu işlemleri tamamla. Sağlayıcı revizyonu sonradan değişirse eşlemeleri
    tekrar inceleyip kaydetmen gerekebilir.

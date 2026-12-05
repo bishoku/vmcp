@@ -281,8 +281,9 @@ export function CompositeEditor({
               <h2 className="font-semibold">Tools and dependencies</h2>
               <p className="text-sm">
                 Bind every dependency, including conditional calls. Only accessible GET operations
-                marked read-only in both REST and invocation policy are eligible. Operations
-                requiring identity, step-up or approval are excluded.
+                marked read-only on the REST operation are eligible. An effective Not read-only
+                override excludes the operation. Operations requiring identity, step-up or approval
+                are excluded.
               </p>
               {!targets.length && <p role="status">No eligible REST operations in this scope.</p>}
             </div>

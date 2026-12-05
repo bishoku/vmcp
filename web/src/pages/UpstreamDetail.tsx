@@ -113,7 +113,7 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
   ) : (
     <UpstreamEditProvider key={slug}>
       <div className="page-layout">
-        <UpstreamSecurity slug={slug} version={upstream!.version}>
+        <UpstreamSecurity rest={upstream!.rest} slug={slug} version={upstream!.version}>
           {form}
         </UpstreamSecurity>
         {upstream?.kind === 'rest' && <RESTQuotaPanel key={revision} slug={slug} />}
