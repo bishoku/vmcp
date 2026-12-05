@@ -1,6 +1,6 @@
 # vMCP v3 mimari tasarımı ve geliştirme planı
 
-**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5 başladı. İlk referans `e492bec` (P2-A).
+**Durum** — Faz 4 mevcut kapsamıyla kapandı. Faz 5’in kalan işleri sürüm öncesine ertelendi. Güncel çalışma Composite REST hazırlığı. İlk referans `e492bec` (P2-A).
 [Yazıcı karşılaştırması](benchmark/audit/PHASE3_COMPARISON.md) ve
 [okuma ölçümleri](benchmark/audit/PHASE4.md) ayrı yükleri kapsıyor.
 
@@ -18,7 +18,7 @@ Faz 2 bağımsız [ilk kurulum şeması](core/migrations/v3/00001_v3.sql) ile ba
 
 Bir tool çağrısının beklediği veritabanı işini azaltırken hangi işlemin, kimin adına, hangi yetki ve konfigürasyonla kabul edildiğini ve nasıl sonuçlandığını kanıtlayabilmeliyiz. Operatör bir kesintiden sonra sonucu bilinmeyen işlemleri bulabilmeli. Geçmiş erişim sınırları ekip değişikliklerinden etkilenmemeli.
 
-Öneri PostgreSQL üzerinde yalnızca ekleme yapılan bir audit günlüğü, toplu kalıcı yazım ve ayrı okuma modelleridir. Major sürüm veri modelini değiştirmeye izin verir. Mevcut güvenlik garantileri ve geçmiş kanıtlar geçişin kabul koşullarıdır. Composite REST sonraki bir özelliktir. Agent erişimi virtual server üzerinden devam eder.
+Öneri PostgreSQL üzerinde yalnızca ekleme yapılan bir audit günlüğü, toplu kalıcı yazım ve ayrı okuma modelleridir. Major sürüm veri modelini değiştirmeye izin verir. Mevcut güvenlik garantileri ve geçmiş kanıtlar geçişin kabul koşullarıdır. Composite REST hazırlığı ayrı bir çalışma alanıdır. Agent erişimi virtual server üzerinden devam eder.
 
 ## Neden değiştiriyoruz?
 
@@ -123,7 +123,7 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | 2. Temiz kurulum ve journal | Şema, yazıcı ve okuma yetkisi prototipi. Replay, tenant izolasyonu, erişim transferi, şifreleme ve crash testleri geçmeden varsayılan yapılmaz. |
 | 3. Sıcak yol | Aynı güvenlik sınırında atomik batch, havuz ve backpressure. Eşdeğerliği kanıtlanan yazımlar gruplanır. Faz 1 ile aynı yükte karşılaştırılır. |
 | 4. Okuma ve işletim | Audit ekranları, arama, korelasyon, export, makbuzlar, legal hold, retention, anahtar rotasyonu ve PostgreSQL yedeğinden dönüş. İlave ölçümler ve harici arşiv tatbikatı aşağıdaki backlog’da. |
-| 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
+| 5. Temiz kurulum ve trafik geçişi (sürüm öncesi backlog) | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
 | 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
 ## Faz 3 ilerlemesi
@@ -262,7 +262,7 @@ aynı senaryoda doğruluyor. PostgreSQL yedeği teslim durumunu da içeriyor.
 
 ### Faz 4 backlog
 
-Bu işler Faz 5’e geçişi engellemiyor. Faz 6 sürüm değerlendirmesinde
+Bu işler Composite REST hazırlığını engellemiyor. Faz 6 sürüm değerlendirmesinde
 yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
 
 - [ ] **B4.1 — Büyük günlüklerde sorgu maliyeti.** Hedef hacimde eksik
@@ -278,7 +278,67 @@ yük ve kurtarma sonuçlarını yeniden gözden geçireceğiz.
   kaybını ve dönüş süresini önceden belirlenen hedeflerle karşılaştır.
   PostgreSQL yedek testi bu senaryoyu kapsamıyor.
 
-## Faz 5 ilerlemesi
+## Composite REST öncesi önerilen sıra
+
+Bu bölüm tasarım önerisidir. Aktif ürün yolu virtual server üzerinden
+`tools/call` olarak kalır. Bir kez çözülen dış tool kendi izinli REST
+bağımlılıklarını aynı çağrı içinde kullanır. Yeni giriş kanalı, dahili HTTP
+döngüsü veya alt operasyonları agent kataloğuna ekleme gereği yoktur.
+
+### P0 — Mevcut çağrı yolunu paralel kullanıma hazırla
+
+1. **Yetki kararı ve yanıt yazımı.** [HTTP](core/internal/virtual/handler.go),
+   SSE ve Omni kontrolleri ile [step-up](core/internal/virtual/invocation_security.go)
+   bugün yanıt yazabiliyor. Doğrulama sonucu durum kodu, güvenli hata ve
+   gerekiyorsa challenge taşısın. Yanıtı yalnızca giriş katmanı yazsın.
+   Mevcut protokol davranışını, onay bağlamını ve audit sonucunu testlerle
+   koru. Paralel retler tek dış yanıt üretmeli.
+2. **Yetki tazeliği ve SQL bütçesi.** Snapshot geçerliliğini ve revizyonu
+   dispatch öncesinde, token beklemesi sonrasında da denetle. Aynı istekte
+   eşzamanlı oturum doğrulamalarını birleştir. Mevcut 50 ms pencereyi
+   uzatma. İptal, süre dolumu, revizyon değişimi ve geçersiz kılma sırasında
+   eski doğrulama sonucunu yeniden kullanma. PostgreSQL oturumunda pencere
+   geçince yeniden okuma gerekebilir. Uzun zincirlerde sabit sıfır ek SQL
+   istenirse önce oturum iptalinin yayılım garantisi ayrıca tasarlanmalı.
+3. **Hedefe özel REST hazırlığı.** [runREST](core/internal/virtual/rest_execution.go)
+   ve [ExecuteOperation](core/internal/restapi/execute.go) korunsun.
+   Caller metadata, header eşleme, kimlik, timeout ve sağlayıcı bağlamını
+   her hedef için orijinal güvenilir girdiden ayrı hazırla. Üst çağrının
+   dinamik header veya onayını başka hedefe taşıma. Projeksiyon sonrası
+   değeri MCP biçimine çevirmeden kullan. Girdi ve çıktı maskelemesinin
+   nerede uygulandığını açık tut. İki paralel hedefte veri karışmasını,
+   iptali ve yetki kaybından sonra yeni HTTP isteği çıkmadığını test et.
+
+Her adımda doğrudan REST için mevcut SQL bütçesi, hata yanıtları, breaker,
+audit ve oturum testleri korunur. Paralel ve gecikmeli senaryolarda oturum
+okumalarını, yetki okumalarını ve zorunlu audit yazımlarını ayrı say.
+
+### P1 — Plugin öncesi sözleşme ve küçük doğrulama
+
+- Snapshot hazırlanırken izinli bağımlılığı upstream kimliği, operasyon adı
+  ve beklenen girdi/projeksiyon sözleşmesiyle çöz. Şema veya yetki değişince
+  eski bağlamayı sessizce kullanma. Gizli ayar içeren REST kaynak hash'ini
+  yayınlanabilir sözleşme kimliği olarak kullanma.
+- Yayınlanan üst tool yetkisi, hedef sahibinin açık kullanım izni ve hedefin
+  çağrı politikası birlikte gerekli. İlk sürümde açıkça salt okunur REST
+  operasyonlarıyla sınırla. Etkileşimli alt onay isteyen hedefi reddet.
+  İzinli alan aktarımını iki hedef arasında da denetle. Plugin URL, ham
+  kimlik bilgisi ya da serbest header seçemez.
+- [Observe](core/internal/audit/runtime.go) bugün upstream içerik yakalama
+  kapalıyken alt olay üretmiyor. Composite adımının metadata kaydını içerikten
+  bağımsız tanımla. Üst işlem, adım, gerçek sağlayıcı ve sonuç ilişkilensin.
+  Aynı HTTP denemesini iki kez yazma. Strict kalıcılık maliyetini açıkça ölç.
+  Relax altında içerik atlandığında neden görünür kalsın. Normal REST için
+  yeni zorunlu kayıt ekleme.
+- Sadece testte iki sahte hedefle sıralı, paralel ve koşullu akış çalıştır.
+  Toplam süre, çağrı sayısı, eşzamanlılık ve veri boyutunu sınırla. Güvenlik
+  ihlali zorunlu duruş olsun. Bu deney için üretimde ikinci bir motor açma.
+
+WASM/ABI, SDK, imzalı paket dağıtımı, digest sabitleme, iptal, yeni upstream
+türü ve yönetim ekranları özellik geliştirmesine aittir. Bu hazırlık tek
+başına v3.0.0 için plugin yayın taahhüdü oluşturmaz.
+
+## Faz 5 backlog — Sürüm öncesi trafik geçişi
 
 [Kurulum komutunu](core/cmd/migrate/main_test.go) boş PostgreSQL 17
 veritabanında sınadık. Aynı hedefte tekrar kurulum başarılı oldu. Yanlış
@@ -286,10 +346,16 @@ tenant ile deneme reddedildi. İki durumda da tenant kimliği ve örnek audit
 kaydı korundu. Tam ve kısmi v2 kurulumlarını reddetme ve başarısız kurulumu
 yeniden deneme dahil seçili testler iki kez `-race` ile geçti.
 
-Sırada [trafik geçişi](docs/Deployment.md#v3-installation-boundary) öncesinde
-v3 yapılandırmasını, izinleri ve audit teslimini doğrulamak var. Ardından
-ayrı v2 ve v3 ortamlarında geçiş ve geri dönüş tatbikatında bekleyen işleri,
-yinelenen dış etkileri ve iki tarafta korunan kanıtları kontrol edeceğiz.
+Bu kontrolleri son veri modeli ve dağıtım paketiyle, yayın kararından önce
+tamamla. [Geçiş rehberi](docs/Deployment.md#v3-installation-boundary) geçerlidir.
+
+- [ ] **B5.1** Nihai şemayla boş kurulum, tekrar çalıştırma, v2 reddi ve
+  yedekten dönüş testlerini tekrarla.
+- [ ] **B5.2** V3 yapılandırmasını, izinleri, yeni kimlik bilgilerini ve
+  audit teslimini trafik açmadan doğrula.
+- [ ] **B5.3** Ayrı v2 ve v3 ortamlarında geçiş ve geri dönüşü sına.
+  Bekleyen işleri ve yinelenen dış etkileri kontrol et. İki taraftaki
+  kanıtları, anahtarları ve saklama yükümlülüklerini koru.
 
 ## Geliştirme akışı
 
