@@ -127,13 +127,10 @@ type FailOpen struct {
 }
 
 func (f *FailOpen) Allow(ctx context.Context, key string, limit int) (bool, time.Duration, error) {
-	ok, retry, err := f.Primary.Allow(ctx, key, limit)
+	ok, retry, err := f.primary(ctx, key, limit)
 	if err == nil {
-		f.Degraded.Store(false)
 		return ok, retry, nil
 	}
-	f.Failures.Add(1)
-	f.Degraded.Store(true)
 	if f.Strict {
 		return false, time.Second, nil
 	}
@@ -144,6 +141,25 @@ func (f *FailOpen) Allow(ctx context.Context, key string, limit int) (bool, time
 	}
 	f.mu.Unlock()
 	return f.Fallback.Allow(ctx, key, limit)
+}
+
+// AllowRequired never substitutes a per-node bucket when a shared quota fails.
+func AllowRequired(ctx context.Context, l Limiter, key string, limit int) (bool, time.Duration, error) {
+	if f, ok := l.(*FailOpen); ok {
+		return f.primary(ctx, key, limit)
+	}
+	return l.Allow(ctx, key, limit)
+}
+
+func (f *FailOpen) primary(ctx context.Context, key string, limit int) (bool, time.Duration, error) {
+	ok, retry, err := f.Primary.Allow(ctx, key, limit)
+	if err == nil {
+		f.Degraded.Store(false)
+		return ok, retry, nil
+	}
+	f.Failures.Add(1)
+	f.Degraded.Store(true)
+	return false, 0, err
 }
 
 // NewRedis builds a Limiter from a redis:// URL, falling back to per-node limits when Redis

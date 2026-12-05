@@ -622,12 +622,27 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	var result json.RawMessage
 	var err error
 	if up.Kind == "composite_rest" {
-		result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming)
+		result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
 	} else {
 		result, err = h.callResilient(ctx, sess, up, vt, args)
 	}
 	callDuration := time.Since(callStarted)
 	if err != nil {
+		if limited, ok := err.(*stepLimitError); ok {
+			if !finish("denied", limited.Error()) {
+				http.Error(w, "audit outcome unavailable", 503)
+				return
+			}
+			if limited.retry > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(limited.retry.Seconds())))))
+			}
+			code := codeRateLimited
+			if limited.status == http.StatusServiceUnavailable {
+				code = mcp.CodeInternalError
+			}
+			writeMessage(w, limited.status, mcp.NewErrorResponse(msg.ID, code, limited.Error()))
+			return
+		}
 		if errors.Is(err, errAuthorizationChanged) {
 			_ = finish("denied", "authorization changed before dispatch")
 			writeDenial(w, err)
@@ -688,7 +703,8 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		writeMessage(w, http.StatusOK, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "upstream unavailable"))
 		return
 	}
-	if vs.PII != nil {
+	// callSingle already masked and validated both MCP representations.
+	if up.Kind != "composite_rest" && vs.PII != nil {
 		masked, n, err := vs.PII.MaskJSON(result)
 		if err != nil {
 			// Never forward a result we could not inspect.
@@ -935,11 +951,6 @@ func checkAuthorization(ctx context.Context) error {
 
 // Admission counters are removed on release, so arbitrary identities cannot grow the map.
 func (h *Handler) acquire(owner Owner, server, clientIP string, settings ...admission.Settings) (func(), bool) {
-	h.budgetMu.Lock()
-	defer h.budgetMu.Unlock()
-	if h.budgets == nil {
-		h.budgets = map[string]int{}
-	}
 	principalKey := "principal:" + owner.Mode + ":" + owner.Principal + ":" + owner.Subject
 	if owner.Mode == "anonymous" && clientIP != "" {
 		principalKey = "principal:anonymous:" + clientIP
@@ -952,7 +963,16 @@ func (h *Handler) acquire(owner Owner, server, clientIP string, settings ...admi
 	if cfg.Validate() != nil {
 		return nil, false
 	}
-	limits := []int{cfg.Total, cfg.PerServer, cfg.PerPrincipal}
+	return h.acquireBudgets(keys, []int{cfg.Total, cfg.PerServer, cfg.PerPrincipal})
+}
+
+func (h *Handler) acquireBudgets(keys []string, limits []int) (func(), bool) {
+	h.budgetMu.Lock()
+	defer h.budgetMu.Unlock()
+	if h.budgets == nil {
+		h.budgets = map[string]int{}
+	}
+
 	for i, key := range keys {
 		if h.budgets[key] >= limits[i] {
 			return nil, false

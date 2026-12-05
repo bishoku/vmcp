@@ -138,6 +138,15 @@ func compile(raw []byte) *Compiled {
 	}
 	return &Compiled{schema: schema}
 }
+
+// Err reports schema errors before admitting a publication.
+func (c *Compiled) Err() error {
+	if c == nil {
+		return ErrSchema
+	}
+	return c.err
+}
+
 func (c *Compiled) Validate(raw []byte) error {
 	if c == nil || c.err != nil {
 		return ErrSchema

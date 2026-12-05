@@ -10,12 +10,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/invocation"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/pii"
+	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
@@ -24,7 +26,13 @@ import (
 
 func TestSinglePublication(t *testing.T) {
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
-	for _, tc := range []string{"ok", "strict", "relax", "capture", "no grant", "other digest", "other server", "old snapshot", "other tenant", "wrong name", "no policy", "write", "post", "protected", "bad response", "audit failure", "revoked"} {
+	for _, tc := range []string{
+		"ok", "strict", "relax", "capture", "audit failure",
+		"no grant", "other digest", "other server", "old snapshot", "other tenant", "wrong name",
+		"no policy", "write", "post", "protected", "bad response", "revoked", "contract drift",
+		"masked child", "masked argument", "masked output", "missing output schema",
+		"quota", "audit quota", "no limiter", "deadline", "input budget", "reply budget", "output budget",
+	} {
 		t.Run(tc, func(t *testing.T) {
 			var calls, results atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +48,12 @@ func TestSinglePublication(t *testing.T) {
 			}))
 			defer srv.Close()
 			op := restapi.Operation{Name: "lookup", Enabled: true, Method: "GET", Path: "/account", ReadOnly: tc != "write", ResponseSchema: json.RawMessage(`{"type":"object","properties":{"public":{"type":"string"},"private":{"type":"string"}}}`), ResponseFieldPaths: [][]string{{"public"}}}
+			if tc == "masked argument" {
+				op.Parameters = []restapi.Parameter{{Name: "q", In: "query", Required: true, Schema: json.RawMessage(`{"type":"string","pattern":"^secret[0-9]+$"}`)}}
+			}
+			if tc == "masked child" {
+				op.ResponseSchema = json.RawMessage(`{"type":"object","required":["public","private"],"properties":{"public":{"type":"string","pattern":"^secret[0-9]+$"},"private":{"type":"string"}}}`)
+			}
 			if tc == "post" {
 				op.Method = "POST"
 				op.ReadOnly = false
@@ -60,11 +74,18 @@ func TestSinglePublication(t *testing.T) {
 				child.Tenant = "other"
 			}
 			s.Upstreams["c"] = child
-			mask, err := pii.Compile(pii.Config{Enabled: true, CustomRules: []pii.Rule{{Name: "secret", Pattern: "secret[0-9]+"}}})
+			mask, err := pii.Compile(pii.Config{Enabled: true, MaskArguments: true, CustomRules: []pii.Rule{{Name: "secret", Pattern: "secret[0-9]+"}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.VirtualServers["support"] = config.VirtualServer{Slug: "support", PII: mask, Tools: []config.VirtualTool{{UpstreamID: "p", UpstreamName: "overview", Tool: mcp.Tool{Name: "summary", InputSchema: json.RawMessage(`{"type":"object"}`)}}}}
+			output := json.RawMessage(`{"type":"object","required":["result"],"properties":{"result":{"type":"object","required":["summary"],"properties":{"summary":{"type":"boolean"}}}}}`)
+			if tc == "missing output schema" {
+				output = nil
+			}
+			if tc == "masked output" {
+				output = json.RawMessage(`{"type":"object","required":["result"],"properties":{"result":{"type":"string","pattern":"^secret[0-9]+$"}}}`)
+			}
+			s.VirtualServers["support"] = config.VirtualServer{Slug: "support", PII: mask, Tools: []config.VirtualTool{{UpstreamID: "p", UpstreamName: "overview", Tool: mcp.Tool{Name: "summary", OutputSchema: output, InputSchema: json.RawMessage(`{"type":"object"}`)}}}}
 			ro := true
 			rule := invocation.Rule{ReadOnly: &ro}
 			if tc == "no policy" {
@@ -78,8 +99,23 @@ func TestSinglePublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := singleBinding{server: "support", parent: "p", tool: "overview", digest: "abc", revision: "1", dependency: "customer", upstream: "c", operation: "lookup"}
+			dep, err := compiled.PrepareDependency("lookup")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.contract = dep.Contract
+			if tc == "contract drift" {
+				b.contract.Public[0] ^= 1
+			}
 			grant := b
-			h.composite = &singlePublication{snapshot: s, binding: b, grant: &grant, request: func(input json.RawMessage) (string, json.RawMessage, error) {
+			h.Limiter = ratelimit.NewLocal()
+			h.composite = &singlePublication{binding: b, grant: &grant, target: targetLimits{Concurrent: 1, PerMinute: 1}, limits: invocationLimits{Timeout: 2 * time.Second, Bytes: 1 << 20}, request: func(ctx context.Context, input json.RawMessage) (string, json.RawMessage, error) {
+				if tc == "deadline" {
+					<-ctx.Done()
+				}
+				if tc == "masked argument" {
+					return "customer", json.RawMessage(`{"q":"secret123"}`), nil
+				}
 				if tc == "wrong name" {
 					return "lookup", input, nil
 				}
@@ -89,10 +125,13 @@ func TestSinglePublication(t *testing.T) {
 					provider.snap.Store(&next)
 				}
 				return "customer", input, nil
-			}, result: func(raw json.RawMessage) (json.RawMessage, error) {
+			}, result: func(_ context.Context, raw json.RawMessage) (json.RawMessage, error) {
 				results.Add(1)
 				if string(raw) != `{"public":"[REDACTED:secret]"}` {
 					t.Errorf("guest received %s", raw)
+				}
+				if tc == "masked output" {
+					return json.RawMessage(`"secret123"`), nil
 				}
 				return json.RawMessage(`{"summary":true}`), nil
 			}}
@@ -103,7 +142,27 @@ func TestSinglePublication(t *testing.T) {
 				grant.digest = "old"
 			case "other server":
 				grant.server = "other"
-			case "old snapshot":
+			case "no limiter":
+				h.Limiter = nil
+			case "deadline":
+				h.composite.limits.Timeout = 10 * time.Millisecond
+			case "input budget":
+				h.composite.limits.Bytes = 1
+			case "reply budget":
+				h.composite.limits.Bytes = 16
+			case "output budget":
+				h.composite.limits.Bytes = 45
+			}
+			prepErr := h.composite.prepare(s, "summary")
+			invalid := false
+			switch tc {
+			case "no grant", "other digest", "other server", "other tenant", "no policy", "write", "post", "protected", "contract drift", "missing output schema":
+				invalid = true
+			}
+			if (prepErr != nil) != invalid {
+				t.Fatalf("publication preparation: %v", prepErr)
+			}
+			if tc == "old snapshot" {
 				h.composite.snapshot = &config.Snapshot{}
 			}
 			sid := r.initialize(t)
@@ -116,8 +175,15 @@ func TestSinglePublication(t *testing.T) {
 				t.Fatal("hidden operation directly accessible")
 			}
 			success := tc == "ok" || tc == "strict" || tc == "relax" || tc == "capture"
-			if (success && tc != "ok") || tc == "audit failure" {
+			if (success && tc != "ok") || tc == "audit failure" || tc == "audit quota" {
 				installStepJournal(t, h, s, tc)
+			}
+			if tc == "quota" || tc == "audit quota" {
+				release, err := h.admitTarget(context.Background(), child.Tenant, child.ID, h.composite.target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
 			}
 			resp, msg := r.rpc(t, "support", sid, mcp.MethodToolsCall, map[string]any{"name": "summary", "arguments": map[string]any{}})
 			if success {
@@ -125,18 +191,29 @@ func TestSinglePublication(t *testing.T) {
 					t.Fatalf("status %d result %+v calls %d results %d", resp.StatusCode, msg, calls.Load(), results.Load())
 				}
 			} else {
-				var want int32
-				if tc == "bad response" {
-					want = 1
-				}
+				var want, delivered int32
 				status := http.StatusForbidden
-				if tc == "revoked" {
+				switch tc {
+				case "revoked":
 					status = http.StatusConflict
-				}
-				if tc == "bad response" || tc == "audit failure" {
+				case "no limiter":
+					status = http.StatusServiceUnavailable
+				case "quota", "audit quota":
+					status = http.StatusTooManyRequests
+					if resp.Header.Get("Retry-After") == "" {
+						t.Error("missing retry hint")
+					}
+				case "deadline", "input budget", "audit failure", "masked argument":
 					status = http.StatusOK
+				case "bad response", "masked child", "reply budget":
+					status = http.StatusOK
+					want = 1
+				case "masked output", "output budget":
+					status = http.StatusOK
+					want = 1
+					delivered = 1
 				}
-				if resp.StatusCode != status || (status == http.StatusOK && (msg == nil || msg.Error == nil)) || calls.Load() != want || results.Load() != 0 {
+				if resp.StatusCode != status || (status == http.StatusOK && (msg == nil || msg.Error == nil)) || calls.Load() != want || results.Load() != delivered {
 					t.Fatalf("unexpected dispatch %d %+v calls %d", resp.StatusCode, msg, calls.Load())
 				}
 			}
@@ -160,6 +237,10 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 		t.Fatal(err)
 	}
 	s.Audit = audit.DefaultSettings()
+	quota := mode == "audit quota"
+	if quota {
+		mode = "strict"
+	}
 	reject := mode == "audit failure"
 	if reject {
 		mode = "strict"
@@ -171,7 +252,7 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 	if capture {
 		mode = "strict"
 	}
-	s.Audit.Scopes["upstream"] = audit.Capture{Request: capture, Response: capture}
+	s.Audit.Scopes["upstream"] = audit.Capture{Request: capture || quota, Response: capture || quota}
 	writer, cancel := context.WithCancel(ctx)
 	journal := audit.NewRuntime(writer, pool, box, h.Log, mode)
 	journal.SetSettings(s.Audit)
@@ -183,6 +264,17 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 			var n int
 			if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE scope='virtual' AND stage='outcome' AND status='error'").Scan(&n); err != nil || n != 1 {
 				t.Errorf("failed parent outcomes %d err %v", n, err)
+			}
+			return
+		}
+		if quota {
+			var denied, attempts int
+			err := pool.QueryRow(ctx, `SELECT count(distinct s.event_id),count(a.event_id)
+ FROM audit_events s JOIN audit_events v ON v.operation_id=s.parent_operation_id AND v.stage='outcome' AND v.status='denied'
+ LEFT JOIN audit_events a ON a.parent_operation_id=s.operation_id
+ WHERE s.action='composite/step' AND s.stage='outcome' AND s.status='denied' AND s.reason='dependency quota exceeded'`).Scan(&denied, &attempts)
+			if err != nil || denied != 1 || attempts != 0 {
+				t.Errorf("quota denials %d protocol events %d err %v", denied, attempts, err)
 			}
 			return
 		}

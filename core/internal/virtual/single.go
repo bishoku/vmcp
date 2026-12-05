@@ -1,15 +1,18 @@
 package virtual
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/restapi"
+	"github.com/bishoku/vmcp/core/internal/toolschema"
 )
 
 // C1 pins one edge to an immutable snapshot. Only tests install a publication.
@@ -18,79 +21,196 @@ import (
 type singleBinding struct {
 	server, parent, tool, digest, revision string
 	dependency, upstream, operation        string
+	contract                               restapi.DependencyContract
 }
 type singlePublication struct {
-	snapshot *config.Snapshot
-	binding  singleBinding
-	grant    *singleBinding
-	request  func(json.RawMessage) (string, json.RawMessage, error)
-	result   func(json.RawMessage) (json.RawMessage, error)
+	snapshot   *config.Snapshot
+	binding    singleBinding
+	grant      *singleBinding
+	dependency *restapi.PreparedDependency
+	output     *toolschema.Compiled
+	schema     json.RawMessage
+	target     targetLimits
+	limits     invocationLimits
+	request    func(context.Context, json.RawMessage) (string, json.RawMessage, error)
+	result     func(context.Context, json.RawMessage) (json.RawMessage, error)
 }
 
-func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs config.VirtualServer, owner Owner, vt config.VirtualTool, args, meta json.RawMessage, incoming http.Header) (json.RawMessage, error) {
-	denied := rejectDispatch(http.StatusForbidden, "dependency unavailable")
-	p := h.composite
-	if p == nil || p.snapshot != snap || p.grant == nil || *p.grant != p.binding || p.request == nil || p.result == nil {
-		return nil, denied
-	}
+// prepare runs before publishing the immutable snapshot. Never derive the
+// expected grant from the live target or refresh it on a request.
+func (p *singlePublication) prepare(snap *config.Snapshot, exposed string) error {
+	p.snapshot = nil
+	invalid := errors.New("invalid composite publication")
 	b := p.binding
+	if snap == nil || p.grant == nil || *p.grant != b || !p.target.valid() || !p.limits.valid() {
+		return invalid
+	}
+	vs, ok := snap.VirtualServers[b.server]
+	if !ok {
+		return invalid
+	}
+	vt, ok := vs.Lookup(exposed)
+	if !ok || vt.UpstreamID != b.parent || vt.UpstreamName != b.tool {
+		return invalid
+	}
+	up, ok := p.resolve(snap, vs, vt)
+	if !ok {
+		return invalid
+	}
+	dep, err := up.REST.PrepareDependency(b.operation)
+	if err != nil || dep.Contract != b.contract {
+		return invalid
+	}
+	output := toolschema.Compile(vt.Tool.OutputSchema)
+	if err := output.Err(); err != nil {
+		return invalid
+	}
+	p.dependency = dep
+	p.schema = bytes.Clone(vt.Tool.OutputSchema)
+	p.output = output
+	p.snapshot = snap
+	return nil
+}
+
+func (p *singlePublication) resolve(snap *config.Snapshot, vs config.VirtualServer, vt config.VirtualTool) (config.Upstream, bool) {
+	b := p.binding
+	if snap.Upstreams[b.parent].Kind != "composite_rest" {
+		return config.Upstream{}, false
+	}
 	if b.server != vs.Slug || b.parent != vt.UpstreamID || b.tool != vt.UpstreamName ||
 		b.digest == "" || b.revision == "" || b.dependency == "" || b.upstream == "" || b.operation == "" {
-		return nil, denied
+		return config.Upstream{}, false
 	}
 	up, ok := snap.Upstreams[b.upstream]
 	if !ok || up.ID != b.upstream || up.Kind != "rest" || up.REST == nil || up.Tenant == "" || up.Tenant != snap.Upstreams[b.parent].Tenant {
-		return nil, denied
+		return config.Upstream{}, false
 	}
 	op := up.REST.Operations[b.operation]
 	plan, err := snap.InvocationPlan(up.ID, b.operation)
 	r := plan.Rule
 	if err != nil || op == nil || !op.Definition.Enabled || op.Definition.Method != http.MethodGet || !op.Definition.ReadOnly ||
 		r.ReadOnly == nil || !*r.ReadOnly || r.Identity != nil || r.StepUp != nil || len(r.ApprovalServices) != 0 {
+		return config.Upstream{}, false
+	}
+	return up, true
+}
+
+func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs config.VirtualServer, owner Owner, vt config.VirtualTool, args, meta json.RawMessage, incoming http.Header, redactions *int) (json.RawMessage, error) {
+	denied := rejectDispatch(http.StatusForbidden, "dependency unavailable")
+	p := h.composite
+	if p == nil || p.snapshot != snap || p.grant == nil || *p.grant != p.binding || p.dependency == nil || p.dependency.Contract != p.binding.contract || !bytes.Equal(p.schema, vt.Tool.OutputSchema) || p.request == nil || p.result == nil {
 		return nil, denied
+	}
+	up, ok := p.resolve(snap, vs, vt)
+	if !ok {
+		return nil, denied
+	}
+	b := p.binding
+	ctx, cancel := context.WithTimeout(ctx, p.limits.Timeout)
+	defer cancel()
+	budget := messageBudget(p.limits.Bytes)
+	if err := budget.take(ctx, len(args)); err != nil {
+		return nil, err
 	}
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
-	name, input, err := p.request(args)
+	name, input, err := p.request(ctx, args)
+	if limitErr := budget.take(ctx, len(name)+len(input)); limitErr != nil {
+		return nil, limitErr
+	}
 	if err != nil || name != b.dependency || !json.Valid(input) {
 		return nil, denied
 	}
 	if vs.PII != nil && vs.PII.MaskArguments {
+		if !up.REST.Operations[b.operation].ValidArguments(input) {
+			return nil, denied
+		}
 		input, _, err = vs.PII.MaskJSON(input)
 		if err != nil {
 			return nil, denied
 		}
+	}
+	if len(input) > maxGuestMessage {
+		return nil, denied
 	}
 	target, err := prepareTarget(up, meta, incoming)
 	if err != nil {
 		return nil, denied
 	}
 	// Replace target headers and meta while retaining the parent guard and deadline.
-	ctx, cancel := target.bind(ctx)
-	defer cancel()
-	projected, err := h.singleStep(ctx, vs, owner, up, b.operation, input)
+	ctx, stop := target.bind(ctx)
+	defer stop()
+	projected, err := h.singleStep(ctx, vs, owner, up, p, input, &budget)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
-	output, err := p.result(projected)
+	output, err := p.result(ctx, projected)
+	if limitErr := budget.take(ctx, len(output)); limitErr != nil {
+		return nil, limitErr
+	}
 	if err != nil || !json.Valid(output) {
 		return nil, errors.New("invalid composite result")
 	}
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
-	return (restapi.OperationResult{Value: output}).MCP()
+	raw, err := (restapi.OperationResult{Value: output}).MCP()
+	if err != nil {
+		return nil, err
+	}
+	if vs.PII != nil {
+		var n int
+		raw, n, err = vs.PII.MaskJSON(raw)
+		if err != nil {
+			return nil, errors.New("composite masking failed")
+		}
+		*redactions += n
+	}
+	if !p.validResult(raw) {
+		return nil, errors.New("invalid composite result")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// A text-only client must see the same validated document. Masking the JSON
+// encoded text can invalidate it or change it differently from structuredContent.
+func (p *singlePublication) validResult(raw json.RawMessage) bool {
+	var envelope struct {
+		Structured json.RawMessage `json:"structuredContent"`
+		Content    []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || len(envelope.Content) != 1 || len(envelope.Structured) == 0 || p.output.Validate(envelope.Structured) != nil {
+		return false
+	}
+	text := []byte(envelope.Content[0].Text)
+	if bytes.Equal(text, envelope.Structured) {
+		return true
+	}
+	if !json.Valid(text) {
+		return false
+	}
+	var a, b any
+	left, right := json.NewDecoder(bytes.NewReader(envelope.Structured)), json.NewDecoder(bytes.NewReader(text))
+	left.UseNumber()
+	right.UseNumber()
+	return left.Decode(&a) == nil && right.Decode(&b) == nil && reflect.DeepEqual(a, b)
 }
 
 // The logical step always has metadata when journaling is active. Optional
 // protocol evidence is a child of the step and retains its own HTTP outcome.
-func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, name string, input json.RawMessage) (out json.RawMessage, err error) {
+func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner Owner, up config.Upstream, p *singlePublication, input json.RawMessage, budget *messageBudget) (out json.RawMessage, err error) {
+	name := p.binding.operation
+	var e audit.Event
 	if runtime, ok := h.Audit.(*audit.Runtime); ok {
-		var e audit.Event
 		ctx, e, err = runtime.AdmitStep(ctx, up.Slug, up.AuditDomain, name)
 		if err != nil {
 			return nil, err
@@ -101,8 +221,11 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 			e.Status = "error"
 			if err == nil && out != nil {
 				e.Status = "ok"
-			} else if errors.Is(err, errAuthorizationChanged) {
+			} else if errors.Is(err, errAuthorizationChanged) || errors.As(err, new(*stepLimitError)) {
 				e.Status = "denied"
+				if limited, ok := err.(*stepLimitError); ok {
+					e.Reason = limited.Error()
+				}
 			}
 			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), audit.WriteTimeout)
 			defer cancel()
@@ -111,6 +234,11 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 			}
 		}()
 	}
+	release, err := h.admitTarget(ctx, up.Tenant, up.ID, p.target)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var failed bool
 	err = h.runREST(ctx, up, name, input, restIdentity(owner, up.Tenant, vs.Slug), func(result restapi.OperationResult) error {
 		failed = result.IsError()
@@ -128,10 +256,16 @@ func (h *Handler) singleStep(ctx context.Context, vs config.VirtualServer, owner
 		return nil, errors.New("dependency failed")
 	}
 	if vs.PII != nil {
-		out, _, err = vs.PII.MaskJSON(out)
+		out, e.Redactions, err = vs.PII.MaskJSON(out)
 		if err != nil {
 			return nil, errors.New("dependency masking failed")
 		}
+	}
+	if err := budget.take(ctx, len(out)); err != nil {
+		return nil, err
+	}
+	if err := p.dependency.ValidateProjected(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
