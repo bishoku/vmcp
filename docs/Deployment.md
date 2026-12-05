@@ -71,6 +71,35 @@ docker compose -f deploy/docker-compose.yml --profile redis up -d
 # and set VMCP_REDIS_URL=redis://redis:6379/0 on the data plane
 ```
 
+## V3 installation boundary
+
+V3 starts a new installation. There is no automatic upgrade, import or downgrade
+between v2 and v3. Never reuse a v2 database, Compose volume or bundled Helm
+PostgreSQL volume. Changing only the schema or search path is insufficient.
+
+1. Preserve the old deployment, a verified database backup and its encryption
+   keys. Complete pending work and exports. Keep access to historical audit,
+   holds and retention in the original environment with matching binaries.
+2. Provision a separate empty PostgreSQL database. Point the migration job,
+   planes and exporters to that database with their respective credentials.
+   Use matching v3 images throughout. Keep tenant identity consistent.
+3. Run the migration job (from source, run `go run ./cmd/migrate` in `core`
+   with `VMCP_DATABASE_URL` configured). First installation refuses existing
+   user tables in any schema, even unrelated tables or partial v2 restores.
+   If refused, correct the target. Never delete tables or edit version records
+   to bypass the check. Disabling automatic migration still checks compatibility.
+4. Grant runtime roles read access to `vmcp_schema`. Reserve writes to it for
+   the migrator. Reconfigure secrets, keys, policies, integrations and export
+   destinations. Verify permissions and audit delivery before routing traffic.
+   Clients must establish new sessions. No configuration or history is copied.
+5. To reverse traffic, use the original matching v2 stack. Preserve both
+   databases and reconcile actions already dispatched. Switching traffic
+   cannot undo external side effects.
+
+The installer serializes concurrent starts and commits the schema, defaults
+and independent v3 revision together. Repeating it on a current v3 database
+preserves existing records. Subsequent updates use only the v3 revision sequence.
+
 ## Upgrades
 
 Migrations use a dedicated connection and PostgreSQL advisory lock. Prefer the
@@ -85,7 +114,7 @@ acceptance gates, not guarantees supplied by the chart.
 Besides database backups, `GET /api/v1/export` produces a declarative document (upstreams and virtual servers; no secrets)
 that `POST /api/v1/apply` can load into another environment ([REST API and GitOps](REST-API.md)).
 
-## Legacy session schema upgrade
+## Historical pre-v3 session schema upgrade
 
 Drain old data-plane nodes before migration 17, replace every data-plane binary, and have clients initialize new sessions before restoring traffic. Legacy sessions lack a trustworthy subject binding and are rejected. Mixed versions and rollback need coordinated handling; see [Authorization and session consistency](AUTHORIZATION_CONSISTENCY.md#upgrade-and-rollback).
 

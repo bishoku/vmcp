@@ -2,35 +2,21 @@ package audit
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 
 	"github.com/bishoku/vmcp/core/internal/testdb"
-	"github.com/bishoku/vmcp/core/migrations"
+	"github.com/bishoku/vmcp/core/migrations/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 )
 
 func batchDatabase(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	url := testdb.New(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", url)
-	if err != nil {
+	if err := migrations.Apply(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if _, err = provider.Up(ctx); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatal(err)

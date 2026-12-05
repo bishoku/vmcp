@@ -201,7 +201,7 @@ func TestSnapshotAuditOwnershipTransferAndHistoricalAccess(t *testing.T) {
 func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := Connect(ctx, url)
@@ -232,7 +232,7 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(ctx, url); err != nil {
+	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := LoadSnapshot(ctx, pool, box)
@@ -245,5 +245,44 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	access, err := (&Store{Pool: pool}).AuditPayloadAccess(ctx, id)
 	if err != nil || access.Classification != "resource" || len(access.Domains) != 1 {
 		t.Fatal("evidence lost on migration roundtrip", access, err)
+	}
+}
+
+func TestAuditEpochRepeatedInstallPreservesEvidence(t *testing.T) {
+	ctx := context.Background()
+	url := testdb.New(t)
+	if err := Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err = pool.Exec(ctx, `INSERT INTO virtual_servers(tenant_id,slug,name) SELECT id,'retained','Retained' FROM tenants WHERE slug='default'`); err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	old, err := LoadSnapshot(ctx, pool, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := audit.NewID()
+	if err = audit.Persist(ctx, pool, audit.Event{EventID: id, Status: "ok", Access: old.ConsumerAudit(old.VirtualServers["retained"])}); err != nil {
+		t.Fatal(err)
+	}
+	if err = Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := LoadSnapshot(ctx, pool, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.VirtualServers["retained"].AuditDomain != old.VirtualServers["retained"].AuditDomain {
+		t.Fatal("repeat install rewrote existing epoch")
+	}
+	access, err := (&Store{Pool: pool}).AuditPayloadAccess(ctx, id)
+	if err != nil || access.Classification != "resource" || len(access.Domains) != 1 {
+		t.Fatal("evidence lost on repeat install", access, err)
 	}
 }

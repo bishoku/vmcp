@@ -11,6 +11,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
+	"github.com/bishoku/vmcp/core/migrations/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,8 +30,11 @@ func Run(ctx context.Context, log *slog.Logger, factory func() (audit.Publisher,
 		return errors.New("exporter database unavailable")
 	}
 	defer pool.Close()
-	if err := store.CheckTenant(ctx, pool); err != nil {
-		return errors.New("exporter tenant database identity mismatch")
+	if err := store.CheckSchema(ctx, pool); err != nil {
+		if errors.Is(err, migrations.ErrOccupied) {
+			return migrations.ErrOccupied
+		}
+		return errors.New("exporter database schema or tenant identity mismatch")
 	}
 	publisher, err := factory()
 	if err != nil {

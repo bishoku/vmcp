@@ -65,7 +65,7 @@ func TestOmniPublicationDefaultsAndPreservesOmittedUpdates(t *testing.T) {
 func TestOmniMigrationFromV110PreservesExistingServer(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -79,7 +79,7 @@ func TestOmniMigrationFromV110PreservesExistingServer(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO virtual_servers(tenant_id,slug,name) SELECT id,'existing','Existing v1.1.0' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var enabled bool

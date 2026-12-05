@@ -1,4 +1,5 @@
-// Package migrations embeds the SQL migrations so binaries are self-contained.
+// Package migrations retains the v2 SQL history for regression tests.
+// Production v3 binaries import only the independent migrations/v3 package.
 package migrations
 
 import "embed"

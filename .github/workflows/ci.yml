@@ -131,6 +131,13 @@ jobs:
       - run: npm ci --prefix ../web
       - name: Check broker dependency isolation
         run: python3 ../scripts/check-exporter-isolation.py
+      - name: Keep v2 migrations out of production binaries
+        run: |
+          deps=$(go list -deps ./cmd/...)
+          if grep -Fxq 'github.com/bishoku/vmcp/core/migrations' <<< "$deps"; then
+            echo 'Legacy migrations may only be imported by historical tests'
+            exit 1
+          fi
       - name: Check control-plane SQL budgets
         run: |
           db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=vmcp postgres:17 -c shared_preload_libraries=pg_stat_statements)

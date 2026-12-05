@@ -12,7 +12,7 @@ import (
 func TestDeliveryMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -26,7 +26,7 @@ func TestDeliveryMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('delivery-upgrade','v','','2025-06-18')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var table string
@@ -40,7 +40,7 @@ func TestDeliveryMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id='delivery-upgrade'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("rollback lost session: %d %v", count, err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -48,7 +48,7 @@ func TestDeliveryMigrationUpgradeAndRollback(t *testing.T) {
 func TestSessionLifecycleMigrationUpgradeAndRollback(t *testing.T) {
 	url := testdb.New(t)
 	ctx := context.Background()
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -64,7 +64,7 @@ func TestSessionLifecycleMigrationUpgradeAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var initialized bool
@@ -82,7 +82,7 @@ func TestSessionLifecycleMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id = 'old-session'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("rollback lost session: %d %v", count, err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -90,7 +90,7 @@ func TestSessionLifecycleMigrationUpgradeAndRollback(t *testing.T) {
 func TestSessionOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	url := testdb.New(t)
 	ctx := context.Background()
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -104,7 +104,7 @@ func TestSessionOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO sessions(id,virtual_server,key_slug,protocol_version,initialized) VALUES('legacy','agent','oauth:shared','2025-06-18',true)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var mode, subject string
@@ -125,7 +125,7 @@ func TestSessionOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT initialized FROM sessions WHERE id='legacy'`).Scan(&initialized); err != nil || !initialized {
 		t.Fatalf("rollback lost lifecycle: %v %v", initialized, err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -133,7 +133,7 @@ func TestSessionOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 func TestDurableAuditMigrationUpgradeAndRollback(t *testing.T) {
 	url := testdb.New(t)
 	ctx := context.Background()
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -147,7 +147,7 @@ func TestDurableAuditMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO audit_events(virtual_server,method,status) VALUES('agent','tools/call','ok')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var version int
@@ -165,7 +165,7 @@ func TestDurableAuditMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE status='ok'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("rollback lost old audit: %d %v", count, err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,7 +173,7 @@ func TestDurableAuditMigrationUpgradeAndRollback(t *testing.T) {
 func TestCatalogMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -187,7 +187,7 @@ func TestCatalogMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO upstreams(tenant_id,slug,name,url,transport) SELECT id,'catalog-upgrade','Catalog','https://example.com/mcp','streamable_http' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var caps string
@@ -201,7 +201,7 @@ func TestCatalogMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM upstreams WHERE slug='catalog-upgrade'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("catalog rollback lost upstream")
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -209,7 +209,7 @@ func TestCatalogMigrationUpgradeAndRollback(t *testing.T) {
 func TestClientFeatureMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -223,7 +223,7 @@ func TestClientFeatureMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('features-upgrade','v','','2025-06-18')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var level string
@@ -237,7 +237,7 @@ func TestClientFeatureMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id='features-upgrade'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("feature rollback lost session")
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -245,7 +245,7 @@ func TestClientFeatureMigrationUpgradeAndRollback(t *testing.T) {
 func TestHTTPOnlyMigrationPreservesUnsupportedConfigurations(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -262,7 +262,7 @@ func TestHTTPOnlyMigrationPreservesUnsupportedConfigurations(t *testing.T) {
  INSERT INTO upstreams(tenant_id,slug,name,url,transport) SELECT id,'old-process','Old process','https://example.com/mcp','process' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err == nil {
+	if err := migrateV2Fixture(ctx, url); err == nil {
 		t.Fatal("upgrade accepted unsupported configuration")
 	}
 	var transport string
@@ -272,7 +272,7 @@ func TestHTTPOnlyMigrationPreservesUnsupportedConfigurations(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE upstreams SET transport='streamable_http' WHERE slug='old-process'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE upstreams SET transport='process' WHERE slug='old-process'`); err == nil {
@@ -286,7 +286,7 @@ func TestHTTPOnlyMigrationPreservesUnsupportedConfigurations(t *testing.T) {
 func TestRESTMigrationPreservesExistingMCP(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -300,7 +300,7 @@ func TestRESTMigrationPreservesExistingMCP(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO upstreams(tenant_id,slug,name,url,transport,encrypted_headers) SELECT id,'before-rest','Existing MCP','https://example.com/mcp','streamable_http',decode('010203','hex') FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var kind, endpoint, secret string
@@ -318,7 +318,7 @@ func TestRESTMigrationPreservesExistingMCP(t *testing.T) {
 	if err := goose.DownToContext(ctx, db, ".", 27); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT kind,encode(encrypted_headers,'hex') FROM upstreams WHERE slug='before-rest'`).Scan(&kind, &secret); err != nil || kind != "mcp" || secret != "010203" {
@@ -329,7 +329,7 @@ func TestRESTMigrationPreservesExistingMCP(t *testing.T) {
 func TestCallerContextMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -343,7 +343,7 @@ func TestCallerContextMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO upstreams(tenant_id,slug,name,url,transport) SELECT id,'before-context','Before','https://example.com','streamable_http' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var raw string
@@ -357,7 +357,7 @@ func TestCallerContextMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM upstreams WHERE slug='before-context'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("rollback lost upstream", err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -365,7 +365,7 @@ func TestCallerContextMigrationUpgradeAndRollback(t *testing.T) {
 func TestRequestHeadersMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -379,7 +379,7 @@ func TestRequestHeadersMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO upstreams(tenant_id,slug,name,url,transport) SELECT id,'before-headers','Before','https://example.com','streamable_http' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var raw string
@@ -393,7 +393,7 @@ func TestRequestHeadersMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM upstreams WHERE slug='before-headers'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("rollback lost upstream", err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -401,7 +401,7 @@ func TestRequestHeadersMigrationUpgradeAndRollback(t *testing.T) {
 func TestDeliveryCleanupIndexesUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -420,7 +420,7 @@ func TestDeliveryCleanupIndexesUpgradeAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -433,7 +433,7 @@ func TestDeliveryCleanupIndexesUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM mcp_streams WHERE session_id='index-upgrade'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("rollback lost child: %d %v", count, err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM mcp_operations WHERE session_id='index-upgrade'`); err != nil {
@@ -447,7 +447,7 @@ func TestDeliveryCleanupIndexesUpgradeAndRollback(t *testing.T) {
 func TestOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	url := testdb.New(t)
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -461,7 +461,7 @@ func TestOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO virtual_servers(tenant_id,slug,name) SELECT id,'legacy-owner','Legacy' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	var project string
@@ -475,7 +475,7 @@ func TestOwnershipMigrationUpgradeAndRollback(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM virtual_servers WHERE slug='legacy-owner'`).Scan(&n); err != nil || n != 1 {
 		t.Fatal("rollback lost legacy resource", err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 }

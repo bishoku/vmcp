@@ -1,5 +1,9 @@
 # Production deployment
 
+> **V3 requires a separate empty database.** Upgrade procedures do not cross
+> the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
+> Follow the [v3 installation instructions](Deployment.md#v3-installation-boundary).
+
 ## Before you deploy
 
 Choose a version and follow [Release installation](Release-Installation.md) for

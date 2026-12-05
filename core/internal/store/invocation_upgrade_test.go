@@ -62,11 +62,14 @@ func TestInvocationUpgradeFromV200(t *testing.T) {
 		return value
 	}
 	before := snapshot()
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckSchema(ctx, pool); err != nil {
+	if err := CheckTenant(ctx, pool); err != nil {
 		t.Fatal(err)
+	}
+	if err := CheckSchema(ctx, pool); err == nil {
+		t.Fatal("v3 accepted upgraded v2 fixture")
 	}
 	if snapshot() != before {
 		t.Fatal("upgrade changed existing routing, context or custom grants")
@@ -82,7 +85,7 @@ func TestInvocationUpgradeFromV200(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO invocation_dispatches(operation_id,binding_hash) VALUES('operation','binding')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO invocation_dispatches(operation_id,binding_hash) VALUES('operation','other')`); err == nil {
@@ -141,7 +144,7 @@ func TestInvocationUpgradeFromV201(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE invocation_security SET version=7,ciphertext=$1`, cipher); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, url); err != nil {
+	if err := migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
 	reader := (&Store{Pool: pool, Box: box}).Reader()

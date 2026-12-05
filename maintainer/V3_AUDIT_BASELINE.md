@@ -2,7 +2,7 @@
 
 Status — Phase 1 baseline on e492bec. The [v3 plan](../VMCP_V3_ARCHITECTURE.md)
 proposes storage changes. This decision fixes the comparison and safety criteria.
-Physical schema and cutover remain open.
+Phase 2 requires a fresh database. The journal layout remains open.
 
 ## Boundaries to preserve
 
@@ -49,11 +49,12 @@ contract. A faster writer must not introduce extra per-call lookups.
    regressions outside baseline variation before promotion. Verify server-side
    statements, triggers, commit counts and real network latency separately.
 4. Before cutover, test export replay, retention, holds, concurrent late outcomes,
-   read-model lag and rebuild. Reconcile identities and access across versions.
-   Drain old writers and exercise rollback with new evidence intact. Keep
-   authoritative incomplete searches available during rebuild. Require a
-   multi-node soak and restore drill before release.
+   read-model lag and rebuild within v3. Keep authoritative incomplete searches
+   available during rebuild. Verify that a v2 database is refused unchanged.
+   Rehearse separate backups, traffic reversal and reconciliation without
+   discarding evidence from either installation. Require a multi-node soak and
+   restore drill before release.
 
 Open decisions include partition uniqueness, physical payload layout, batch
-limits, read lag SLO, replica durability target and legacy archive versus migration.
-Record measured tradeoffs before making any of them release defaults.
+limits, read lag SLO and replica durability target. V2 history stays in its own
+environment. See the [installation boundary](../docs/Deployment.md#v3-installation-boundary).
