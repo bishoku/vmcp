@@ -109,3 +109,40 @@ ve geçmiş yetki kontrolleri korunmalı. Faz 2 büyük içerik profilinde çağ
 başına yaklaşık 430 KB WAL üretildi. Metadata düzeni bu maliyetin küçük bir
 kısmını etkiler. Büyük içerik için şifreleme öncesi boyut ve tekrarlar ayrıca
 incelenmeli. Export alanları da fiziksel kolonlardan bağımsız seçilmeli.
+
+## Faz 3 ilk uygulama ve uçtan uca sonuç
+
+İlk v3 kurulum SQL'inde kolonları yeniden sıraladık ve ayrı ts indeksini
+kaldırdık. Export için açık alan listesi kullanıyoruz. Yeni gönderimlere
+replay_digest girmiyor. Önceden dondurulmuş içeriklerin baytları değişmiyor.
+
+[Faz 2 yöntemiyle](JOURNAL.md) da2e56c ve yeni strict yazıcıyı aynı yerel
+PostgreSQL 17.11 üzerinde dönüşümlü çalıştırdık. Her profil için üç adet
+üç saniyelik koşunun medyanları aşağıda. Solda eski, sağda yeni değer var.
+SQL, WAL ve tüm ölçülen tablo ve indekslerin alan artışı başarılı çağrı
+başınadır. Aynı SQL birden çok çağrının olaylarını taşıyabilir.
+
+| Profil | Çağrı/s | p95 ms | p99 ms | SQL | WAL bayt | Alan bayt |
+|---|---:|---:|---:|---:|---:|---:|
+| concurrent | 5293 → 5307 | 15,4 → 16,0 | 17,3 → 19,3 | 1,063 → 1,063 | 3160 → 2963 | 1960 → 1853 |
+| concurrent-capture | 2190 → 2139 | 34,4 → 35,3 | 37,9 → 40,9 | 1,126 → 1,126 | 8524 → 8152 | 5352 → 5139 |
+| large | 202 → 202 | 49,3 → 49,9 | 58,7 → 55,5 | 2,339 → 2,350 | 429581 → 429191 | 415266 → 415048 |
+| fixed | 1199 → 1198 | 11,4 → 9,3 | 19,0 → 17,0 | 2,183 → 2,200 | 8655 → 8289 | 5243 → 5054 |
+
+Metadata yükünde çağrı başına WAL yaklaşık %6,2 ve alan %5,5 azaldı.
+Büyük içerikte WAL farkı %0,1'in altında. İki eşzamanlı profilde p99 arttı,
+içerik açıkken işlem hızı yaklaşık %2,3 düştü. Kısa koşular kalıcı bir
+gecikme etkisini ayırt etmeye yetmiyor. Havuz ve kuyruk beklemesini daha
+uzun testlerde ayrı ölçmek gerekiyor. Strict yola yeni sorgu eklenmedi.
+Grup doluluğu değiştiğinde çağrı başına ortalama SQL değişebilir.
+
+Relax yazıcının ayrı entegrasyon testi 200 olaylık başarılı grubu ve aynı
+grubun tekrarını birer Exec ile doğruluyor. Önceki yol grup başına 203
+istemci ifadesi kullanıyordu. Hatalı grupta tekil denemeler ek SQL üretir.
+Yukarıdaki strict ölçümler bu kazanımı içermez.
+
+Ek olarak sürüm başına tek 20 saniyelik fixed koşusunda iki taraf da yaklaşık
+1200 çağrı/s taşıdı. p95 9,50 → 8,52 ms, p99 16,83 → 16,86 ms oldu.
+Çağrı başına SQL 2,121 → 2,198, WAL 8721 → 8354 bayt ve alan
+5285 → 5129 bayt ölçüldü. Tüm karşılaştırma koşularında hata ve düşen
+çağrı sayısı sıfırdı. Beklenen audit kayıtları doğrulandı.

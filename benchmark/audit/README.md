@@ -1,6 +1,6 @@
 # Strict audit reference workload
 
-See the [Phase 2 journal comparison](JOURNAL.md) for the v3 results.
+See the [Phase 2 journal comparison](JOURNAL.md) and the [Phase 3 column and workload measurements](COLUMNS.md) for the v3 results.
 
 Run from the repository root with Docker, Bash and the Go version in core/go.mod.
 

@@ -120,6 +120,27 @@ Alt sınır iki kalıcı yazım ve varsa bir oturum okumasını varsayar. Üst s
 | 5. Temiz kurulum ve trafik geçişi | Boş DB kurulumu, tekrar çalıştırma, v2 reddi ve yedekten dönüş tatbikatı. V3 konfigürasyonunu ve yetkilerini yeniden doğrula. V2 işlemlerini tamamla, geçmişi ve saklama yükümlülüklerini ayrı ortamda koru. Geri dönüşte iki taraftaki kanıtları sakla. |
 | 6. v3.0.0 | Çok node, uzak DB, büyük payload, uzun yük ve arıza tatbikatları. Sürüm PR'ında metadata, breaking changes, temiz kurulum ve geri dönüş rehberi, ölçümler ve RC değerlendirmesi. Yayın yalnızca ayrıca onaylanmış, doğrulanmış birleşik commit üzerinden yapılır. |
 
+## Faz 3 ilerlemesi
+
+[Kolon incelemesi ve ölçümler](benchmark/audit/COLUMNS.md) sonucunda 44 alanı
+koruduk. İlk v3 migration dosyasında sabit alanlar öne alındı ve tek kolonlu
+zaman indeksi kaldırıldı. Bu fiziksel değişiklikler önceki uyumlu geliştirme
+veritabanlarına otomatik uygulanmaz. Aynı düzeni ölçmek için ayrı, boş bir
+veritabanı kurun. Dışa aktarma artık alanları açıkça seçiyor.
+
+Strict yazıcıda sonuçlar için 32 MiB bütçenin son 4 MiB bölümünü ayırdık.
+Bu ilk değer yük altında doğrulanmalı. Relax yazıcı başarılı bir grubu tek
+SQL ifadesiyle kaydediyor. Kabul ve sonuç için ayrı kalıcılık sınırları sürüyor.
+
+Yerel doğrulamada PostgreSQL ve Redis ile Go race testleri, SQL bütçeleri ve
+auditbench etiketli go vet geçti. Kuyruk, replay ve export odaklı testler altı
+kez geçti. Kafka, RabbitMQ, WireMock ve sabitlenmiş web SDK bağımlılıkları
+olmadığı için altı entegrasyon testi atlandı.
+
+Faz açık. Sırada havuz rekabeti, kuyruk bekleme süresi, tenant kaynak paylaşımı,
+uzak PostgreSQL ve sürekli büyük içerik yükü var. Havuz ayırma kararını
+gecikme, reddedilen kabul ve eksik sonuç ölçümlerine göre vereceğiz.
+
 ## Geliştirme akışı
 
 V3.0.0 boyunca [#182](https://github.com/bishoku/vmcp/issues/182) ortak takip kaydıdır. Fazlar aynı dal ve PR üzerinden ilerleyebilir. Her adımda ilgili yerel testleri çalıştırır, sonucu kaydeder ve küçük commit’lerle devam ederiz. İnceleme için anlamlı bir bütün oluştuğunda değişiklikleri GitHub’a göndeririz.
