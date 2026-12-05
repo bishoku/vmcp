@@ -59,7 +59,11 @@ Yayın sırasında tüm olası dallar kontrol edilir. Eksik koşullu bağımlıl
 | `vmcp-tools` | Go SDK ve CLI birlikte geliştirilir. Proje şablonu, yerel sahte hedefler, örnek plugin, paketleme, sözleşme testleri ve geliştirici dokümantasyonu burada tutulur. |
 | Ekiplerin kendi depoları | Plugin kaynak kodu ve iş kuralları burada yaşar. Yüklemede istenen URL bu depoyu gösterir. |
 
-C0 CLI akışı `init` ile örnek oluşturma, `test` ile sahte hedeflerde çalıştırma, `build` ile WASM, manifest ve şemaları tek dosyada paketleme, `validate` ile yerel uyumluluk kontrolüdür. İlk sürümde CLI için vMCP hesabı, sunucu bağlantısı veya otomatik yayın komutu gerekmez.
+`init` örnek plugin ve iki senaryolu `mock.json` oluşturur. `test` yerel Go testlerini çalıştırır. `mock` güncel kaynağı geçici olarak derler ve gerçek WASM kodunu çalıştırır. Böylece TinyGo derleme hataları, farklı build tag seçimleri ve örnek girdilerdeki JSON davranışı geliştirme sırasında görülebilir. `build` paketi üretir, `validate` biçimi ve ABI'yi denetler. Yüklenecek dosyanın aynısı `mock --package plugin.vmcp` ile tekrar sınanabilir.
+
+Her senaryo yeni instance kullanır. Sıralı çağrılar ve paralel gruplar için mantıksal ad, argüman ve projekte edilmiş sahte yanıt tanımlanır. Eksik veya beklenmeyen çağrı, trap ve yanlış nihai sonuç testi durdurur. CLI ve worker aynı [WASM mesajlaşma kodunu](experiments/composite/contract/exchange.go) kullanır. Gerçek HTTP eşlemeleri, yetki, audit ve havuzda durum taşınması ayrıca entegrasyon testi gerektirir.
+
+İlk sürümde CLI için vMCP hesabı, sunucu bağlantısı veya otomatik yayın komutu gerekmez.
 
 SDK ve CLI aynı araç sürümüyle yayınlanabilir. vMCP bağımsız sürümlenir. Uyumluluk paket biçimi ve ABI sürümü üzerinden belirlenir. Araç deposu sözleşmenin sabit bir sürümünü kullanır. İki depo aynı geçerli ve geçersiz örneklerle test edilir. CLI çıktısı değiştirilmeden admin ekranına yüklenebilmelidir. Host desteklemediği sürümü açık hatayla reddeder. vMCP derlemesi araç deposunun yerel kopyasına, SDK da vMCP'nin iç Go paketlerine bağımlı olmaz.
 
@@ -104,7 +108,7 @@ Kontrol düzlemi yayınları kapasitesi uygun worker'lara yerleştirmeli. Yeni r
 
 Worker, WASM baytlarının SHA-256 özeti ve doğrusal bellek sınırı aynıysa derlenmiş kodu yayınlar arasında paylaşır. ABI ve diğer runtime ayarları C0 boyunca sabittir. Bunlar değişken hale gelirse anahtara eklenir. Her yayının manifesti ve izinleri ayrı doğrulanır. Canlı instance, havuz, hedef yetkisi ve iptal durumu yayına aittir. Son yayın kapandığında derlenmiş modül de bırakılır. Çağrı sırasında hash hesaplanmaz.
 
-Standart Go varsayılandır. CLI ile `build --compiler tinygo` deneysel olarak desteklenir. Pooled için aynı komuta `--pooled` eklenir. Kaynak kontrolü seçilen derleyicinin bağımlılık grafiğini kullanır. Derleyici değişikliği yeni paket sürümü gerektirir.
+TinyGo, `check`, `mock` ve `build` için varsayılandır. TinyGo ve wasm-opt geliştirici ortamında kurulu olmalı. Standart Go için açıkça `--compiler go` seçilir. CLI derleme hatasında kendiliğinden derleyici değiştirmez. Pooled için aynı komuta `--pooled` eklenir. Kaynak kontrolü seçilen derleyicinin bağımlılık grafiğini kullanır. Derleyici değişikliği yeni paket sürümü gerektirir.
 
 [Yedi yayın ölçümünde](experiments/composite/SHARING.md) aynı Go paketiyle konteyner belleği 314 MiB'dan 124 MiB'a indi. Paylaşımlı TinyGo örneği 66 MiB kullandı. Sıcak pooled çağrı süreleri birbirine yakındı. TinyGo'nun avantajı paket boyutu, hazırlık maliyeti ve isolated çağrılarda belirgindi.
 
@@ -215,11 +219,19 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 | Aşama | Teslim | Geçiş koşulu |
 |---|---|---|
 | C0 — Sözleşme ve deney | vMCP host deneyi ve ortak örnekler, araç deposunda SDK ve paketleyen CLI prototipi | Yerel paket host tarafından okunuyor, 3/4 çağrı doğru, iptal ve izolasyon ile iki modun maliyeti ölçülmüş |
-| C1 — Tek bağımlılık | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
+| C1 — Tek bağımlılık | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i ve CLI üzerinde derlenmiş paket testi | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
 | C2 — Admin yükleme ve kapsam | v3 şeması, yükleme, çalışma modu ve limit düzenleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
-| C3 — Gerçek paket | Worker protokolü, dağıtım ve yerleştirme, paket modunun yayın başına uygulanması, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
+| C3 — Gerçek paket | Worker protokolü, dağıtım ve yerleştirme, paket modunun yayın başına uygulanması, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda aynı senaryoların worker ile karşılaştırılması | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
 | C4 — Yayın ve pilot | Bağlantı ve izin farkı, yayın, adım görünümü, devre dışı bırakma, sürüm değiştirme ve iki depo için kullanım kılavuzu | İki node, ağ kopması, kapsam kaybı, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
 
-**C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu. Sonraki adım C1 tek bağımlılık ve yetki testleridir.
+**C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu.
+
+**C1 ilk uygulama.** [Virtual server testi](core/internal/virtual/single_test.go) sabit bir yayın ve sahte guest kullanır. Yalnız üst tool listelenir. Tam eşleşen izin, aynı tenant, aynı snapshot ve iki açık salt okunur beyanı gerekir. Host tek GET çalıştırır. Guest projekte edilmiş, maskelenmiş sonucu alır. Yetki veya revizyon değişirse sonuç üretemez. Üretimde yayın yükleyici henüz yoktur.
+
+[Adım kaydı](core/internal/audit/step.go) üst operasyonla ilişkilidir. Payload kapalıyken de kabul ve sonuç yazılır. Protokol kanıtı istenirse adımın altında ayrı tutulur. Strict adım kabulü başarısızsa HTTP çıkmaz. İzin çözümleme snapshot üzerindedir. Strict moddaki yeni adım yazıları yalnız composite çağrıya aittir.
+
+PostgreSQL 16 üzerinde [mevcut SQL bütçe testi](core/internal/e2e/tool_sql_test.go) değişmeden geçti. Sıcak oturumlu ve stateless çağrılar sırasıyla relax modunda 1 ve 0, strict metadata ile 3 ve 2, strict protokol kaydıyla 5 ve 4 SQL çalıştırdı. Bu sayılar arka plan toplu yazılarını ve uzun çağrılardaki süreye bağlı oturum yenilemesini içermez.
+
+Sonraki adım sabit planı C2 snapshot üretimine taşımadan önce sözleşme özeti, maskeleme sonrası şema ve hedef kotası kontrollerini tamamlamak. Gerçek WASM ile gateway bağlantısı C3 kapsamındadır.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

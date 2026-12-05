@@ -23,14 +23,15 @@ go vet ./...
 The standalone suite builds a hostile probe locally. The verification script
 also checks the pinned contract copy, scaffolds an independent example,
 runs its native tests, builds and validates its package, then runs host tests
-with the race detector. Example tests skip without VMCP_C0_PACKAGE.
+with the race detector. Set `VMCP_TEST_TINYGO=1` with TinyGo and wasm-opt on PATH
+to also exercise the default compiler and compiled mock scenarios. Example tests skip without VMCP_C0_PACKAGE.
 
 To measure without the race detector, build the example and run
 
 ```sh
 tools=$(cd ../../../vmcp-tools && pwd)
 (cd "$tools" && go build -o bin/vmcp-tools ./cmd/vmcp-tools)
-(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build --pooled)
+(cd "$tools/cmd/vmcp-tools/template" && "$tools/bin/vmcp-tools" build --compiler go --pooled)
 export VMCP_C0_PACKAGE="$tools/cmd/vmcp-tools/template/plugin.vmcp"
 VMCP_C0_SAMPLE=1 go test -count=1 -v -run TestSample -bench Overview -cpu 1,4 .
 ```
@@ -180,7 +181,7 @@ gateway traffic, steady arrivals, oversized guests and cancellation storms.
 The short synthetic run does not establish production capacity or a safe quota.
 
 To repeat, set VMCP_C0_PACKAGE as above. Use the original package for baseline
-and the new package for the other modes. Building with --raw today disables
+and the new package for the other modes. Building with --compiler go --raw today disables
 segment merging but still uses the updated SDK.
 
 ```sh

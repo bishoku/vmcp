@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 tools=$(cd "${1:?provide vmcp-tools checkout path}" && pwd)
 cmp contract/package.go "$tools/internal/contract/package.go"
+cmp contract/exchange.go "$tools/internal/contract/exchange.go"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 (cd "$tools" && go test ./... && go build -o "$tmp/cli" ./cmd/vmcp-tools)
@@ -12,27 +13,30 @@ trap 'rm -rf "$tmp"' EXIT
  go mod edit -replace="github.com/bishoku/vmcp-tools=$tools"
  go mod tidy
  "$tmp/cli" test
- "$tmp/cli" build --raw
+ "$tmp/cli" build --compiler go --raw
  mv plugin.vmcp raw.vmcp
  printf 'package main\nvar previousCustomer string\n' > retained.go
- if "$tmp/cli" build --pooled >check.log 2>&1; then
+ if "$tmp/cli" build --compiler go --pooled >check.log 2>&1; then
    echo "pooled build accepted package state" >&2
    exit 1
  fi
  grep -q 'rejects package variables' check.log
  mv retained.go retained.go.disabled
- "$tmp/cli" check
- "$tmp/cli" build --pooled
+ "$tmp/cli" check --compiler go
+ "$tmp/cli" build --compiler go --pooled
  "$tmp/cli" validate plugin.vmcp
+ "$tmp/cli" mock --package plugin.vmcp
 )
 VMCP_C0_PACKAGE="$tmp/example/raw.vmcp" go test -count=1 -run "^TestExample$" .
 VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -v ./...
 if [ "${VMCP_TEST_TINYGO:-0}" = 1 ]; then
  (
   cd "$tmp/example"
-  "$tmp/cli" check --compiler tinygo
-  "$tmp/cli" build --compiler tinygo --pooled
+  "$tmp/cli" check
+  "$tmp/cli" mock
+  "$tmp/cli" build --pooled
   "$tmp/cli" validate plugin.vmcp
+  "$tmp/cli" mock --package plugin.vmcp
  )
  VMCP_C0_PACKAGE="$tmp/example/plugin.vmcp" go test -count=1 -race -run 'Test(Example|Pool|Worker|SharedCode)' .
 fi

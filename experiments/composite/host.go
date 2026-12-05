@@ -66,7 +66,7 @@ func compile(ctx context.Context, p contract.Package, memoryMiB uint32) (*module
 		r.Close(ctx)
 		return nil, err
 	}
-	if _, err := r.NewHostModuleBuilder("vmcp_c0").NewFunctionBuilder().WithFunc(exchange).Export("exchange").Instantiate(ctx); err != nil {
+	if _, err := r.NewHostModuleBuilder("vmcp_c0").NewFunctionBuilder().WithFunc(contract.Transfer).Export("exchange").Instantiate(ctx); err != nil {
 		r.Close(ctx)
 		return nil, err
 	}
@@ -85,14 +85,19 @@ func (h *Host) Close(ctx context.Context) error {
 	return h.r.Close(ctx)
 }
 
-type key struct{}
 type invocation struct {
-	h             *Host
-	input, output json.RawMessage
-	target        Target
-	calls, bytes  int
-	started       bool
-	err           error
+	contract.Exchange
+	h      *Host
+	target Target
+	calls  int
+}
+
+func (h *Host) invocation(input json.RawMessage, target Target) *invocation {
+	s := &invocation{h: h, target: target}
+	s.Input = input
+	s.Limit = h.limits.Bytes
+	s.Batch = s.batch
+	return s
 }
 
 func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (json.RawMessage, error) {
@@ -101,8 +106,8 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.limits.Timeout)
 	defer cancel()
-	s := &invocation{h: h, input: input, target: target}
-	ctx = context.WithValue(ctx, key{}, s)
+	s := h.invocation(input, target)
+	ctx = s.Bind(ctx)
 	if h.pool != nil {
 		return h.pool.invoke(ctx, s)
 	}
@@ -118,92 +123,13 @@ func (h *Host) Run(ctx context.Context, input json.RawMessage, target Target) (j
 		return nil, err
 	}
 	defer m.Close(context.Background())
-	return s.execute(ctx, m.ExportedFunction("run"))
+	return s.Execute(ctx, m.ExportedFunction("run"))
 }
 
 func (h *Host) instantiate(ctx context.Context) (api.Module, error) {
 	return h.r.InstantiateModule(ctx, h.compiled, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
 }
 
-func (s *invocation) execute(ctx context.Context, run api.Function) (json.RawMessage, error) {
-	_, err := run.Call(ctx)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if s.err != nil {
-		return nil, s.err
-	}
-	if err != nil {
-		return nil, err
-	}
-	if s.output == nil {
-		return nil, errors.New("missing result")
-	}
-	return s.output, nil
-}
-
-// Only one guest thread enters exchange. Parallel targets never touch guest memory.
-func exchange(ctx context.Context, m api.Module, op, ptr, n, out, capacity uint32) uint32 {
-	s := ctx.Value(key{}).(*invocation)
-	if s.err != nil {
-		return ^uint32(0)
-	}
-	result, err := s.handle(ctx, m.Memory(), op, ptr, n, out, capacity)
-	if err != nil {
-		s.err = err
-		return ^uint32(0)
-	}
-	return result
-}
-func (s *invocation) handle(ctx context.Context, mem api.Memory, op, ptr, n, out, capacity uint32) (uint32, error) {
-	bad := errors.New("invalid exchange or byte budget exceeded")
-	if ctx.Err() != nil {
-		return 0, ctx.Err()
-	}
-	if s.output != nil || n > contract.MaxMessage || capacity > contract.MaxMessage {
-		return 0, bad
-	}
-	b, ok := mem.Read(ptr, n)
-	if !ok {
-		return 0, bad
-	}
-	if _, ok = mem.Read(out, capacity); !ok {
-		return 0, bad
-	}
-	s.bytes += len(b)
-	if s.bytes > s.h.limits.Bytes {
-		return 0, bad
-	}
-	var reply []byte
-	switch {
-	case op == 0 && !s.started && n == 0:
-		s.started = true
-		reply = s.input
-	case op == 1 && s.started:
-		var calls []contract.Call
-		if err := contract.Decode(b, &calls); err != nil {
-			return 0, err
-		}
-		results, err := s.batch(ctx, calls)
-		if err != nil {
-			return 0, err
-		}
-		reply, err = json.Marshal(results)
-		if err != nil {
-			return 0, err
-		}
-	case op == 2 && s.started && json.Valid(b):
-		s.output = append([]byte(nil), b...)
-		return 0, nil
-	default:
-		return 0, bad
-	}
-	s.bytes += len(reply)
-	if s.bytes > s.h.limits.Bytes || len(reply) > int(capacity) || !mem.Write(out, reply) {
-		return 0, bad
-	}
-	return uint32(len(reply)), nil
-}
 func (s *invocation) batch(ctx context.Context, calls []contract.Call) ([]json.RawMessage, error) {
 	if len(calls) == 0 || len(calls) > s.h.limits.Calls-s.calls {
 		return nil, errors.New("call budget exceeded")
@@ -219,7 +145,7 @@ func (s *invocation) batch(ctx context.Context, calls []contract.Call) ([]json.R
 	results := make([]json.RawMessage, len(calls))
 	var wg sync.WaitGroup
 	var remaining atomic.Int64
-	remaining.Store(int64(s.h.limits.Bytes - s.bytes))
+	remaining.Store(int64(s.h.limits.Bytes - s.BytesUsed))
 	slots := make(chan struct{}, s.h.limits.Parallel)
 	for i, c := range calls {
 		select {

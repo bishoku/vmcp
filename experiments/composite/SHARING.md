@@ -1,8 +1,8 @@
 # Worker code sharing and compiler comparison
 
 The worker now retains one wazero runtime and compiled module per compatible
-binary while publications reference it. Standard Go remains the default CLI
-compiler. TinyGo is an experimental option for either execution mode.
+binary while publications reference it. TinyGo is the default CLI compiler for both modes.
+Use `--compiler go` to reproduce the standard Go measurements.
 
 ## Ownership
 
@@ -72,7 +72,7 @@ bytes for TinyGo. Do not compare absolute timings across platforms.
 
 Retain the two-publication pilot limit and per-instance reservations until
 testing distinct artifacts, large payloads and real dependencies. Identical
-artifacts are the best case. TinyGo should remain opt-in while checking
+artifacts are the best case. Use the compiled mock runner during development. Check
 compatibility, JSON behavior, dependency build tags, long-lived GC and failure
 handling on representative plugins. A toolchain change creates new artifact
 bytes and requires the normal version and publication checks.

@@ -186,7 +186,7 @@ func (p *reactorPool) invoke(ctx context.Context, s *invocation) ([]byte, error)
 		}
 	}()
 	r.uses++
-	result, err := s.execute(ctx, r.run)
+	result, err := s.Execute(ctx, r.run)
 	if err != nil {
 		return nil, err
 	}

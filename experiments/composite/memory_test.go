@@ -61,12 +61,8 @@ func sharedRunner(t testing.TB, h *Host) func(json.RawMessage) (json.RawMessage,
 	return func(in json.RawMessage) (json.RawMessage, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), h.limits.Timeout)
 		defer cancel()
-		s := &invocation{h: h, input: in, target: mock(true)}
-		_, err := run.Call(context.WithValue(ctx, key{}, s))
-		if err != nil {
-			return nil, err
-		}
-		return s.output, s.err
+		s := h.invocation(in, mock(true))
+		return s.Execute(s.Bind(ctx), run)
 	}
 }
 func TestLiveReuseCarriesState(t *testing.T) {

@@ -48,6 +48,7 @@ type SnapshotProvider interface {
 
 // Handler serves /mcp/v1/virtual/{slug}.
 type Handler struct {
+	composite          *singlePublication // C1 test fixture only. No production loader yet.
 	OmniAllowAnonymous bool
 	omniMu             sync.Mutex
 	omniPublished      *omniPublishedCatalog
@@ -618,7 +619,13 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		ctx = audit.WithOperation(ctx, runtime, ev)
 	}
 	callStarted := time.Now()
-	result, err := h.callResilient(ctx, sess, up, vt, args)
+	var result json.RawMessage
+	var err error
+	if up.Kind == "composite_rest" {
+		result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming)
+	} else {
+		result, err = h.callResilient(ctx, sess, up, vt, args)
+	}
 	callDuration := time.Since(callStarted)
 	if err != nil {
 		if errors.Is(err, errAuthorizationChanged) {
