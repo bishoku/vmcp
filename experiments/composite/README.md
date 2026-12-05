@@ -1,5 +1,9 @@
 # Composite REST C0 experiment
 
+**Runtime decision.** Run wazero in a dedicated worker pod for both modes.
+See the [mixed gateway measurements and worker limits](MIXED_LOAD.md).
+The earlier samples below document how the decision evolved.
+
 This standalone module exercises an experimental Go WASI reactor with wazero.
 There is no production route, database access, live HTTP, admin UI or plugin
 installation here. Only run controlled test fixtures. See the
@@ -84,7 +88,7 @@ a per-tenant resident memory bound. Compile off the request path. Profile fresh
 instance allocation and GC before choosing concurrency. Reusing mutable guest
 instances would require independent evidence of complete state isolation.
 
-## Decision still open
+## Questions after the initial sample
 
 The loop probe stopped around its 500 ms deadline. Memory growth trapped with
 a 32 MiB linear memory ceiling. A subsequent instance started clean. Tests also

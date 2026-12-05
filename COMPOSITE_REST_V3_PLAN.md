@@ -2,11 +2,11 @@
 
 **Durum — Tasarım önerisi.** P0 ve P1 sonrasındaki v3 temel alınmıştır. Aşağıdaki türler, izinler, bütçeler ve aşamalar öneridir. Özelliğin v3.0 ile açılması pilot sonucuna bağlıdır.
 
-**C0 devam ediyor.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu. Henüz üretim çağrı yolu veya admin ekranı yok.
+**C0 çalışma ortamı kararı tamamlandı.** [Host deneyi ve ölçümler](experiments/composite/README.md) ayrı bir Go modülünde. [vmcp-tools](https://github.com/bishoku/vmcp-tools) SDK ve CLI deposu oluşturuldu. Henüz üretim çağrı yolu veya admin ekranı yok.
 
 ## Ürün kararı
 
-Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi uygun plugin'i seçip REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. WASM ilk deneyin paket formatı olsun. Gateway içinde çalıştırma kararı ölçüme bağlı kalsın.
+Geliştirici Go SDK ve CLI ile kendi deposunda bir paket üretir. Admin bu paketi vMCP ekranından yükler, kaynak depo URL'sini girer ve kullanım kapsamını seçer. Yetkili upstream yöneticisi uygun plugin'i seçip REST operasyonlarına bağlar. İlk sürümde yerel derleme yeterlidir. Kurumsal CI, imza, yayıncı doğrulaması ve ayrı paket onayı zorunlu değildir. WASM paketlerini ayrı bir worker pod’unda wazero ile çalıştıracağız. Gateway içinde plugin derleme veya yürütme yolu açılmayacak.
 
 Kullanıcı mevcut virtual server üzerinden tek bir tool çağırır. Örneğin `customer_overview` önce CRM'den hesap numarasını alır, siparişler ve ödemeleri paralel sorgular, gecikme varsa risk servisine gider. Sonuç açık sipariş sayısı, gecikmiş tutar ve gerekiyorsa risk bilgisidir. Üç veya dört HTTP isteği yapılır. Başarı ölçütü aynı işi daha az model turu ve daha az veri paylaşımıyla bitirmektir. Backend yükü ayrıca ölçülür.
 
@@ -71,8 +71,34 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 
 - Derlenmiş modül paylaşılabilir. Varsayılan modda her çağrı temiz instance kullanır. Etkin admin limiti, platform üst sınırı ve kalan çağrı bütçesinin en küçüğü geçerlidir.
 - Host toplam adım, eşzamanlılık, kuyruk, duvar süresi, CPU, bellek, toplam taşınan bayt ve sonuç boyutunu sınırlar. Paralel iş başlamadan bütçeyi atomik ayırır. Tenant ve node kapasitesini de korur.
-- Aynı sahte servislerle doğrudan Go referansı, gömülü WASM ve gerekirse ayrı worker karşılaştırılır. Soğuk derleme, sıcak instance açılışı, p95/p99 ek süre, RSS, throughput ve eşzamanlı normal tool gecikmesi ayrı raporlanır.
-- Sonsuz döngü, bellek büyümesi, bozuk pointer, büyük batch, iptal ve tenant'lar arası kalıntı test edilir. Ölçümden önce pilot donanımı, trafik ve kabul edilebilir ek gecikme/bellek sınırı kaydedilir. İptalde kaynaklar geri alınamıyorsa veya gateway sınırları korunamıyorsa gömülü seçenek elenir. Ağsız, işletim sistemi kotalı worker aynı sınırlı host API'sini kullanır. İki seçenek de başarısızsa yayın durur.
+### C0 kararı — ayrı WASM worker
+
+[Karışık trafik ve bellek ölçümleri](experiments/composite/MIXED_LOAD.md) sonucunda v3 için **ayrı worker pod'u** seçildi. Hem isolated hem pooled bu sınırda çalışır. Wazero worker içine gömülür. Normal REST ve MCP çağrıları worker'a uğramaz. Composite kapalı kurulumlarda worker gerekmez.
+
+1. Agent aynı virtual server üzerinden çağrı yapar. Gateway kimlik, yetki, üst audit ve kotayı uygular. Snapshot'taki hazır yayın revizyonu için bir worker seçer. Paket çağrı sırasında indirilmez veya derlenmez.
+2. Gateway kimliği doğrulanmış, çift yönlü ve süreli bir iç bağlantı açar. Worker'a izinli girdi ve çağrıya bağlı opak kimlik gider. Worker yalnızca aynı bağlantıda mantıksal ad ve argümanlarla adım isteyebilir. Yeni bir dış endpoint, bağımsız çağıran kimliği veya iç içe MCP çağrısı yoktur.
+3. Gateway her adımda yayın, revizyon, sıra, yetki, veri aktarımı ve bütçeyi kontrol eder. REST, credential, gönderim öncesi kontroller, maskeleme ve kalıcı audit gateway'de kalır. Worker ile yalnızca filtrelenmiş sonuçlar paylaşılır. Son yanıt da gateway tarafından doğrulanır.
+4. Worker veritabanı erişimi veya doğrudan upstream ağı almaz. Paket aktarımı hazırlık aşamasında yetkili iç kanal üzerinden yapılır. Worker digest ve ABI kontrolü yapar. Ağ politikası, servis kimliği, salt okunur dosya sistemi ve pod CPU/bellek sınırları zorunludur.
+5. Kapasite yoksa sınırlı bekleme veya açık ret uygulanır. Worker kaybı, iptal ve revizyon değişiminde akış kapanır. Gönderilmiş işlemler audit'te korunur. Otomatik yeniden yürütme ve gateway içinde yedek çalıştırma yoktur. Sıradan tool'lar çalışmaya devam eder.
+
+**Pilot worker bütçesi** — Bir süreç ve bir ortak [kapasite yöneticisi](experiments/composite/worker.go) kullanılır. Aşağıdaki değerler başlangıç profilidir. Tenant veya plugin yöneticisi pod sınırını yükseltemez.
+
+| Pod başına kaynak | Başlangıç |
+|---|---:|
+| CPU isteği ve sınırı | 1 vCPU |
+| Bellek isteği ve sınırı | 512 MiB |
+| GOMAXPROCS / GOMEMLIMIT | 1 / 320 MiB |
+| Eşzamanlı derleme | 1 |
+| Yüklü yayın | 2 |
+| Toplam rezerve WASM doğrusal belleği | 128 MiB |
+| Etkin üst çağrı / bekleyen | 1 / 8 |
+| Üst çağrı başına paralel REST | 2 |
+
+Bellek rezervasyonu her isolated yayın için etkin slot sayısı, pooled için azami instance sayısı ile yayın bellek limitinin çarpımıdır. Boş havuz da rezervasyon tutar. Bir yayın tamamen kapanınca kapasite iade edilir. Derleme, Go dışı bellek, tamponlar ve pod çalışma maliyetleri ayrıca yer kaplar. GOMEMLIMIT yumuşak hedeftir. Mevcut prototip aynı paketi her yayın için yeniden derler. Derlenmiş kodu güvenli paylaşma optimizasyonu kapasite hesabına henüz dahil edilmedi.
+
+Kontrol düzlemi yayınları kapasitesi uygun worker'lara yerleştirmeli. Yeni revizyon için geçici ek kapasite veya yeni pod gerekebilir. Sınırlar aşılırsa yayın hazır sayılmaz. Daha yüksek eşzamanlılık için önce yatay ölçekleme uygulanır. Ağ bekleme süresi yüksekse ek slot profili ayrıca ölçülür. Aktif ve bekleyen işler, retler, rezervasyon, gerçek konteyner belleği, CPU kısıtlaması ve kapanış nedeni izlenir.
+
+**Kapsam.** C0'da gerçek normal tool trafiği, ayrı kaynak sınırları ve worker kapasite kodu denendi. Gateway ile worker arasındaki üretim protokolü, yerleştirme, Kubernetes dağıtımı ve uçtan uca composite gecikmesi C3 teslimidir. C1'de aynı adım sözleşmesi test içi sahte worker ile doğrulanır.
 
 ### Çalışma modu kararı
 
@@ -92,8 +118,6 @@ Go geliştiricisi tipli girdi alır, izinli context alanlarını okur, `Call` ve
 **C0 prototipi.** [Pooled host](experiments/composite/pool.go) her oluşturulduğunda bağımsız bir havuz açar. Havuz başlangıçta boştur. Talep geldikçe büyür. Bekleme toplam süreden düşülür. Kuyruk dolduğunda çağrı reddedilir. Trap, iptal, geçersiz sonuç veya hedef hatasında instance atılır. Başarılı instance kullanım veya yaş sınırını doldurmuşsa kapanır. Boştakiler süre dolunca trafik beklemeden kapatılır. Hata sonrası otomatik tekrar veya diğer moda geçiş yoktur.
 
 **C2 ve C3 entegrasyonu.** C2'de admin paket kaydında modu, havuz limitlerini ve değişiklikten etkilenen yayınları görür. Seçim ile risk kabulü audit'e girer. Admin aynı ekranda riski kabul eder. Ayrı bir onay süreci yoktur. Kaynak kontrolü beyanı eksik pakette pooled seçilemez. C3'te her havuz tek tenant, virtual server, composite upstream, özgün tool, paket digest'i, bağlantı, sahiplik, etkin politika ve limit revizyonuna bağlanır. Bu ayrımı üretimde snapshot sağlayacak. Aynı digest tek başına havuz anahtarı olamaz. Yetki daralması, iptal, sürüm değişimi veya isolated moda dönüşte eski havuz yeni iş kabul etmez, sıradakiler ve çalışanlar iptal edilir. Yeni plan hazır değilse yayın kapalı kalır. Çağrı başına SQL eklenmez.
-
-[Ölçümlerde](experiments/composite/README.md) işlemci maliyeti ve bekleyen REST işi ayrı değerlendirilir. Pod genelinde hem etkin iş hem toplam canlı instance belleği sınırlanmalı. Kayıt başına limit tüm pod'ların toplamını sınırlamaz. Havuz doluluğu, bekleme, ret, instance kapatma nedeni ve etkin mod izlenmeli. Gerçek normal tool trafiğiyle karışık yük ve ayrı worker kararı hâlâ açıktır.
 
 ## Admin ekranı ve kullanım kapsamı
 
@@ -131,15 +155,15 @@ Pooled seçilirse admin ayrıca aşağıdaki alanları düzenler. İlk sürümde
 
 | Havuz alanı | C0 örneği |
 |---|---:|
-| En fazla canlı instance | 4 |
-| En fazla bekleyen çağrı | 32 |
+| En fazla canlı instance | 1 |
+| Havuz içinde ek bekleme | 0 (ortak worker kuyruğu kullanılır) |
 | Boşta kalma süresi | 60 saniye |
 | En uzun instance ömrü | 30 dakika |
 | Instance başına çağrı sınırı | 10.000 |
 
 Bunlar deney değerleridir. Ürün varsayılanları yük testinden sonra seçilir. UI birim, izin verilen aralık ve varsayılanı gösterir. API aynı kuralları zorlar. Negatif, taşan veya çelişen değer reddedilir. Sıfıra yalnızca bekleme kuyruğunu kapatırken izin verilir. Platformun CPU, toplam eşzamanlılık ve süreç bellek korumaları admin ayarlarının dışında kalır.
 
-C2'de admin yetkisi, kalıcı değerler, değişiklik geçmişi ve etkilenen upstream listesi eklenir. C3'te data-plane pod'u başlangıçta limit revizyonunu okuyup sabitler. İlk yüklemede yeni paket hazırlanırken ilk limitler alınabilir. Sonraki düzenlemeler için ekranda **yeniden başlatma gerekiyor** gösterilir. Pod başına etkin revizyon raporlanana kadar tüm pod'ların yeni değeri kullandığı varsayılmaz. Kademeli dağıtımda eski ve yeni limitler geçici olarak birlikte uygulanabilir. Audit etkin revizyonu kaydeder. Derleme önbelleği farklı bellek sınırlarını karıştırmamalıdır. Çağrı başına SQL eklenmez.
+C2'de admin yetkisi, kalıcı değerler, değişiklik geçmişi ve etkilenen upstream listesi eklenir. C3'te worker pod'u başlangıçta limit revizyonunu okuyup sabitler. Gateway hazır worker ile aynı etkin revizyonu kullanır. İlk yüklemede yeni paket hazırlanırken ilk limitler alınabilir. Sonraki düzenlemeler için ekranda **yeniden başlatma gerekiyor** gösterilir. Pod başına etkin revizyon raporlanana kadar tüm pod'ların yeni değeri kullandığı varsayılmaz. Kademeli dağıtımda eski ve yeni limitler geçici olarak birlikte uygulanabilir. Audit etkin revizyonu kaydeder. Derleme önbelleği farklı bellek sınırlarını karıştırmamalıdır. Çağrı başına SQL eklenmez.
 
 Yeniden başlatma istisnası yalnızca kaynak limitleri içindir. Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Acil limit düşüşünde admin paketi durdurup tüm pod'lar güncellendikten sonra açabilir. Kabul testinde iki pod'da farklı revizyonlar, yeniden başlatma sonrası yakınsama ve bu sırada iptalin çalışması doğrulanır.
 
@@ -174,7 +198,7 @@ Varsayılan relax modda önce metadata korunur. Yükte bırakılan payload neden
 - Yeni bağımlılık, grant, paket veya politika SELECT'i çağrı başına **0** olmalı. Normal tool yolunda paket yükleme, registry erişimi veya instance tahsisi yok. Plansız hedef için DB'ye geri düşme yok.
 - Uzun çağrıda mevcut istek içi 5 saniyelik oturum kontrolü yenilenebilir. JWT, onay, ret, kopma ve ilave protokol denemelerinin maliyetini ayrı ölç. Tazelik kurallarını SQL hedefi için zayıflatma.
 - Relax arka plan yazıları, WAL, kuyruk yaşı, kayıp, pool beklemesi, node revizyon yenilemesi ve snapshot yükü ayrı raporlanır. Composite olmayan mevcut iki snapshot fixture'ında 13 SELECT korunur. Composite konfigürasyonu varsa toplu yükle, bağımlılık sayısıyla sorgu sayısı artmasın.
-- [Bütçe testlerine](core/internal/virtual/budgets_test.go) 1, 3, 4 ve limit kadar adım, paralel akış, payload açık/kapalı ve iki audit modu ekle. Gerçek PostgreSQL ile SQL ve bağlantı edinimini say. Süre aşan ve reddedilen akışlar için ayrı beklenti yaz.
+- [Bütçe testlerine](core/internal/e2e/tool_sql_test.go) 1, 3, 4 ve limit kadar adım, paralel akış, payload açık/kapalı ve iki audit modu ekle. Gerçek PostgreSQL ile SQL ve bağlantı edinimini say. Süre aşan ve reddedilen akışlar için ayrı beklenti yaz.
 
 ## Geliştirme sırası ve çıkış koşulları
 
@@ -185,9 +209,9 @@ vMCP çalışmaları mevcut dalda sürer. SDK ve CLI çalışmaları ayrı araç
 | C0 — Sözleşme ve deney | vMCP host deneyi ve ortak örnekler, araç deposunda SDK ve paketleyen CLI prototipi | Yerel paket host tarafından okunuyor, 3/4 çağrı doğru, iptal ve izolasyon ile iki modun maliyeti ölçülmüş |
 | C1 — Tek bağımlılık | Test içi sabit plan ve sahte guest ile gerçek virtual çağrısı, tek gizli REST hedefi, adım audit'i | Yetkisiz durumda sıfır HTTP, izinli durumda tek HTTP ve tek MCP sonucu, normal tool SQL bütçeleri aynı |
 | C2 — Admin yükleme ve kapsam | v3 şeması, yükleme, çalışma modu ve limit düzenleme ekranı ve API, kapsamlı paket seçimi, kullanım izinleri, snapshot ve ters indeks | İmzasız yerel paket URL ile yükleniyor. Eksik URL, yetkisiz yükleme, ID ile kapsam aşımı ve uyumsuz bağlantı reddediliyor. Devir ve daraltma testleri, temiz kurulum ve v2 reddi geçiyor |
-| C3 — Gerçek paket | vMCP runtime, paket modunun yayın başına uygulanması, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
+| C3 — Gerçek paket | Worker protokolü, dağıtım ve yerleştirme, paket modunun yayın başına uygulanması, pod başlangıcında admin limitleri, paralellik ve node hazırlığı. Araç deposunda SDK, CLI ve yerel testler | CLI çıktısı admin ekranından yüklenip uçtan uca çalışıyor. Uyumsuz ABI, kötü paket, iptal, race, audit arızası ve SQL matrisi test ediliyor |
 | C4 — Yayın ve pilot | Bağlantı ve izin farkı, yayın, adım görünümü, devre dışı bırakma, sürüm değiştirme ve iki depo için kullanım kılavuzu | İki node, ağ kopması, kapsam kaybı, yük ve geri dönüş tatbikatı başarılı. Pilot faydası ve maliyeti raporlu |
 
-**C0 ilerlemesi.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Sonraki adım gerçek vMCP trafiğiyle karışık yük, çok sayıda boş havuzun bellek maliyeti ve pod bütçelerini değerlendirmek. C1 tek bağımlılık testleri bu deneyden bağımsız ilerleyebilir.
+**C0 sonucu.** Aynı örnek paket iki modda çalışıyor. Dört eşzamanlı çağrıda, gecikmesiz sahte hedeflerle dört instance havuzu saniyede yaklaşık 7,7 kat fazla çağrı tamamladı. Hedef başına 5 ms beklemede kazanç yaklaşık %8 oldu. İki instance ile bekleme süresi arttı. Bunlar yerel ölçümlerdir. Karışık yük ve boş havuz ölçümleri ayrı worker kararına dayanak oldu. Sonraki adım C1 tek bağımlılık ve yetki testleridir.
 
 **Yayın kararı** — Normal trafikle karışık yükte p95/p99, hata oranı, SQL, CPU, bellek ve audit kaybını özellik kapalı temel ile karşılaştır. Aynı müşteri özetini ayrı tool'larla alan agent'a göre görev başarısı, tur, token, HTTP sayısı ve toplam süreyi raporla. Güvenlik veya normal trafik bütçesi sağlanmazsa özellik kapalı kalır. [v3 planındaki](VMCP_V3_ARCHITECTURE.md) sürüm öncesi trafik ve dayanıklılık işleri ayrıca izlenir.

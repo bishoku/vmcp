@@ -346,7 +346,10 @@ ayrı gösteriyor.
 
 [Composite REST geliştirme planı](COMPOSITE_REST_V3_PLAN.md) bu altyapıyı
 kullanarak virtual server üzerinden bağlı REST operasyonlarının nasıl
-çalıştırılacağını ele alıyor. Admin ekranından paket yükleme,
+çalıştırılacağını ele alıyor. [Karışık yük deneyine](experiments/composite/MIXED_LOAD.md)
+dayanarak iki mod için de ayrı WASM worker pod'u seçildi. Gateway yetki,
+REST ve audit sorumluluğunu koruyor. Üretim bağlantısı henüz geliştirilmedi.
+Admin ekranından paket yükleme,
 tenant veya takım kapsamı, ayrı bir depoda Go SDK ve CLI geliştirme,
 kullanım izinleri, adım audit'i ve SQL bütçeleri öneri aşamasında.
 
