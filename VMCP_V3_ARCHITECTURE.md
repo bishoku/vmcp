@@ -346,7 +346,7 @@ ayrı gösteriyor.
 
 [Composite REST geliştirme planı](COMPOSITE_REST_V3_PLAN.md) bu altyapıyı
 kullanarak virtual server üzerinden bağlı REST operasyonlarının nasıl
-çalıştırılacağını ele alıyor. C3 worker pilotundan sonra hedef mimari gateway içine gömülü Wazero, dinamik instance havuzu ve SDK reset olarak güncellendi. Geçiş sürüyor. Ölçekleme birimi data-plane deployment'ı. Doğrudan ve composite REST aynı hedef kotasını kullanır. Plugin bellek ölçümleri, sıcak kapasite ve SQL kabul koşulları ilgili planda izlenir.
+çalıştırılacağını ele alıyor. Data-plane artık [gömülü Wazero](docs/composite-embedded.md), dinamik instance havuzu ve SDK reset kullanıyor. Yönetim modeli ve eski pilotun temizliği için geçiş sürüyor. Ölçekleme birimi data-plane deployment'ı. Doğrudan ve composite REST aynı hedef kotasını kullanır. Plugin bellek ölçümleri, sıcak kapasite ve SQL kabul koşulları ilgili planda izlenir.
 
 ## Faz 5 backlog — Sürüm öncesi trafik geçişi
 

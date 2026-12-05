@@ -1,0 +1,82 @@
+# Embedded composite REST execution
+
+The data plane runs checked WASM reactors locally using Wazero. Ordinary REST
+and MCP calls bypass this runtime. The external worker pilot is no longer a
+gateway execution option. Its sources and tests remain temporarily for comparison.
+
+## Enable a development gateway
+
+Remove `VMCP_COMPOSITE_WORKER_ADDR` before starting the gateway. A non-empty
+legacy address fails startup with migration guidance. Remove unused worker
+credentials and mounts. Keep the normal gateway trust configuration for REST
+providers, including any [private CA certificates](Upstream-TLS.md).
+
+| Gateway setting | Default | Meaning |
+|---|---:|---|
+| `VMCP_COMPOSITE_MEMORY_MIB` | 0 | Positive pod-wide WASM linear memory budget in MiB enables execution. Zero leaves composite selections pending |
+| `VMCP_COMPOSITE_MIN_IDLE` | 0 | Desired idle instances per security pool on each gateway. Zero creates serving instances on demand |
+
+For example, a 512 MiB budget can reserve eight instances with a 64 MiB
+ceiling. Setting minIdle to one across eight distinct pools would spend all
+of that headroom. Allow room for bursts, preparation probes and overlapping
+revisions. Reserve separate container memory for compiled code, HTTP buffers,
+Go heap and ordinary traffic. The gateway shares CPU and process failure risk
+with plugins. Only enable this for trusted packages. Scale the gateway itself.
+
+## Package transition
+
+Until the admin schema switches to a single mode, build the current vmcp-tools
+template with `vmcp-tools build --pooled`. Existing projects need the template's
+`vmcp_reset() i32` wrapper and current SDK. Test the actual artifact with
+`vmcp-tools mock --package plugin.vmcp`. Publish a new immutable package version
+when changing the artifact. The source marker is an unsigned declaration.
+
+In the current admin screen explicitly enable pooled reuse and accept shared
+state. Legacy isolated selections stay pending with `reuse_not_approved`.
+The embedded runtime honors package memory, time, exchange size, total steps,
+step parallelism, idle timeout, lifetime and use count. The pilot's fixed
+instance count and waiting fields no longer control scheduling. Dynamic pools
+grow within the gateway budget. A busy gateway can refuse work. Never replay
+an interrupted call automatically. A provider may already have completed it.
+
+Reset clears SDK-owned state. It cannot guarantee that every byte of the
+previous request disappears from guest memory. Do not deploy a package whose
+security requirements prohibit reuse.
+
+## Preparation and revocation
+
+- The background reconciler reads a pinned artifact under the snapshot revision
+  fence. A resident artifact digest and compatible memory limit avoid another
+  package read. Different packages with identical WASM and memory ceilings can
+  share compiled code after independent manifest and export checks.
+- Live memory has a narrower scope. Siblings must match the virtual server,
+  composite upstream, tenant and ownership epochs, plugin and setting versions,
+  authentication, masking, exact dependency binding digest and continuous
+  eligibility revision. Individually granted publications stay separate.
+  Different REST bindings therefore often share code but use separate pools.
+- A disposable, budgeted instance must initialize and reset before the pool
+  becomes eligible. Warm refill runs asynchronously. Readiness changes trigger
+  coalesced snapshot rebuilds. Unrelated edits preserve live handles. Revoking
+  a member cancels its group, including outstanding REST callbacks. Remaining
+  siblings prepare clean memory. A retired handle cannot become valid again.
+- Calls use the current snapshot, an exclusive local instance and direct Go
+  callbacks into the existing REST executor. Step authorization, provider
+  policy, TLS, projection, masking and audit stay in the gateway. The runtime
+  lookup adds no SQL. Existing session, authorization refresh and audit costs
+  still depend on the request and configuration.
+
+## Operations
+
+Inspect the private `/readyz` composite section on each gateway. A pending
+composite publication does not make ordinary tools unavailable. Check
+`pendingReasons` for disabled execution, missing reuse approval, stale snapshot,
+package or reset rejection, preparation timeout, artifact access or capacity.
+The management catalog describes desired state. MCP discovery reflects local
+readiness. Use the [OpenTelemetry pool metrics](OBSERVABILITY.md#embedded-wasm-pools)
+for actual memory reservations and idle deficits. Legacy worker probe and
+lease dashboards do not describe this runtime.
+
+For the integration test, set `VMCP_TEST_DATABASE_URL` to a disposable
+PostgreSQL server and `VMCP_TEST_RESET_PLUGIN` to the absolute path of the
+checked two-tool TinyGo template package. From core run
+`go test -race -count=1 -run TestEmbeddedComposite ./internal/controlplane`.

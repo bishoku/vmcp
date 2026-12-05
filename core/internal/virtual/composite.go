@@ -10,10 +10,9 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
-	"github.com/bishoku/vmcp/core/internal/workerwire"
 )
 
-var errCompositeInterrupted = errors.New("composite worker unavailable; REST steps may have completed")
+var errCompositeInterrupted = errors.New("composite runtime unavailable; REST steps may have completed")
 
 type boundStep struct {
 	up     config.Upstream
@@ -29,14 +28,14 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 	if !ok || plan.PublicationKey != key || plan.Revision != s.Revision || plan.Parent != parent.ID || plan.Name != vt.UpstreamName || plan.ServerEpoch != vs.AuditDomain.EpochID || plan.ParentEpoch != parent.AuditDomain.EpochID || plan.Settings.Parallel < 1 {
 		return nil, errAuthorizationChanged
 	}
-	remote := h.CompositeWorker(plan.Ticket)
-	if remote == nil {
-		return nil, workerwire.ErrUnavailable
+	executor := h.CompositeLookup(plan.Ticket)
+	if executor == nil {
+		return nil, composite.ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(plan.Settings.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	// Keep the existing session and credential guard, including its refresh windows.
-	// Worker loss can withdraw an alias without changing the database revision.
+	// Local readiness can change without a database revision.
 	parentGuard, _ := ctx.Value(authorizationGuardKey{}).(func(context.Context) error)
 	ctx = context.WithValue(ctx, authorizationGuardKey{}, func(c context.Context) error {
 		if parentGuard == nil {
@@ -50,7 +49,7 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 			return denied
 		}
 		live, ok := current.Publications.Active[key]
-		if !ok || live.Ticket != plan.Ticket || h.CompositeWorker(plan.Ticket) != remote {
+		if !ok || live.Ticket != plan.Ticket || h.CompositeLookup(plan.Ticket) != executor {
 			return errAuthorizationChanged
 		}
 		return c.Err()
@@ -59,14 +58,14 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 		args = json.RawMessage("{}")
 	}
 	if plan.Input.Validate(args) != nil {
-		return nil, workerwire.ErrRejected
+		return nil, composite.ErrRejected
 	}
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
 	dispatched := false
-	out, err := remote.Invoke(ctx, args, func(c context.Context, calls []workerwire.Call) ([]json.RawMessage, error) {
-		// Validate the entire group before any member is dispatched. The worker can
+	out, err := executor.Invoke(ctx, args, func(c context.Context, calls []composite.Call) ([]json.RawMessage, error) {
+		// Validate the entire group before any member is dispatched. The plugin can
 		// only select a name in this tool's immutable dependency table.
 		steps := make([]boundStep, len(calls))
 		for i, call := range calls {
@@ -79,25 +78,25 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 			op := up.REST.Operations[d.Name]
 			rule, err := s.InvocationPlan(d.Target, d.Name)
 			if err != nil || !composite.Allowed(op, rule) || !op.ValidArguments(call.Args) {
-				return nil, workerwire.ErrRejected
+				return nil, composite.ErrRejected
 			}
 			input := call.Args
 			if vs.PII != nil && vs.PII.MaskArguments {
 				var n int
 				input, n, err = vs.PII.MaskJSON(input)
 				if err != nil || !op.ValidArguments(input) {
-					return nil, workerwire.ErrRejected
+					return nil, composite.ErrRejected
 				}
 				*redactions += n
 			}
 			bound, err := prepareTarget(up, meta, headers)
 			if err != nil {
-				return nil, workerwire.ErrRejected
+				return nil, composite.ErrRejected
 			}
 			steps[i] = boundStep{up, d, bound, input}
 		}
 		dispatched = true
-		results, err := h.runBatch(c, vs, owner, steps, min(2, plan.Settings.Parallel))
+		results, err := h.runBatch(c, vs, owner, steps, plan.Settings.Parallel)
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +105,7 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 		}
 		return results, nil
 	})
-	if dispatched && errors.Is(err, workerwire.ErrUnavailable) {
+	if dispatched && errors.Is(err, composite.ErrUnavailable) {
 		return nil, errors.Join(errCompositeInterrupted, err)
 	}
 	if err != nil {
@@ -139,7 +138,7 @@ func (h *Handler) runBatch(ctx context.Context, vs config.VirtualServer, owner O
 		wg.Go(func() {
 			defer func() {
 				if recover() != nil {
-					cancel(workerwire.ErrUnavailable)
+					cancel(composite.ErrUnavailable)
 				}
 				<-slots
 			}()

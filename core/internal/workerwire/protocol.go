@@ -4,7 +4,6 @@ package workerwire
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -14,6 +13,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 )
 
@@ -34,16 +34,13 @@ const (
 
 var (
 	ErrProtocol    = errors.New("invalid composite exchange")
-	ErrUnavailable = errors.New("composite worker unavailable")
-	ErrBusy        = errors.New("composite worker at capacity")
-	ErrRejected    = errors.New("composite invocation rejected")
+	ErrUnavailable = composite.ErrUnavailable
+	ErrBusy        = composite.ErrBusy
+	ErrRejected    = composite.ErrRejected
 )
 
-type Call struct {
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
-}
-type Batch func(context.Context, []Call) ([]json.RawMessage, error)
+type Call = composite.Call
+type Batch = composite.Batch
 
 // Spec excludes all routing and authorization data. Key commits to the exact
 // gateway plan. A receipt additionally identifies a particular worker load.

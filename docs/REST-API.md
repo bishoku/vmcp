@@ -45,6 +45,10 @@ If another ingress fronts the console, allow 17 MiB request bodies on
   include the same settings object in metadata. Pooled execution requires the
   unsigned source check declaration, pool limits and explicit shared-state
   acceptance. A pooled instance may retain previous callers' data.
+  The [embedded gateway](composite-embedded.md) also requires a working
+  `vmcp_reset` export. Isolated selections remain pending. The API still
+  accepts the pilot instance and waiting limits, but the gateway sizes pools
+  dynamically within its shared memory budget.
 - `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
   oldest revision as `?before=N` for earlier entries. The settings revision tracks
   desired configuration. Check each gateway for readiness after a change.
@@ -155,8 +159,7 @@ upstream, so a revision change requires reviewing all tools bound to that provid
 Replacing a definition preserves activation. Changing a package or pinned edge
 revokes pending and approved grants for affected tools.
 
-Only a worker acknowledgement for the exact publication makes the tool discoverable.
-Configure the [dedicated worker pilot](composite-worker.md) on each gateway. Without a ready worker, valid selections remain pending.
+Each gateway prepares the exact publication in its [embedded runtime](composite-embedded.md). Valid selections stay pending until local preparation succeeds.
 The management catalog can show selectable tools while MCP discovery omits them.
 
 The REST provider quota panel lists visible dependent tools and operations.

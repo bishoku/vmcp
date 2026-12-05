@@ -108,9 +108,8 @@ Each process allows up to three seconds for telemetry shutdown.
 
 ## Embedded WASM pools
 
-E0 instruments the embedded runtime. The live gateway still uses the separate
-worker pilot until the E1 switch. Expect these series only where the embedded
-budget is instantiated. Create one budget per gateway after telemetry startup,
+The [embedded gateway](composite-embedded.md) exports these series when its
+WASM memory budget is enabled. Create one budget per gateway after telemetry startup,
 close its pools and then close the budget before SDK shutdown. The
 `vmcp/wasm` meter uses the application provider, private Prometheus reader and
 configured OTLP exporter. Collection reads local memory and never queries SQL.

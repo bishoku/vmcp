@@ -7,9 +7,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// WorkerArtifact is used exclusively during background preparation. Fence
+// CompositeArtifact is used exclusively during background preparation. Fence
 // package transfer against changes since the authorized snapshot was built.
-func WorkerArtifact(ctx context.Context, pool *pgxpool.Pool, plan composite.Plan) ([]byte, error) {
+func CompositeArtifact(ctx context.Context, pool *pgxpool.Pool, plan composite.Plan) ([]byte, error) {
 	t := plan.Ticket
 	var raw []byte
 	err := pool.QueryRow(ctx, `SELECT a.package FROM composite_bindings b

@@ -51,7 +51,16 @@ func TestCompositeWorkerSystemRoots(t *testing.T) {
 }
 
 func exerciseWorker(t *testing.T, systemRoots bool, failures *interruptedREST) {
+	exerciseComposite(t, systemRoots, failures, false)
+}
+func TestEmbeddedComposite(t *testing.T) {
+	exerciseComposite(t, false, &interruptedREST{started: make(chan struct{}, 1), stopped: make(chan struct{}, 1)}, true)
+}
+func exerciseComposite(t *testing.T, systemRoots bool, failures *interruptedREST, local bool) {
 	path := os.Getenv("VMCP_TEST_PLUGIN")
+	if local {
+		path = os.Getenv("VMCP_TEST_RESET_PLUGIN")
+	}
 	if path == "" {
 		t.Skip("set VMCP_TEST_PLUGIN to the two-tool CLI package")
 	}
@@ -177,6 +186,10 @@ func exerciseWorker(t *testing.T, systemRoots bool, failures *interruptedREST) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &snapshot.Syncer{Pool: a.pool, Box: a.control.Store.Box, Log: slog.Default(), PollInterval: 100 * time.Millisecond}
+	if local {
+		testEmbeddedGateway(t, a, s, failures, enable)
+		return
+	}
 	var process *faultWorker
 	var transport *workerwire.Client
 	if failures != nil {
@@ -226,7 +239,12 @@ func exerciseWorker(t *testing.T, systemRoots bool, failures *interruptedREST) {
 	}
 	rec.SetSettings(snap.Audit)
 	mux := http.NewServeMux()
-	(&virtual.Handler{Snap: s, Audit: rec, Limiter: ratelimit.NewLocal(), Breakers: resilience.NewRegistry(5, time.Minute), CompositeWorker: m.Lookup, Sessions: sessions, Log: slog.Default()}).Register(mux)
+	(&virtual.Handler{Snap: s, Audit: rec, Limiter: ratelimit.NewLocal(), Breakers: resilience.NewRegistry(5, time.Minute), CompositeLookup: func(ticket composite.Ticket) composite.Invoker {
+		if r := m.Lookup(ticket); r != nil {
+			return r
+		}
+		return nil
+	}, Sessions: sessions, Log: slog.Default()}).Register(mux)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	client := upstream.NewClient(server.URL+"/mcp/v1/virtual/public", nil, nil)

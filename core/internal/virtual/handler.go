@@ -28,7 +28,6 @@ import (
 	"github.com/bishoku/vmcp/core/internal/delivery"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
-	"github.com/bishoku/vmcp/core/internal/workerwire"
 
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/resilience"
@@ -51,7 +50,7 @@ type SnapshotProvider interface {
 // Handler serves /mcp/v1/virtual/{slug}.
 type Handler struct {
 	composite          *singlePublication // C1 test fixture only.
-	CompositeWorker    func(composite.Ticket) *workerwire.Remote
+	CompositeLookup    func(composite.Ticket) composite.Invoker
 	OmniAllowAnonymous bool
 	omniMu             sync.Mutex
 	omniPublished      *omniPublishedCatalog
@@ -625,13 +624,13 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	var result json.RawMessage
 	var err error
 	if up.Kind == "composite_rest" {
-		if h.CompositeWorker != nil {
+		if h.CompositeLookup != nil {
 			result, err = h.callComposite(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
 		} else {
 			result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
 		}
-		if errors.Is(err, workerwire.ErrBusy) || errors.Is(err, workerwire.ErrUnavailable) {
-			reason := "composite worker unavailable"
+		if errors.Is(err, composite.ErrBusy) || errors.Is(err, composite.ErrUnavailable) {
+			reason := "composite runtime unavailable"
 			if errors.Is(err, errCompositeInterrupted) {
 				reason = errCompositeInterrupted.Error()
 			}

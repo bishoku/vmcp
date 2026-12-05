@@ -1,4 +1,6 @@
-# Composite worker pilot
+# Archived composite worker pilot
+
+The current data plane uses [embedded execution](composite-embedded.md). The instructions below apply only to the earlier pilot.
 
 Pair **one gateway with one dedicated worker**. Use a stable private address.
 Receipts are process-local. A round-robin service across replicas will invalidate

@@ -296,7 +296,7 @@ func (m *Manager) prepare(ctx context.Context, p composite.Plan) (*workerwire.Re
 	if err != nil {
 		return nil, err
 	}
-	raw, err := store.WorkerArtifact(ctx, m.syncer.Pool, p)
+	raw, err := store.CompositeArtifact(ctx, m.syncer.Pool, p)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

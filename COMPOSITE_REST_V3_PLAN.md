@@ -1,8 +1,8 @@
 # Composite REST için v3 geliştirme planı
 
-**Güncel karar — E0 tamamlandı, sırada E1 var.** Wazero doğrudan data-plane içinde çalışacak. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
+**Güncel karar — E1 başladı.** Wazero doğrudan data-plane içinde çalışıyor. Tek çalışma modeli, dinamik instance havuzu ve SDK reset. Ölçekleme birimi gateway deployment'ı. C0–C3 worker deneyleri aşağıda tarihçe olarak duruyor. Yeni dağıtım veya worker filosu geliştirmiyoruz.
 
-**Bugünkü durum.** [Gömülü yürütücü](core/internal/wasmworker/embedded.go) aynı paketin farklı tool'larını yerel Go callback ile çalıştırıyor. [Havuz](core/internal/wasmpool/pool.go) ve [vmcp-tools](https://github.com/bishoku/vmcp-tools) şablonundaki reset ayrı test edilebiliyor. Canlı virtual server hâlâ [worker pilotunu](docs/composite-worker.md) kullanıyor. E1 geçişi tamamlanana kadar iki üretim modu veya otomatik fallback sunulmayacak.
+**Bugünkü durum.** [Gateway kurulum ve geçiş rehberi](docs/composite-embedded.md). Pozitif `VMCP_COMPOSITE_MEMORY_MIB` gömülü yürütmeyi açar. Varsayılan kapalıdır. `VMCP_COMPOSITE_MIN_IDLE` pod içindeki her güvenlik havuzuna uygulanır. Eski worker adresiyle başlatma reddedilir. E2 tamamlanana kadar mevcut ekranda durumu paylaşma izni verilen, kontrol edilmiş ve reset destekleyen paketler çalışır. Eski isolated seçimler bekler.
 
 ## Hedef mimari ve işletim
 
@@ -44,7 +44,10 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 
 - **E0 tamamlandı.** Gömülü yürütücü, SDK reset, dinamik havuz, ortak bütçe ve OpenTelemetry ölçümleri gerçek WASM ile sınandı. Gateway bütçesini aşan toplam minIdle talebi reddedilir. Baskıda havuzlar arasında en eski fazla boş instance önce kapatılır. Adaylar toplamda yetersizse gereksiz tahliye yapılmaz. Ödünç alınmış instance ve sıcak taban korunur.
 - Hazırlık sırasında reset fonksiyonunun parametre ve dönüş tipi denetiminden sonra bütçeden yer ayrılır. Geçici bir instance üzerinde başlatma ve süreli reset gerçekten çalışır. İstek bilgisi veya REST yetkisi verilmez. Başarısızlıkta hazırlık reddedilir. Deneme instance'ı her durumda kapatılır. Bu denetim reset'in tüm belleği temizlediğini kanıtlamaz. Başarılı hazırlık ile minIdle hedefine ulaşma ayrı durumlardır.
-- **E1.** Gateway snapshot ve dispatch entegrasyonu, kapsam anahtarı, derlenmiş kod paylaşımı, iptal ve atomik değişim. Worker bağlantısı, receipt, lease, ayrı binary ve pilot limitlerini kaldır. Paralellik ayarını REST executor'a doğrudan uygula. SQL regresyonunu paket tablosu kilitli testle de doğrula.
+- **E1 başladı.** [Snapshot yöneticisi](core/internal/embedded/manager.go) yayınları arka planda hazırlar. [Gömülü yürütücü](core/internal/wasmhost/embedded.go) aynı paketin metadata kaydını ve uyumlu WASM kodunu paylaşır. Gateway doğrudan Go callback kullanır. Worker bağlantısı, lease ve sabit iki paralel adım sınırı gateway yolundan çıktı.
+- Canlı havuz paylaşımında aynı sunucu, üst upstream, yetki ve sahiplik sınırları, maskeleme, tam bağımlılık özeti ve kesintisiz uygunluk başlangıcı aranır. Ayrı grant içeren yayınlar paylaşmaz. Bir üye çekilince grup iptal edilir. Başka sunucular veya farklı REST eşlemeleri aynı kodu kullanabilir.
+- PostgreSQL ve TinyGo entegrasyonunda üç yayın için tek arka plan paket okuması gözlendi. Paket tablosu kilitliyken iki public çağrı, ilgisiz revizyon ve yeni sunucu yayını çalıştı. Bellek içi oturum ve relax audit ile bu iki çağrıda ön plan SQL sayısı sıfırdı. Yetki çekilince çalışan REST iptal edildi ve eski tanıtıcı tekrar kullanılamadı.
+- **E1 devamı.** Eski pilotun kalan test kapsamını gömülü yola taşı, kullanılmayan worker binary ve protokolünü kaldır. Sürüm geçişi, çoklu pod yakınsaması ve doğrudan REST ile ortak hedef kotası çalışmalarını tamamla.
 - **E2.** Tek modeli CLI, kabul doğrulaması, ilk v3 migration, API ve admin ekranına taşı. Kaynak kontrolünü standartlaştır. Eski paketler için yeniden derleme mesajı göster. Mod seçimi, paylaşım onayı ve sabit pool boyutunu kaldır. minIdle, toplam sıcak bütçe ve yaşam döngüsü ayarlarını göster.
 - **E3.** Mevcut OpenTelemetry ölçümlerini hazırlık, çağrı ve REST bekleme süreleriyle genişlet. Hazır olma bilgisi, Grafana panelleri ve alarm kurallarını tamamla. Ölçekleme kılavuzu, alarm ve Helm ayarlarını güncelle. Worker'a özgü panelleri kaldır.
 - **E4.** 100 farklı TinyGo artifact, beşer tool, toplam 250 TPS, dengesiz trafik ve ani yük ile test et. Normal REST/MCP referansı, eşit toplam kaynak, gerçek gecikmeli hedefler, cold start, bellek baskısı, iptal, reset hatası, sürüm geçişi ve pod kaybını ölç. Kabul için normal SQL bütçeleri sabit, yetki ve audit doğru, kapasite reddi görünür olmalı. p95/p99, düşen audit ve bellek sonuçlarını yayın kararına ekle.
@@ -54,7 +57,7 @@ Uygulamanın OpenTelemetry sağlayıcısını kullan. [E0 metrik sözlüğü ve 
 Havuz testleri küçük gerçek WASM modülleriyle harici araç olmadan çalışır. İki depoyu birlikte doğrulamak için güncel vmcp-tools şablonunu oluştur, yerel SDK sürümüne bağla ve geçiş süresince `vmcp-tools build --pooled` ile derle. `vmcp-tools mock --package plugin.vmcp` sonrasında core dizininde aşağıdaki komutu çalıştır. Değişken verilmezse iki tool arasında gerçek SDK tekrar kullanım testi atlanır.
 
 ```sh
-VMCP_TEST_RESET_PLUGIN=/absolute/path/plugin.vmcp go test -race -count=1 ./internal/wasmpool ./internal/wasmworker
+VMCP_TEST_RESET_PLUGIN=/absolute/path/plugin.vmcp go test -race -count=1 ./internal/wasmpool ./internal/wasmhost ./internal/embedded
 ```
 
 ## Ürün kararı
@@ -156,7 +159,7 @@ Limitler yüklenen kapsamlı paket kaydına aittir. Aynı dosya iki takım için
 | Toplam süre | 2 saniye | Kuyruk, guest ve hedef süreleri dahil. Daha kısa üst süre geçerlidir. |
 | Toplam veri | 1 MiB | Girdi, çift yönlü ara mesajlar ve çıktı birlikte sayılır. Mesaj başına ayrıca platform sınırı vardır. |
 
-Havuz ayarları üstteki yaşam döngüsünü izler. Tablodaki C0 değerleri pilot örnekleridir. Pilotun iki paralel adım sınırı kaldırılacak.
+Havuz ayarları üstteki yaşam döngüsünü izler. Tablodaki C0 değerleri pilot örnekleridir. Pilotun iki paralel adım sınırı gateway yolundan kaldırıldı.
 
 Kapsam daraltma, erişim iptali ve devre dışı bırakma güncel revizyon takibini kullanır. Kademeli dağıtımda iki pod farklı revizyonlardayken iptal ve yakınsama ayrıca sınanmalıdır.
 

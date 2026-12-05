@@ -17,7 +17,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 	"github.com/bishoku/vmcp/core/internal/virtual"
-	"github.com/bishoku/vmcp/core/internal/workerwire"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -145,10 +145,10 @@ func TestToolCallSQLBudget(t *testing.T) {
 			defer sessions.Close()
 			mux := http.NewServeMux()
 			// Exercise the existing budgets with composite execution configured.
-			// Neither ordinary tool kind should even consult worker readiness.
+			// Neither ordinary tool kind should even consult runtime readiness.
 			(&virtual.Handler{Snap: budgetSnapshot{snap}, Sessions: sessions, Audit: recorder, Log: log,
-				CompositeWorker: func(composite.Ticket) *workerwire.Remote {
-					t.Error("ordinary tool consulted composite worker")
+				CompositeLookup: func(composite.Ticket) composite.Invoker {
+					t.Error("ordinary tool consulted composite runtime")
 					return nil
 				},
 			}).Register(mux)

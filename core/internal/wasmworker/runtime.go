@@ -13,10 +13,10 @@ import (
 	contract "github.com/bishoku/vmcp/core/internal/plugincontract"
 	"github.com/bishoku/vmcp/core/internal/plugins"
 	"github.com/bishoku/vmcp/core/internal/toolschema"
+	"github.com/bishoku/vmcp/core/internal/wasmhost"
 	"github.com/bishoku/vmcp/core/internal/workerwire"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
-	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
 // Pilot pod limits. Package settings may narrow these bounds.
@@ -68,38 +68,14 @@ type publication struct {
 	pool     *pool
 }
 
-func compileModule(ctx context.Context, p contract.Package, memory int) (*code, error) {
-	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(memory*16)).WithCloseOnContextDone(true))
-	success := false
-	defer func() {
-		if !success {
-			_ = r.Close(context.Background())
-		}
-	}()
-	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
-		return nil, err
-	}
-	if _, err := r.NewHostModuleBuilder("vmcp_c0").NewFunctionBuilder().WithFunc(contract.Transfer).Export("exchange").Instantiate(ctx); err != nil {
-		return nil, err
-	}
-	m, err := contract.Compile(ctx, r, p)
-	if err != nil {
-		return nil, err
-	}
-	if err := contract.CheckWASI(m, r.Module(wasi_snapshot_preview1.ModuleName)); err != nil {
-		return nil, err
-	}
-	success = true
-	return &code{runtime: r, module: m}, nil
-}
-
 // The pilot probes outside the invocation path. Embedded initialization
 // instead runs inside the shared linear memory budget.
 func compile(ctx context.Context, p contract.Package, memory int) (*code, error) {
-	c, err := compileModule(ctx, p, memory)
+	r, m, err := wasmhost.Compile(ctx, p, memory)
 	if err != nil {
 		return nil, err
 	}
+	c := &code{runtime: r, module: m}
 	probe, err := instantiate(ctx, c.runtime, c.module)
 	if err == nil {
 		err = probe.Close(context.Background())
@@ -262,7 +238,7 @@ func (p *publication) Run(ctx context.Context, input json.RawMessage, batch work
 	if ctx.Err() != nil || p.life.Err() != nil || batch == nil || len(input) > contract.MaxMessage || len(input) > p.settings.Bytes || toolschema.Compile(p.tool.InputSchema).Validate(input) != nil {
 		return nil, workerwire.ErrRejected
 	}
-	exchange := newExchange(input, batch, p.allowed, p.settings.Calls, p.settings.Bytes)
+	exchange := wasmhost.NewExchange(input, batch, p.allowed, p.settings.Calls, p.settings.Bytes)
 	var instance *reactor
 	if p.pool != nil {
 		instance = p.pool.take()
@@ -322,21 +298,3 @@ type reactor struct {
 }
 
 func (r *reactor) close() { _ = r.module.Close(context.Background()) }
-
-func newExchange(input json.RawMessage, batch workerwire.Batch, allowed map[string]bool, callsLimit, bytesLimit int) *contract.Exchange {
-	remaining := callsLimit
-	return &contract.Exchange{Input: input, Limit: bytesLimit, Batch: func(ctx context.Context, calls []contract.Call) ([]json.RawMessage, error) {
-		if len(calls) == 0 || len(calls) > remaining {
-			return nil, workerwire.ErrRejected
-		}
-		remaining -= len(calls)
-		requests := make([]workerwire.Call, len(calls))
-		for i, c := range calls {
-			if !allowed[c.Name] || !json.Valid(c.Args) {
-				return nil, workerwire.ErrRejected
-			}
-			requests[i] = workerwire.Call(c)
-		}
-		return batch(ctx, requests)
-	}}
-}

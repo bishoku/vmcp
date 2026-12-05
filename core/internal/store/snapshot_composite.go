@@ -217,7 +217,7 @@ func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k c
 	plan.Continue(previous)
 	if ready == nil || !ready(plan.Ticket) {
 		c.Pending[plan.PublicationKey] = plan
-		return "composite worker not ready"
+		return "composite runtime not ready"
 	}
 	c.Active[plan.PublicationKey] = plan
 	s.CompositeSources[k.Parent] = composite.Source{OwnerTeam: s.Upstreams[k.Parent].AuditDomain.OwnerTeamID, Digest: plan.Digest, Revision: plan.ParentVersion}

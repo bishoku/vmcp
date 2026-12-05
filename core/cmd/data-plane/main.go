@@ -17,6 +17,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/delivery"
+	"github.com/bishoku/vmcp/core/internal/embedded"
 	"github.com/bishoku/vmcp/core/internal/health"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
@@ -28,8 +29,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/bishoku/vmcp/core/internal/virtual"
-	"github.com/bishoku/vmcp/core/internal/workerclient"
-	"github.com/bishoku/vmcp/core/internal/workerwire"
+	"github.com/bishoku/vmcp/core/internal/wasmpool"
 )
 
 const sessionIdleTTL = 30 * time.Minute
@@ -124,17 +124,18 @@ func run(sdk *telemetry.SDK) error {
 			oauthtoken.Retain(configs)
 		},
 	}
-	var worker *workerclient.Manager
-	if address := os.Getenv("VMCP_COMPOSITE_WORKER_ADDR"); address != "" {
-		id, err := workerwire.LoadIdentity(os.Getenv("VMCP_COMPOSITE_CLIENT_CERT"), os.Getenv("VMCP_COMPOSITE_CLIENT_KEY"), os.Getenv("VMCP_COMPOSITE_WORKER_CA"), os.Getenv("VMCP_COMPOSITE_WORKER_DNS"))
-		if err != nil {
-			return fmt.Errorf("composite worker identity: %w", err)
-		}
-		client, err := workerwire.NewClient(address, id)
+	var runtime *embedded.Manager
+	memory, idle, err := compositeConfig()
+	if err != nil {
+		return err
+	}
+	if memory > 0 {
+		budget, err := wasmpool.NewBudget(memory)
 		if err != nil {
 			return err
 		}
-		worker = workerclient.Attach(syncer, client)
+		defer budget.Close()
+		runtime = embedded.Attach(syncer, budget, idle)
 	}
 	if err := syncer.Start(ctx); err != nil {
 		return err
@@ -209,9 +210,9 @@ func run(sdk *telemetry.SDK) error {
 		}
 		_ = json.NewEncoder(w).Encode(struct {
 			snapshot.Status
-			Audit     audit.Counters      `json:"audit"`
-			Composite workerclient.Status `json:"composite"`
-		}{status, auditor.Stats(), workerclient.Report(syncer, worker)})
+			Audit     audit.Counters  `json:"audit"`
+			Composite embedded.Status `json:"composite"`
+		}{status, auditor.Stats(), embedded.Report(syncer, runtime)})
 	})
 	mux.HandleFunc("GET /audit-status", func(w http.ResponseWriter, r *http.Request) {
 		pending, err := audit.Pending(r.Context(), pool)
@@ -264,12 +265,12 @@ func run(sdk *telemetry.SDK) error {
 		return nil
 	}, Snap: syncer, Sessions: sessions, Delivery: deliveryStore, Log: log, TrustedProxies: trusted, Audit: auditor, Breakers: breakers, Limiter: limiter,
 		JWT: jwt, PublicURL: config.Env("VMCP_PUBLIC_URL", "")}
-	if worker != nil {
-		virtualHandler.CompositeWorker = worker.Lookup
-		workerCtx, stopWorker := context.WithCancel(ctx)
+	if runtime != nil {
+		virtualHandler.CompositeLookup = runtime.Lookup
+		run, stop := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); defer lifecycle.Guard(workerCtx, "composite worker"); worker.Run(workerCtx) }()
-		defer func() { stopWorker(); <-done }()
+		go func() { defer close(done); defer lifecycle.Guard(run, "embedded composite runtime"); runtime.Run(run) }()
+		defer func() { stop(); <-done }()
 	}
 	virtualHandler.RunSubscriptions(ctx)
 	virtualHandler.Register(mux)
@@ -293,7 +294,17 @@ func run(sdk *telemetry.SDK) error {
 		a := auditor.Stats()
 		gauges := map[string]float64{"streams_active": float64(virtualHandler.ActiveStreams()), "sessions_active": float64(sessions.Len()), "snapshot_age_seconds": status.Age.Seconds(), "snapshot_revision": float64(status.Revision), "snapshot_refresh_seconds": syncer.RefreshDuration().Seconds(), "listener_reconnects_total": float64(syncer.ListenerReconnects()), "pool_acquired": float64(stats.AcquiredConns()), "pool_max": float64(stats.MaxConns()), "pool_acquire_seconds_total": stats.AcquireDuration().Seconds(), "pool_empty_acquires_total": float64(stats.EmptyAcquireCount()), "pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount())}
 		a.AppendTo(gauges)
-		workerclient.AppendTo(gauges, syncer, worker)
+		cs := embedded.Report(syncer, runtime)
+		gauges["composite_publications_ready"] = float64(cs.Ready)
+		gauges["composite_publications_pending"] = float64(cs.Pending)
+		gauges["composite_tools_invalid"] = float64(cs.Invalid)
+		gauges["composite_configured"] = 0
+		if cs.Configured {
+			gauges["composite_configured"] = 1
+		}
+		for _, reason := range []string{"disabled", "snapshot", "preparing", "capacity", "artifact", "timeout", "reset", "package", "reuse_not_approved"} {
+			gauges["composite_pending_"+reason] = float64(cs.Reasons[reason])
+		}
 		if journal != pool {
 			js := journal.Stat()
 			gauges["audit_pool_acquire_seconds_total"] = js.AcquireDuration().Seconds()
@@ -363,4 +374,19 @@ func run(sdk *telemetry.SDK) error {
 
 	log.Info("stopped")
 	return supervisor.Err()
+}
+
+func compositeConfig() (uint64, int, error) {
+	if os.Getenv("VMCP_COMPOSITE_WORKER_ADDR") != "" {
+		return 0, 0, errors.New("external composite workers are no longer supported by data-plane. Remove VMCP_COMPOSITE_WORKER_ADDR and set VMCP_COMPOSITE_MEMORY_MIB to enable embedded execution")
+	}
+	memory, err := strconv.ParseUint(config.Env("VMCP_COMPOSITE_MEMORY_MIB", "0"), 10, 43)
+	if err != nil {
+		return 0, 0, errors.New("VMCP_COMPOSITE_MEMORY_MIB must be a non-negative MiB budget")
+	}
+	idle, err := strconv.Atoi(config.Env("VMCP_COMPOSITE_MIN_IDLE", "0"))
+	if err != nil || idle < 0 || (memory == 0 && idle > 0) {
+		return 0, 0, errors.New("VMCP_COMPOSITE_MIN_IDLE must be non-negative and requires a memory budget when positive")
+	}
+	return memory << 20, idle, nil
 }
