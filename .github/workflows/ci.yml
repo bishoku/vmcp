@@ -111,6 +111,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            scripts/test-composite-pods.sh
       - uses: actions/download-artifact@v8
         with:
           name: composite-fixture
@@ -121,7 +124,7 @@ jobs:
 
   # Keep the existing protected check. A skipped dependency must also block merge.
   core:
-    needs: [composite-sdk, composite-pods, core-integration]
+    needs: [composite-sdk, composite-pods, core-integration, control-integration]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -130,7 +133,74 @@ jobs:
           SDK: ${{ needs.composite-sdk.result }}
           PODS: ${{ needs.composite-pods.result }}
           CORE: ${{ needs.core-integration.result }}
-        run: test "$SDK" = success && test "$PODS" = success && test "$CORE" = success
+          CONTROL: ${{ needs.control-integration.result }}
+        run: test "$SDK" = success && test "$PODS" = success && test "$CORE" = success && test "$CONTROL" = success
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: core-test-results
+          path: evidence/core
+      - uses: actions/download-artifact@v8
+        with:
+          name: control-test-results
+          path: evidence/control
+      - name: Require complete composite evidence across both runners
+        run: |
+          cat evidence/{core,control}/verification.jsonl > verification.jsonl
+          python3 scripts/check-test-results.py verification.jsonl --require-composite
+
+  control-integration:
+    needs: composite-sdk
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: vmcp
+          POSTGRES_PASSWORD: vmcp
+          POSTGRES_DB: vmcp_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmcp -d vmcp_test" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    env:
+      VMCP_TEST_DATABASE_URL: postgres://vmcp:vmcp@localhost:5432/vmcp_test?sslmode=disable
+      VMCP_TEST_REDIS_URL: redis://localhost:6379/0
+      VMCP_REQUIRE_INTEGRATION: "1"
+      VMCP_REQUIRE_SDK_INTEROP: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            core/go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: composite-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Exercise control-plane publication and system trust on a dedicated runner
+        working-directory: core
+        env:
+          VMCP_TEST_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+          VMCP_TEST_RESET_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+        run: go test -race -count=1 -json ./internal/controlplane | tee ../verification.jsonl
+        shell: bash
+      - name: Reject failed or skipped tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-test-results.py verification.jsonl
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('verification.jsonl') != '' }}
+        with:
+          name: control-test-results
+          path: verification.jsonl
+          overwrite: true
+          retention-days: 7
 
   core-integration:
     needs: composite-sdk
@@ -195,6 +265,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -246,24 +317,20 @@ jobs:
           VMCP_TEST_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
           VMCP_TEST_RESET_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
         run: |
-          # Cold WASM compilation under -race shares the real preparation
-          # deadline. Give this package the runner before other suites start.
           control=$(go list ./internal/controlplane)
           packages=$(go list ./...)
           mapfile -t others < <(grep -Fxv "$control" <<< "$packages")
           (( ${#others[@]} > 0 ))
-          status=0
-          go test -race -count=1 -json "$control" | tee ../verification.jsonl || status=1
-          go test -race -count=1 -json "${others[@]}" | tee -a ../verification.jsonl || status=1
-          exit "$status"
+          go test -race -count=1 -json "${others[@]}" | tee ../verification.jsonl
       - name: Check test results (including failures and skips)
         if: ${{ !cancelled() }}
-        run: python3 ../scripts/check-test-results.py ../verification.jsonl --require-composite
+        run: python3 ../scripts/check-test-results.py ../verification.jsonl
       - name: Upload Go test results
         if: ${{ !cancelled() && hashFiles('verification.jsonl') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: core-test-results
+          overwrite: true
           path: verification.jsonl
           retention-days: 7
       - run: go vet ./...
@@ -328,6 +395,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_release_ci.py'
           python3 -m unittest discover -s scripts -p 'test_check_test_results.py'
           python3 -m unittest discover -s scripts -p 'test_prepare*release.py'
+          python3 -m unittest discover -s scripts -p 'test_promote_images.py'
           python3 -m unittest discover -s scripts -p 'test_prepare_wiki.py'
       - name: Test benchmark reporting and archive retention
         run: python3 -m unittest discover -s benchmark/kubernetes -p 'test_*.py'

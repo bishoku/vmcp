@@ -58,13 +58,16 @@ make composite-pods
 
 The builder compares both repositories' contracts, tests the SDK and CLI,
 builds the two-tool template, validates it and runs mock cases against the
-actual package. Both CI consumers use that same artifact. Keep it outside
+actual package. All CI consumers use that same artifact. Keep it outside
 the checkout. Remove the temporary directory after verification.
 
-The protected `core` check requires three successful jobs. The SDK job
-produces the package. Linux `core-integration` runs the race suite with both
-plugin variables. Its evidence gate rejects skips and requires explicit passes
-for package upload, SDK reuse, gateway execution and system CA trust.
+The protected `core` check requires four successful jobs. The SDK job
+produces one shared fixture. Linux `control-integration` runs the control-plane
+race suite on its own PostgreSQL and Redis runner. In parallel,
+`core-integration` tests all other packages and runs the SQL, recovery and
+security checks. Each suite rejects skips. The final gate joins both JSON
+reports and requires explicit passes for upload, SDK reuse, gateway execution
+and system CA trust. Keep the package split exhaustive when moving tests.
 The separate `composite-pods` job runs the
 [replica test](../docs/composite-embedded.md#test-replica-convergence) using
 Docker, kind and kubectl. Only that script builds with `-tags compositepods`

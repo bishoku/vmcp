@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REQUIRED_JOBS = {
-    "core", "core-integration", "composite-sdk", "composite-pods",
+    "core", "control-integration", "core-integration", "composite-sdk", "composite-pods",
     "web", "upstream-sdk", "Invocation security demo",
     "Helm and image validation (disposable cluster)", "Image security",
 }

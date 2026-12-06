@@ -58,7 +58,7 @@ class MainEvidenceTests(unittest.TestCase):
         self.assertEqual(self.decide(total=101), "full")
 
     def test_composite_jobs_must_be_present_even_when_core_passed(self):
-        for name in ("composite-sdk", "composite-pods", "core-integration"):
+        for name in ("composite-sdk", "composite-pods", "control-integration", "core-integration"):
             with self.subTest(job=name):
                 self.assertEqual(self.decide(jobs=[j for j in self.jobs if j["name"] != name]), "full")
 
