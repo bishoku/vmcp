@@ -63,7 +63,7 @@ object containing `result`. The package-level dependency list is a summary only.
 An enabled version with named tools has `bindingEligible: true`. New uploads
 require ABI `c1`, the unsigned `go-stateless-c0` source declaration and a
 `vmcp_reset() i32` export. The API returns 422 for incompatible packages.
-Update the SDK entry points and rebuild a new version with `vmcp-tools build`.
+Update the SDK entry points and rebuild a new version with `vmcp-tools composite-rest build`.
 Upload validates signatures without running guest code. Each gateway tests
 reset before publication. The declaration does not establish provenance.
 

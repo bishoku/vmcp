@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-# Build the same checked package for Linux integration and the disposable pod test.
+# Exercise the released CLI and the SDK actually resolved by the gateway fixture.
 set -euo pipefail
-tools=$(cd "${1:?provide vmcp-tools checkout path}" && pwd)
-output=${2:?provide an output package path}
+output=${1:?provide an output package path}
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"$root/scripts/check-composite-contract.sh" "$tools"
-tinygo version
-wasm-opt --version
-(
-  cd "$tools"
-  go test -race -count=1 ./...
-  go build -mod=readonly -o "$tmp/cli" ./cmd/vmcp-tools
-)
-"$tmp/cli" init "$tmp/example"
+export GOWORK=off GOBIN="$tmp/bin"
+cp -R "$root/tests/composite/customer" "$tmp/example"
 (
   cd "$tmp/example"
-  go mod edit -replace="github.com/bishoku/vmcp-tools=$tools"
-  go mod tidy
-  "$tmp/cli" test
-  "$tmp/cli" check
-  "$tmp/cli" build
-  "$tmp/cli" validate plugin.vmcp
-  "$tmp/cli" mock --package plugin.vmcp
+  go install github.com/bishoku/vmcp-tools/cli/cmd/vmcp-tools@v1.1.0
+  cli="$GOBIN/vmcp-tools"
+  "$cli" version
+  tinygo version
+  wasm-opt --version
+  go mod download
+  go mod verify
+  sdk=$(go list -mod=readonly -m -f '{{if not .Replace}}{{.Dir}}{{end}}' github.com/bishoku/vmcp-tools)
+  test -n "$sdk"
+  "$root/scripts/check-composite-contract.sh" "$sdk"
+  # Also check the contract embedded by the CLI if it uses a different SDK.
+  version=$(go version -m "$cli" | awk '$1=="dep" && $2=="github.com/bishoku/vmcp-tools" {print $3}')
+  test -n "$version"
+  contract=$(go mod download -json "github.com/bishoku/vmcp-tools@$version" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+  "$root/scripts/check-composite-contract.sh" "$contract"
+  for action in test check build; do "$cli" composite-rest "$action"; done
+  "$cli" composite-rest validate plugin.vmcp
+  "$cli" composite-rest mock --package plugin.vmcp
 )
 cp "$tmp/example/plugin.vmcp" "$output"

@@ -46,10 +46,10 @@ with plugins. Only enable this for trusted packages. Scale the gateway itself.
 
 ## Package transition
 
-Build the current vmcp-tools template with `vmcp-tools build`. Both build and
+Build the [gateway example](../tests/composite/customer) with `vmcp-tools composite-rest build`. Both build and
 source-based mock always check the target dependency graph. Existing projects need the template's
 `vmcp_reset() i32` wrapper and current SDK. Test the actual artifact with
-`vmcp-tools mock --package plugin.vmcp`. Publish a new immutable package version
+`vmcp-tools composite-rest mock --package plugin.vmcp`. Publish a new immutable package version
 when changing the artifact. The source marker is an unsigned declaration.
 Upload rejects legacy c0, unchecked packages and missing or incompatible reset
 exports. Existing checked c1 artifacts with the reset export need no rebuild.
@@ -61,7 +61,7 @@ reuse before uploading it again.
 
 ## WASI services and deadlines
 
-The gateway and the matching vmcp-tools mock run checked c1 packages with
+The gateway and the matching vmcp-tools composite-rest mock run checked c1 packages with
 the same host services. Existing c1 packages pick up the change when the
 host is updated. Retest packages that use dates, random values or timers.
 
