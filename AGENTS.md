@@ -14,7 +14,7 @@ The invocation-security release target tracked by #37 is v2.0.1. Document the le
 
 These rules take precedence over the per-change workflow above for planned v3 work.
 
-- Reuse #182 across phases. Track progress, remaining work and decisions in `VMCP_V3_ARCHITECTURE.md` and the issue checklist. Open separate issues only for independent work that needs its own tracking.
+- Reuse #182 across phases. Track progress, remaining work and decisions in `maintainer/V3_PRE_RELEASE.md` and the issue checklist. Open separate issues only for independent work that needs its own tracking.
 - Continue on the active #182 branch across steps. Make focused local commits. Push and open or update a PR at meaningful review points. Several phases may share a PR. Use `Refs #182` while release work remains.
 - Run relevant local checks at each step and continue once they pass. Include integration, security and SQL budget tests for affected paths. Record skipped checks or missing dependencies. Investigate failures and keep unresolved failures visible.
 - Do not wait for GitHub CI between development steps. Before an authorized merge, verify all required checks on the exact PR head and resolve failures. Keep branch protection, web checks and release authorization unchanged.

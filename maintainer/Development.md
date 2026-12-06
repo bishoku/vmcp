@@ -141,7 +141,7 @@ Audit filters debounce reads and protect against out-of-order responses.
 Run `npm --prefix web run <script>` with each of `test`, `lint`, `build`,
 `validate:api` and `test:browser` for frontend verification.
 Browser tests use mocked APIs; the separate `test:live` suite exercises a disposable
-stack. See the verification instructions below and the [implementation history](FRONTEND_IMPLEMENTATION_PLAN.md).
+stack. See the verification instructions below.
 
 
 ### Guided setup and connections

@@ -1,12 +1,9 @@
 # Audit reference workload
 
-See [Phase 4 audit reads and concurrent write costs](PHASE4.md).
-
-See the [strict comparison and PostgreSQL execution counts](PHASE3_COMPARISON.md).
-
-See [Phase 3 hot path and overload results](PHASE3.md). The benchmark defaults to strict for historical comparisons. The product defaults to relax.
-
-See the [Phase 2 journal comparison](JOURNAL.md) and the [Phase 3 column and workload measurements](COLUMNS.md) for the v3 results.
+The benchmark defaults to strict for historical comparisons. The product
+defaults to relax. Record the mode, capture policy, revision and database
+settings with each result. See [journal layout](COLUMNS.md) and
+[release measurements](../../maintainer/V3_PRE_RELEASE.md).
 
 Run from the repository root with Docker, Bash and the Go version in core/go.mod.
 
@@ -59,7 +56,7 @@ zero omissions. AuditDropped counts whole events lost.
   drops, dispatch count mismatches and incomplete evidence fail the test.
   After timing, check every request including warmups for a complete virtual
   pair, linked upstream pair when enabled, access context and expected encrypted
-  payload presence. The [safety gates](../../maintainer/V3_AUDIT_BASELINE.md)
+  payload presence. The [audit guarantees](../../docs/AUDIT_DURABILITY.md)
   cover additional requirements such as decryption, denial and crash recovery.
 - SQL counts pgx query and individual batch callbacks on the request pool.
   Writes counts socket writes. Neither measures network round trips, physical
@@ -73,30 +70,20 @@ zero omissions. AuditDropped counts whole events lost.
   with matching hardware, image, settings and load. This fixture excludes live
   refresh, brokers, approval, competing tenants and real remote network effects.
 
-## Reference on e492bec
+## Read and maintenance tests
 
-One run on Darwin arm64, Go 1.27.4 and PostgreSQL 17.11. The matrix used three
-seconds per profile. The final row repeats fixed on a fresh cluster for 20 seconds.
-Times are milliseconds. SQL, pool acquisitions, WAL bytes and combined allocated
-bytes are per successful call. These observations are unsuitable as production SLOs.
+Run from `core/` with `VMCP_TEST_DATABASE_URL` pointing to a disposable
+PostgreSQL 17 server. The test login needs permission to create databases.
+For maintenance measurements preload `pg_stat_statements` and allow extension
+creation in the temporary databases.
 
-| Profile | Calls | Calls/s | p50 | p95 | p99 | SQL | Pool | WAL | Allocated |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| session | 915 | 305 | 2.93 | 4.64 | 5.58 | 13.00 | 3.00 | 3740 | 2211 |
-| session-capture | 388 | 129 | 7.56 | 10.11 | 11.97 | 31.00 | 5.00 | 9939 | 5975 |
-| stateless | 981 | 327 | 2.78 | 4.25 | 5.23 | 12.00 | 2.00 | 3736 | 2205 |
-| stateless-capture | 406 | 135 | 7.29 | 9.25 | 10.55 | 30.00 | 4.00 | 9963 | 5993 |
-| concurrent | 13312 | 4426 | 14.09 | 17.69 | 22.04 | 1.38 | 1.06 | 3594 | 2116 |
-| concurrent-capture | 6210 | 2056 | 30.79 | 34.98 | 43.15 | 1.88 | 1.13 | 9425 | 5717 |
-| large | 496 | 163 | 47.50 | 67.40 | 76.78 | 8.87 | 2.11 | 430398 | 415579 |
-| delayed | 95 | 31 | 31.77 | 33.37 | 40.22 | 13.00 | 3.00 | 3436 | 1983 |
-| delayed-capture | 39 | 13 | 77.17 | 81.70 | 85.01 | 31.00 | 5.00 | 9208 | 5881 |
-| fixed | 3600 | 1192 | 18.36 | 25.43 | 30.18 | 3.43 | 1.35 | 9402 | 5618 |
-| fixed (20 s) | 24000 | 1199 | 19.10 | 25.63 | 34.02 | 3.32 | 1.33 | 9451 | 5678 |
+```sh
+VMCP_AUDIT_READ_BENCH=1 go test -tags auditbench -count=1 -timeout 15m -v -run '^TestAuditRead(Load|Skew)$' ./internal/store
+VMCP_TEST_BACKGROUND_PLANS=1 go test -count=1 -v -run 'TestBackgroundSQLPlans|TestExportersAndRetentionShareJournal' ./internal/audit
+go test -count=1 -v -run '^TestToolCallSQLBudget' ./internal/e2e
+```
 
-All runs had zero errors and drops and passed evidence checks. In the longer
-fixed run the pool recorded 31,957 acquisitions taking 27 ms in aggregate.
-The client made 64,224 socket writes. The measured pool acquisition time alone
-cannot explain the observed latency. Compare batch formation, network waits and
-commit duration next. Large responses generated about 430 KB of WAL per call,
-so include bytes when setting queue and retention limits.
+Set `VMCP_AUDIT_READ_ROWS=1000000` for the larger read fixture. Compare
+request SQL separately from maintenance statements, buffer accesses and WAL.
+The [historical measurements](https://github.com/bishoku/vmcp/tree/09b3b5535ae0507022111be071e7e7d867a6a621/benchmark/audit)
+use earlier schemas and workloads.

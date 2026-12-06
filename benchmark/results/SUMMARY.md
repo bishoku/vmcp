@@ -1,6 +1,6 @@
 # Historical performance summaries
 
-Aggregate phase measurements retained for comparison. Full reports, environment manifests, logs and diagnostics are local-only. Missing verdicts are not passes. These different workloads and environments are not interchangeable capacity claims. See [issue 31 acceptance](../../maintainer/ISSUE31_ACCEPTANCE.md) for the selected profile and limitations.
+Aggregate phase measurements retained for comparison. Full reports, environment manifests, logs and diagnostics are local-only. Missing verdicts are not passes. These different workloads and environments are not interchangeable capacity claims. See [issue 31 acceptance](https://github.com/bishoku/vmcp/blob/v2.0.0/maintainer/ISSUE31_ACCEPTANCE.md) for the selected profile and limitations.
 
 ## acceptance-full/report.json
 

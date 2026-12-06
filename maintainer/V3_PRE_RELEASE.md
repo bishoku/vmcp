@@ -3,6 +3,39 @@
 Feature freeze remains in effect. This record covers preparation before R6.
 Keep the two repositories, their merge approvals and their release tags separate.
 
+## Decision before R6
+
+The frozen scope is ready for release preparation review. Publication is pending.
+Track decisions in [#182](https://github.com/bishoku/vmcp/issues/182).
+Measurements below describe individual rehearsals on different revisions.
+Repeat the release checks on the exact candidate.
+
+- [ ] Verify the final [SDK](https://github.com/bishoku/vmcp-tools/pull/2)
+  checks, obtain merge and release approval and publish v1.0.0 from verified
+  main. Exercise a clean CLI install, scaffold, mock, build and validation
+  from the public tag. Match the gateway CI pin to the released source.
+  Update the historical package header in both repositories together.
+- [ ] Record functional acceptance and the disposition of each environment
+  check below. Document any limits on production claims.
+- [ ] In R6 align OpenAPI, generated contracts, Helm and image versions.
+  Include fresh installation, v2 refusal, rollback, audit durability defaults,
+  SDK compatibility and known limitations in the release notes.
+- [ ] Review the complete [gateway diff](https://github.com/bishoku/vmcp/pull/184).
+  Run required checks without unexpected skips on the final head, including
+  Linux integration, browser, real SDK, SQL budgets and security scans.
+  Repeat packaging, installation and recovery checks against that revision.
+- [ ] Obtain merge approval, verify main and its checks, then obtain separate
+  approval to publish v3.0.0. Record immutable commit and artifact identities.
+
+## Latest local review
+
+At gateway `1a77637` the last four runtime fixes followed the tested PR
+revision `09b3b55`. They cover retention progress, WASI services, catalog
+pagination and notifications, and background database work. Local checks
+included Go race tests, vet, PostgreSQL 17, Redis, both quota settings and
+two gateway pods exercising revocation, recovery, SSE, pod loss and shared
+quota. The SDK comparison uses `e28c2c0`. Recheck both heads before merging.
+
 ## R1 and R2 — reproducible inputs and deployment
 
 - Original gateway baseline `5512dfb`, public [SDK candidate](https://github.com/bishoku/vmcp-tools/commit/b948825bd1ce62751c986dc9c45b5a3e57483daf),
@@ -225,7 +258,7 @@ compiled code and host buffers remain outside the linear memory limit.
 
 ## Retention under concurrent writes
 
-The pre-R6 review reproduced a stalled v2 cleanup path on PostgreSQL 17.
+The pre-R6 review reproduced stalled cleanup in the earlier journal implementation on PostgreSQL 17.
 With 500 expired admissions before their 500 outcomes, two consecutive
 passes each deleted zero rows. The old schedule also capped one continuously
 running cleaner at 100,000 metadata records per 15 minutes, about 111/s.
@@ -258,12 +291,40 @@ a short transaction per page, including a legal-hold lock before the delete
 snapshot. Review the [cleanup role and metrics](../docs/AUDIT_OPERATIONS.md#cleanup-and-backlog)
 before deployment. A separate cleanup login needs the documented lock grant.
 
-## Review boundary
+## Background SQL evidence
 
-Keep B4.1–3 open for long-history reads during writes, multi-writer exporter
-catch-up with concurrent retention, and a timed restore from immutable
-external storage. No production host, remote database or archive was supplied.
-Record acceptance or deferral for the target environment. Review the
-[current gateway checks](https://github.com/bishoku/vmcp/pull/184/checks)
-and [tools checks](https://github.com/bishoku/vmcp-tools/pull/2/checks).
-R6, merge decisions and publication remain pending.
+On local PostgreSQL 17 a single publisher took 63 statements and 67.08 ms
+to publish one changed list to 1,000 stored GET streams. An unchanged list
+needed zero publication statements. This excludes live HTTP and client
+refreshes. From core with pg_stat_statements and a disposable test database,
+run `VMCP_TEST_CATALOG_STATS=1 go test -count=1 -v -run TestCatalogPublicationBudget ./internal/delivery`.
+See [maintenance tests](../benchmark/audit/README.md#read-and-maintenance-tests)
+for the audit fixtures.
+
+| Single local sample, 200,000 events | Before | After | Shared buffer hits |
+|---|---:|---:|---:|
+| Incomplete audit count, fresh | 19.99 ms | 20.48 ms | 10,418 to 10,366 |
+| Same after vacuum | 14.97 ms | 16.90 ms | 5,904 to 1,411 |
+| Export queue fill, already delivered | 45.99 ms | 5.70 ms | 7,198 to 13,184 |
+
+Counting showed no latency gain. Each replica waits 30–120 seconds between
+samples depending on cost. Queue fill touched more buffers. Frequent restarts
+can delay repair of older missing receipts because progress is in memory.
+Monitor oldest undelivered age. In a separate 600-event rehearsal with two
+exporters, retention and in-memory acknowledgments, 604 claims went from
+1,292,518 to 17,047 buffer hits and elapsed time fell from 1.99 to 0.30 s.
+Retention respected receipts and the held event. Repeat with a real sink.
+
+## Target environment decisions
+
+Record results or explicit deferral with an owner before release review.
+
+- Sustain mixed traffic against remote PostgreSQL, including strict mode and
+  realistic payloads. Measure peak pod RSS during overlapping plugin upgrades.
+- Measure long-history audit reads during writes, exporter catch-up after an
+  outage, concurrent cleanup, WAL and vacuum. Decide how long to retain
+  incomplete relax evidence before considering automatic removal.
+- Time restoration from an independently operated immutable archive and
+  verify receipts, holds and recovery objectives. Verify CA trust and alerts.
+
+See the [production roadmap](Production-Roadmap.md) for deferred work.

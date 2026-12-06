@@ -115,7 +115,7 @@ Compatible index changes also live in the initial SQL until v3 ships. An
 existing development database can pass the baseline check while lacking
 the complementary index for non-lifecycle operation facts. Activity and linked audit reads can then
 scan large parts of the journal. Use a separate fresh database to evaluate
-[Phase 4 read performance](../benchmark/audit/PHASE4.md). Preserve prior evidence.
+[audit read performance](../benchmark/audit/README.md#read-and-maintenance-tests). Preserve prior evidence.
 
 The installer serializes concurrent starts and commits the schema, defaults
 and independent v3 revision together. Repeating it on a current v3 database

@@ -7,6 +7,7 @@ core/bin/
 
 .agents
 verification.jsonl
+/test-results/
 
 # Python demo fixtures
 __pycache__/

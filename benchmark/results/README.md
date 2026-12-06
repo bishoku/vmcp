@@ -1,7 +1,7 @@
 # Benchmark evidence policy
 
 Only this policy and the reviewed [aggregate summaries](SUMMARY.md) are published here.
-See [issue 31 acceptance](../../maintainer/ISSUE31_ACCEPTANCE.md) for the selected
+See [issue 31 acceptance](https://github.com/bishoku/vmcp/blob/v2.0.0/maintainer/ISSUE31_ACCEPTANCE.md) for the selected
 capacity profile, failures, regression coverage and limitations.
 
 Full reports, raw measurements, charts, query plans, environment manifests,
