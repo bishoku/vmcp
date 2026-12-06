@@ -59,6 +59,17 @@ func TestAuditActivityFilterKeepsLinkedAttemptsAndPagination(t *testing.T) {
 		t.Fatalf("combined filters: %v", filtered)
 	}
 	a.expect(422, "GET", "/api/v1/audit-events?activity=unknown", nil)
+	for _, tc := range []struct{ activity, parent, other string }{{"virtual", rows[1].operation, "control"}, {"control", rows[4].operation, "virtual"}} {
+		if _, err := a.pool.Exec(ctx, `INSERT INTO audit_events(scope,operation_id,parent_operation_id,virtual_server,method,tool,status,stage,request_id) VALUES('upstream',gen_random_uuid(),$1::uuid,'same-server','GET',$2,'ok','outcome',gen_random_uuid())`, tc.parent, tc.activity+"-http"); err != nil {
+			t.Fatal(err)
+		}
+		for activity, want := range map[string]int{tc.activity: 1, tc.other: 0} {
+			out := a.want("GET", "/api/v1/audit-events?activity="+activity+"&tool="+tc.activity+"-http", nil, 200)
+			if len(out["items"].([]any)) != want {
+				t.Fatalf("nested attempt membership for %s: %v", activity, out)
+			}
+		}
+	}
 }
 
 func TestOmniActivityIncludesOnlyExplicitDescendants(t *testing.T) {
@@ -69,6 +80,7 @@ func TestOmniActivityIncludesOnlyExplicitDescendants(t *testing.T) {
 		{"omni", root, ""}, {"omni_diagnostics", "30000000-0000-4000-8000-000000000002", root}, {"virtual", "30000000-0000-4000-8000-000000000003", root},
 		{"upstream", "30000000-0000-4000-8000-000000000004", "30000000-0000-4000-8000-000000000003"},
 		{"virtual", "30000000-0000-4000-8000-000000000005", ""},
+		{"upstream", "30000000-0000-4000-8000-000000000006", "30000000-0000-4000-8000-000000000004"},
 	}
 	for _, row := range rows {
 		if _, err := a.pool.Exec(ctx, `INSERT INTO audit_events(scope,operation_id,parent_operation_id,virtual_server,method,status,stage,request_id)VALUES($1,$2::uuid,NULLIF($3,'')::uuid,'','tools/call','ok','outcome','30000000-0000-4000-8000-000000000001'::uuid)`, row.scope, row.id, row.parent); err != nil {
@@ -77,7 +89,7 @@ func TestOmniActivityIncludesOnlyExplicitDescendants(t *testing.T) {
 	}
 	for _, path := range []string{"/api/v1/audit-events?activity=omni", "/api/v1/audit-events?activity=omni&operationId=" + root} {
 		result := a.want("GET", path, nil, 200)
-		if len(result["items"].([]any)) != 4 {
+		if len(result["items"].([]any)) != 5 {
 			t.Fatalf("Omni descendants: %v", result)
 		}
 	}

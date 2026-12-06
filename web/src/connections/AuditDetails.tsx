@@ -9,6 +9,9 @@ import { fmt } from '../format'
 import { DetailRow, ServerPanel } from './ServerPanels'
 import { auditOperationSummary } from './audit-operations'
 
+import AuditTimeline from './AuditTimeline'
+import { timeline, operationLabel, elapsed } from './audit-timeline'
+
 export default function AuditDetails(props: {
   events: AuditEvent[]
   zone: string
@@ -49,18 +52,14 @@ function AuthorizedAuditDetails({
     const key = record.operationId || `event:${record.id}`
     steps.set(key, [...(steps.get(key) || []), record])
   }
-  const ordered = [...steps.entries()].sort(([a, ar], [b, br]) =>
-    a === operationId
-      ? -1
-      : b === operationId
-        ? 1
-        : Math.min(...ar.map((r) => Date.parse(r.time))) -
-          Math.min(...br.map((r) => Date.parse(r.time))),
-  )
+  const trace = timeline([...steps])
+  const root = trace.byID.get(operationId ?? '')
   const [selection, setSelection] = useState<string>()
-  const selected = ordered.find(([id]) => id === selection) || ordered[0]
-  const selectedRecords = selected[1]
-  const selectedEvent = selectedRecords.find((r) => r.stage === 'outcome') || selectedRecords[0]
+  const selected = trace.byID.get(selection ?? '') ?? root ?? trace.ordered[0]
+  const selectedRecords = steps.get(selected.id)!
+  const selectedEvent = selected.record
+  const metadataOnly = selectedEvent.method === 'composite/step' && !selectedEvent.step
+  const children = trace.ordered.filter((span) => span.record.parentOperationId === selected.id)
   const request = selectedRecords.find((r) => r.direction === 'request')
   const response = selectedRecords.find((r) => r.direction === 'response')
   return (
@@ -74,7 +73,11 @@ function AuthorizedAuditDetails({
             <span>
               {rootMissing ? 'Parent outcome not loaded' : <Pill status={event.status} />}
             </span>
-            {!rootMissing && event.stage === 'outcome' && <span>{event.durationMs} ms total</span>}
+            {!rootMissing && event.stage === 'outcome' && (
+              <span>
+                {root?.duration != null ? elapsed(root.duration) : event.durationMs + ' ms'} total
+              </span>
+            )}
             <span className="text-ink-muted">
               {event.virtualServer ||
                 (event.scope?.startsWith('omni') ? 'Omni MCP' : 'Control plane')}{' '}
@@ -114,74 +117,86 @@ function AuthorizedAuditDetails({
               </button>
             </section>
           ))}
-        <section aria-label="Operation flow" className="space-y-3">
-          <h3 className="panel-title">Operation flow</h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {ordered.map(([id, records]) => {
-              const outcome = records.find((r) => r.stage === 'outcome')
-              const record = outcome || records[0]
-              return (
-                <button
-                  type="button"
-                  key={id}
-                  aria-pressed={selected[0] === id}
-                  onClick={() => setSelection(id)}
-                  className={`min-w-0 rounded-xl border p-4 text-left ${selected[0] === id ? 'border-accent-400 bg-accent-50' : 'border-line bg-surface'}`}
-                >
-                  <span className="block text-xs text-ink-muted">
-                    {id === operationId
-                      ? 'Root operation'
-                      : record.parentOperationId
-                        ? 'Linked child operation'
-                        : 'Stored event'}{' '}
-                    · {record.boundary || record.scope || 'Boundary not recorded'}
-                  </span>
-                  <span className="mt-2 block break-all font-medium">
-                    {(record.parentOperationId ? record.upstream : record.tool) ||
-                      record.action ||
-                      record.method ||
-                      'Event'}
-                  </span>
-                  {record.parentOperationId && (
-                    <span className="mt-1 block break-all text-xs text-ink-muted">
-                      Parent: {record.parentOperationId}
-                    </span>
-                  )}
-                  <span className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-                    <Pill status={record.status} />
-                    <span>
-                      {outcome
-                        ? `${outcome.durationMs} ms`
-                        : record.stage === 'admission'
-                          ? 'Outcome not loaded'
-                          : 'Event'}
-                    </span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </section>
+        <AuditTimeline
+          trace={trace}
+          selected={selected.id}
+          onSelect={setSelection}
+          count={events.length}
+        />
         <section aria-label="Selected step payloads" className="space-y-3">
           <div aria-live="polite" className="space-y-1">
             <h3 className="panel-title break-all">
-              {(selectedEvent.parentOperationId ? selectedEvent.upstream : selectedEvent.tool) ||
-                selectedEvent.action ||
-                'Selected event'}{' '}
-              · Payloads
+              {operationLabel(selectedEvent)} · Span attributes
             </h3>
-            <p className="text-xs break-all text-ink-muted">{selected[0]}</p>
+            <p className="text-xs break-all text-ink-muted">{selected.id}</p>
             {selectedEvent.reason && <p className="text-xs break-words">{selectedEvent.reason}</p>}
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <PayloadView key={`request:${selected[0]}`} event={request} label="Request" />
-            <PayloadView key={`response:${selected[0]}`} event={response} label="Response" />
-          </div>
-          {!request &&
-            !response &&
-            selectedRecords.map((record) => (
-              <PayloadView key={record.id} event={record} label="Event payload" />
-            ))}
+          <dl className="grid gap-x-6 gap-y-2 rounded-lg border border-line p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            {Object.entries({
+              'Parent operation': selectedEvent.parentOperationId,
+              'Trace ID': selectedEvent.traceId,
+              'Request ID': selectedEvent.requestId,
+              Boundary: selectedEvent.boundary || selectedEvent.scope,
+              Status: selectedEvent.status,
+              Admission: selectedRecords.find((r) => r.stage === 'admission')?.time,
+              Outcome: selectedRecords.find((r) => r.stage === 'outcome')?.time,
+              'Audit mode': selectedEvent.auditMode,
+              Redactions: selectedEvent.redactions,
+              Method: selectedEvent.step?.method ?? selectedEvent.method,
+              'HTTP dispatch':
+                selectedEvent.step && selectedEvent.stage === 'outcome'
+                  ? selectedEvent.step.dispatched
+                    ? 'Attempted'
+                    : 'Not dispatched'
+                  : undefined,
+              'HTTP status': selectedEvent.step?.httpStatus,
+              'REST time': selectedEvent.step?.dispatched
+                ? elapsed(selectedEvent.step.durationUs ?? 0)
+                : undefined,
+              'Failure stage': selectedEvent.step?.failedAt,
+            }).map(([key, value]) =>
+              value !== undefined && value !== null && value !== '' ? (
+                <div key={key}>
+                  <dt className="text-ink-muted">{key}</dt>
+                  <dd className="break-all font-mono">{value}</dd>
+                </div>
+              ) : null,
+            )}
+          </dl>
+          {metadataOnly ? (
+            <div className="space-y-2 text-sm">
+              <p>
+                This step records status and timing only. Request and response bodies belong to the
+                HTTP attempt when captured.
+              </p>
+              {children.length ? (
+                children.map(({ id, record }, index) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className="block text-accent-700 underline"
+                    onClick={() => setSelection(id)}
+                  >
+                    View HTTP attempt {index + 1} · {operationLabel(record)}
+                  </button>
+                ))
+              ) : (
+                <p>No linked HTTP attempt is visible in the loaded records.</p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <PayloadView key={`request:${selected.id}`} event={request} label="Request" />
+                <PayloadView key={`response:${selected.id}`} event={response} label="Response" />
+              </div>
+              {!request &&
+                !response &&
+                selectedRecords.map((record) => (
+                  <PayloadView key={record.id} event={record} label="Event payload" />
+                ))}
+            </>
+          )}
         </section>
         <details>
           <summary className="cursor-pointer text-xs font-medium text-accent-700">
@@ -308,7 +323,7 @@ function AuthorizedAuditDetails({
                     {record.stage === 'outcome' ? `${record.durationMs} ms` : 'Not an outcome'}
                   </DetailRow>
                   <DetailRow label="Redactions">{record.redactions ?? 0}</DetailRow>
-                  <DetailRow label="Audit mode">{record.auditMode ?? 'strict'}</DetailRow>
+                  <DetailRow label="Audit mode">{record.auditMode ?? 'Unknown'}</DetailRow>
                   <DetailRow label="Payload state">{record.payloadState ?? 'disabled'}</DetailRow>
                   <DetailRow label="Configuration revision">
                     {record.configRevision ?? '—'}
@@ -425,6 +440,12 @@ function PayloadPanel({
       <div className="space-y-3 p-4 text-xs">
         {!event ? (
           <p className="text-ink-muted">No {label.toLowerCase()} record in this selection.</p>
+        ) : recorded === 'omitted_overload' ? (
+          <p className="text-ink-muted">
+            The audit queue was under load. Metadata was saved without this payload.
+          </p>
+        ) : recorded === 'empty' ? (
+          <p>No body was recorded for this event.</p>
         ) : !allowed ? (
           <p className="text-ink-muted">
             You do not have permission to view this {label.toLowerCase()} payload.

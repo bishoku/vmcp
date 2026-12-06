@@ -21,17 +21,19 @@ type exportStats struct {
 }
 type exportMetrics struct{ current atomic.Pointer[exportStats] }
 
-func (m *exportMetrics) collect(ctx context.Context, e *audit.Exporter) {
+func (m *exportMetrics) collect(ctx context.Context, e *audit.Exporter) ([]byte, error) {
 	s := &exportStats{counts: map[string]int64{}, collected: time.Now()}
-	raw, err := e.Stats(ctx)
+	raw, statsErr := e.Stats(ctx)
+	err := statsErr
 	if err == nil {
 		err = json.Unmarshal(raw, &s.counts)
 	}
 	if err == nil {
-		err = e.Pool.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM now()-(SELECT a.ts FROM audit_events a WHERE NOT EXISTS(SELECT 1 FROM audit_deliveries d WHERE d.consumer=$1 AND d.event_id=a.event_id AND d.state='delivered') ORDER BY a.ts,a.id LIMIT 1)),0)`, e.Consumer).Scan(&s.oldest)
+		err = e.Pool.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM now()-(SELECT a.ts FROM audit_events a WHERE a.tenant_id=(SELECT vmcp_tenant_id()) AND NOT EXISTS(SELECT 1 FROM audit_deliveries d WHERE d.consumer=$1 AND d.event_id=a.event_id AND d.state='delivered') ORDER BY a.ts,a.id LIMIT 1)),0)`, e.Consumer).Scan(&s.oldest)
 	}
 	s.available = err == nil
 	m.current.Store(s)
+	return raw, statsErr
 }
 func (m *exportMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")

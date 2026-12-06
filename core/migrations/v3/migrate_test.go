@@ -111,3 +111,40 @@ func TestRejectUnknownRevisionAndMixedHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlierDevelopmentBaselineRequiresFreshInstall(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE vmcp_schema(singleton boolean,major int,version int);
+ INSERT INTO vmcp_schema VALUES(true,3,1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{store.Migrate(ctx, url), store.CheckSchema(ctx, pool)} {
+		if !errors.Is(err, migrations.ErrBaseline) {
+			t.Fatal("accepted incompatible development database", err)
+		}
+	}
+}
+
+func TestRejectEarlierDevelopmentBaselines(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE vmcp_schema(singleton boolean,major int,version int,baseline int);
+ INSERT INTO vmcp_schema VALUES(true,3,1,2)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, baseline := range []int{2, 3, 4, 5, 6, 7} {
+		if _, err := pool.Exec(ctx, "UPDATE vmcp_schema SET baseline=$1", baseline); err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range []error{store.Migrate(ctx, url), store.CheckSchema(ctx, pool)} {
+			if !errors.Is(err, migrations.ErrBaseline) {
+				t.Fatalf("earlier baseline accepted: %v", err)
+			}
+		}
+		var unchanged bool
+		if err := pool.QueryRow(ctx, "SELECT baseline=$1 AND to_regclass('plugin_versions') IS NULL FROM vmcp_schema", baseline).Scan(&unchanged); err != nil || !unchanged {
+			t.Fatal("old database changed", err)
+		}
+	}
+}

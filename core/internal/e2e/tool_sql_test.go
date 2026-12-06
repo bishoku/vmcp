@@ -11,11 +11,14 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 	"github.com/bishoku/vmcp/core/internal/virtual"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -26,7 +29,7 @@ type budgetSnapshot struct{ s *config.Snapshot }
 func (b budgetSnapshot) Snapshot() *config.Snapshot                    { return b.s }
 func (b budgetSnapshot) AuthorizedSnapshot() (*config.Snapshot, error) { return b.s, nil }
 
-// Slow requests can legitimately refresh authorization after the 50 ms
+// Slow requests can legitimately refresh the session after the five-second
 // freshness window. Count actual session reads so only those reads can be
 // charged separately, never arbitrary extra queries on a slow CI worker.
 type budgetSessions struct {
@@ -39,7 +42,10 @@ func (s *budgetSessions) Load(ctx context.Context, id string) (virtual.Record, b
 	return s.PGSessionStore.Load(ctx, id)
 }
 
-func TestToolCallSQLBudget(t *testing.T) {
+func TestToolCallSQLBudget(t *testing.T)                { testToolCallSQLBudget(t, false) }
+func TestToolCallSQLBudgetWithTargetQuota(t *testing.T) { testToolCallSQLBudget(t, true) }
+
+func testToolCallSQLBudget(t *testing.T, limited bool) {
 	e := setup(t)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/fail" {
@@ -65,19 +71,26 @@ func TestToolCallSQLBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if limited {
+		e.exec(t, `UPDATE upstreams SET rest_concurrent=2,rest_per_minute=1000 WHERE slug='rest'`)
+	}
 	const token = "synthetic-budget-key"
 	e.exec(t, `INSERT INTO agent_keys(tenant_id,slug,key_hash,key_prefix) SELECT id,'budget-key',$1,'synthetic' FROM tenants WHERE slug='default'`, store.HashKey(token))
 	e.exec(t, `INSERT INTO agent_key_servers(agent_key_id,virtual_server_id) SELECT k.id,v.id FROM agent_keys k CROSS JOIN virtual_servers v WHERE k.slug='budget-key' AND v.slug='budget'`)
-	// Warm tools/call ceilings measured on 453d41d, including strict audit.
+	// Warm v3 ceilings include one append per strict evidence boundary.
 	for _, profile := range []struct {
-		name, modern                               string
+		name, modern, mode                         string
 		capture                                    bool
 		restSQL, restAcquires, mcpSQL, mcpAcquires int64
 	}{
-		{"session", "0", false, 13, 3, 13, 3},
-		{"session-capture", "0", true, 31, 5, 31, 5},
-		{"stateless", "1", false, 12, 2, 12, 2},
-		{"stateless-capture", "1", true, 30, 4, 46, 6},
+		{"session", "0", "strict", false, 3, 3, 3, 3},
+		{"session-capture", "0", "strict", true, 5, 5, 5, 5},
+		{"stateless", "1", "strict", false, 2, 2, 2, 2},
+		{"stateless-capture", "1", "strict", true, 4, 4, 6, 6},
+		{"default-session", "0", "", false, 1, 1, 1, 1},
+		{"default-session-capture", "0", "", true, 1, 1, 1, 1},
+		{"default-stateless", "1", "", false, 0, 0, 0, 0},
+		{"default-stateless-capture", "1", "", true, 0, 0, 0, 0},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			t.Setenv("VMCP_MCP_20260728", profile.modern)
@@ -85,7 +98,18 @@ func TestToolCallSQLBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			snap.Audit.Mode = "strict"
+			if limited {
+				found := false
+				for _, u := range snap.Upstreams {
+					if u.Slug == "rest" && u.RESTQuota == (restapi.Quota{Concurrent: 2, PerMinute: 1000}) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("REST target quota missing from snapshot")
+				}
+			}
+			snap.Audit.Mode = profile.mode
 			for _, scope := range []string{"virtual", "upstream"} {
 				snap.Audit.Scopes[scope] = audit.Capture{Request: profile.capture, Response: profile.capture}
 			}
@@ -99,15 +123,53 @@ func TestToolCallSQLBudget(t *testing.T) {
 			defer pool.Close()
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 			ctx, cancel := context.WithCancel(e.ctx)
-			recorder := audit.NewRuntime(ctx, pool, e.syncer.Box, log, "strict")
-			defer func() { cancel(); <-recorder.Done() }()
+			// Hold the only journal connection in default mode. Calls must finish
+			// without waiting for a write. Count foreground SQL separately, then
+			// release the connection and require a clean drain.
+			journal := pool
+			var held *pgxpool.Conn
+			if profile.mode == "" {
+				cfg := e.pool.Config()
+				cfg.MaxConns = 1
+				cfg.MinConns = 0
+				journal, err = pgxpool.NewWithConfig(e.ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer journal.Close()
+				held, err = journal.Acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			recorder := audit.NewRuntime(ctx, journal, e.syncer.Box, log, "")
+			defer func() {
+				if held != nil {
+					if recorder.Stats().Pending == 0 {
+						t.Error("expected queued audit evidence")
+					}
+					held.Release()
+				}
+				cancel()
+				<-recorder.Done()
+				if s := recorder.Stats(); s.Dropped != 0 || s.Pending != 0 {
+					t.Errorf("audit drain: %+v", s)
+				}
+			}()
 			recorder.SetSettings(snap.Audit)
 			sessions := virtual.NewManager()
 			tracked := &budgetSessions{PGSessionStore: virtual.PGSessionStore{Pool: pool}}
 			sessions.Store = tracked
 			defer sessions.Close()
 			mux := http.NewServeMux()
-			(&virtual.Handler{Snap: budgetSnapshot{snap}, Sessions: sessions, Audit: recorder, Log: log}).Register(mux)
+			// Exercise the existing budgets with composite execution configured.
+			// Neither ordinary tool kind should even consult runtime readiness.
+			(&virtual.Handler{Snap: budgetSnapshot{snap}, Limiter: ratelimit.NewLocal(), Sessions: sessions, Audit: recorder, Log: log,
+				CompositeLookup: func(composite.Ticket) composite.Invoker {
+					t.Error("ordinary tool consulted composite runtime")
+					return nil
+				},
+			}).Register(mux)
 			server := httptest.NewServer(mux)
 			defer server.Close()
 			client := upstream.NewClient(server.URL+"/mcp/v1/virtual/budget", map[string]string{"Authorization": "Bearer " + token}, nil)
@@ -141,11 +203,15 @@ func TestToolCallSQLBudget(t *testing.T) {
 					invoke()
 					sql, acquires := queries.queries.Load()-q, pool.Stat().AcquireCount()-a
 					var refresh int64
-					if profile.modern == "0" && time.Since(start) >= 50*time.Millisecond {
+					if profile.modern == "0" && time.Since(start) >= 5*time.Second {
 						refresh = max(0, tracked.loads.Load()-loads-1)
 					}
 					t.Logf("%s SQL=%d acquires=%d session refreshes=%d", tc.name, sql, acquires, refresh)
-					if sql <= 0 || acquires <= 0 || sql > tc.maxSQL+refresh || acquires > tc.maxAcquires+refresh {
+					minimum := int64(1)
+					if profile.mode == "" && profile.modern == "1" {
+						minimum = 0
+					}
+					if sql < minimum || acquires < minimum || sql > tc.maxSQL+refresh || acquires > tc.maxAcquires+refresh {
 						t.Fatalf("%s SQL=%d acquires=%d, budget %d/%d plus %d session refreshes", tc.name, sql, acquires, tc.maxSQL, tc.maxAcquires, refresh)
 					}
 				}

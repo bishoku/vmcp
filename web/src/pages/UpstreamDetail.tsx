@@ -1,16 +1,23 @@
 import { EmptyState, LoadingState } from '../Feedback'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, type Upstream } from '../api'
 import { source, useSources } from '../requests'
 import { ErrorBox } from '../ui'
 import { btn } from '../styles'
 import UpstreamSecurity from '../invocation/UpstreamSecurity'
+import { CompositeDetails, CompositeEditor } from './CompositeEditor'
+import RESTQuotaPanel from './RESTQuotaPanel'
 import UpstreamDetailForm from './UpstreamDetailForm'
 import { UpstreamEditProvider } from './UpstreamEdit'
 
 export default function UpstreamDetail({ create = false }: { create?: boolean }) {
   const { slug = '' } = useParams()
+  const [params] = useSearchParams()
+  if (create && params.get('kind') === 'composite_rest') return <CompositeEditor />
+  return <UpstreamPage key={create ? 'create:' : slug} slug={slug} create={create} />
+}
+function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
   const navigate = useNavigate()
   const [items, setItems] = useState<Upstream[]>([])
   const [replacement, setReplacement] = useState<Upstream | null>(null)
@@ -77,6 +84,7 @@ export default function UpstreamDetail({ create = false }: { create?: boolean })
       </div>
     )
 
+  if (upstream?.kind === 'composite_rest') return <CompositeDetails upstream={upstream} />
   const form = (
     <>
       {readError && (
@@ -105,9 +113,10 @@ export default function UpstreamDetail({ create = false }: { create?: boolean })
   ) : (
     <UpstreamEditProvider key={slug}>
       <div className="page-layout">
-        <UpstreamSecurity slug={slug} version={upstream!.version}>
+        <UpstreamSecurity rest={upstream!.rest} slug={slug} version={upstream!.version}>
           {form}
         </UpstreamSecurity>
+        {upstream?.kind === 'rest' && <RESTQuotaPanel key={revision} slug={slug} />}
       </div>
     </UpstreamEditProvider>
   )

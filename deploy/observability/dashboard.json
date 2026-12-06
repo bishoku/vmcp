@@ -2,7 +2,7 @@
   "title": "vMCP operations",
   "uid": "vmcp-operations",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 3,
   "templating": {
     "list": [
       {
@@ -245,6 +245,318 @@
         {
           "expr": "vmcp_breakers_open",
           "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Audit loss and omissions over 5 minutes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "increase(vmcp_audit_dropped_total[5m])",
+          "refId": "A",
+          "legendFormat": "Whole events {{job}} {{instance}}"
+        },
+        {
+          "expr": "increase(vmcp_audit_payloads_omitted_total[5m])",
+          "refId": "B",
+          "legendFormat": "Payloads {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Pending audit bytes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_audit_pending_bytes",
+          "refId": "A",
+          "legendFormat": "Queued and flushing {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Strict audit failures over 5 minutes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "increase(vmcp_audit_strict_blocked_admissions_total[5m])",
+          "refId": "A",
+          "legendFormat": "Blocked admissions {{job}} {{instance}}"
+        },
+        {
+          "expr": "increase(vmcp_audit_strict_failed_outcomes_total[5m])",
+          "refId": "B",
+          "legendFormat": "Unconfirmed outcomes {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Mean strict queue wait in milliseconds",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "1000 * rate(vmcp_audit_strict_queue_wait_seconds_total[5m]) / (rate(vmcp_audit_strict_dequeued_total[5m]) > 0)",
+          "refId": "A",
+          "legendFormat": "Before write {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Relax backlog age in seconds",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_audit_relax_oldest_pending_seconds",
+          "refId": "A",
+          "legendFormat": "Oldest pending estimate {{job}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Gateway composite publications",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_composite_publications_ready",
+          "refId": "B",
+          "legendFormat": "Ready {{instance}}"
+        },
+        {
+          "expr": "vmcp_composite_publications_pending",
+          "refId": "C",
+          "legendFormat": "Pending {{instance}}"
+        },
+        {
+          "expr": "vmcp_composite_tools_invalid",
+          "refId": "D",
+          "legendFormat": "Invalid tools {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Composite publications waiting by reason",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "{__name__=~\"vmcp_composite_pending_.+\"} > 0",
+          "refId": "A",
+          "legendFormat": "{{__name__}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Gateway WASM reservations in MiB",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_wasm_reserved_bytes / 1048576",
+          "refId": "A",
+          "legendFormat": "reserved {{instance}}"
+        },
+        {
+          "expr": "vmcp_wasm_budget_bytes / 1048576",
+          "refId": "B",
+          "legendFormat": "budget {{instance}}"
+        },
+        {
+          "expr": "vmcp_wasm_warm_target_bytes / 1048576",
+          "refId": "C",
+          "legendFormat": "warm_target {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "WASM instances and draining pools by plugin",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_wasm_plugin_active",
+          "refId": "A",
+          "legendFormat": "active {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_idle",
+          "refId": "B",
+          "legendFormat": "idle {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_creating",
+          "refId": "C",
+          "legendFormat": "creating {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_idle_deficit",
+          "refId": "D",
+          "legendFormat": "idle_deficit {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_draining_pools",
+          "refId": "E",
+          "legendFormat": "draining pools {{instance}} {{plugin_id}} {{plugin_version}}"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "WASM memory by plugin in MiB",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "vmcp_wasm_plugin_reserved_bytes / 1048576",
+          "refId": "A",
+          "legendFormat": "reserved {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_linear_bytes / 1048576",
+          "refId": "B",
+          "legendFormat": "linear {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_idle_bytes / 1048576",
+          "refId": "C",
+          "legendFormat": "idle {{instance}} {{plugin_id}} {{plugin_version}}"
+        },
+        {
+          "expr": "vmcp_wasm_plugin_largest_bytes / 1048576",
+          "refId": "D",
+          "legendFormat": "largest {{instance}} {{plugin_id}} {{plugin_version}}"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "title": "WASM failures and rejections in five minutes",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "increase(vmcp_wasm_failures_total[5m])",
+          "refId": "A",
+          "legendFormat": "{{reason}} {{instance}}"
+        },
+        {
+          "expr": "increase(vmcp_wasm_plugin_events_total{event=~\"rejected|call_failed|init_failed|refill_blocked\"}[5m])",
+          "refId": "B",
+          "legendFormat": "{{event}} {{instance}} {{plugin_id}} {{plugin_version}}"
         }
       ]
     }

@@ -2,82 +2,23 @@ package audit
 
 import (
 	"context"
+	"testing"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"testing"
 )
 
-// Previous per-event pipeline is a measurement reference, never a runtime path.
+// Compare one statement per event in a pipeline with a single bulk append.
 func provenancePipelineReference(ctx context.Context, pool *pgxpool.Pool, batch []*persistReq) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `SET LOCAL synchronous_commit=on`); err != nil {
-		return err
-	}
-	var fallbackRev int64
-	prepared := make([]Event, len(batch))
 	statements := &pgx.Batch{}
-	for i, r := range batch {
-		e, err := Prepare(r.event)
+	for _, r := range batch {
+		sql, args, err := journalStatement([]Event{r.event}, true)
 		if err != nil {
 			return err
 		}
-		if e.Revision == 0 {
-			if fallbackRev == 0 {
-				if err = tx.QueryRow(ctx, `SELECT revision FROM config_revision`).Scan(&fallbackRev); err != nil {
-					return err
-				}
-			}
-			e.Revision = fallbackRev
-		}
-		args, err := insertArgs(e)
-		if err != nil {
-			return err
-		}
-		prepared[i] = e
-		statements.Queue(insertSQL, args...)
+		statements.Queue(sql, args...)
 	}
-	results := tx.SendBatch(ctx, statements)
-	inserted := make([]bool, len(prepared))
-	for i := range prepared {
-		tag, err := results.Exec()
-		if err != nil {
-			_ = results.Close()
-			return err
-		}
-		inserted[i] = tag.RowsAffected() > 0
-	}
-	if err = results.Close(); err != nil {
-		return err
-	}
-	// Only rows inserted in this transaction may gain context or payload. This
-	// keeps replay idempotent and cannot backfill ownership onto legacy evidence.
-	dependents := &pgx.Batch{}
-	for i, e := range prepared {
-		if !inserted[i] {
-			continue
-		}
-		queueAccess(dependents, e)
-		if len(e.Ciphertext) > 0 {
-			dependents.Queue(`INSERT INTO audit_payloads(event_id,ciphertext,expires_at) VALUES($1,$2,$3)`, e.EventID, e.Ciphertext, e.PayloadExpiresAt)
-		}
-	}
-	if dependents.Len() > 0 {
-		results = tx.SendBatch(ctx, dependents)
-		for range dependents.Len() {
-			if _, err = results.Exec(); err != nil {
-				_ = results.Close()
-				return err
-			}
-		}
-		if err = results.Close(); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
+	return pool.SendBatch(ctx, statements).Close()
 }
 
 func BenchmarkProvenanceBatch(b *testing.B) {

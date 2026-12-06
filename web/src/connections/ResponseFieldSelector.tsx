@@ -1,7 +1,9 @@
+import { SearchField } from '../SearchControls'
 import { useState } from 'react'
-import { btn, input } from '../styles'
+import { btn, primary } from '../styles'
 import { Checkbox } from '../SelectionControls'
 import {
+  matchesField,
   containerType,
   displayPath,
   isPrefix,
@@ -26,7 +28,7 @@ export default function ResponseFieldSelector({
   const [query, setQuery] = useState('')
   const available = objectProperties(schema) ?? {}
   const filtering = fields.length > 0
-  const error = responseProjection(schema, [], fields).error
+  const { error, schema: projected } = responseProjection(schema, [], fields)
   const roots = Object.keys(available).map((name) => [name])
   const missing = fields.filter((path) => schemaAtPath(schema, path) === undefined)
   return (
@@ -36,15 +38,11 @@ export default function ResponseFieldSelector({
     >
       <div>
         <h3 className="text-sm font-semibold">Fields returned to the agent</h3>
-        <p className="mt-1 text-xs text-ink-muted">
-          Select whole branches or individual nested fields. Array selections apply to every item
-          and preserve its position. Narrowed branches omit unselected and undeclared fields.
-        </p>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Response field mode">
         <button
           type="button"
-          className={btn}
+          className={filtering ? btn : primary}
           aria-pressed={!filtering}
           onClick={() => onChange([])}
         >
@@ -52,7 +50,7 @@ export default function ResponseFieldSelector({
         </button>
         <button
           type="button"
-          className={btn}
+          className={filtering ? primary : btn}
           aria-pressed={filtering}
           disabled={!roots.length}
           onClick={() => {
@@ -82,20 +80,37 @@ export default function ResponseFieldSelector({
       {filtering && (
         <>
           <p className="text-xs text-ink-muted">
-            {fields.length} selected paths / 256 · Keep at least one path or explicitly choose Full
-            response. Selecting a parent includes its entire contents; unchecking a child narrows
-            that branch to declared fields.
+            Selecting a parent returns everything inside it, including undeclared fields. Array
+            selections apply to every item. Keep 1–256 paths or choose Full response.
           </p>
-          <label className="text-xs">
-            Find a response field
-            <input
-              aria-label="Find response fields"
-              className={`${input} mt-2`}
-              value={query}
-              placeholder="Name or nested path"
-              onChange={(e) => setQuery(e.target.value.toLowerCase())}
-            />
-          </label>
+          <details>
+            <summary className="cursor-pointer text-sm">Selected paths ({fields.length})</summary>
+            <ul className="max-h-44 overflow-auto text-xs">
+              {fields.map((path) => (
+                <li
+                  key={pathKey(path)}
+                  className="flex items-center justify-between gap-2 border-b border-line py-1"
+                >
+                  <code className="break-all">{displayPath(schema, path)}</code>
+                  <button
+                    type="button"
+                    className={btn}
+                    disabled={fields.length === 1}
+                    aria-label={'Remove path ' + displayPath(schema, path)}
+                    onClick={() => onChange(fields.filter((item) => item !== path))}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+          <SearchField
+            label="Find response fields"
+            value={query}
+            placeholder="Find a field by name or nested path"
+            onChange={setQuery}
+          />
           {missing.map((path) => (
             <div key={pathKey(path)} className="surface-inset p-3 text-xs">
               <p>Missing from schema: {displayPath(schema, path)}</p>
@@ -114,9 +129,17 @@ export default function ResponseFieldSelector({
             prefix={[]}
             fields={fields}
             onChange={onChange}
-            query={query}
+            query={query.trim().toLowerCase()}
           />
         </>
+      )}
+      {!error && projected !== undefined && (
+        <details>
+          <summary className="cursor-pointer text-sm">Preview returned JSON schema</summary>
+          <pre className="mt-2 max-h-72 overflow-auto text-xs">
+            {JSON.stringify(projected, null, 2)}
+          </pre>
+        </details>
       )}
       {error && (
         <p role="alert" className="text-xs text-red-700">
@@ -145,62 +168,74 @@ function SelectionRows({
 }) {
   const properties = objectProperties(value)
   if (!properties || depth > 32) return null
+  const matches = Object.entries(properties).filter(([name, child]) =>
+    matchesField(child, displayPath(schema, [...prefix, name]), query),
+  )
+  if (!depth && !matches.length) return <p role="status">No matching response fields.</p>
   return (
-    <div className="layout-stack">
-      {Object.entries(properties)
-        .filter(
-          ([name, child]) =>
-            !query ||
-            `${displayPath(schema, [...prefix, name])} ${JSON.stringify(child)}`
-              .toLowerCase()
-              .includes(query),
-        )
-        .map(([name, child]) => {
-          const path = [...prefix, name],
-            label = displayPath(schema, path)
-          const checked = fields.some((p) => isPrefix(p, path))
-          const partial = !checked && fields.some((p) => isPrefix(path, p))
-          const next = togglePath(schema, fields, path, !checked)
-          const limit = next.length > 256 || next.some((p) => p.length > 32)
-          const blocked = (checked && !next.length) || limit
-          const children = objectProperties(child)
-          return (
-            <div key={name} className="surface-inset p-3 layout-stack min-w-0">
-              <Checkbox
-                variant="row"
-                label={name}
-                aria-label={`Return field ${label}`}
-                checked={checked}
-                indeterminate={partial}
-                disabled={blocked}
-                description={`${label} · ${containerType(child) || 'schema'}${partial ? ' · partial selection' : ''}`}
-                onChange={(e) => onChange(togglePath(schema, fields, path, e.target.checked))}
-              />
-              {limit && (
-                <p className="text-xs text-ink-muted">
-                  This change exceeds the limit of 256 paths or 32 property levels. Select a whole
-                  branch or reduce other selections first.
-                </p>
-              )}
-              {typeof projectionObject(child).description === 'string' && (
-                <p className="text-xs text-ink-muted">
-                  {String(projectionObject(child).description)}
-                </p>
-              )}
-              {children && Object.keys(children).length > 0 && (
-                <SelectionBranch
-                  schema={schema}
-                  value={child}
-                  prefix={path}
-                  fields={fields}
-                  onChange={onChange}
-                  query={query}
-                  depth={depth + 1}
+    <div>
+      {matches.map(([name, child]) => {
+        const path = [...prefix, name],
+          label = displayPath(schema, path)
+        const checked = fields.some((p) => isPrefix(p, path))
+        const partial = !checked && fields.some((p) => isPrefix(path, p))
+        const next = togglePath(schema, fields, path, !checked)
+        const limit = next.length > 256 || next.some((p) => p.length > 32)
+        const blocked = (checked && !next.length) || limit
+        const children = objectProperties(child)
+        return (
+          <div key={name} className="border-t border-line py-2 space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+                <Checkbox
+                  variant="row"
+                  label={name}
+                  aria-label={`Return field ${label}`}
+                  checked={checked}
+                  indeterminate={partial}
+                  disabled={blocked}
+                  description={`${label} · ${containerType(child) || 'schema'}${partial ? ' · partial selection' : ''}`}
+                  onChange={(e) => onChange(togglePath(schema, fields, path, e.target.checked))}
                 />
-              )}
+              </div>
+              <button
+                type="button"
+                className={btn}
+                aria-label={'Return only ' + label}
+                disabled={
+                  path.length > 32 ||
+                  (checked && fields.length === 1 && fields[0].length === path.length)
+                }
+                onClick={() => onChange([path])}
+              >
+                Only this field
+              </button>
             </div>
-          )
-        })}
+            {limit && (
+              <p className="text-xs text-ink-muted">
+                This change exceeds the limit of 256 paths or 32 property levels. Select a whole
+                branch or reduce other selections first.
+              </p>
+            )}
+            {typeof projectionObject(child).description === 'string' && (
+              <p className="text-xs text-ink-muted">
+                {String(projectionObject(child).description)}
+              </p>
+            )}
+            {children && Object.keys(children).length > 0 && (
+              <SelectionBranch
+                schema={schema}
+                value={child}
+                prefix={path}
+                fields={fields}
+                onChange={onChange}
+                query={query}
+                depth={depth + 1}
+              />
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -209,8 +244,12 @@ function SelectionBranch(props: Parameters<typeof SelectionRows>[0]) {
   return (
     <details
       open={!!props.query || open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-      className="min-w-0 border-l border-line pl-3"
+      onToggle={(e) => {
+        if (!props.query) setOpen(e.currentTarget.open)
+      }}
+      className={
+        (props.depth ?? 0) < 5 ? 'min-w-0 border-l border-line pl-3 break-all' : 'min-w-0 break-all'
+      }
     >
       <summary className="cursor-pointer py-1 text-xs font-medium">
         Choose fields inside {displayPath(props.schema, props.prefix)}

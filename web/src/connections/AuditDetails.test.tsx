@@ -230,3 +230,77 @@ test('claim expiry aborts a pending payload and discards a late result', async (
   await act(async () => finish({ state: 'captured', content: { secret: 'late-claim-private' } }))
   expect(document.body.textContent).not.toContain('late-claim-private')
 })
+
+test('explains overload omissions without requesting missing content', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const events = records(true, false)
+  events[0].payloadState = 'omitted_overload'
+  render(view(events))
+  expect(screen.getByText(/Metadata was saved without this payload/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  expect(payload).not.toHaveBeenCalled()
+})
+
+test('composite metadata links to the HTTP attempt without downloading bodies', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const child = (offset: number, operationId: string, parentOperationId: string, method: string) =>
+    records(true, true).map((r) => ({
+      ...r,
+      id: r.id + offset,
+      eventId: operationId + r.id,
+      operationId,
+      parentOperationId,
+      method,
+      upstream: 'customers',
+      tool: 'orders',
+    }))
+  const step = child(2, 'step', 'operation', 'composite/step')
+  const http = child(4, 'http', 'step', 'GET')
+  const { rerender } = render(view([...records(), ...step, ...http]))
+  fireEvent.click(
+    screen.getByRole('button', { name: /Composite step · metadata.*customers.orders/ }),
+  )
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /View HTTP attempt 1/ }))
+  expect(screen.getAllByRole('button', { name: 'Load audit payload' })).toHaveLength(2)
+  rerender(view([...records(), ...step]))
+  fireEvent.click(
+    screen.getByRole('button', { name: /Composite step · metadata.*customers.orders/ }),
+  )
+  expect(screen.getByText(/No linked HTTP attempt/)).toBeTruthy()
+  expect(payload).not.toHaveBeenCalled()
+})
+
+test('merged dependency exposes HTTP timing and permission-scoped attributes without fetching payloads', () => {
+  const payload = vi.spyOn(api, 'auditPayload')
+  const child = records(true, true).map((r, i) => ({
+    ...r,
+    id: r.id + 2,
+    eventId: 'child' + i,
+    operationId: 'child',
+    parentOperationId: 'operation',
+    method: 'composite/step',
+    upstream: 'billing',
+    tool: 'payments',
+    step: {
+      method: 'GET',
+      dispatched: i === 1,
+      httpStatus: i ? 200 : undefined,
+      durationUs: 370,
+      offsetUs: 10,
+      failedAt: 'validation',
+    },
+    capabilities: { ...r.capabilities!, canReadDetails: true },
+  }))
+  const { rerender } = render(view([...records(), ...child]))
+  fireEvent.click(screen.getByRole('button', { name: /billing.payments/ }))
+  expect(screen.getByText('370 µs')).toBeTruthy()
+  expect(screen.getByText('HTTP 200')).toBeTruthy()
+  expect(screen.getByText('validation')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: 'Load audit payload' })).toHaveLength(2)
+  rerender(view([...records(), ...child.map((r) => ({ ...r, capabilities: caps() }))]))
+  expect(screen.queryByText('HTTP 200')).toBeNull()
+  expect(document.body.textContent).not.toContain('validation')
+  expect(screen.queryByRole('button', { name: 'Load audit payload' })).toBeNull()
+  expect(payload).not.toHaveBeenCalled()
+})

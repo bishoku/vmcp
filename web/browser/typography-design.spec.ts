@@ -77,6 +77,7 @@ test('page titles and descriptions share a readable scale across inventories, de
     path: test.info().outputPath('typography-desktop.png'),
     animations: 'disabled',
   })
+  await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Stored tokens', exact: true })).toHaveAttribute(
     'class',
     /panel-title/,
@@ -114,7 +115,7 @@ test('long names, descriptions and dialog headings remain readable on narrow scr
     path: test.info().outputPath('typography-mobile.png'),
     animations: 'disabled',
   })
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New admin token', exact: true })).toHaveClass(

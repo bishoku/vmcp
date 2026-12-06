@@ -74,7 +74,10 @@ func TestPermissionInspectionDoesNotCreateAuditEvents(t *testing.T) {
 	if out["allowed"].([]any)[0] != true {
 		t.Fatal(out)
 	}
-	a.expect(200, "GET", "/api/v1/me/permissions", nil)
+	_, summary := a.expect(200, "GET", "/api/v1/me/permissions", nil)
+	if summary["readable"].(map[string]any)["plugins"] != true {
+		t.Fatal("admin plugin visibility", summary)
+	}
 	a.expect(200, "POST", "/api/v1/me/permissions/resolve", map[string]any{"resource": "upstreams", "targets": []string{"probe-only"}, "actions": []string{"update"}})
 	var count int
 	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action IN ('POST /api/v1/configuration-access','GET /api/v1/me/permissions','POST /api/v1/me/permissions/resolve')`).Scan(&count); err != nil || count != 0 {
@@ -132,7 +135,7 @@ func TestSessionAndTargetPermissionDiscovery(t *testing.T) {
 		t.Fatal(code, me)
 	}
 	code, h, out := a.do("GET", "/api/v1/me/permissions", nil, headers)
-	if code != 200 || h.Get("Cache-Control") != "no-store" || out["readable"].(map[string]any)["upstreams"] != true {
+	if code != 200 || h.Get("Cache-Control") != "no-store" || out["readable"].(map[string]any)["upstreams"] != true || out["readable"].(map[string]any)["plugins"] != false {
 		t.Fatal(code, out)
 	}
 	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "credentials.update"}}

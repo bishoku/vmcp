@@ -61,7 +61,149 @@ jobs:
           path: sdk-results.jsonl
           retention-days: 7
 
+  composite-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Pin the SDK independently of the PR branch. Forks must not need secrets.
+      - uses: actions/checkout@v7
+        with:
+          repository: bishoku/vmcp-tools
+          ref: 849b1bec218e7a80c482f171a3be028c0aca8a10 # v1.0.0
+          path: .ci-sdk
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: .ci-sdk/go.sum
+      - name: Install verified TinyGo and Binaryen tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o tinygo.tgz https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz
+          curl -fsSL --retry 3 -o binaryen.tgz https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz
+          echo 'a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8  tinygo.tgz' | sha256sum -c -
+          echo '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  binaryen.tgz' | sha256sum -c -
+          mkdir tinygo-bin binaryen-bin
+          tar -xzf tinygo.tgz --strip-components=1 -C tinygo-bin
+          tar -xzf binaryen.tgz --strip-components=1 -C binaryen-bin
+          echo "$PWD/tinygo-bin/bin" >> "$GITHUB_PATH"
+          echo "$PWD/binaryen-bin/bin" >> "$GITHUB_PATH"
+      - run: scripts/build-composite-fixture.sh .ci-sdk "$RUNNER_TEMP/plugin.vmcp"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: composite-fixture
+          path: ${{ runner.temp }}/plugin.vmcp
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  composite-pods:
+    needs: composite-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            scripts/test-composite-pods.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: composite-fixture
+          path: ${{ runner.temp }}/fixture
+      - run: go install sigs.k8s.io/kind@v0.27.0
+      - name: Check revocation, shared quotas and replacement after pod loss
+        run: VMCP_TEST_RESET_PLUGIN="$RUNNER_TEMP/fixture/plugin.vmcp" scripts/test-composite-pods.sh
+
+  # Keep the existing protected check. A skipped dependency must also block merge.
   core:
+    needs: [composite-sdk, composite-pods, core-integration, control-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every backend check
+        env:
+          SDK: ${{ needs.composite-sdk.result }}
+          PODS: ${{ needs.composite-pods.result }}
+          CORE: ${{ needs.core-integration.result }}
+          CONTROL: ${{ needs.control-integration.result }}
+        run: test "$SDK" = success && test "$PODS" = success && test "$CORE" = success && test "$CONTROL" = success
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: core-test-results
+          path: evidence/core
+      - uses: actions/download-artifact@v8
+        with:
+          name: control-test-results
+          path: evidence/control
+      - name: Require complete composite evidence across both runners
+        run: |
+          cat evidence/{core,control}/verification.jsonl > verification.jsonl
+          python3 scripts/check-test-results.py verification.jsonl --require-composite
+
+  control-integration:
+    needs: composite-sdk
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: vmcp
+          POSTGRES_PASSWORD: vmcp
+          POSTGRES_DB: vmcp_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vmcp -d vmcp_test" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    env:
+      VMCP_TEST_DATABASE_URL: postgres://vmcp:vmcp@localhost:5432/vmcp_test?sslmode=disable
+      VMCP_TEST_REDIS_URL: redis://localhost:6379/0
+      VMCP_REQUIRE_INTEGRATION: "1"
+      VMCP_REQUIRE_SDK_INTEROP: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            core/go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: composite-fixture
+          path: ${{ runner.temp }}/fixture
+      - name: Exercise control-plane publication and system trust on a dedicated runner
+        working-directory: core
+        env:
+          VMCP_TEST_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+          VMCP_TEST_RESET_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+        run: go test -race -count=1 -json ./internal/controlplane | tee ../verification.jsonl
+        shell: bash
+      - name: Reject failed or skipped tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-test-results.py verification.jsonl
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('verification.jsonl') != '' }}
+        with:
+          name: control-test-results
+          path: verification.jsonl
+          overwrite: true
+          retention-days: 7
+
+  core-integration:
+    needs: composite-sdk
     runs-on: ubuntu-latest
     services:
       wiremock:
@@ -123,6 +265,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -148,18 +291,46 @@ jobs:
           done
           addr=$(docker port "$db" 5432/tcp)
           VMCP_TEST_DATABASE_URL="postgres://postgres:vmcp@$addr/postgres?sslmode=disable" go test -tags sqlbudget -count=1 -run '^TestSQLBudget$' -v ./internal/controlplane
+      - name: Compile the optional capacity harness
+        run: go test -tags compositecapacity -c -o "$RUNNER_TEMP/capacity.test" ./internal/controlplane
+      - name: Restore a logical backup and retry pending delivery
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          CGO_ENABLED=0 go test -tags acceptance -c -o "$RUNNER_TEMP/recovery.test" ./internal/e2e
+          docker cp "$RUNNER_TEMP/recovery.test" "$POSTGRES_CONTAINER:/tmp/recovery.test"
+          docker exec -e VMCP_REQUIRE_INTEGRATION -e VMCP_TEST_DATABASE_URL \
+            -e VMCP_RUN_RECOVERY_ACCEPTANCE=1 -e VMCP_RECOVERY_OUTPUT=/tmp/evidence \
+            -e VMCP_RECOVERY_KEY_DIR=/tmp/keys "$POSTGRES_CONTAINER" \
+            /tmp/recovery.test -test.run '^TestLogicalRecoveryAcceptance$' -test.v | tee "$RUNNER_TEMP/recovery.log"
+          grep -q '^--- PASS: TestLogicalRecoveryAcceptance ' "$RUNNER_TEMP/recovery.log"
       - name: Verify strict audit benchmark evidence
         run: VMCP_AUDIT_BENCH_SECONDS=1 go test -tags auditbench -count=1 -run '^TestAuditBaseline$/^session(-capture)?$' ./internal/e2e
+      - uses: actions/download-artifact@v8
+        with:
+          name: composite-fixture
+          path: ${{ runner.temp }}/fixture
       - name: Run Go race and integration tests
-        run: go test -race -count=1 -json ./... | tee ../verification.jsonl
+        shell: bash
+        env:
+          VMCP_TEST_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+          VMCP_TEST_RESET_PLUGIN: ${{ runner.temp }}/fixture/plugin.vmcp
+        run: |
+          control=$(go list ./internal/controlplane)
+          packages=$(go list ./...)
+          mapfile -t others < <(grep -Fxv "$control" <<< "$packages")
+          (( ${#others[@]} > 0 ))
+          go test -race -count=1 -json "${others[@]}" | tee ../verification.jsonl
       - name: Check test results (including failures and skips)
-        if: ${{ !cancelled() && hashFiles('verification.jsonl') != '' }}
+        if: ${{ !cancelled() }}
         run: python3 ../scripts/check-test-results.py ../verification.jsonl
       - name: Upload Go test results
         if: ${{ !cancelled() && hashFiles('verification.jsonl') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: core-test-results
+          overwrite: true
           path: verification.jsonl
           retention-days: 7
       - run: go vet ./...
@@ -222,7 +393,10 @@ jobs:
       - name: Test release CI evidence and manifest generation
         run: |
           python3 -m unittest discover -s scripts -p 'test_release_ci.py'
+          python3 -m unittest discover -s scripts -p 'test_check_test_results.py'
           python3 -m unittest discover -s scripts -p 'test_prepare*release.py'
+          python3 -m unittest discover -s scripts -p 'test_promote_images.py'
+          python3 -m unittest discover -s scripts -p 'test_prepare_wiki.py'
       - name: Test benchmark reporting and archive retention
         run: python3 -m unittest discover -s benchmark/kubernetes -p 'test_*.py'
       - name: Test trial installer

@@ -1,5 +1,7 @@
 # Invocation security
 
+[Configuration](#configuration) · [Identity](#user-identity-selection) · [Step-up](#step-up) · [Approval](#approval-and-session-verification-service-contract-version-1) · [Demo](#quickstart-protocol-lab) · [Execution rules](#operator-execution-settings)
+
 Invocation security is independent of runtime access bindings. A valid access
 credential still needs the configured authentication assurance and transaction
 approval before a protected operation can execute.
@@ -29,8 +31,7 @@ credential retention and rotation rules.
 The existing tenant endpoint `/api/v1/invocation-security` remains available
 for whole-document automation. It requires `invocation_security.read` or
 `invocation_security.manage` and uses the tenant document revision. Local
-services are nested under their upstream's `services` key. Services defined
-in v2.0.1 remain shared after upgrade.
+services are nested under their upstream's `services` key.
 
 ```json
 {
@@ -183,10 +184,12 @@ For example, a mobile chat backend uses a shared agent key, while Alice and Bob
 have separate application sessions. Select:
 
 ```json
-"identity": {
-  "source": "caller_context",
-  "service": "corporate",
-  "fields": ["customerId", "sessionId"]
+{
+  "identity": {
+    "source": "caller_context",
+    "service": "corporate",
+    "fields": ["customerId", "sessionId"]
+  }
 }
 ```
 
@@ -408,13 +411,14 @@ the draft and require explicit reconciliation.
   verification bound calls remain non-replayable. A hint from the upstream is not
   authorization. No idempotency-key guarantee is implied.
 - `readOnly`: boolean operator classification for virtual-server `read_only`
-  filters. Absent inherits, then defaults to false. An explicit tool false removes
+  filters. Tool rules override upstream rules. When both are absent, REST uses the saved
+  operation flag and other tools default to false. Composite targets additionally
+  require the REST flag itself. An explicit tool false removes
   an inherited classification. This setting never enables retry by itself.
 
 The existing upstream-scoped PUT document, global admin configuration and GitOps
 `invocationSecurity.upstreams` section all carry these fields. Export uses upstream
-slugs; persisted policies remain keyed by stable upstream IDs. No SQL migration is
-needed for these additive encrypted JSON fields. An example GitOps fragment:
+slugs; persisted policies remain keyed by stable upstream IDs. The following GitOps fragment illustrates a retry rule.
 
 ```yaml
 invocationSecurity:

@@ -1,5 +1,11 @@
 # vMCP Helm chart
 
+Both planes inherit `runtime.auditMode` (default `relax`) unless a stored audit
+policy selects a mode. Relax can lose queued records, including administrative
+changes. Select `strict` for durable admission. To isolate data-plane journal
+connections within the existing pool budget, set `dataPlane.env.VMCP_DB_AUDIT_CONNS`
+to the string `"1"` or `"2"`. Leave at least two general connections.
+
 > **V3 requires a separate empty database.** Upgrade procedures do not cross
 > the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
 > Follow the [v3 installation instructions](../../../docs/Deployment.md#v3-installation-boundary).
@@ -389,3 +395,12 @@ v1.2.2 or later.
 ## Invocation security protocol lab
 
 Run `./deploy/helm/vmcp/quickstart.sh --security-demo` from a source checkout for an isolated Docker Compose lab with Keycloak OTP, an approval service and a browser MCP client supporting both OAuth-user and shared-application/caller-context identity modes. See [Invocation security](../../../docs/Invocation-Security.md) for setup and scenarios. This option does not modify a Helm installation.
+
+## Composite REST in v3
+
+Execution defaults to disabled. For reviewed packages overlay
+`examples/composite.yaml` on production values. Budget WASM linear memory
+per replica with `runtime.composite.memoryMiB` and set the default warm
+target with `runtime.composite.minIdle`. Allow extra container memory for
+compiled modules, Go and normal gateway traffic. Check each replica after
+rollout. See [gateway operation](../../../docs/composite-embedded.md).

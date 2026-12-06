@@ -1,3 +1,9 @@
+import { useContext } from 'react'
+import { FormContext } from '../form-validation'
+import ListPage from '../ListPage'
+import { pageSize, pageStart } from '../list-page'
+import { SearchField } from '../SearchControls'
+import { useImperativeHandle, useRef, type Ref } from 'react'
 import { ToolInvocationPolicy } from '../invocation/UpstreamSecurity'
 import { useConfigurationPermissions } from '../configuration-access'
 import { useEffect, useMemo, useState } from 'react'
@@ -7,12 +13,13 @@ import { responseSelectionError, restToolPreview, schemaObject } from './rest-to
 import { inferSchema, mergeExample, objectSchema } from './schema-editor'
 import RESTDefinitionTransfer from './RESTDefinitionTransfer'
 import RESTImportDialog from './RESTImportDialog'
-import RESTOperationDetails, { formatLabel, inputCounts } from './RESTOperationDetails'
+import RESTOperationDetails from './RESTOperationDetails'
+import { formatLabel, inputCounts } from './rest-operation-summary'
 import RESTOperationEditor from './RESTOperationEditor'
 import QuickMockOperation from './QuickMockOperation'
 import MockUpstreamStatus from './MockUpstreamStatus'
 import { parseMockRules } from './mock-rules'
-import RESTToolPreview from './RESTToolPreview'
+import type { ReactNode } from 'react'
 import { Cable, KeyRound } from 'lucide-react'
 import { api, type RESTAuth, type RESTConfig, type RESTOperation, type Upstream } from '../api'
 import { ServerPanel } from './ServerPanels'
@@ -36,11 +43,13 @@ const newOperation = (): RESTOperation => ({
 const json = (value: unknown) => (value === undefined ? '' : JSON.stringify(value, null, 2))
 
 export default function RESTUpstreamEditor({
+  refresh,
   value,
   onChange,
   upstream,
   onInvalidChange,
 }: {
+  refresh?: ReactNode
   value: RESTConfig
   onChange?: (v: RESTConfig) => void
   upstream: Upstream | null
@@ -50,7 +59,18 @@ export default function RESTUpstreamEditor({
   const [preview, setPreview] = useState<RESTOperation | null>(null),
     [importing, setImporting] = useState(false),
     [query, setQuery] = useState(''),
-    [limit, setLimit] = useState(50)
+    [page, setPage] = useState(0),
+    [method, setMethod] = useState(''),
+    [status, setStatus] = useState(''),
+    [classification, setClassification] = useState('')
+  const tester = useRef<((name: string) => void) | null>(null)
+  const resetFilters = () => {
+    setQuery('')
+    setMethod('')
+    setStatus('')
+    setClassification('')
+    setPage(0)
+  }
   const [draft, setDraft] = useState<RESTOperation | null>(null),
     [draftIndex, setDraftIndex] = useState<number | null>(null),
     [initial, setInitial] = useState('')
@@ -198,6 +218,8 @@ export default function RESTUpstreamEditor({
           ? [...value.operations, draft]
           : value.operations.map((o, i) => (i === draftIndex ? draft : o))
       onChange({ ...value, operations })
+      resetFilters()
+      setPage(Math.floor((draftIndex ?? operations.length - 1) / pageSize))
       setDraft(null)
       setInvalid(false)
       setIssues([])
@@ -205,18 +227,60 @@ export default function RESTUpstreamEditor({
       setChecking(false)
     }
   }
+  const validation = useContext(FormContext)
+  const invalidRows = new Set(
+    validation?.issues.flatMap((issue) => {
+      const match = issue.field?.match(/^rest\.operations\.(\d+)(?:\.|$)/)
+      return match ? [Number(match[1])] : []
+    }),
+  )
+  const terms = query.toLowerCase().trim().split(/\s+/)
   const shown = value.operations
     .map((op, i) => ({ op, i }))
-    .filter(({ op }) =>
-      `${op.name} ${op.method} ${op.path}`.toLowerCase().includes(query.toLowerCase()),
-    )
+    .filter(({ op, i }) => {
+      if (invalidRows.has(i)) return true
+      const text = [
+        op.name,
+        op.method,
+        op.path,
+        op.description,
+        ...op.parameters.map((p) => p.name),
+      ]
+        .join(' ')
+        .toLowerCase()
+      return (
+        (!method || op.method === method) &&
+        (!status ||
+          (status === 'changed'
+            ? changedNames.has(op.name)
+            : op.enabled === (status === 'enabled'))) &&
+        (!classification || !!op.readOnly === (classification === 'read')) &&
+        terms.every((term) => text.includes(term))
+      )
+    })
+  const start = pageStart(page, shown.length)
+  const displayed = shown.filter(
+    ({ i }, index) => invalidRows.has(i) || (index >= start && index < start + pageSize),
+  )
+  const testable = new Set(
+    upstream?.rest?.operations.filter((op) => op.enabled).map((op) => op.name),
+  )
+  const filtered = !!(query || method || status || classification)
   return (
     <section aria-label="REST to MCP workspace" className="layout-stack min-w-0">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {refresh}
         {!value.mock && (
           <RESTDefinitionTransfer
             operations={value.operations}
-            apply={onChange ? (operations) => onChange({ ...value, operations }) : undefined}
+            apply={
+              onChange
+                ? (operations) => {
+                    resetFilters()
+                    onChange({ ...value, operations })
+                  }
+                : undefined
+            }
           />
         )}
         {onChange && (
@@ -238,7 +302,7 @@ export default function RESTUpstreamEditor({
               Import OpenAPI / Swagger
             </button>
             <button
-              className={btn}
+              className={primary}
               disabled={value.operations.length >= 200}
               onClick={() =>
                 openOperation(null, {
@@ -262,113 +326,216 @@ export default function RESTUpstreamEditor({
           </div>
         )}
       </div>
-      <p role="status" className="text-xs text-ink-muted">
-        {value.operations.filter((op) => op.enabled).length} enabled tools ·{' '}
-        {value.operations.length} total · Apply operation changes to the draft, then Save the
-        upstream.
-      </p>
       <div className="min-w-0">
-        <section
-          aria-label="REST operations"
-          className="surface-card panel-body layout-stack min-w-0"
-        >
-          <FormField name="rest.search" label="Find an operation">
-            <input
-              className={input}
-              placeholder="Name, method or path"
+        <section aria-label="REST operations" className="layout-stack min-w-0">
+          <p className="text-sm text-ink-muted">
+            {value.operations.filter((op) => op.enabled).length} enabled ·{' '}
+            {value.operations.filter((op) => !op.enabled).length} disabled
+            {onChange
+              ? ' · Apply each operation to the draft, then save the upstream.'
+              : ' · Open an operation to inspect its inputs and result.'}
+          </p>
+          <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
+            <SearchField
+              label="Find an operation"
+              visibleLabel
+              placeholder="Tool, path, description or parameter"
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setLimit(50)
+              onChange={(v) => {
+                setQuery(v)
+                setPage(0)
               }}
             />
-          </FormField>
-          <div className="max-h-[32rem] overflow-auto layout-stack">
-            {shown.slice(0, limit).map(({ op, i }) => (
+            <label className="text-xs font-medium">
+              HTTP method filter
+              <Select
+                className={input + ' mt-2'}
+                value={method}
+                onChange={(e) => {
+                  setMethod(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">All methods</option>
+                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </Select>
+            </label>
+            <label className="text-xs font-medium">
+              Operation status
+              <Select
+                className={input + ' mt-2'}
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">All operations</option>
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+                {(onChange || status === 'changed') && (
+                  <option value="changed">New or modified</option>
+                )}
+              </Select>
+            </label>
+            <label className="text-xs font-medium">
+              REST classification
+              <Select
+                className={input + ' mt-2'}
+                value={classification}
+                onChange={(e) => {
+                  setClassification(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">All</option>
+                <option value="read">Read-only</option>
+                <option value="other">Unmarked</option>
+              </Select>
+            </label>
+          </div>
+          {filtered && (
+            <button className={btn} onClick={resetFilters}>
+              Clear operation filters
+            </button>
+          )}
+          <ListPage
+            label="operations"
+            start={start}
+            total={value.operations.length}
+            matched={shown.length}
+            onPage={setPage}
+          />
+          <div key={start} className="max-h-[36rem] overflow-auto divide-y divide-line">
+            {displayed.map(({ op, i }) => (
               <article
                 key={i}
                 data-validation-field={`rest.operations.${i}`}
                 tabIndex={-1}
-                className="surface-inset p-3 layout-stack"
+                className="min-w-0 py-3 space-y-2"
               >
-                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     aria-label={`${op.name || 'Untitled tool'} ${op.method} ${op.path}`}
-                    className="min-w-0 flex-1 text-left"
+                    className="min-w-0 flex-1 basis-64 text-left"
                     onClick={() => setPreview(op)}
                   >
-                    <span className="block break-all text-sm font-semibold">
+                    <span className="block break-all text-sm font-semibold text-accent-700">
                       {op.name || 'Untitled tool'}
                     </span>
-                    <span className="mt-1 block break-all font-mono text-xs text-ink-muted">
-                      {op.method} {op.path}
+                    <span className="mt-1 block break-all font-mono text-xs">
+                      <strong>{op.method}</strong> {op.path}
                     </span>
-                    <span className="block text-xs text-ink-muted">
-                      {op.description} · {inputCounts(op)} · {formatLabel(op)}
-                      {op.bodySchema !== undefined ? ' · JSON body' : ''}
-                    </span>
-                  </button>
-                  <span className="text-xs text-ink-muted">
-                    {onChange && changedNames.has(op.name) && (
-                      <strong className="block">Unsaved change</strong>
+                    {op.description && (
+                      <span className="mt-1 line-clamp-1 break-all text-xs text-ink-muted">
+                        {op.description}
+                      </span>
                     )}
-                    {op.enabled ? 'In catalog' : 'Disabled by configuration'}
-                    {value.mock ? ` · ${op.mockRules?.length ?? 0} responses` : ''}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button className={btn} onClick={() => setPreview(op)}>
-                    Details {op.name}
                   </button>
-                  {onChange && (
-                    <button className={btn} onClick={() => openOperation(i, op)}>
-                      Edit operation {op.name}
-                    </button>
-                  )}
-                  {onChange && (
+                  <div className="flex flex-wrap gap-2">
                     <button
-                      className={`${btn} action-danger-outline`}
-                      onClick={async () => {
-                        if (
-                          await confirm({
-                            title: 'Remove operation?',
-                            description:
-                              'After Save, virtual servers selecting this tool will no longer be able to call it.',
-                            confirmLabel: 'Remove operation',
-                            tone: 'danger',
-                          })
-                        ) {
-                          onChange({
-                            ...value,
-                            operations: value.operations.filter((_, j) => j !== i),
-                          })
-                        }
-                      }}
+                      className={btn}
+                      aria-label={'Details ' + op.name}
+                      onClick={() => setPreview(op)}
                     >
-                      Remove {op.name}
+                      Details
                     </button>
-                  )}
+                    {testable.has(op.name) && (
+                      <button
+                        className={btn}
+                        aria-label={'Preview or test saved ' + op.name}
+                        onClick={() => tester.current?.(op.name)}
+                      >
+                        Preview &amp; test
+                      </button>
+                    )}
+                    {onChange && (
+                      <button
+                        className={btn}
+                        aria-label={'Edit operation ' + op.name}
+                        onClick={() => openOperation(i, op)}
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {onChange && (
+                      <button
+                        aria-label={'Remove ' + op.name}
+                        className={`${btn} action-danger-outline`}
+                        onClick={async () => {
+                          if (
+                            await confirm({
+                              title: 'Remove operation?',
+                              description:
+                                'After Save, virtual servers selecting this tool will no longer be able to call it.',
+                              confirmLabel: 'Remove operation',
+                              tone: 'danger',
+                            })
+                          ) {
+                            onChange({
+                              ...value,
+                              operations: value.operations.filter((_, j) => j !== i),
+                            })
+                          }
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <ToolInvocationPolicy name={op.name} />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+                  <strong className={op.enabled ? 'text-emerald-700' : ''}>
+                    {op.enabled ? 'Enabled' : 'Disabled'}
+                  </strong>
+                  {invalidRows.has(i) && <strong className="text-red-700">Needs attention</strong>}
+                  {onChange && changedNames.has(op.name) && (
+                    <strong className="text-amber-700">Unsaved change</strong>
+                  )}
+                  <span>{op.readOnly ? 'Read-only' : 'Not marked read-only'}</span>
+                  <span>{inputCounts(op)}</span>
+                  <span>
+                    {formatLabel(op)}
+                    {op.bodySchema !== undefined ? ' · JSON body' : ''}
+                  </span>
+                  {value.mock && <span>{op.mockRules?.length ?? 0} responses</span>}
+                  <ToolInvocationPolicy name={op.name} compact />
+                </div>
               </article>
             ))}
             {!shown.length && (
               <p className="text-sm text-ink-muted">
                 {value.operations.length
-                  ? 'No operations match your search.'
-                  : 'Import OpenAPI / Swagger or add your first operation.'}
+                  ? 'No operations match these filters.'
+                  : onChange
+                    ? 'Import OpenAPI / Swagger or add your first operation.'
+                    : 'No operations configured.'}
               </p>
-            )}
-            {shown.length > limit && (
-              <button className={btn} onClick={() => setLimit((n) => n + 50)}>
-                Show more operations
-              </button>
             )}
           </div>
         </section>
         {preview && (
           <Modal
+            size="wide"
             title={`REST operation details · ${preview.name}`}
+            footer={
+              onChange ? (
+                <button
+                  className={primary}
+                  onClick={() => {
+                    const i = value.operations.indexOf(preview)
+                    if (i >= 0) {
+                      setPreview(null)
+                      openOperation(i, preview)
+                    }
+                  }}
+                >
+                  Edit operation
+                </button>
+              ) : undefined
+            }
             onClose={() => setPreview(null)}
           >
             <RESTOperationDetails operation={preview} />
@@ -409,7 +576,8 @@ export default function RESTUpstreamEditor({
                 ),
               ],
             })
-            setQuery('')
+            resetFilters()
+            setPage(Math.floor(value.operations.length / pageSize))
             setImporting(false)
           }}
         />
@@ -460,10 +628,6 @@ export default function RESTUpstreamEditor({
                 onInvalidChange={setInvalid}
                 onChange={onChange ? setDraft : undefined}
               />
-              <details>
-                <summary className="cursor-pointer">Preview MCP tool definition</summary>
-                <RESTToolPreview operation={draft} invalid={invalid} />
-              </details>
             </div>
           </div>
         </Modal>
@@ -471,6 +635,7 @@ export default function RESTUpstreamEditor({
       {upstream?.rest?.mock && <MockUpstreamStatus upstream={upstream} />}
       {upstream && (
         <RESTTest
+          tester={tester}
           key={upstream.version}
           upstream={upstream}
           onUseResponse={
@@ -695,6 +860,7 @@ export function RESTConnectionSettings({
 }
 
 function RESTTest({
+  tester,
   upstream,
   onUseResponse,
   draftNames,
@@ -703,6 +869,7 @@ function RESTTest({
   upstream: Upstream
   onUseResponse?: (name: string, value: unknown) => void
   changedNames: Set<string>
+  tester: Ref<(name: string) => void>
   draftNames: string[]
 }) {
   const [operation, setOperation] = useState(
@@ -711,8 +878,14 @@ function RESTTest({
   const [sample, setSample] = useState<{ operation: string; value: unknown }>()
   const [agentResult, setAgentResult] = useState<string>()
   const savedOperation = upstream.rest?.operations.find((op) => op.name === operation)
-  const [args, setArgs] = useState('{}'),
-    [result, setResult] = useState(''),
+  const operationField = useRef<HTMLSelectElement>(null)
+  const [inputs, setInputs] = useState(() => new Map<string, string>())
+  const args = inputs.get(operation) ?? '{}'
+  const setArgs = (text: string) => {
+    setInputs((prev) => new Map(prev).set(operation, text))
+    clearResult()
+  }
+  const [result, setResult] = useState(''),
     [error, setError] = useState('')
   const { busy, run } = useOperation(),
     confirm = useConfirm()
@@ -722,12 +895,25 @@ function RESTTest({
   ])
   const admin = access.can('rest.execute'),
     edit = access.can('rest.preview')
+  const clearResult = () => {
+    setError('')
+    setAgentResult(undefined)
+    setResult('')
+    setSample(undefined)
+  }
+  const choose = (name: string) => {
+    if (busy || name === operation) return
+    setOperation(name)
+    clearResult()
+  }
+  useImperativeHandle(tester, () => (name) => {
+    choose(name)
+    operationField.current?.focus()
+    operationField.current?.scrollIntoView?.({ block: 'center' })
+  })
   const perform = (action: 'preview' | 'test') =>
     run(async () => {
-      setError('')
-      setAgentResult(undefined)
-      setResult('')
-      setSample(undefined)
+      clearResult()
       try {
         const parsed = JSON.parse(args)
         if (
@@ -781,7 +967,7 @@ function RESTTest({
   return (
     <ServerPanel
       title="Operation preview & test"
-      description="Uses the saved configuration; preview never sends a request"
+      description="Preview builds the request from the saved configuration. Only an explicitly confirmed test sends it to the upstream."
       icon={Cable}
     >
       <div className="panel-body layout-stack">
@@ -789,14 +975,9 @@ function RESTTest({
           <Select
             disabled={busy}
             className={input}
+            ref={operationField}
             value={operation}
-            onChange={(e) => {
-              setOperation(e.target.value)
-              setError('')
-              setAgentResult(undefined)
-              setResult('')
-              setSample(undefined)
-            }}
+            onChange={(e) => choose(e.target.value)}
           >
             {upstream.rest?.operations
               .filter((o) => o.enabled)
@@ -807,6 +988,9 @@ function RESTTest({
         </FormField>
         {savedOperation && (
           <p role="status" className="text-sm">
+            <code className="block break-all">
+              {savedOperation.method} {savedOperation.path}
+            </code>
             {changedNames.has(operation) && 'This operation has unsaved changes. '}Preview and test
             use the saved {formatLabel(savedOperation)} operation.
           </p>
@@ -815,6 +999,7 @@ function RESTTest({
           <textarea
             className={`${input} font-mono`}
             rows={5}
+            disabled={busy}
             value={args}
             onChange={(e) => setArgs(e.target.value)}
           />

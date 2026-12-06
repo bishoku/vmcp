@@ -11,6 +11,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/authz"
+	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/testdb"
 )
@@ -212,13 +213,36 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	if _, err = pool.Exec(ctx, `INSERT INTO virtual_servers(tenant_id,slug,name) SELECT id,'retained','Retained' FROM tenants WHERE slug='default'`); err != nil {
 		t.Fatal(err)
 	}
-	box, _ := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
-	old, err := LoadSnapshot(ctx, pool, box)
-	if err != nil {
-		t.Fatal(err)
+	// Only the audit epoch schema is shared with this historical v2 fixture.
+	// Keep the same domain loader and evidence checks without querying v3 upstream columns.
+	readEpoch := func() *config.Snapshot {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		snap := &config.Snapshot{VirtualServers: map[string]config.VirtualServer{"retained": {Slug: "retained"}}}
+		if err := tx.QueryRow(ctx, "SELECT revision,vmcp_tenant_id() FROM config_revision").Scan(&snap.Revision, &snap.AuditTenant); err != nil {
+			t.Fatal(err)
+		}
+		if err := loadAuditDomains(ctx, tx, snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap
 	}
+	old := readEpoch()
 	id, _ := audit.NewID()
-	if err = audit.Persist(ctx, pool, audit.Event{EventID: id, Status: "ok", Access: old.ConsumerAudit(old.VirtualServers["retained"])}); err != nil {
+	// Seed the historical schema directly. The production writer only targets v3.
+	c := old.ConsumerAudit(old.VirtualServers["retained"])
+	d := c.Domains[0]
+	if _, err = pool.Exec(ctx, `WITH e AS (
+ INSERT INTO audit_events(event_id,method,status,virtual_server,config_revision) VALUES($1,'test','ok','retained',$2) RETURNING event_id
+ ), a AS (
+ INSERT INTO audit_access_contexts(event_id,classification,origin,operation_config_revision,provenance_state)
+ SELECT event_id,'resource','virtual',$2,'verified' FROM e RETURNING event_id)
+ INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id)
+ SELECT event_id,'consumer','virtual_server',$3,nullif($4,'')::uuid,nullif($5,'')::uuid,$6 FROM a`, id, c.Revision, d.ResourceID, d.ProjectID, d.OwnerTeamID, d.EpochID); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", url)
@@ -235,16 +259,15 @@ func TestAuditEpochMigrationDownUpPreservesEvidence(t *testing.T) {
 	if err = migrateV2Fixture(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := LoadSnapshot(ctx, pool, box)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fresh := readEpoch()
 	if fresh.VirtualServers["retained"].AuditDomain != old.VirtualServers["retained"].AuditDomain {
 		t.Fatal("re-upgrade rewrote existing epoch")
 	}
-	access, err := (&Store{Pool: pool}).AuditPayloadAccess(ctx, id)
-	if err != nil || access.Classification != "resource" || len(access.Domains) != 1 {
-		t.Fatal("evidence lost on migration roundtrip", access, err)
+	// Inspect the historical tables without routing a v2 fixture through v3 readers.
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_access_contexts c JOIN audit_access_domains d USING(event_id)
+ WHERE c.event_id=$1 AND c.classification='resource' AND d.epoch_id=$2`, id, d.EpochID).Scan(&count); err != nil || count != 1 {
+		t.Fatal("evidence lost on migration roundtrip", count, err)
 	}
 }
 

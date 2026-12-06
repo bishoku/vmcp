@@ -219,11 +219,117 @@ export interface LocalTool {
   parameters: LocalParameter[]
   response: string
 }
-export interface Upstream {
+export interface RESTQuota {
+  uses?: { upstream: string; tool: string; operation: string }[]
+  upstreamId: string
+  revision: number
+  concurrent: number
+  perMinute: number
+}
+export interface PluginSettings {
+  memoryMiB: number
+  calls: number
+  parallel: number
+  timeoutMs: number
+  bytes: number
+  pool: {
+    minIdle?: number
+    retainMiB: number
+    idleSeconds: number
+    lifetimeSeconds: number
+    uses: number
+  }
+}
+export interface PluginConfiguration {
+  scope: 'tenant' | 'team'
+  team?: string
+  enabled: boolean
+  settings: PluginSettings
+}
+export interface PluginOption {
+  id: string
+  name: string
+  version: string
+  sha256: string
+  tools: {
+    name: string
+    description?: string
+    dependencies: string[]
+    inputSchema: unknown
+    outputSchema: unknown
+  }[]
+}
+export interface PluginVersion extends PluginOption, PluginConfiguration {
+  repository: string
+  revision: number
+  settingsRevision: number
+  sourceCheck?: string
+  minPages: number
+  abi: string
+  bindingEligible: boolean
+  uploadedBy: { id: string }
+  uploadedAt: string
+}
+export interface PluginInventory {
+  defaults: PluginSettings
+  items: PluginVersion[]
+  uses: {
+    pluginId: string
+    upstream: string
+    tool: string
+    enabled: boolean
+    server?: string
+    exposed?: string
+  }[]
+}
+export interface PluginChange {
+  revision: number
+  changedAt: string
+  actor: { id: string }
+  configuration: {
+    teamId?: string
+    scope: string
+    enabled: boolean
+    settings: PluginSettings
+    settingsRevision: number
+  }
+}
+export interface CompositeOptions {
+  items: PluginOption[]
+  targets: { upstream: string; operations: string[] }[]
+}
+export interface CompositeDraft {
+  enabled?: boolean
+  pluginEligible?: boolean
+  pluginName?: string
+  pluginVersion?: string
+  issues?: { tool: string; dependency: string; reason: string }[]
+  selections?: { tool: string; server: string; exposed: string; status: string }[]
+  needsReview: boolean
+  version: number
+  sha256: string
+  definition: {
+    slug: string
+    name: string
+    description?: string
+    ownerTeam?: string
+    pluginId: string
+    tools: {
+      name: string
+      bindings: { dependency: string; upstream: string; operation: string }[]
+    }[]
+  }
+}
+
+export type Upstream = UpstreamBase &
+  (
+    | { kind?: 'mcp' | 'rest' | 'local'; transport: 'streamable_http' | 'sse' }
+    | { kind: 'composite_rest'; transport: 'none' }
+  )
+interface UpstreamBase {
   ownerTeam?: string
   requestHeaderMappings?: RequestHeaderMapping[]
   callerContext?: CallerContextConfig
-  kind?: 'mcp' | 'rest' | 'local'
   local?: { tools: LocalTool[] }
   rest?: RESTConfig
   version: number
@@ -233,7 +339,6 @@ export interface Upstream {
   url: string
   fallbackUrls: string[]
   health: { state: 'unknown' | 'healthy' | 'degraded' | 'unhealthy'; nodes: NodeHealth[] }
-  transport: 'streamable_http' | 'sse'
   enabled: boolean
   headerNames: string[]
   tls: UpstreamTLS
@@ -465,6 +570,14 @@ export interface AuditEvent {
   status: 'started' | 'ok' | 'tool_error' | 'error' | 'denied'
   reason?: string | null
   durationMs: number
+  step?: {
+    method?: string
+    dispatched: boolean
+    offsetUs?: number
+    durationUs?: number
+    httpStatus?: number
+    failedAt?: string
+  }
   redactions?: number
 }
 export interface AuditQuery {
@@ -704,6 +817,7 @@ async function request<T>(
       )
     }
   }
+  const multipart = body instanceof FormData
   const res = await fetch(`/api/v1${path}`, {
     method,
     signal,
@@ -714,11 +828,12 @@ async function request<T>(
       'X-VMCP-CSRF': '1',
       ...extraHeaders,
       ...(version !== undefined && { 'If-Match': `"${version}"` }),
-      ...(body !== undefined && {
-        'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json',
-      }),
+      ...(body !== undefined &&
+        !multipart && {
+          'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json',
+        }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
   })
   ensureIdentity(identityRevision)
   if (res.status === 401) {
@@ -1129,6 +1244,56 @@ export const api = {
     tls?: UpstreamTLSInput
     auth?: UpstreamAuthInput
   }) => request<ConnectionTestResult>('POST', '/connection-tests', input),
+  getRESTQuota: (path: string, signal?: AbortSignal) =>
+    request<RESTQuota>('GET', path, undefined, undefined, signal),
+  saveRESTQuota: (path: string, { revision, upstreamId, concurrent, perMinute }: RESTQuota) =>
+    request<RESTQuota>('PUT', path, { upstreamId, concurrent, perMinute }, revision),
+  plugins: (signal?: AbortSignal) =>
+    request<PluginInventory>('GET', '/plugins', undefined, undefined, signal),
+  uploadPlugin: (
+    file: File,
+    metadata: Omit<PluginConfiguration, 'enabled'> & { repository: string },
+  ) => {
+    const data = new FormData()
+    data.append('metadata', JSON.stringify(metadata))
+    data.append('package', file)
+    return request<PluginVersion>('POST', '/plugins', data)
+  },
+  updatePlugin: (id: string, revision: number, config: PluginConfiguration) =>
+    request<PluginVersion>('PUT', '/plugins/' + encodeURIComponent(id), config, revision),
+  pluginChanges: (id: string, before?: number, signal?: AbortSignal) =>
+    request<{ items: PluginChange[] }>(
+      'GET',
+      '/plugins/' + encodeURIComponent(id) + '/changes' + (before ? '?before=' + before : ''),
+      undefined,
+      undefined,
+      signal,
+    ),
+  compositeOptions: (slug: string, team: string, signal?: AbortSignal) =>
+    request<CompositeOptions>(
+      'GET',
+      slug
+        ? '/upstreams/' + encodeURIComponent(slug) + '/plugin-options?targets=true'
+        : '/composite-options?targets=true&ownerTeam=' + encodeURIComponent(team),
+      undefined,
+      undefined,
+      signal,
+    ),
+  saveComposite: (d: CompositeDraft['definition'], version?: number) =>
+    request<CompositeDraft>(
+      version === undefined ? 'POST' : 'PUT',
+      '/composite-upstreams' + (version === undefined ? '' : '/' + encodeURIComponent(d.slug)),
+      d,
+      version,
+    ),
+  getCompositeDraft: (slug: string, signal?: AbortSignal) =>
+    request<CompositeDraft>(
+      'GET',
+      `/composite-upstreams/${encodeURIComponent(slug)}`,
+      undefined,
+      undefined,
+      signal,
+    ),
   getUpstream: (slug: string, signal?: AbortSignal) =>
     request<Upstream>(
       'GET',

@@ -47,40 +47,50 @@ func subjectFrom(ctx context.Context) string {
 // returns the verified owner, or writes the failure response and returns ok=false.
 // It runs on every request against a freshness-checked snapshot; expiry is checked locally.
 func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot) (Owner, bool) {
+	owner, denied := h.verifyCaller(r, vs, snap)
+	return respondOwner(w, owner, denied)
+}
+
+func (h *Handler) verifyCaller(r *http.Request, vs config.VirtualServer, snap *config.Snapshot) (Owner, *denial) {
 	if !vs.AuthRequired && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+store.DiscoveryKeyPrefix) {
-		return Owner{Mode: "anonymous"}, true
+		return Owner{Mode: "anonymous"}, nil
 	}
-	return h.authenticateCredential(w, r, vs, snap, true, true)
+	return h.verifyCredential(r, vs, snap, true, true)
 }
 
 // authenticateRuntime validates credentials and IP restrictions even for public Omni targets.
 func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment bool) (Owner, bool) {
-	return h.authenticateCredential(w, r, vs, snap, requireAssignment, false)
+	owner, denied := h.verifyCredential(r, vs, snap, requireAssignment, false)
+	return respondOwner(w, owner, denied)
 }
 
-func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment, allowDiscovery bool) (Owner, bool) {
-	deny := func(status int, msg, subject string, invalidToken bool) (Owner, bool) {
-		action := ""
-		switch hint := r.Header.Get("Mcp-Method"); hint {
-		case "initialize", "ping", "server/discover", "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get":
-			action = "client-reported " + hint
-		}
-		if h.Audit != nil && h.Log != nil {
-			h.Log.InfoContext(r.Context(), "virtual server access denied", "virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action)
-		}
-		h.record(r.Context(), audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
-		if status == http.StatusUnauthorized {
-			ch := `Bearer realm="vmcp"`
-			if h.JWT != nil {
-				ch += `, resource_metadata="` + h.publicBase(r) + "/.well-known/oauth-protected-resource/mcp/v1/virtual/" + vs.Slug + `"`
-				if invalidToken {
-					ch += `, error="invalid_token"`
-				}
+func (h *Handler) credentialDenial(r *http.Request, vs config.VirtualServer, snap *config.Snapshot, status int, msg, subject string, invalidToken bool) *denial {
+	action := ""
+	switch hint := r.Header.Get("Mcp-Method"); hint {
+	case "initialize", "ping", "server/discover", "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get":
+		action = "client-reported " + hint
+	}
+	if h.Audit != nil && h.Log != nil {
+		h.Log.InfoContext(r.Context(), "virtual server access denied", "virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action)
+	}
+	h.record(r.Context(), audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
+	d := rejectDispatch(status, msg)
+	if status == http.StatusUnauthorized {
+		ch := `Bearer realm="vmcp"`
+		if h.JWT != nil {
+			ch += `, resource_metadata="` + h.publicBase(r) + "/.well-known/oauth-protected-resource/mcp/v1/virtual/" + vs.Slug + `"`
+			if invalidToken {
+				ch += `, error="invalid_token"`
 			}
-			w.Header().Set("WWW-Authenticate", ch)
 		}
-		http.Error(w, msg, status)
-		return Owner{}, false
+		d.challenge = ch
+	}
+	return d
+}
+
+func (h *Handler) verifyCredential(r *http.Request, vs config.VirtualServer, snap *config.Snapshot, requireAssignment, allowDiscovery bool) (Owner, *denial) {
+	deny := func(status int, msg, subject string, invalidToken bool) (Owner, *denial) {
+		return Owner{}, h.credentialDenial(r, vs, snap, status, msg, subject, invalidToken)
 	}
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || tok == "" {
@@ -105,8 +115,9 @@ func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request,
 		})
 		switch outcome {
 		case agentauth.Allowed:
-			*r = *r.WithContext(context.WithValue(r.Context(), assuranceKey{}, invocation.ClaimsIdentity("oauth", b.ID, h.JWT.Issuer(), id.Subject, id.Claims)))
-			return Owner{Mode: "oauth", Principal: b.Principal(), CredentialID: b.ID, Issuer: h.JWT.Issuer(), Subject: id.Subject}, true
+			ctx := context.WithValue(r.Context(), tokenExpiryKey{}, id.Expiry)
+			*r = *r.WithContext(context.WithValue(ctx, assuranceKey{}, invocation.ClaimsIdentity("oauth", b.ID, h.JWT.Issuer(), id.Subject, id.Claims)))
+			return Owner{Mode: "oauth", Principal: b.Principal(), CredentialID: b.ID, Issuer: h.JWT.Issuer(), Subject: id.Subject}, nil
 		case agentauth.NoMatch:
 			return deny(http.StatusForbidden, "no identity binding matches this token", id.Subject, false)
 		case agentauth.ServerDenied:
@@ -134,7 +145,7 @@ func (h *Handler) authenticateCredential(w http.ResponseWriter, r *http.Request,
 		}
 		mode = discoveryOwnerMode
 	}
-	return Owner{Mode: mode, Principal: key.Slug, CredentialID: key.ID}, true
+	return Owner{Mode: mode, Principal: key.Slug, CredentialID: key.ID}, nil
 }
 
 // publicBase is the externally visible base URL of the data plane, for resource metadata.

@@ -37,7 +37,15 @@ type api struct {
 
 func setup(t *testing.T, configure ...func(*controlplane.Server)) *api {
 	t.Helper()
-	url := testdb.New(t)
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		t.Fatal(err)
+	}
+	return setupDatabase(t, testdb.New(t), base64.StdEncoding.EncodeToString(k), configure...)
+}
+
+func setupDatabase(t *testing.T, url, key string, configure ...func(*controlplane.Server)) *api {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := store.Migrate(ctx, url); err != nil {
 		cancel()
@@ -50,13 +58,12 @@ func setup(t *testing.T, configure ...func(*controlplane.Server)) *api {
 	}
 	t.Cleanup(pool.Close)
 	t.Cleanup(cancel)
-	k := make([]byte, 32)
-	_, _ = rand.Read(k)
-	box, err := secrets.NewBox(base64.StdEncoding.EncodeToString(k))
+	box, err := secrets.NewBox(key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &controlplane.Server{
+		AuditMode:  "strict", // These fixtures inspect committed evidence immediately after responses.
 		Store:      &store.Store{Pool: pool, Box: box},
 		AdminToken: token,
 		Version:    "test",
@@ -667,5 +674,15 @@ func TestVirtualServerPatchPreservesUnchangedSelections(t *testing.T) {
 	_, out = a.expect(200, "PATCH", path, tools())
 	if len(out["tools"].([]any)) != 0 {
 		t.Fatal("selections not cleared")
+	}
+}
+
+func TestDefaultControlAuditIsRelax(t *testing.T) {
+	a := setup(t, func(s *controlplane.Server) { s.AuditMode = "" })
+	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "default-relax", "scope": "read"})
+	a.control.CloseAudit()
+	var n int
+	if err := a.pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE audit_mode='relax' AND stage='mutation'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 }

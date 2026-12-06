@@ -1,7 +1,8 @@
 import { filterItem } from '../search-filters'
-import { SearchField, ActiveFilters, ResultCount } from '../SearchControls'
+import { SearchField, ActiveFilters } from '../SearchControls'
 import Select from '../Select'
-import { LoadMore } from '../DataTable'
+import ListPage from '../ListPage'
+import { pageSize, pageStart } from '../list-page'
 import { EmptyState } from '../Feedback'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react'
 import type { Upstream, VirtualServer } from '../api'
 import { Pill } from '../ui'
-import { input } from '../styles'
+
 import { fmt } from '../format'
 import { capabilitiesOf, editorPath, serverPath, type Capability } from './model'
 import CapabilityTable from './CapabilityTable'
@@ -32,7 +33,9 @@ export default function ServerCapabilities({
 }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
-  const [limit, setLimit] = useState(50)
+  const [page, setPage] = useState(0)
+  const [source, setSource] = useState('')
+  const [state, setState] = useState('')
   const upstreamObjects = capabilitiesOf(server)
   const local: Capability[] = [
     ...(server.guidance?.resources ?? [])
@@ -77,13 +80,32 @@ export default function ServerCapabilities({
       ...(server.guidance?.upstreamInstructions ?? []),
     ]),
   ]
-  const shown = objects.filter(
-    (o) =>
-      (!kind || o.kind === kind) &&
-      `${o.original} ${o.exposed} ${o.upstream} ${o.policy} ${o.missing ? 'missing' : 'discovered'}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  )
+  const terms = query.trim().toLowerCase().split(/\s+/)
+  const shown = objects.filter((o) => {
+    if ((kind && o.kind !== kind) || (source && o.upstream !== source)) return false
+    const approval = ['required', 'pending', 'rejected', 'revoked'].includes(o.approvalStatus ?? '')
+    if (
+      (state === 'missing' && !o.missing) ||
+      (state === 'approval' && !approval) ||
+      (state === 'changed' && !o.descriptionDrift) ||
+      (state === 'attention' && !o.missing && !approval && !o.descriptionDrift) ||
+      (['allow', 'deny', 'read_only'].includes(state) && o.policy !== state)
+    )
+      return false
+    const text = [
+      o.original,
+      o.exposed,
+      o.upstream,
+      o.policy,
+      o.description,
+      o.upstreamDescription,
+      o.missing ? 'missing' : 'discovered',
+    ]
+      .join(' ')
+      .toLowerCase()
+    return terms.every((term) => text.includes(term))
+  })
+  const start = pageStart(page, shown.length)
   const families = [
     { kind: 'tool', label: 'Tools', icon: Wrench },
     { kind: 'resource', label: 'Resources', icon: FileText },
@@ -115,31 +137,24 @@ export default function ServerCapabilities({
         title="Selected capabilities"
         description={`${objects.length} selections · ${objects.filter((o) => o.missing).length} missing objects`}
         icon={Layers3}
-        footer={
-          <span>
-            {Math.min(limit, shown.length)} of {shown.length} matching selections shown. Counts do
-            not imply permission to execute.
-          </span>
-        }
       >
-        <div className="flex flex-wrap items-center gap-3 border-b border-line panel-body">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr] border-b border-line panel-body">
           <SearchField
             label="Search capabilities"
             value={query}
             onChange={(value) => {
               setQuery(value)
-              setLimit(50)
+              setPage(0)
             }}
-            placeholder="Search name, alias, upstream or policy"
-            className="relative min-w-0 w-full sm:max-w-sm"
+            placeholder="Name, alias, description or policy"
           />
           <Select
             aria-label="Capability kind"
-            className={`${input} w-full sm:w-44`}
+
             value={kind}
             onChange={(e) => {
               setKind(e.target.value)
-              setLimit(50)
+              setPage(0)
             }}
           >
             <option value="">All kinds</option>
@@ -149,6 +164,36 @@ export default function ServerCapabilities({
               </option>
             ))}
           </Select>
+          <Select
+            aria-label="Capability upstream"
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value)
+              setPage(0)
+            }}
+          >
+            <option value="">All upstreams</option>
+            {[...new Set(objects.map((o) => o.upstream))].sort().map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Capability status or policy"
+            value={state}
+            onChange={(e) => {
+              setState(e.target.value)
+              setPage(0)
+            }}
+          >
+            <option value="">All selections</option>
+            <option value="attention">Needs attention</option>
+            <option value="missing">Missing objects</option>
+            <option value="approval">Approval unresolved</option>
+            <option value="changed">Description changed</option>
+            <option value="allow">Policy · Allow</option>
+            <option value="read_only">Policy · Read-only</option>
+            <option value="deny">Policy · Deny</option>
+          </Select>
         </div>
         <ActiveFilters
           className="border-b border-line panel-footer"
@@ -156,24 +201,47 @@ export default function ServerCapabilities({
           items={[
             filterItem('Search', query, () => {
               setQuery('')
-              setLimit(50)
+              setPage(0)
+            }),
+            filterItem('Upstream', source, () => {
+              setSource('')
+              setPage(0)
+            }),
+            filterItem('Status or policy', state.replaceAll('_', ' '), () => {
+              setState('')
+              setPage(0)
             }),
             filterItem('Kind', kind, () => {
               setKind('')
-              setLimit(50)
+              setPage(0)
             }),
           ]}
           onReset={() => {
+            setSource('')
+            setState('')
             setQuery('')
             setKind('')
-            setLimit(50)
+            setPage(0)
           }}
-        >
-          <ResultCount matched={shown.length} total={objects.length} noun="selections" />
-        </ActiveFilters>
+        />
+        <div className="panel-inset pt-3">
+          <ListPage
+            label="capabilities"
+            start={start}
+            total={objects.length}
+            matched={shown.length}
+            onPage={setPage}
+          />
+        </div>
         {shown.length > 0 ? (
           <div className="panel-inset pb-5">
-            <CapabilityTable objects={shown} limit={limit} />
+            <CapabilityTable
+              objects={shown}
+              start={start}
+              limit={pageSize}
+              compact
+              onSort={() => setPage(0)}
+            />
           </div>
         ) : (
           <EmptyState
@@ -181,18 +249,11 @@ export default function ServerCapabilities({
             title={objects.length ? 'No matching capabilities' : 'No capabilities selected'}
             description={
               objects.length
-                ? 'Try another search or capability kind.'
+                ? 'Try another search or clear the filters.'
                 : 'Select upstream tools or catalog objects in the server editor.'
             }
           />
         )}
-        <LoadMore
-          shown={Math.min(limit, shown.length)}
-          total={shown.length}
-          noun="capabilities"
-          label="Show 50 more capabilities"
-          onLoad={() => setLimit((n) => n + 50)}
-        />
       </ServerPanel>
       {server.hasGuidance && (
         <Link

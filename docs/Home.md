@@ -1,73 +1,96 @@
 # vMCP documentation
 
-vMCP lets you register HTTP MCP servers and expose selected tools, resources and
-prompts through virtual servers. Agents connect to one endpoint with their own
-credentials; upstream credentials remain in the gateway.
+Start with the task you want to complete. A virtual server is the endpoint an
+agent connects to. An upstream supplies capabilities you can publish there.
 
-New to vMCP? Follow [Getting started](Getting-Started.md) for a local demo from
-installation to authenticated discovery. Already have a running instance? Use
-[Guided setup](Connections-and-Setup.md) to register upstreams and connect clients.
-Choose [Installation options](Deployment.md) for Docker, Kubernetes or published releases.
+> **Version boundary** — These pages describe the v3 source tree. Use a fresh
+> PostgreSQL database. For v2, open the matching [release tag](https://github.com/bishoku/vmcp/tags)
+> and read its `docs/` directory. See [cutover and recovery](Deployment.md#v3-installation-boundary).
 
-vMCP is Beta / development. The supported MCP revision is 2025-06-18. Review
-[known limitations](FAQ.md#known-limitations) and the [production guide](PRODUCTION_DEPLOYMENT.md)
-before production use.
+| If you are… | Follow this path |
+|---|---|
+| Trying vMCP | [Run the demo](Getting-Started.md) → [connect a client](Connections-and-Setup.md) |
+| Publishing an API | [Map one REST operation](REST-Operations.md) or [combine several](Composite-REST.md) → [select tools](Virtual-Servers.md) |
+| Granting access | [Set ownership](Teams-and-Projects.md) → [grant agent access](Agent-Keys-and-Authentication.md) → [test policies](Tool-Policies.md) |
+| Operating a gateway | [Install](Deployment.md) → [choose audit guarantees](AUDIT_DURABILITY.md) → [monitor](OBSERVABILITY.md) |
+| Debugging a call | [Find its operation](Audit-Log.md) → [check readiness and permissions](FAQ.md) |
+
 
 ## Start here
 
-- [Getting started](Getting-Started.md)
-- [Guided setup and client connections](Connections-and-Setup.md)
-- [Installation options](Deployment.md)
-- [Kubernetes quickstart](HELM_QUICKSTART.md)
-- [Install a published release](Release-Installation.md)
+- [First tool and client](Getting-Started.md)
+- [Connect a client](Connections-and-Setup.md)
+- [Architecture](Architecture.md)
+- [Troubleshooting](FAQ.md)
 
-## Use vMCP
+## Publish tools and content
 
-- [Upstreams](Upstreams.md)
-- [Virtual servers](Virtual-Servers.md)
-- [Omni MCP](Omni-MCP.md)
+- [Choose an upstream](Upstreams.md)
+- [Map a REST operation](REST-Operations.md)
+- [Mock a REST provider](Mock-Upstreams.md)
+- [Combine REST calls](Composite-REST.md)
+- [Compose a virtual server](Virtual-Servers.md)
 - [Resources and prompts](MCP_CATALOGS.md)
-- [Agent keys and authentication](Agent-Keys-and-Authentication.md)
-- [OAuth for agents](OAuth-for-Agents.md)
-- [SSO and roles](SSO-and-RBAC.md)
+- [Search across servers](Omni-MCP.md)
+
+## Manage access
+
+- [Agent keys](Agent-Keys-and-Authentication.md)
+- [Agent OAuth](OAuth-for-Agents.md)
+- [Console SSO and roles](SSO-and-RBAC.md)
+- [Teams and approvals](Teams-and-Projects.md)
 - [Tool policies](Tool-Policies.md)
-- [PII masking](PII-Masking.md)
+- [Invocation security](Invocation-Security.md)
+- [Approval service adapters](Invocation-Service-Adapters.md)
 - [Rate limits](Rate-Limits.md)
-- [Audit log](Audit-Log.md)
-- [Conversation audit correlation](Audit-Conversation-Correlation.md)
-- [FAQ and troubleshooting](FAQ.md)
+- [PII masking](PII-Masking.md)
 
-## Deploy and operate
+## Investigate and retain evidence
 
-- [Production deployment](PRODUCTION_DEPLOYMENT.md)
-- [OpenShift AI and MCP Gateway integration](OpenShift-AI-Integration.md)
-- [Omni installation without Helm](Omni-MCP-Installation.md)
-- [Omni embedding models](Omni-MCP-Embedding.md)
-- [Omni reranking and calibration](Omni-MCP-Reranking.md)
+- [Read an audit trace](Audit-Log.md)
+- [Correlate conversations](Audit-Conversation-Correlation.md)
+- [Choose audit durability](AUDIT_DURABILITY.md)
+- [Operate the journal](AUDIT_OPERATIONS.md)
+- [Export events](AUDIT_EXPORTERS.md)
+- [Metrics and traces](OBSERVABILITY.md)
+
+## Install and scale
+
+- [Installation options](Deployment.md)
+- [Release packages](Release-Installation.md)
+- [Kubernetes sandbox](HELM_QUICKSTART.md)
+- [Kustomize and Argo CD](Kustomize-Installation.md)
+- [Production checklist](PRODUCTION_DEPLOYMENT.md)
+- [Availability and recovery](Resilience-and-HA.md)
+- [WASM pools and rollout](composite-embedded.md)
+- [Dedicated tenants](TENANT_OPERATIONS.md)
+
+## Secure connections
+
 - [Security](Security.md)
-- [Network security](MCP_NETWORK_SECURITY.md)
-- [Upstream TLS](Upstream-TLS.md)
-- [Upstream OAuth](Upstream-OAuth.md)
-- [Resilience and high availability](Resilience-and-HA.md)
-- [Observability](OBSERVABILITY.md)
-- [Audit operations](AUDIT_OPERATIONS.md)
-- [Audit exporters](AUDIT_EXPORTERS.md)
-- [Security operations](SECURITY_OPERATIONS.md)
-- [Dedicated tenant operations](TENANT_OPERATIONS.md)
+- [Network boundaries](MCP_NETWORK_SECURITY.md)
+- [Provider TLS and mTLS](Upstream-TLS.md)
+- [Provider OAuth](Upstream-OAuth.md)
+- [Keys and security operations](SECURITY_OPERATIONS.md)
+- [Revocation and freshness](AUTHORIZATION_CONSISTENCY.md)
+
+## Integrate discovery
+
+- [Deploy Omni](Omni-MCP-Installation.md)
+- [Embedding models](Omni-MCP-Embedding.md)
+- [Reranking](Omni-MCP-Reranking.md)
+- [OpenShift AI](OpenShift-AI-Integration.md)
 
 ## Reference
 
-- [Architecture](Architecture.md)
-- [Configuration](Configuration.md)
-- [REST API and GitOps](REST-API.md)
-- [MCP protocol compatibility](MCP_PROTOCOL_CONTRACT.md)
-- [SSE delivery and replay](MCP_DELIVERY.md)
-- [Negotiated client features](MCP_CLIENT_FEATURES.md)
-- [Authorization consistency](AUTHORIZATION_CONSISTENCY.md)
-- [Audit durability](AUDIT_DURABILITY.md)
+- [Configuration reference](Configuration.md)
+- [Management API and GitOps](REST-API.md)
+- [Protocol versions](MCP_PROTOCOL_CONTRACT.md)
+- [Streams and replay](MCP_DELIVERY.md)
+- [Client features](MCP_CLIENT_FEATURES.md)
+- [Control-plane SQL](CONTROL_PLANE_SQL.md)
 
-## Contribute
+## Source and contributions
 
-For source builds, tests, CI and publishing, see the repository's
-[Contributing guide](../CONTRIBUTING.md) and [maintainer documentation](../maintainer/README.md).
-The API contract is [OpenAPI](../api/openapi.yaml).
+See the [OpenAPI contract](../api/openapi.yaml), [contributing guide](../CONTRIBUTING.md)
+and [maintainer guides](../maintainer/README.md).

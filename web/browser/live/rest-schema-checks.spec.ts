@@ -51,6 +51,7 @@ test('production CSP permits draft schema checks before explicit Save', async ({
   await op.getByRole('button', { name: 'Request & response schemas' }).click()
   await op.getByRole('button', { name: 'Edit response schema' }).click()
   const schema = page.getByRole('dialog', { name: 'Response schema', exact: true })
+  await schema.getByRole('button', { name: 'Example JSON' }).click()
   await schema.getByLabel('Response example JSON').fill('{"id":null}')
   await schema.getByRole('button', { name: 'Apply schema' }).click()
   await expect(schema.getByText(/\/id:.*integer/)).toBeVisible()

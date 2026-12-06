@@ -1,4 +1,8 @@
-import { useConfigurationRows, useConfigurationPermissions } from '../configuration-access'
+import {
+  useConfigurationChecks,
+  useConfigurationRows,
+  useConfigurationPermissions,
+} from '../configuration-access'
 import Button from '../Button'
 import { StatusBadge } from '../Badge'
 import { filterItem } from '../search-filters'
@@ -44,11 +48,14 @@ function ago(iso: string | null) {
 }
 
 function discoveryOf(u: Upstream) {
+  if (u.kind === 'composite_rest') return u.enabled ? 'configured' : 'draft'
   if (u.kind === 'rest' || u.kind === 'local') return 'ready'
   return u.lastRefreshError ? 'failed' : u.lastRefreshAt ? 'ready' : 'pending'
 }
 
 function DiscoveryStatus({ u }: { u: Upstream }) {
+  if (u.kind === 'composite_rest')
+    return <span>{u.enabled ? 'Configured for publication' : 'Unpublished draft'}</span>
   if (u.kind === 'local') return <span>Local tools</span>
   if (u.kind === 'rest')
     return (
@@ -87,6 +94,7 @@ export default function Upstreams() {
 
   const access = useConfigurationPermissions('upstreams', '', ['create'])
   const canEdit = access.can('create')
+  const pluginAccess = useConfigurationChecks([{ method: 'GET', path: '/plugins' }])
   const [items, setItems] = useState<Upstream[]>([])
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -115,8 +123,8 @@ export default function Upstreams() {
             .includes(query.trim().toLowerCase()) &&
           (!status || (u.enabled ? 'enabled' : 'disabled') === status) &&
           (!transport ||
-            (u.kind === 'local'
-              ? 'local'
+            (u.kind === 'local' || u.kind === 'composite_rest'
+              ? u.kind
               : u.rest?.mock
                 ? 'mock'
                 : u.kind === 'rest'
@@ -210,6 +218,16 @@ export default function Upstreams() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {pluginAccess.allowed[0] && (
+            <Link className={btn} to="/plugins">
+              Manage plugins
+            </Link>
+          )}
+          {canEdit && (
+            <Link className={btn} to="/upstreams/new?kind=composite_rest">
+              Add composite REST
+            </Link>
+          )}
           <Button
             loading={loading}
             className={btn}
@@ -337,6 +355,7 @@ export default function Upstreams() {
           <option value="">All transports</option>
           <option value="streamable_http">Streamable HTTP</option>
           <option value="sse">SSE</option>
+          <option value="composite_rest">Composite REST</option>
           <option value="local">Local tools</option>
           <option value="rest">REST API</option>
           <option value="mock">Mock / WireMock</option>
@@ -352,6 +371,8 @@ export default function Upstreams() {
           <option value="">All discovery states</option>
           <option value="ready">Snapshot available</option>
           <option value="failed">Refresh failed</option>
+          <option value="configured">Configured for publication</option>
+          <option value="draft">Unpublished draft</option>
           <option value="pending">Not refreshed</option>
         </ServerListSelect>
       </ServerListFilters>
@@ -407,7 +428,9 @@ export default function Upstreams() {
               <p className="line-clamp-2 min-h-10 text-xs leading-relaxed text-ink-muted">
                 {u.description || 'Upstream service supplying capabilities to virtual servers.'}
               </p>
-              {u.kind === 'local' ? (
+              {u.kind === 'composite_rest' ? (
+                <DetailRow label="Type">Composite REST</DetailRow>
+              ) : u.kind === 'local' ? (
                 <DetailRow label="Defined tools">{u.toolCount}</DetailRow>
               ) : (
                 <>
@@ -444,16 +467,18 @@ export default function Upstreams() {
               )}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <DiscoveryStatus u={u} />
-                <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-                  <ShieldCheck aria-hidden="true" className="icon-inline" />
-                  {u.kind === 'rest'
-                    ? u.rest?.auth.type
-                    : u.auth?.type === 'oauth_client_credentials'
-                      ? 'OAuth'
-                      : u.headerNames.length
-                        ? 'Configured headers'
-                        : 'No auth headers'}
-                </span>
+                {u.kind !== 'composite_rest' && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+                    <ShieldCheck aria-hidden="true" className="icon-inline" />
+                    {u.kind === 'rest'
+                      ? u.rest?.auth.type
+                      : u.auth?.type === 'oauth_client_credentials'
+                        ? 'OAuth'
+                        : u.headerNames.length
+                          ? 'Configured headers'
+                          : 'No auth headers'}
+                  </span>
+                )}
               </div>
               {u.lastRefreshError && (
                 <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-red-700">
@@ -472,7 +497,7 @@ export default function Upstreams() {
                   View server
                   <ArrowUpRight aria-hidden="true" className="icon-inline" />
                 </Link>
-                {u.kind !== 'local' && (
+                {u.kind !== 'local' && u.kind !== 'composite_rest' && (
                   <button
                     disabled={!rowCan(u.slug, 'catalog.refresh') || busy}
                     className={`${btn} action-icon`}

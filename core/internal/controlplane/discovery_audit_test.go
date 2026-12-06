@@ -165,3 +165,21 @@ func TestDiscoveryRelaxChangeAuditIsQueuedAfterCommit(t *testing.T) {
 		t.Fatalf("policy ignored: %s", mode)
 	}
 }
+
+func TestDiscoveryClaimsOnlyAvailableSlots(t *testing.T) {
+	s := discoveryServer(t, "https://example.com")
+	ctx := t.Context()
+	if _, err := s.Store.Pool.Exec(ctx, `INSERT INTO upstreams(tenant_id,slug,name,url,transport)
+ SELECT tenant_id,'extra'||i,name,url,transport FROM upstreams CROSS JOIN generate_series(1,2) i WHERE slug='source';
+ INSERT INTO mcp_discovery_requests(upstream_id) SELECT id FROM upstreams`); err != nil {
+		t.Fatal(err)
+	}
+	before := s.Store.Pool.Stat().AcquireCount()
+	jobs := s.claimDiscovery(ctx, 2)
+	if len(jobs) != 2 || jobs[0].owner == jobs[1].owner || jobs[0].revision != jobs[1].revision || s.Store.Pool.Stat().AcquireCount()-before != 1 {
+		t.Fatal("invalid claim", jobs)
+	}
+	if len(s.claimDiscovery(ctx, 1)) != 1 || len(s.claimDiscovery(ctx, 2)) != 0 {
+		t.Fatal("leased work reclaimed")
+	}
+}

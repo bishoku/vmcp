@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"log/slog"
 	"regexp"
 	"runtime"
@@ -15,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
@@ -151,111 +150,10 @@ type Sink interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-const insertPrefix = `INSERT INTO audit_events
- (event_id,operation_id,request_id,trace_id,schema_version,actor_type,actor_id,issuer,action,target,config_revision,stage,
- ts,virtual_server,agent_key,client_ip,method,subject,tool,upstream,status,reason,duration_ms,redactions,audit_mode,policy_revision,scope,boundary,direction,parent_operation_id,payload_state,payload_original_bytes,payload_stored_bytes,payload_redactions,conversation_id,root_conversation_id,turn_id,conversation_group_id,correlation_status)`
-
-const insertSQL = insertPrefix + `
- VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30::uuid,$31,$32,$33,$34,$35,$36,$37,$38,$39)
- ON CONFLICT(event_id) DO NOTHING`
-
-func insertArgs(e Event) ([]any, error) {
-	e, err := Prepare(e)
-	if err != nil {
-		return nil, err
-	}
-	return []any{e.EventID, nullable(e.OperationID), nullable(e.RequestID), e.TraceID, e.SchemaVersion, e.ActorType, e.ActorID, e.Issuer, e.Action, e.Target, e.Revision, e.Stage, e.Time, e.VirtualServer, nullable(e.AgentKey), nullable(e.ClientIP), e.Method, nullable(e.Subject), nullable(e.Tool), nullable(e.Upstream), e.Status, nullable(e.Reason), e.DurationMS, e.Redactions, e.Mode, e.PolicyRevision, e.Scope, e.Boundary, e.Direction, nullable(e.ParentOperationID), e.PayloadState, e.PayloadOriginalBytes, e.PayloadStoredBytes, e.PayloadRedactions, e.ConversationID, e.RootConversationID, e.TurnID, e.ConversationGroupID, e.CorrelationStatus}, nil
-}
-
-// Each dependent insert consumes RETURNING from its parent. A replay that
-// conflicts on event_id writes neither provenance nor a replacement payload.
-const controlEventCTE = `WITH new_event AS (` + insertSQL + ` RETURNING event_id)`
-const controlContextInsert = ` INSERT INTO audit_access_contexts(event_id,tenant_id,classification,origin,operation_config_revision,provenance_state)
- SELECT event_id,$40,$41,$42,$43,'verified' FROM new_event`
-
-const controlContextSQL = controlEventCTE + controlContextInsert
-const controlDomainSQL = controlEventCTE + `, new_context AS (` + controlContextInsert + ` RETURNING event_id)
- INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id)
- SELECT event_id,$44,$45,$46,$47,$48,$49 FROM new_context`
-
-func Insert(ctx context.Context, q Sink, e Event) error {
-	return insertEvent(ctx, q, e, q.Exec)
-}
-
-// The first execution can be pipelined with the transaction durability setting.
-func insertEvent(ctx context.Context, q Sink, e Event, firstExec func(context.Context, string, ...any) (pgconn.CommandTag, error)) error {
-	e, err := Prepare(e)
-	if err != nil {
-		return err
-	}
-	args, err := insertArgs(e)
-	if err != nil {
-		return err
-	}
-	query := insertSQL
-	c := e.Access
-	combined := c != nil && c.Origin == "control" && len(c.Domains) <= 1
-	if combined {
-		query = controlContextSQL
-		args = append(args, c.Tenant, c.Classification, c.Origin, c.Revision)
-		if len(c.Domains) == 1 {
-			d := c.Domains[0]
-			query = controlDomainSQL
-			args = append(args, d.Kind, d.ResourceKind, d.ResourceID, nullable(d.ProjectID), nullable(d.OwnerTeamID), d.EpochID)
-		}
-	}
-	tag, err := firstExec(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil
-	}
-	if !combined {
-		if err = insertAccess(ctx, q, e); err != nil {
-			return err
-		}
-	}
-	if len(e.Ciphertext) > 0 {
-		_, err = q.Exec(ctx, `INSERT INTO audit_payloads(event_id,ciphertext,expires_at) VALUES($1::uuid,$2,$3) ON CONFLICT(event_id) DO NOTHING`, e.EventID, e.Ciphertext, e.PayloadExpiresAt)
-	}
-	return err
-}
-
-// Persist acknowledges local PostgreSQL WAL durability, independent of session defaults.
-func Persist(ctx context.Context, pool *pgxpool.Pool, e Event) error {
-	if pool == nil {
-		return errors.New("audit database pool is nil")
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background())
-
-	if e.Revision == 0 && e.Access != nil {
-		e.Revision = e.Access.Revision
-	}
-	if e.Revision == 0 {
-		if err = tx.QueryRow(ctx, `SELECT revision FROM config_revision`).Scan(&e.Revision); err != nil {
-			return err
-		}
-	}
-	durableInsert := func(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-		var tag pgconn.CommandTag
-		batch := &pgx.Batch{}
-		batch.Queue("SET LOCAL synchronous_commit=on")
-		batch.Queue(query, args...).Exec(func(result pgconn.CommandTag) error { tag = result; return nil })
-		err := tx.SendBatch(ctx, batch).Close()
-		return tag, err
-	}
-	if err = insertEvent(ctx, tx, e, durableInsert); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
 func transient(err error) bool {
+	if isolateEvent(err) {
+		return false
+	}
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) {
 		return strings.HasPrefix(pe.Code, "08") || pe.Code == "40001" || pe.Code == "40P01" || pe.Code == "57P01" || pe.Code == "57P02" || pe.Code == "57P03" || pe.Code == "53300"
@@ -265,6 +163,11 @@ func transient(err error) bool {
 
 // Counters describe process-local failures. Durable incomplete operations are queried separately.
 type Counters struct {
+	PayloadsOmitted         int64   `json:"payloadsOmitted"`
+	QueueWaitNanos          int64   `json:"strictQueueWaitNanos"`
+	Dequeued                int64   `json:"strictDequeued"`
+	Batches                 int64   `json:"strictBatches"`
+	FailedOutcomes          int64   `json:"strictFailedOutcomes"`
 	PolicyRevision          int64   `json:"policyRevision"`
 	PendingBytes            int64   `json:"pendingBytes"`
 	Mode                    string  `json:"mode"`
@@ -276,6 +179,7 @@ type Counters struct {
 	OldestPendingAgeSeconds float64 `json:"oldestPendingAgeSeconds"`
 }
 type persistReq struct {
+	queued   time.Time
 	parent   trace.SpanContext
 	event    Event
 	reserved int64
@@ -283,33 +187,60 @@ type persistReq struct {
 }
 
 type Durable struct {
-	Pool                  *pgxpool.Pool
-	Log                   *slog.Logger
-	write                 func(context.Context, Event) error
-	blocked, failed, dead atomic.Int64
-	batchMu               sync.Mutex
-	flushing              bool
-	pendingBatch          []*persistReq
-	queuedBytes           atomic.Int64
+	Pool                                         *pgxpool.Pool
+	Log                                          *slog.Logger
+	write                                        func(context.Context, Event) error
+	blocked, failed, dead                        atomic.Int64
+	batchMu                                      sync.Mutex
+	flushing                                     bool
+	pendingBatch                                 []*persistReq
+	queuedBytes                                  atomic.Int64
+	waitNanos, dequeued, batches, failedOutcomes atomic.Int64
 }
 
 func NewDurable(pool *pgxpool.Pool, log *slog.Logger) *Durable { return &Durable{Pool: pool, Log: log} }
 func (d *Durable) Stats() Counters {
-	return Counters{Mode: "strict", PendingBytes: d.queuedBytes.Load(), BlockedAdmissions: d.blocked.Load(), FailedWrites: d.failed.Load(), DeadLetters: d.dead.Load()}
+	return Counters{QueueWaitNanos: d.waitNanos.Load(), Dequeued: d.dequeued.Load(), Batches: d.batches.Load(), FailedOutcomes: d.failedOutcomes.Load(), Mode: "strict", PendingBytes: d.queuedBytes.Load(), BlockedAdmissions: d.blocked.Load(), FailedWrites: d.failed.Load(), DeadLetters: d.dead.Load()}
+}
+
+var errQueueFull = errors.New("strict audit queue capacity exceeded")
+
+const (
+	strictQueueBytes int64 = 32 << 20
+	// Leave room for several large completions when new work fills the queue.
+	// Shared byte headroom does not guarantee capacity for every in-flight call.
+	outcomeReserveBytes int64 = 4 << 20
+)
+
+// Charge queued and currently flushing events against the same limit.
+// Reject without a transient overcharge that could block a racing outcome.
+func (d *Durable) reserve(stage string, size int64) bool {
+	limit := strictQueueBytes
+	if stage != "outcome" {
+		limit -= outcomeReserveBytes
+	}
+	for {
+		used := d.queuedBytes.Load()
+		if size <= 0 || size > limit-used {
+			return false
+		}
+		if d.queuedBytes.CompareAndSwap(used, used+size) {
+			return true
+		}
+	}
 }
 
 func (d *Durable) groupPersist(ctx context.Context, e Event) error {
-	if len(batchFromTest(d)) == 0 && d.Pool == nil {
+	if d.Pool == nil {
 		return Persist(ctx, d.Pool, e)
 	}
 	size := eventQueueBytes(e)
-	if d.queuedBytes.Add(size) > 32<<20 {
-		d.queuedBytes.Add(-size)
-		return errors.New("strict audit queue capacity exceeded")
+	if !d.reserve(e.Stage, size) {
+		return errQueueFull
 	}
 	e.RawPayload = nil
 	e.Policy = nil
-	req := &persistReq{parent: trace.SpanContextFromContext(ctx), event: e, done: make(chan error, 1), reserved: size}
+	req := &persistReq{queued: time.Now(), parent: trace.SpanContextFromContext(ctx), event: e, done: make(chan error, 1), reserved: size}
 	d.batchMu.Lock()
 	d.pendingBatch = append(d.pendingBatch, req)
 	if d.flushing {
@@ -334,7 +265,17 @@ func (d *Durable) groupPersist(ctx context.Context, e Event) error {
 	}
 }
 
-func batchFromTest(*Durable) []*persistReq { return nil }
+// Always make progress for a single oversized event within the queue limit.
+func strictGroupSize(queue []*persistReq) int {
+	var bytes int64
+	for i, r := range queue {
+		if i == 64 || (i > 0 && bytes+r.reserved > batchTargetBytes) {
+			return i
+		}
+		bytes += r.reserved
+	}
+	return len(queue)
+}
 
 func (d *Durable) flushPendingBatches() {
 	for {
@@ -345,12 +286,23 @@ func (d *Durable) flushPendingBatches() {
 			d.batchMu.Unlock()
 			return
 		}
-		n := min(len(d.pendingBatch), 64)
+		n := strictGroupSize(d.pendingBatch)
 		batch := make([]*persistReq, n)
 		copy(batch, d.pendingBatch[:n])
+		clear(d.pendingBatch[:n]) // Release completed payload references in the backing array.
 		d.pendingBatch = d.pendingBatch[n:]
 		d.batchMu.Unlock()
 
+		now := time.Now()
+		var wait int64
+		for _, r := range batch {
+			if !r.queued.IsZero() {
+				wait += now.Sub(r.queued).Nanoseconds()
+			}
+		}
+		d.waitNanos.Add(wait)
+		d.dequeued.Add(int64(n))
+		d.batches.Add(1)
 		if len(batch) == 1 {
 			bctx, cancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), batch[0].parent), WriteTimeout)
 			err := Persist(bctx, d.Pool, batch[0].event)
@@ -371,7 +323,14 @@ func (d *Durable) flushPendingBatches() {
 		if len(links) > 0 {
 			bctx, span = otel.Tracer("vmcp/audit").Start(bctx, "audit batch write", trace.WithLinks(links...))
 		}
-		err := persistBatch(bctx, d.Pool, batch)
+		write := func(ctx context.Context, group []*persistReq) error { return persistBatch(ctx, d.Pool, group) }
+		err := write(bctx, batch)
+		resolveGroup(bctx, batch, err, write, func(group []*persistReq, result error) {
+			for _, r := range group {
+				d.queuedBytes.Add(-r.reserved)
+				r.done <- result
+			}
+		})
 		if span != nil {
 			if err != nil {
 				span.SetStatus(codes.Error, "database operation failed")
@@ -379,153 +338,7 @@ func (d *Durable) flushPendingBatches() {
 			span.End()
 		}
 		cancel()
-		if err == nil {
-			for _, r := range batch {
-				d.queuedBytes.Add(-r.reserved)
-				r.done <- nil
-			}
-			continue
-		}
-		// Fall back to individual persistence so a single bad event cannot fail valid peers.
-		for _, r := range batch {
-			ictx, icancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), r.parent), WriteTimeout)
-			persistErr := Persist(ictx, d.Pool, r.event)
-			d.queuedBytes.Add(-r.reserved)
-			r.done <- persistErr
-			icancel()
-		}
 	}
-}
-
-// bulkInsert builds only internally selected INSERT statements. Values remain
-// bound parameters, including nullable UUIDs and encrypted payload bytes.
-func bulkInsert(prefix string, rows [][]any, suffix string) (string, []any) {
-	var query strings.Builder
-	query.WriteString(prefix)
-	query.WriteString(" VALUES ")
-	var args []any
-	for i, row := range rows {
-		if i > 0 {
-			query.WriteByte(',')
-		}
-		query.WriteByte('(')
-		for j, value := range row {
-			if j > 0 {
-				query.WriteByte(',')
-			}
-			args = append(args, value)
-			fmt.Fprintf(&query, "$%d", len(args))
-		}
-		query.WriteByte(')')
-	}
-	query.WriteString(suffix)
-	return query.String(), args
-}
-
-func persistBatch(ctx context.Context, pool *pgxpool.Pool, batch []*persistReq) error {
-	if len(batch) == 0 {
-		return nil
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `SET LOCAL synchronous_commit=on`); err != nil {
-		return err
-	}
-	var fallbackRev int64
-	prepared := make([]Event, 0, len(batch))
-	eventRows := make([][]any, 0, len(batch))
-	seen := make(map[string]bool, len(batch))
-	for _, r := range batch {
-		e, err := Prepare(r.event)
-		if err != nil {
-			return err
-		}
-		if e.Revision == 0 {
-			if fallbackRev == 0 {
-				if err = tx.QueryRow(ctx, `SELECT revision FROM config_revision`).Scan(&fallbackRev); err != nil {
-					return err
-				}
-			}
-			e.Revision = fallbackRev
-		}
-		args, err := insertArgs(e)
-		if err != nil {
-			return err
-		}
-		// Match sequential ON CONFLICT semantics even for duplicate IDs in one batch.
-		if seen[e.EventID] {
-			continue
-		}
-		seen[e.EventID] = true
-		prepared = append(prepared, e)
-		eventRows = append(eventRows, args)
-	}
-	query, args := bulkInsert(insertPrefix, eventRows, " ON CONFLICT(event_id) DO NOTHING RETURNING event_id::text")
-	results, err := tx.Query(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	inserted := make(map[string]bool, len(prepared))
-	for results.Next() {
-		var id string
-		if err = results.Scan(&id); err != nil {
-			results.Close()
-			return err
-		}
-		inserted[id] = true
-	}
-	err = results.Err()
-	results.Close()
-	if err != nil {
-		return err
-	}
-	// Dependents are restricted to newly inserted events. Replays cannot backfill
-	// ownership onto historical/legacy evidence or replace immutable payloads.
-	var contexts, domains, payloads [][]any
-	for _, e := range prepared {
-		if !inserted[e.EventID] {
-			continue
-		}
-		if c := e.Access; c != nil {
-			contexts = append(contexts, []any{e.EventID, c.Tenant, c.Classification, c.Origin, c.Revision, "verified"})
-			for _, d := range c.Domains {
-				domains = append(domains, []any{e.EventID, d.Kind, d.ResourceKind, d.ResourceID, nullable(d.ProjectID), nullable(d.OwnerTeamID), d.EpochID})
-			}
-		}
-		if len(e.Ciphertext) > 0 {
-			payloads = append(payloads, []any{e.EventID, e.Ciphertext, e.PayloadExpiresAt})
-		}
-	}
-	dependents := &pgx.Batch{}
-	for _, group := range []struct {
-		prefix string
-		rows   [][]any
-	}{
-		{`INSERT INTO audit_access_contexts(event_id,tenant_id,classification,origin,operation_config_revision,provenance_state)`, contexts},
-		{`INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id)`, domains},
-		{`INSERT INTO audit_payloads(event_id,ciphertext,expires_at)`, payloads},
-	} {
-		if len(group.rows) > 0 {
-			query, args := bulkInsert(group.prefix, group.rows, "")
-			dependents.Queue(query, args...)
-		}
-	}
-	if dependents.Len() > 0 {
-		result := tx.SendBatch(ctx, dependents)
-		for range dependents.Len() {
-			if _, err = result.Exec(); err != nil {
-				_ = result.Close()
-				return err
-			}
-		}
-		if err = result.Close(); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
 }
 
 func (d *Durable) persist(ctx context.Context, e Event) error {
@@ -542,6 +355,11 @@ func (d *Durable) persist(ctx context.Context, e Event) error {
 			return nil
 		}
 		d.failed.Add(1)
+		// Do not accumulate waiting callers outside the bounded queue. Already
+		// dispatched operations retain their retry budget for the outcome.
+		if e.Stage == "admission" && errors.Is(err, errQueueFull) {
+			return err
+		}
 		if !transient(err) {
 			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				d.dead.Add(1)
@@ -580,7 +398,12 @@ func (d *Durable) Admit(ctx context.Context, e Event) (Event, error) {
 	}
 	return e, err
 }
-func (d *Durable) Complete(ctx context.Context, e Event) error {
+func (d *Durable) Complete(ctx context.Context, e Event) (result error) {
+	defer func() {
+		if result != nil {
+			d.failedOutcomes.Add(1)
+		}
+	}()
 	if e.OperationID == "" {
 		return errors.New("audit outcome requires an admission")
 	}
@@ -614,11 +437,26 @@ type PendingStatus struct {
 	OldestIncompleteAgeSeconds float64 `json:"oldestIncompleteAgeSeconds"`
 }
 
+// Both branches count the exact same unmatched admissions in one snapshot.
+// Visibility statistics only choose the access path. Fresh journals favor
+// the parallel anti-join. On mostly all-visible pages the unique lifecycle
+// index can group pairs without reading the wide event rows. Fetch timestamps
+// only for unmatched admissions. Outcome-only relax rows never count.
+const mostlyVisible = `(SELECT relpages>0 AND relallvisible>=0.9*relpages FROM pg_catalog.pg_class WHERE oid='audit_events'::regclass)`
+const pendingSQL = `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM now()-min(ts)),0)::float8 FROM (
+ SELECT a.ts FROM audit_events a WHERE NOT ` + mostlyVisible + ` AND a.stage='admission'
+ AND NOT EXISTS(SELECT FROM audit_events o WHERE o.operation_id=a.operation_id AND o.stage='outcome')
+ UNION ALL
+ SELECT a.ts FROM (SELECT operation_id FROM audit_events WHERE stage IN ('admission','outcome')
+ GROUP BY operation_id HAVING count(*)=1 AND bool_or(stage='admission') ORDER BY operation_id) missing
+ CROSS JOIN LATERAL (SELECT ts FROM audit_events WHERE operation_id=missing.operation_id AND stage='admission' LIMIT 1) a
+ WHERE ` + mostlyVisible + `) pending`
+
 func Pending(ctx context.Context, pool *pgxpool.Pool) (PendingStatus, error) {
 	var status PendingStatus
 	ctx, cancel := context.WithTimeout(ctx, WriteTimeout)
 	defer cancel()
-	err := pool.QueryRow(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM now()-min(a.ts)),0)::float8 FROM audit_events a WHERE a.stage='admission' AND NOT EXISTS(SELECT 1 FROM audit_events o WHERE o.operation_id=a.operation_id AND o.stage='outcome')`).Scan(&status.Incomplete, &status.OldestIncompleteAgeSeconds)
+	err := pool.QueryRow(ctx, pendingSQL).Scan(&status.Incomplete, &status.OldestIncompleteAgeSeconds)
 	return status, err
 }
 
@@ -644,14 +482,14 @@ var synchronousDone = func() <-chan struct{} { ch := make(chan struct{}); close(
 
 func (d *Durable) Done() <-chan struct{} { return synchronousDone }
 func NewService(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, mode string) (Service, error) {
-	switch mode {
-	case "strict":
-		return NewDurable(pool, log), nil
-	case "best_effort":
-		return NewWriter(ctx, pool, log), nil
-	default:
-		return nil, errors.New("VMCP_AUDIT_MODE must be strict or best_effort")
+	mode, err := DeploymentMode(mode)
+	if err != nil {
+		return nil, err
 	}
+	if mode == "strict" {
+		return NewDurable(pool, log), nil
+	}
+	return NewWriter(ctx, pool, log), nil
 }
 
 type traceKey struct{}

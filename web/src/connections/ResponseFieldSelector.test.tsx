@@ -108,3 +108,23 @@ test('root arrays expose item properties and preserve nested paths', () => {
   fireEvent.click(screen.getByLabelText('Return field [][].secret'))
   expect(changed).toEqual([[['id']]])
 })
+
+test('search finds nested array paths and Only previews just the chosen branch', () => {
+  const data = { type: 'object', properties: { orders: { type: 'array', items: schema } } }
+  function Editor() {
+    const [paths, setPaths] = useState([['orders']])
+    return <ResponseFieldSelector schema={data} fields={paths} onChange={setPaths} />
+  }
+  render(<Editor />)
+  fireEvent.change(screen.getByLabelText('Find response fields'), {
+    target: { value: 'orders[].id' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Return only orders[].id' }))
+  const preview = screen
+    .getByText('Preview returned JSON schema')
+    .parentElement!.querySelector('pre')!
+  expect(JSON.parse(preview.textContent!).properties.orders.items.properties).toEqual({
+    id: { type: 'integer' },
+  })
+  expect(screen.getByLabelText('Return field orders[].id')).toHaveProperty('disabled', true)
+})

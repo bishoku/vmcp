@@ -103,23 +103,26 @@ async function login(page: Page, role: 'admin' | 'editor' | 'viewer' = 'admin') 
   await page.goto('/settings')
   await page.getByLabel('Admin token').fill('test-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'deploy-bot', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
 }
 
 test('settings token filters details and creation share responsive management panels', async ({
   page,
 }) => {
   await login(page)
+  await page.getByRole('link', { name: 'Gateway and API' }).click()
   await expect(
     page
       .getByRole('region', { name: 'Gateway information' })
       .getByText('demo-tenant', { exact: true }),
   ).toBeVisible()
+  await page.goBack()
   await page.getByRole('heading', { name: 'Settings', exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({
     path: test.info().outputPath('settings-overview.png'),
     animations: 'disabled',
   })
+  await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
   await page.getByLabel('Admin token scope').selectOption('admin')
   await page.getByLabel('Admin token status').selectOption('expired')
   await expect(page.getByRole('button', { name: 'expired-admin', exact: true })).toBeVisible()
@@ -179,6 +182,7 @@ test('settings token filters details and creation share responsive management pa
 
 test('rotation retains one-time acknowledgement and versioned token mutation', async ({ page }) => {
   await login(page)
+  await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
   const row = page
     .getByRole('row')
     .filter({ has: page.getByRole('button', { name: 'deploy-bot', exact: true }) })
@@ -198,6 +202,7 @@ for (const role of ['viewer', 'editor'] as const)
     page,
   }) => {
     await login(page, role)
+    await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
     await expect(page.getByRole('button', { name: 'New token', exact: true })).toHaveCount(0)
     for (const button of await page.getByRole('button', { name: 'Rotate', exact: true }).all())
       await expect(button).toBeDisabled()
@@ -205,6 +210,8 @@ for (const role of ['viewer', 'editor'] as const)
     const detail = page.getByRole('dialog', { name: 'deploy-bot', exact: true })
     await expect(detail.getByRole('region', { name: 'Token metadata' })).toBeVisible()
     await detail.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.goBack()
+    await page.getByRole('link', { name: 'Configuration as code' }).click()
     if (role === 'viewer') {
       await expect(page.getByRole('button', { name: 'Preview changes', exact: true })).toHaveCount(
         0,
@@ -213,6 +220,8 @@ for (const role of ['viewer', 'editor'] as const)
       await expect(
         page.getByRole('button', { name: 'Copy exported configuration', exact: true }),
       ).toBeVisible()
+      await page.goBack()
+      await page.getByRole('link', { name: 'Gateway and API' }).click()
       const download = page.waitForEvent('download')
       await page.getByRole('button', { name: 'Download OpenAPI JSON', exact: true }).click()
       expect((await download).suggestedFilename()).toBe('vmcp-openapi.json')
@@ -228,6 +237,7 @@ test('configuration preview preserves revision guards and invalidates on edits',
   page,
 }) => {
   await login(page)
+  await page.getByRole('link', { name: 'Configuration as code' }).click()
   const source = page.getByRole('textbox', { name: 'Configuration document', exact: true })
   await source.fill(JSON.stringify(document, null, 2))
   await page.getByRole('checkbox', { name: 'Prune configuration absent from document' }).check()
@@ -273,9 +283,33 @@ for (const width of [1280, 390])
       }
       return route.fulfill({ json: { revision: 1, total: 1024, perServer: 128, perPrincipal: 16 } })
     })
-    const panel = page.getByRole('region', { name: 'Runtime protection' })
+    await page.getByRole('link', { name: 'Runtime protection' }).click()
+    const panel = page.getByRole('region', { name: 'Concurrent request limits' })
     await panel.scrollIntoViewIfNeeded()
-    await panel.getByLabel('Concurrent requests per principal').fill('20')
+    const fields = panel.getByRole('spinbutton')
+    await expect(fields).toHaveCount(3)
+    const availableWidth = await panel.evaluate((el) => {
+      const parent = el.parentElement!
+      const style = getComputedStyle(parent)
+      return parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    })
+    expect(await panel.evaluate((el) => el.offsetWidth)).toBeCloseTo(availableWidth, 0)
+    const positions = () =>
+      fields.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top))
+    if (width >= 768) {
+      expect(new Set(await positions()).size).toBe(1)
+      // Force the middle label onto multiple lines.
+      const style = await page.addStyleTag({
+        content: 'fieldset label:nth-child(2) > span { max-width: 7ch }',
+      })
+      expect(new Set(await positions()).size).toBe(1)
+      await style.evaluate((el) => el.remove())
+    } else {
+      const [first, second, third] = await positions()
+      expect(first).toBeLessThan(second)
+      expect(second).toBeLessThan(third)
+    }
+    await panel.getByLabel('Per principal').fill('20')
     await panel.getByRole('button', { name: 'Save runtime protection' }).click()
     await expect(panel.getByRole('status')).toContainText('Runtime protection saved')
     await page.screenshot({
@@ -286,3 +320,27 @@ for (const width of [1280, 390])
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true)
   })
+
+test('settings loads only the selected editor and guards navigation away from a draft', async ({
+  page,
+}) => {
+  const reads: string[] = []
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (/\/(admin-tokens|audit-settings|admission-settings|export)$/.test(path)) reads.push(path)
+  })
+  await login(page)
+  expect(reads).toEqual([])
+  await page.getByRole('link', { name: 'Runtime protection' }).click()
+  await expect(page).toHaveURL(/settings\/runtime$/)
+  const field = page.getByLabel('Per principal')
+  await field.fill('21')
+  expect(reads).toEqual(['/api/v1/admission-settings'])
+  const back = page
+    .locator('a[href="/settings"]')
+    .filter({ has: page.locator('.lucide-arrow-left') })
+  await withConfirmation(page, false, () => back.click())
+  await expect(field).toHaveValue('21')
+  await withConfirmation(page, true, () => back.click())
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
+})

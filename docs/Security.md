@@ -1,6 +1,6 @@
 # Security
 
-To report a vulnerability, follow [SECURITY.md](https://github.com/bishoku/vmcp/blob/main/SECURITY.md). This page is for operators.
+To report a vulnerability, follow [SECURITY.md](../SECURITY.md). This page is for operators.
 
 ## Secrets
 
@@ -28,6 +28,12 @@ lacks context binding until rotated. See [security operations](SECURITY_OPERATIO
 
 ## Trust model and known limits
 
+Treat [uploaded WASM](Composite-REST.md) as trusted application code. Restrict
+who can register versions, review the source and test repeated calls. A repository
+URL alone proves no artifact provenance. Instances can serve different callers
+sequentially. SDK reset cannot guarantee removal of arbitrary guest state.
+Keep the runtime disabled on gateways that do not need it.
+
 - Upstream URL changes require scoped upstreams.connection.update permission. Outbound MCP and token requests enforce operator-owned host/CIDR policy at connection time; private/loopback destinations need explicit authorization. Metadata destinations, redirects and environment proxies are blocked. Legacy SSE message endpoints must share the stream origin. See [MCP network security](MCP_NETWORK_SECURITY.md).
 - Browser MCP clients need an approved `VMCP_ALLOWED_ORIGINS` entry. Native clients without Origin remain supported. Origin checks do not replace authentication or grant browser CORS access.
 - Tool descriptions come from upstreams and are passed to models; a malicious or compromised upstream can try prompt
@@ -49,10 +55,12 @@ also keep `core/go.mod` and the Docker builder version aligned.
 Every published application image is scanned in CI. Release candidates are pushed
 by digest, then the exact candidate digest is scanned for both Linux AMD64 and
 ARM64, signed with Cosign, verified against the publishing workflow's GitHub OIDC
-identity and assigned its version tag. HIGH/CRITICAL findings, including findings
+identity and included in a signed inventory. Version tagging waits for the
+complete set. HIGH/CRITICAL findings, including findings
 without a fix, block promotion. Scanner errors also fail the gate. JSON scan
 reports are retained as workflow artifacts; SBOM and provenance remain attached
-to the image. The GitHub release job independently checks all nine signatures
+to the image. The GitHub release job independently verifies the exact inventory
+and all ten image signatures
 before creating release assets. Untagged candidate manifests can remain in the
 registry after a failed scan and are not approved release images.
 

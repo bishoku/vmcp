@@ -1,5 +1,7 @@
 # OAuth for agents (data plane)
 
+[Gateway](#1-gateway-configuration) · [Bindings](#2-identity-bindings) · [Discovery](#4-rfc-9728-protected-resource-metadata) · [Audit](#5-audit-log-attribution)
+
 In addition to static [agent keys](Agent-Keys-and-Authentication.md), vMCP can authenticate agents using **JSON Web Tokens (JWTs) issued by an external Identity Provider** (Keycloak, Okta, Auth0, Entra ID, etc.).
 
 Agents present standard IdP access tokens, and vMCP maps their claims to permissions through managed **identity bindings**. Core gateway functionality never requires an IdP; agent keys and OAuth JWTs can be used side by side.
@@ -126,7 +128,7 @@ curl http://localhost:8080/.well-known/oauth-protected-resource/mcp/v1/virtual/d
 
 ## 5. Audit log attribution
 
-Every tool call through OAuth is recorded with full audit trail:
+OAuth calls use the configured [audit mode and visibility rules](Audit-Log.md). Stored records can include the following fields.
 - `agentKey`: Principal identifier `oauth:<binding-slug>`
 - `subject`: The caller's JWT `sub` (unique subject ID from the IdP)
 - `clientIp`: The calling IP (respecting `VMCP_TRUSTED_PROXIES`)

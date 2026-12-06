@@ -13,7 +13,7 @@ import CallerContextEditor from '../connections/CallerContextEditor'
 import Button from '../Button'
 import RESTUpstreamEditor, { RESTConnectionSettings } from '../connections/RESTUpstreamEditor'
 import { emptyREST } from '../connections/rest-config'
-import { TagBadge } from '../Badge'
+import UpstreamHeader from './UpstreamHeader'
 import { Switch } from '../SelectionControls'
 import Select from '../Select'
 import { FormField, FormScope, FormErrors } from '../FormField'
@@ -23,17 +23,14 @@ import { useNotifications } from '../notifications'
 import { EmptyState } from '../Feedback'
 import { source, useSources } from '../requests'
 import { useOperation, useUnsaved } from '../interaction'
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent } from 'react'
 import {
   Activity,
   Cable,
   CheckCircle2,
-  ChevronRight,
   Code2,
   Fingerprint,
   KeyRound,
-  Layers3,
-  Pencil,
   PlugZap,
   ShieldCheck,
   Wrench,
@@ -69,7 +66,7 @@ export default function UpstreamDetailForm({
   onSaved,
   onReload,
 }: {
-  upstream: Upstream | null
+  upstream: Exclude<Upstream, { kind: 'composite_rest' }> | null
   onClose: () => void
   onReload: (upstream: Upstream) => void
   onSaved: (saved: Upstream) => void
@@ -147,6 +144,7 @@ export default function UpstreamDetailForm({
   const [requestHeaderMappings, setRequestHeaderMappings] = useState<RequestHeaderMapping[]>(
     upstream?.requestHeaderMappings ?? [],
   )
+  const operationsHeading = useRef<HTMLElement>(null)
   const [restBlocked, setRestBlocked] = useState(false)
   const [name, setName] = useState(upstream?.name ?? '')
   const [url, setUrl] = useState(upstream?.url ?? '')
@@ -449,50 +447,18 @@ export default function UpstreamDetailForm({
     <ConfigurationFields.Provider value={fieldAllowed}>
       <FormScope validation={validation}>
         <div className={session ? 'contents layout-stack' : 'page-layout'}>
-          <header className="layout-stack">
-            <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <button className="hover:text-accent-700" onClick={close}>
-                Back to upstreams
-              </button>
-              <ChevronRight aria-hidden="true" className="icon-inline" />
-              <span className="font-mono">{upstream?.slug || 'new'}</span>
-            </div>
-            <div className="flex flex-wrap items-start justify-between gap-5">
-              <div className="flex min-w-0 flex-[1_1_280px] items-start gap-4">
-                <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-accent-500/15 bg-accent-50 text-accent-700">
-                  <Layers3 aria-hidden="true" className="icon-hero" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="page-title break-words">
-                      {upstream ? upstream.name : 'New upstream'}
-                    </h1>
-                    <Pill status={enabled ? 'enabled' : 'disabled'} />
-                    {upstream && <TagBadge label={`v${upstream.version}`} />}
-                  </div>
-                  <p className="page-description mt-1.5 max-w-2xl text-sm text-ink-muted">
-                    {upstream?.description || 'An upstream service for your virtual endpoints.'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <InvocationSecurityLink />
-                {!editing && canEdit && (
-                  <button className={primary} onClick={() => setEditing(true)}>
-                    <Pencil aria-hidden="true" className="icon-inline" />
-                    Edit upstream
-                  </button>
-                )}
-              </div>
-            </div>
-            <p role="status" className="text-xs text-ink-muted">
-              {editing
-                ? 'Editing configuration. Changes apply only after Save.'
-                : canEdit
-                  ? 'Read-only configuration. Choose Edit to make changes.'
-                  : 'Read-only configuration. Editor access is required to make changes.'}
-            </p>
-          </header>
+          <UpstreamHeader
+            slug={upstream?.slug}
+            title={upstream?.name ?? 'New upstream'}
+            description={upstream?.description || 'An upstream service for your virtual endpoints.'}
+            version={upstream?.version}
+            enabled={enabled}
+            editing={editing}
+            canEdit={!!canEdit}
+            onEdit={() => setEditing(true)}
+            close={close}
+            actions={<InvocationSecurityLink />}
+          />
           {editing && (
             <EditorSaveBar
               status={
@@ -508,7 +474,7 @@ export default function UpstreamDetailForm({
                     : (!url && kind !== 'local') || (!upstream && !slug)
                       ? 'Enter an identifier and connection URL before saving.'
                       : session?.blocked
-                        ? 'Invocation security or audit masking needs attention. Open these sections to resolve loading errors or policy conflicts before saving.'
+                        ? 'Check invocation security, audit masking and REST target quota settings for errors before saving.'
                         : session
                           ? 'Save applies all pending changes. Cancel discards unsaved changes.'
                           : 'Changes apply only after Save. Stored secrets are kept unless explicitly replaced.'
@@ -585,18 +551,33 @@ export default function UpstreamDetailForm({
                 icon={KeyRound}
               />
               <SummaryTile
-                label={kind === 'rest' ? 'Defined tools' : 'Discovered tools'}
+                label={kind === 'rest' ? 'Enabled REST tools' : 'Discovered tools'}
                 value={
                   kind === 'rest'
                     ? rest.operations.filter((op) => op.enabled).length
                     : (upstream?.toolCount ?? '—')
                 }
                 detail={
-                  kind === 'rest'
-                    ? 'Enabled REST operations'
-                    : upstream
-                      ? 'Last saved discovery count'
-                      : 'Available after saving & discovery'
+                  kind === 'rest' ? (
+                    <button
+                      type="button"
+                      className="text-accent-700 underline"
+                      onClick={() => {
+                        const heading = operationsHeading.current
+                        if (!heading) return
+                        const group = heading.closest('details')
+                        if (group) group.open = true
+                        heading.focus({ preventScroll: true })
+                        heading.scrollIntoView({ block: 'start' })
+                      }}
+                    >
+                      View REST operations ({rest.operations.length})
+                    </button>
+                  ) : upstream ? (
+                    'Last saved discovery count'
+                  ) : (
+                    'Available after saving & discovery'
+                  )
                 }
                 icon={Wrench}
               />
@@ -1317,30 +1298,35 @@ export default function UpstreamDetailForm({
           )}
           {kind === 'rest' && (
             <ConfigurationGroup
+              summaryRef={operationsHeading}
               title="REST operations"
               description={`${rest.operations.length} operations · Define requests and preview their MCP tools`}
               defaultOpen
             >
-              {upstream && !editing && access.can('catalog.refresh') && (
-                <button
-                  className={btn}
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      try {
-                        setErr('')
-                        await api.refreshTools(upstream.slug)
-                        notify({ title: 'REST tools refreshed', description: upstream.name })
-                      } catch (error) {
-                        setErr(errMsg(error))
-                      }
-                    })
-                  }
-                >
-                  Refresh Tools
-                </button>
-              )}
               <RESTUpstreamEditor
+                refresh={
+                  upstream &&
+                  !editing &&
+                  access.can('catalog.refresh') && (
+                    <button
+                      className={btn}
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          try {
+                            setErr('')
+                            await api.refreshTools(upstream.slug)
+                            notify({ title: 'REST tools refreshed', description: upstream.name })
+                          } catch (error) {
+                            setErr(errMsg(error))
+                          }
+                        })
+                      }
+                    >
+                      Refresh Tools
+                    </button>
+                  )
+                }
                 value={rest}
                 onChange={
                   editable && !busy && access.can('rest.manage') && access.can('credentials.update')

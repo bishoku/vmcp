@@ -14,10 +14,11 @@ export const identityLabels = { oauth_subject: 'OAuth user', caller_context: 'Cu
 export function effectivePolicy(
   parent: InvocationRule,
   child: InvocationRule = {},
+  restReadOnly?: boolean,
 ): { rule: InvocationRule; error?: { field: string; message: string } } {
   const rule: InvocationRule = {
     retry: child.retry ?? parent.retry,
-    readOnly: child.readOnly ?? parent.readOnly,
+    readOnly: child.readOnly ?? parent.readOnly ?? restReadOnly,
     identity: parent.identity ?? child.identity,
     stepUp: parent.stepUp ?? child.stepUp,
     approvalServices: [

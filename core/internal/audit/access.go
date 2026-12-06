@@ -3,7 +3,6 @@ package audit
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 )
 
 // AccessDomain is a snapshot-owned identity, independent of mutable slugs or live
@@ -73,36 +72,6 @@ func (c *AccessContext) validate() error {
 	return nil
 }
 
-type accessCommand struct {
-	sql  string
-	args []any
-}
-
-func accessCommands(e Event) []accessCommand {
-	if e.Access == nil {
-		return nil
-	}
-	c := e.Access
-	commands := []accessCommand{{`INSERT INTO audit_access_contexts(event_id,tenant_id,classification,origin,operation_config_revision,provenance_state) VALUES($1,$2,$3,$4,$5,'verified')`, []any{e.EventID, c.Tenant, c.Classification, c.Origin, c.Revision}}}
-	for _, d := range c.Domains {
-		commands = append(commands, accessCommand{`INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,project_id,owner_team_id,epoch_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, []any{e.EventID, d.Kind, d.ResourceKind, d.ResourceID, nullable(d.ProjectID), nullable(d.OwnerTeamID), d.EpochID}})
-	}
-	return commands
-}
-func insertAccess(ctx context.Context, q Sink, e Event) error {
-	for _, cmd := range accessCommands(e) {
-		if _, err := q.Exec(ctx, cmd.sql, cmd.args...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func queueAccess(b *pgx.Batch, e Event) {
-	for _, cmd := range accessCommands(e) {
-		b.Queue(cmd.sql, cmd.args...)
-	}
-}
-
 // WithProvider pins the actual adapter's provider identity without replacing the
 // consumer scope or querying ownership during dispatch.
 func WithProvider(ctx context.Context, slug string, d AccessDomain) context.Context {
@@ -127,7 +96,16 @@ func WithProvider(ctx context.Context, slug string, d AccessDomain) context.Cont
 
 // Account for operation-owned provenance in both bounded writer queues.
 func eventQueueBytes(e Event) int64 {
-	n := int64(len(e.Ciphertext) + 4096)
+	// The fixed allowance covers bookkeeping. Charge variable metadata as
+	// well, including long identity and conversation fields. This is a queue
+	// budget, not a bound on process RSS or the SQL driver's buffers.
+	n := int64(4096 + cap(e.Ciphertext))
+	for _, v := range []string{e.Mode, e.Scope, e.Boundary, e.Direction, e.ParentOperationID, e.PayloadState,
+		e.EventID, e.OperationID, e.RequestID, e.TraceID, e.ActorType, e.ActorID, e.Issuer, e.Action, e.Target,
+		e.Stage, e.VirtualServer, e.AgentKey, e.ClientIP, e.Subject, e.Method, e.Tool, e.Upstream, e.Status, e.Reason,
+		e.ConversationID, e.RootConversationID, e.TurnID, e.ConversationGroupID, e.CorrelationStatus} {
+		n += int64(len(v))
+	}
 	if e.Access != nil {
 		n += int64(len(e.Access.Tenant) + len(e.Access.Origin) + 128 + len(e.Access.Domains)*256)
 	}

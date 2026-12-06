@@ -73,7 +73,7 @@ test('selects and focus tooltips use the top layer inside a modal and Escape kee
   page,
 }) => {
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   const select = dialog.getByRole('combobox', { name: 'Scope', exact: true })
@@ -149,7 +149,7 @@ test.describe('touch selection', () => {
     await choice.tap()
     await expect(select).toHaveValue('workspace-59')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.goto('/settings')
+    await page.goto('/settings/tokens')
     await page.getByRole('button', { name: 'New token', exact: true }).tap()
     const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
     await dialog.getByRole('button', { name: 'About scope', exact: true }).tap()

@@ -58,6 +58,18 @@ test('monitoring requires CRDs and packages the existing dashboards and alert gr
  const docs=render({},['-f',chart+'/examples/monitoring.yaml','--api-versions','monitoring.coreos.com/v1/ServiceMonitor','--api-versions','monitoring.coreos.com/v1/PrometheusRule']);
  assert.equal(docs.filter(d=>d.kind==='ServiceMonitor').length,2);assert.ok(docs.find(d=>d.kind==='PrometheusRule').spec.groups.length);
  const dashboards=docs.find(d=>d.kind==='ConfigMap'&&d.metadata.name.endsWith('dashboards'));assert.equal(JSON.parse(dashboards.data['operations.json']).uid,'vmcp-operations');
+ const rules=docs.find(d=>d.kind==='PrometheusRule').spec.groups.flatMap(g=>g.rules);
+ for(const [alert,metric,severity] of [
+  ['VMCPAuditLoss','audit_dropped_total','critical'],
+  ['VMCPAuditPayloadOmitted','audit_payloads_omitted_total','warning'],
+  ['VMCPAuditAdmissionBlocked','audit_strict_blocked_admissions_total','warning'],
+  ['VMCPAuditOutcomeFailure','audit_strict_failed_outcomes_total','critical'],
+ ]){
+  const rule=rules.find(r=>r.alert===alert);
+  assert.equal(rule.labels.severity,severity);
+  assert.equal(rule.expr,`increase(vmcp_${metric}[5m]) > 0`);
+  assert.ok(dashboards.data['operations.json'].includes('vmcp_'+metric));
+ }
  for(const file of ['alerts.yml','dashboard.json','mcp-dashboard.json'])assert.equal(fs.readFileSync(chart+'/files/'+file,'utf8'),fs.readFileSync('deploy/observability/'+file,'utf8'));
 });
 test('all optional pinned dependencies render together',()=>{
@@ -159,4 +171,28 @@ test('Omni model egress grants are independent of CP/DP grants',()=>{
   const value=source==='env'?'10.0.0.0/8':{existingSecret:'bypass',key:'value'};
   assert.match(render({omni:{...omni,[source]:{VMCP_EGRESS_ALLOW_CIDRS:value}}},[],false),/chart-managed/);
  }
+});
+
+test('both planes inherit relax and accept an explicit strict override',()=>{
+ for(const mode of ['relax','strict']){
+  const docs=render(mode==='strict'?{runtime:{auditMode:mode}}:{});
+  const modes=deployments(docs).flatMap(d=>env(d).filter(e=>e.name==='VMCP_AUDIT_MODE').map(e=>e.value));
+  assert.deepEqual(modes,[mode,mode]);
+ }
+});
+
+test('composite budgets are opt-in, gateway-only and unambiguous',()=>{
+ const budget='VMCP_COMPOSITE_MEMORY_MIB',idle='VMCP_COMPOSITE_MIN_IDLE';
+ const settings=docs=>deployments(docs).flatMap(d=>env(d).filter(e=>[budget,idle].includes(e.name)).map(e=>{
+  assert.ok(d.metadata.name.endsWith('data-plane'));
+  return [e.name,e.value];
+ }));
+ assert.deepEqual(settings(render()),[[budget,'0'],[idle,'0']]);
+ assert.deepEqual(settings(render({},['-f',chart+'/examples/composite.yaml'])),[[budget,'256'],[idle,'0']]);
+ const runtime={composite:{memoryMiB:512,minIdle:1}};
+ assert.deepEqual(settings(render({runtime})),[[budget,'512'],[idle,'1']]);
+ const dataPlane={env:{[budget]:'128'}};
+ assert.deepEqual(settings(render({dataPlane})),[[budget,'128']]);
+ render({runtime,dataPlane},[],false);
+ for(const composite of [{minIdle:1},{memoryMiB:-1},{memoryMiB:1.5},{minIdle:-1}])render({runtime:{composite}},[],false);
 });

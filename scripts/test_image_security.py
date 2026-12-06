@@ -65,7 +65,7 @@ sys.exit(1 if platform == os.environ['FAIL'] else 0)
 
 
 class SignatureVisibilityTest(unittest.TestCase):
-    def check(self, codes):
+    def check(self, codes, message="certificate identity mismatch"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tool = root/'cosign'
@@ -76,12 +76,12 @@ calls=path.read_text().splitlines() if path.exists() else []
 with path.open('a') as file:file.write(json.dumps(sys.argv[1:])+'\\n')
 codes=json.loads(os.environ['CODES'])
 code=codes[min(len(calls),len(codes)-1)]
-print('no signatures found' if code==10 else 'certificate identity mismatch' if code else 'verified')
+print('no signatures found' if code==10 else os.environ['MESSAGE'] if code else 'verified')
 sys.exit(code)
 """)
             tool.chmod(0o755)
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ['PATH'],
-                CALLS=str(root/'calls'), CODES=json.dumps(codes),
+                CALLS=str(root/'calls'), CODES=json.dumps(codes), MESSAGE=message,
                 VMCP_SIGNATURE_VERIFY_ATTEMPTS='3', VMCP_SIGNATURE_VERIFY_DELAY_SECONDS='0')
             result = subprocess.run(['bash',str(SCRIPT.with_name('verify-image-signature.sh')),
                 'example/image@sha256:'+'a'*64,'https://github.com/example/release@refs/tags/v1.0.1'],
@@ -107,6 +107,14 @@ sys.exit(code)
         result,calls=self.check([10])
         self.assertEqual(result.returncode,10)
         self.assertEqual(len(calls),3)
+
+    def test_transient_registry_failure_retries_the_same_target(self):
+        for message in ('i/o timeout', 'unexpected status code 503', 'TOOMANYREQUESTS'):
+            with self.subTest(message=message):
+                result, calls = self.check([1, 0], message)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][-1], calls[1][-1])
 
     def test_other_tool_failure_is_not_retried(self):
         result,calls=self.check([127,0])

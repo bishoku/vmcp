@@ -226,8 +226,18 @@
           "type": "integer",
           "minimum": 0
         },
+        "composite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["memoryMiB", "minIdle"],
+          "properties": {
+            "memoryMiB": {"type": "integer", "minimum": 0, "maximum": 8796093022207},
+            "minIdle": {"type": "integer", "minimum": 0}
+          }
+        },
         "auditMode": {
           "enum": [
+            "relax",
             "strict",
             "best_effort"
           ]

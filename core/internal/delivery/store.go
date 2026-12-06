@@ -5,15 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/audit"
-	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"sync"
-
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/secrets"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,6 +19,7 @@ var ErrCapacity = errors.New("MCP delivery capacity or ownership unavailable")
 type Store struct {
 	Pool     *pgxpool.Pool
 	Box      *secrets.Box
+	catalog  catalogQueue
 	watchMu  sync.Mutex
 	watchers map[string]map[string]chan struct{}
 }
@@ -125,11 +123,15 @@ func (s *Store) Append(ctx context.Context, op Operation, payload []byte, termin
 }
 func (s *Store) GetStream(ctx context.Context, session string) (string, error) {
 	var id string
-	err := s.Pool.QueryRow(ctx, `INSERT INTO mcp_streams(id,session_id) VALUES($1,$2) ON CONFLICT(session_id) WHERE operation_id IS NULL AND NOT closed DO UPDATE SET expires_at=now()+interval '15 minutes' RETURNING id::text`, UUID(), session).Scan(&id)
+	var initial bool
+	err := s.Pool.QueryRow(ctx, `INSERT INTO mcp_streams(id,session_id) VALUES($1,$2) ON CONFLICT(session_id) WHERE operation_id IS NULL AND NOT closed DO UPDATE SET expires_at=now()+interval '15 minutes' RETURNING id::text,last_revision=0`, UUID(), session).Scan(&id, &initial)
+	if err == nil && initial {
+		s.catalog.opened(id)
+	}
 	return id, err
 }
-func (s *Store) Resume(ctx context.Context, session, event string) (stream string, seq int64, err error) {
-	err = s.Pool.QueryRow(ctx, `SELECT e.stream_id::text,e.seq FROM mcp_events e JOIN mcp_streams s ON s.id=e.stream_id WHERE e.id=$1 AND s.session_id=$2 AND s.expires_at>now()`, event, session).Scan(&stream, &seq)
+func (s *Store) Resume(ctx context.Context, session, event string) (stream string, seq int64, operation bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT e.stream_id::text,e.seq,s.operation_id IS NOT NULL FROM mcp_events e JOIN mcp_streams s ON s.id=e.stream_id WHERE e.id=$1 AND s.session_id=$2 AND s.expires_at>now()`, event, session).Scan(&stream, &seq, &operation)
 	return
 }
 func (s *Store) Claim(ctx context.Context, session, stream, owner string) error {
@@ -142,8 +144,11 @@ func (s *Store) Claim(ctx context.Context, session, stream, owner string) error 
 func (s *Store) Release(ctx context.Context, stream, owner string) {
 	_, _ = s.Pool.Exec(ctx, `UPDATE mcp_streams SET owner=NULL,lease_until=NULL WHERE id=$1 AND owner=$2`, stream, owner)
 }
+
+const EventPageSize = 32
+
 func (s *Store) Events(ctx context.Context, session, stream, owner string, after int64) ([]Event, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT e.seq,e.id::text,e.payload,e.terminal FROM mcp_events e JOIN mcp_streams s ON s.id=e.stream_id WHERE s.id=$1 AND s.session_id=$2 AND s.owner=$3 AND s.lease_until>now() AND s.expires_at>now() AND e.seq>$4 ORDER BY e.seq LIMIT 32`, stream, session, owner, after)
+	rows, err := s.Pool.Query(ctx, `SELECT e.seq,e.id::text,e.payload,e.terminal FROM mcp_events e JOIN mcp_streams s ON s.id=e.stream_id WHERE s.id=$1 AND s.session_id=$2 AND s.owner=$3 AND s.lease_until>now() AND s.expires_at>now() AND e.seq>$4 ORDER BY e.seq LIMIT $5`, stream, session, owner, after, EventPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -224,120 +229,15 @@ func (s *Store) WaitReply(ctx context.Context, op Operation, id string) ([]byte,
 	}
 }
 func (s *Store) Purge(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE mcp_operations SET state='abandoned' WHERE id IN (SELECT id FROM mcp_operations WHERE state='running' AND lease_until<now() LIMIT 200); DELETE FROM mcp_streams WHERE id IN (SELECT id FROM mcp_streams WHERE expires_at<now() LIMIT 200); DELETE FROM mcp_operations WHERE id IN (SELECT id FROM mcp_operations WHERE state<>'running' AND created_at<now()-interval '15 minutes' LIMIT 200)`)
+	_, err := s.Pool.Exec(ctx, `WITH abandoned AS (
+ UPDATE mcp_operations SET state='abandoned' WHERE id IN
+ (SELECT id FROM mcp_operations WHERE state='running' AND lease_until<now() ORDER BY lease_until LIMIT 200 FOR UPDATE SKIP LOCKED)
+ ), expired AS (
+ DELETE FROM mcp_streams WHERE id IN
+ (SELECT id FROM mcp_streams WHERE expires_at<now() ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)
+ ) DELETE FROM mcp_operations WHERE id IN
+ (SELECT id FROM mcp_operations WHERE state<>'running' AND created_at<now()-interval '15 minutes' ORDER BY created_at LIMIT 200 FOR UPDATE SKIP LOCKED)`)
 	return err
-}
-
-// PublishListChanged batches session-local notifications and deduplicates concurrent publishers.
-func (s *Store) PublishListChanged(ctx context.Context, revision int64) error {
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id::text,session_id FROM mcp_streams WHERE operation_id IS NULL AND NOT closed AND expires_at>now() AND last_revision<$1 ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`, revision)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	sessions := map[string]string{}
-	for rows.Next() {
-		var id, session string
-		if err := rows.Scan(&id, &session); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-		sessions[id] = session
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	var notified []string
-	for _, id := range ids {
-		var prevRev int64
-		if err := tx.QueryRow(ctx, `SELECT last_revision FROM mcp_streams WHERE id=$1`, id).Scan(&prevRev); err != nil {
-			return err
-		}
-		var slug string
-		_ = tx.QueryRow(ctx, `SELECT virtual_server FROM sessions WHERE id=$1`, sessions[id]).Scan(&slug)
-		if slug != "" && prevRev > 0 {
-			var hasRelevant bool
-			var hasIrrelevant bool
-			_ = s.Pool.QueryRow(ctx, `SELECT
-				EXISTS(SELECT 1 FROM audit_events WHERE stage='mutation' AND config_revision>$1 AND config_revision<=$2 AND (target=('virtual-server:' || $3) OR target LIKE 'upstream:%' OR action LIKE '%/apply%')),
-				EXISTS(SELECT 1 FROM audit_events WHERE stage='mutation' AND config_revision>$1 AND config_revision<=$2)`,
-				prevRev, revision, slug).Scan(&hasRelevant, &hasIrrelevant)
-			if hasIrrelevant && !hasRelevant {
-				if _, err := tx.Exec(ctx, `UPDATE mcp_streams SET last_revision=$2 WHERE id=$1`, id, revision); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		methods := []string{"notifications/tools/list_changed"}
-		var resource, prompt bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM virtual_catalog vc JOIN virtual_servers v ON v.id=vc.virtual_server_id JOIN sessions s ON s.virtual_server=v.slug WHERE s.id=$1 AND vc.kind IN ('resource','template')),EXISTS(SELECT 1 FROM virtual_catalog vc JOIN virtual_servers v ON v.id=vc.virtual_server_id JOIN sessions s ON s.virtual_server=v.slug WHERE s.id=$1 AND vc.kind='prompt')`, sessions[id]).Scan(&resource, &prompt); err != nil {
-			return err
-		}
-		if resource {
-			methods = append(methods, "notifications/resources/list_changed")
-		}
-		if prompt {
-			methods = append(methods, "notifications/prompts/list_changed")
-		}
-		// Maintain a sliding 256-event window on long-lived session GET streams instead of permanently closing them.
-		var count int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM mcp_events WHERE stream_id=$1`, id).Scan(&count); err != nil {
-			return err
-		}
-		if overflow := (count + len(methods)) - 256; overflow > 0 {
-			if _, err := tx.Exec(ctx, `DELETE FROM mcp_events WHERE seq IN (SELECT seq FROM mcp_events WHERE stream_id=$1 ORDER BY seq ASC LIMIT $2)`, id, overflow); err != nil {
-				return err
-			}
-		}
-		for _, method := range methods {
-			if err := audit.Insert(ctx, tx, audit.Event{Time: time.Now().UTC(), ActorType: "system", Action: "mcp.list_changed", Method: method, Target: sessions[id], Status: "ok", Stage: "event", Revision: revision}); err != nil {
-				return err
-			}
-			raw, _ := json.Marshal(map[string]string{"jsonrpc": "2.0", "method": method})
-			eventID := UUID()
-			sealed, err := s.Box.SealBound(raw, eventID, "mcp.event")
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO mcp_events(id,stream_id,payload) VALUES($1,$2,$3)`, eventID, id, sealed); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `UPDATE mcp_streams SET last_revision=$2 WHERE id=$1`, id, revision); err != nil {
-			return err
-		}
-		notified = append(notified, sessions[id])
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	for _, sessID := range notified {
-		s.NotifyLocal(sessID)
-	}
-	return nil
-}
-func (s *Store) Run(ctx context.Context, revision func() int64) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			bounded, cancel := context.WithTimeout(ctx, time.Second)
-			_ = s.PublishListChanged(bounded, revision())
-			_ = s.Purge(bounded)
-			cancel()
-		}
-	}
 }
 
 func (s *Store) CancelPending(ctx context.Context, op Operation, id string, response []byte) error {

@@ -1,8 +1,10 @@
+import * as permissions from '../configuration-access'
 import { RoleContext } from '../interaction'
 import { render as renderWithProviders } from '../test-utils'
 import { MemoryRouter } from 'react-router-dom'
 import type { ReactNode } from 'react'
-const render = (ui: ReactNode) => renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>)
+const render = (ui: ReactNode, path = '/settings/tokens') =>
+  renderWithProviders(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>)
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, ApiError, type AdminToken } from '../api'
@@ -57,8 +59,9 @@ test('viewers can download both specifications using the authenticated API', asy
     <RoleContext.Provider value="viewer">
       <Settings role="viewer" />
     </RoleContext.Provider>,
+    '/settings/gateway',
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Download OpenAPI JSON' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Download OpenAPI JSON' }))
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
   await waitFor(() =>
     expect(
@@ -116,7 +119,7 @@ test.each(['viewer', 'editor'] as const)(
   },
 )
 
-test('token scope and expiry filters combine without changing gateway metadata', async () => {
+test('token scope and expiry filters combine without loading gateway metadata', async () => {
   setupTokens()
   render(<Settings role="admin" />)
   await screen.findByRole('button', { name: 'pipeline' })
@@ -124,9 +127,7 @@ test('token scope and expiry filters combine without changing gateway metadata',
   fireEvent.change(screen.getByLabelText('Admin token status'), { target: { value: 'expired' } })
   expect(screen.getByRole('button', { name: 'expired-admin' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'pipeline' })).toBeNull()
-  expect(screen.getByRole('region', { name: 'Gateway information' }).textContent).toContain(
-    'test-tenant',
-  )
+  expect(api.info).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('Search admin tokens'), { target: { value: 'no match' } })
   expect(screen.getByText('No matching admin tokens')).toBeTruthy()
 })
@@ -188,4 +189,20 @@ test('creation errors retain the form instead of displaying a secret', async () 
   )
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('duplicate')
   expect(screen.queryByRole('dialog', { name: 'Admin token created' })).toBeNull()
+})
+
+test('only permitted sections are listed and denied deep links never load credentials', async () => {
+  setupTokens()
+  vi.spyOn(permissions, 'useConfigurationChecks').mockImplementation((checks) => ({
+    ready: true,
+    allowed: checks.map((c) => c.path === '/admission-settings'),
+  }))
+  const hub = render(<Settings role="custom" />, '/settings')
+  expect(await screen.findByRole('link', { name: 'Runtime protection' })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Admin API tokens' })).toBeNull()
+  expect(api.admissionSettings).not.toHaveBeenCalled()
+  hub.unmount()
+  render(<Settings role="custom" />)
+  expect(await screen.findByText('Configuration access denied')).toBeTruthy()
+  expect(api.listAdminTokens).not.toHaveBeenCalled()
 })

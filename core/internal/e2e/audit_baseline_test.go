@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -66,6 +68,8 @@ func TestAuditBaseline(t *testing.T) {
 		{"concurrent", false, false, 64, 16, 0, 0},
 		{"concurrent-capture", false, true, 64, 16, 0, 0},
 		{"large", false, true, 8, 128 << 10, 0, 0},
+		{"large-random", false, true, 8, 128 << 10, 0, 0},
+		{"large-random-fixed", false, true, 8, 128 << 10, 0, 100},
 		{"delayed", false, false, 1, 16, 2, 0},
 		{"delayed-capture", false, true, 1, 16, 2, 0},
 		{"fixed", false, true, 64, 16, 0, 1200},
@@ -83,6 +87,13 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	e := setup(t)
 	var dispatches atomic.Int64
 	data := strings.Repeat("x", p.ResponseFieldBytes)
+	if strings.HasPrefix(p.Name, "large-random") {
+		raw := make([]byte, p.ResponseFieldBytes*3/4)
+		if _, err := rand.Read(raw); err != nil {
+			t.Fatal(err)
+		}
+		data = base64.RawStdEncoding.EncodeToString(raw)
+	}
 	body := []byte(`{"data":"` + data + `"}`)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		dispatches.Add(1)
@@ -111,7 +122,14 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap.Audit.Mode = "strict"
+	mode := os.Getenv("VMCP_AUDIT_BENCH_MODE")
+	if mode == "" {
+		mode = "strict"
+	}
+	if mode != "strict" && mode != "relax" {
+		t.Fatal("invalid benchmark mode")
+	}
+	snap.Audit.Mode = mode
 	// The virtual response includes both text and structured content.
 	snap.Audit.MaxPayloadBytes = 1 << 20
 	for _, scope := range []string{"virtual", "upstream"} {
@@ -170,10 +188,30 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 		}
 		clients[i] = c
 	}
+	drain := func() {
+		deadline := time.Now().Add(15 * time.Second)
+		for recorder.Stats().Pending != 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if s := recorder.Stats(); s.Pending != 0 || s.Dropped != 0 || s.FailedWrites != 0 {
+			t.Errorf("journal did not drain cleanly: %+v", s)
+		}
+	}
+	drain()
+	initial := recorder.Stats()
 	before := auditStorage(t, e)
 	stats := pool.Stat()
 	q, w, l, d := queries.queries.Load(), writes.Load(), tracked.loads.Load(), dispatches.Load()
 	r := runAuditLoad(clients, invoke, seconds, p.TargetRPS)
+	drainStart := time.Now()
+	drain()
+	r.DrainMS = float64(time.Since(drainStart)) / 1e6
+	r.Mode = mode
+	r.AuditDropped = recorder.Stats().Dropped
+	final := recorder.Stats()
+	if n := final.Dequeued - initial.Dequeued; n > 0 {
+		r.QueueMeanMS = float64(final.QueueWaitNanos-initial.QueueWaitNanos) / 1e6 / float64(n)
+	}
 	end := pool.Stat()
 	r.SQL = queries.queries.Load() - q
 	r.Writes = writes.Load() - w
@@ -189,17 +227,34 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	r.Seconds = seconds
 	r.Postgres = after.version
 	r.Evidence = checkAuditEvidence(t, e, p, int64(r.Success+p.Workers))
+	// Count persisted omissions independently of process counters. Include warmups
+	// on both sides, just like the operation and payload integrity check.
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FILTER(WHERE payload_state='omitted_overload'), count(*) FILTER(WHERE payload_state IN ('captured','redacted')) FROM audit_events WHERE tool='answer'`).Scan(&r.PayloadsOmitted, &r.PayloadsCaptured); err != nil {
+		t.Fatal(err)
+	}
+	r.FullCapture = r.Evidence && r.PayloadsOmitted == 0
+	if r.PayloadsOmitted != final.PayloadsOmitted || (r.PayloadsOmitted > 0 && (mode != "relax" || os.Getenv("VMCP_AUDIT_ALLOW_OMISSIONS") != "1")) {
+		t.Errorf("unexpected omissions: persisted=%d queued=%d", r.PayloadsOmitted, final.PayloadsOmitted)
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("AUDIT_BASELINE %s", raw)
+	if os.Getenv("VMCP_AUDIT_LAYOUT") == "1" {
+		measureJournalLayout(t, e)
+	}
 	if r.Success == 0 || r.Failed+r.Dropped != 0 || r.Dispatches != int64(r.Success) || r.SQL <= 0 || r.WALBytes <= 0 || !r.Evidence {
 		t.Error("invalid baseline: inspect errors, drops, dispatches and audit evidence")
 	}
 }
 
 type auditMeasurement struct {
+	PayloadsOmitted, PayloadsCaptured                                          int64
+	FullCapture                                                                bool
+	AuditDropped                                                               int64
+	Mode                                                                       string
+	DrainMS, QueueMeanMS                                                       float64
 	Profile                                                                    auditProfile
 	Postgres                                                                   string
 	Seconds, Success, Failed, Dropped                                          int
@@ -277,7 +332,7 @@ func auditStorage(t *testing.T, e *env) storageSample {
 	err := e.pool.QueryRow(e.ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'0/0')::bigint,
  (SELECT sum(pg_table_size(rel)) FROM unnest($1::regclass[]) rel),
  (SELECT sum(pg_indexes_size(rel)) FROM unnest($1::regclass[]) rel),
- current_setting('server_version'),current_setting('fsync')::boolean`, []string{"audit_events", "audit_access_contexts", "audit_access_domains", "audit_payloads"}).Scan(&s.wal, &s.tables, &s.indexes, &s.version, &fsync)
+ current_setting('server_version'),current_setting('fsync')::boolean`, []string{"audit_events", "audit_access_domains", "audit_payloads"}).Scan(&s.wal, &s.tables, &s.indexes, &s.version, &fsync)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,14 +347,15 @@ func auditStorage(t *testing.T, e *env) storageSample {
 func checkAuditEvidence(t *testing.T, e *env, p auditProfile, calls int64) bool {
 	t.Helper()
 	var requests, bad int64
-	e.exec(t, "ANALYZE audit_events, audit_access_contexts, audit_payloads")
+	e.exec(t, "ANALYZE audit_events, audit_payloads")
 	err := e.pool.QueryRow(e.ctx, `WITH operations AS (
  SELECT e.request_id,e.operation_id,e.parent_operation_id,e.scope,
    count(*)=2 AND count(*) FILTER(WHERE stage='admission')=1
    AND count(*) FILTER(WHERE stage='outcome' AND status='ok')=1
    AND bool_and(c.event_id IS NOT NULL AND CASE WHEN $1
-     THEN coalesce(octet_length(p.ciphertext)>0,false)
-     ELSE p.event_id IS NULL END) AS valid
+     THEN (e.payload_state IN ('captured','redacted') AND coalesce(octet_length(p.ciphertext)>0,false))
+       OR (e.audit_mode='relax' AND e.payload_state='omitted_overload' AND e.payload_stored_bytes=0 AND p.event_id IS NULL)
+     ELSE p.event_id IS NULL AND e.payload_state<>'omitted_overload' END) AS valid
  FROM audit_events e LEFT JOIN audit_access_contexts c USING(event_id,tenant_id)
  LEFT JOIN audit_payloads p USING(event_id)
  WHERE e.tool='answer'

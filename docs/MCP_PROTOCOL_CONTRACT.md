@@ -1,6 +1,6 @@
 # MCP protocol contract
 
-vMCP uses **2025-06-18** by default. Starting with v2.3.0, set
+vMCP uses **2025-06-18** by default. Set
 `VMCP_MCP_20260728=1` on the control plane, every data-plane replica and
 Omni MCP to enable **2026-07-28** for synchronous tool discovery and invocation.
 
@@ -10,6 +10,32 @@ Omni MCP to enable **2026-07-28** for synchronous tool discovery and invocation.
 |---|---|
 | Client → Virtual or Omni | Legacy Streamable HTTP or opt-in modern requests |
 | vMCP → native upstream | Independent revision selection on Streamable HTTP. The legacy HTTP+SSE transport continues to use the legacy handshake. |
+
+## Send an opt-in tool request
+
+Use POST without a session ID. Mirror the revision in
+`MCP-Protocol-Version` and `params._meta`, and the method in `Mcp-Method`.
+For `tools/call`, also send `Mcp-Name` matching the exposed name. Supply client
+capabilities even when empty. For example, after enabling the revision, use
+`MCP-Protocol-Version: 2026-07-28` and `Mcp-Method: tools/list` with the
+usual authentication, JSON content type and accepted response types.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/list",
+  "params": {
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+    }
+  }
+}
+```
+
+Keep session clients on the default handshake when they need subscriptions,
+SSE replay or negotiated client features.
 
 ## Tool calls across revisions
 
@@ -85,11 +111,9 @@ claim that every MCP client, optional feature combination or deployment failure 
 been certified. The [manual stack](../benchmark/README.md) exercises curated catalogs,
 progress, subscriptions and cross-node sessions with synthetic upstreams.
 
-Use the coordinated migration command/job before replacing planes. Session lifecycle,
-owner and delivery migrations require the documented cutover; legacy sessions may
-need a fresh handshake. Review [authorization upgrades](AUTHORIZATION_CONSISTENCY.md),
-[audit rollout](AUDIT_DURABILITY.md) and [production deployment](PRODUCTION_DEPLOYMENT.md)
-before upgrades or rollback; do not assume mixed-version session compatibility.
+Drain session traffic before changing protocol settings. Reinitialize clients
+after cutover. Follow the [fresh installation boundary](Deployment.md#v3-installation-boundary)
+when moving from v2. An older MCP wire revision does not require a v2 database.
 
 Specification references: [June lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle),
 [June transports](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).

@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"testing"
+	"time"
+
+	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/testdb"
-	"testing"
-	"time"
 )
 
 func TestDeliveryBackpressureReservesTerminalAndExpiresReplay(t *testing.T) {
@@ -52,7 +55,7 @@ func TestDeliveryBackpressureReservesTerminalAndExpiresReplay(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE mcp_streams SET expires_at=now()-interval '1 second' WHERE id=$1`, op.Stream); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Resume(ctx, "s", event); err == nil {
+	if _, _, _, err := s.Resume(ctx, "s", event); err == nil {
 		t.Fatal("expired replay accepted")
 	}
 	if err := s.Purge(ctx); err != nil {
@@ -101,10 +104,10 @@ func TestDurableRoutingFencingReplayAndIsolation(t *testing.T) {
 	if err != nil || len(events) != 1 {
 		t.Fatalf("events %v %v", events, err)
 	}
-	if _, _, err := s.Resume(ctx, "b", events[0].ID); err == nil {
+	if _, _, _, err := s.Resume(ctx, "b", events[0].ID); err == nil {
 		t.Fatal("cross-session replay")
 	}
-	stream, seq, err := s.Resume(ctx, "a", events[0].ID)
+	stream, seq, _, err := s.Resume(ctx, "a", events[0].ID)
 	if err != nil || stream != op.Stream || seq != events[0].Seq {
 		t.Fatal("resume cursor lost scope")
 	}
@@ -169,12 +172,17 @@ func TestListChangePublicationDeduplicatesAndWakes(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('s','v','','2025-06-18')`); err != nil {
 		t.Fatal(err)
 	}
+	s.ObserveCatalog(&config.Snapshot{Revision: 10, VirtualServers: map[string]config.VirtualServer{"v": {Slug: "v"}}})
+	if err := s.publish(ctx); err != nil {
+		t.Fatal(err)
+	}
 	stream, err := s.GetStream(ctx, "s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := s.PublishListChanged(ctx, 10); err != nil {
+		s.ObserveCatalog(&config.Snapshot{Revision: 10, VirtualServers: map[string]config.VirtualServer{"v": {Slug: "v"}}})
+		if err := s.publish(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,7 +196,8 @@ func TestListChangePublicationDeduplicatesAndWakes(t *testing.T) {
 	}
 	wake, unsubscribe := s.Subscribe("s")
 	defer unsubscribe()
-	if err := s.PublishListChanged(ctx, 11); err != nil {
+	s.ObserveCatalog(&config.Snapshot{Revision: 10, VirtualServers: map[string]config.VirtualServer{"v": {Slug: "v", Tools: []config.VirtualTool{{Tool: mcp.Tool{Name: "ready"}}}}}})
+	if err := s.publish(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {

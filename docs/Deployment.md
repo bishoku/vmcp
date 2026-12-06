@@ -1,21 +1,26 @@
 # Installation options
 
+[Moving from v2](#v3-installation-boundary) · [Local Docker](#local-docker-installation) · [Production checks](#minimum-production-checklist) · [Scaling](#scaling-out) · [Backups](#backups-and-portability)
+
+> **Installing v3?** Start with a separate empty database. Read the [cutover steps](#v3-installation-boundary) before running any installer.
+
 | Your goal | Recommended path |
 |---|---|
 | Explore the UI with sample servers | [Getting started](Getting-Started.md) |
 | Run core services with your own HTTP upstream | Local Docker installation below |
 | Try Kubernetes with bundled dependencies | [Kubernetes quickstart](HELM_QUICKSTART.md) |
+| Deploy with Argo CD | [Kustomize installation](Kustomize-Installation.md) |
 | Install a versioned packaged chart and images | [Release installation](Release-Installation.md) |
 | Integrate with OpenShift AI MCP Gateway | [OpenShift AI integration](OpenShift-AI-Integration.md) |
 | Operate a production environment | [Production deployment](PRODUCTION_DEPLOYMENT.md) |
 
 ## Local Docker installation
 
-Requires Git and Docker with Compose; the images build from source. From a clone:
+Use Docker with Compose in the checkout that matches these instructions.
+The images build from source. Restrict access to the published ports before
+starting the stack. The development credentials and encryption key are public. Run these commands from the repository root.
 
 ```sh
-git clone https://github.com/bishoku/vmcp.git
-cd vmcp
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml ps
 ```
@@ -73,6 +78,11 @@ docker compose -f deploy/docker-compose.yml --profile redis up -d
 
 ## V3 installation boundary
 
+Both planes now default to asynchronous `relax` audit. Configure `strict`
+explicitly if dispatch must wait for durable admission or configuration
+changes must commit with their audit records. Stored audit policy takes
+precedence over the deployment setting. See [Audit durability](AUDIT_DURABILITY.md).
+
 V3 starts a new installation. There is no automatic upgrade, import or downgrade
 between v2 and v3. Never reuse a v2 database, Compose volume or bundled Helm
 PostgreSQL volume. Changing only the schema or search path is insufficient.
@@ -96,6 +106,12 @@ PostgreSQL volume. Changing only the schema or search path is insufficient.
    databases and reconcile actions already dispatched. Switching traffic
    cannot undo external side effects.
 
+For pre-release v3 installations, start with a fresh database as well.
+Several development schemas report revision 1. Some have incompatible
+baseline markers and others lack indexes used for audit reads even when
+the marker matches. Preserve old evidence with its matching binaries.
+Never edit the marker to force compatibility.
+
 The installer serializes concurrent starts and commits the schema, defaults
 and independent v3 revision together. Repeating it on a current v3 database
 preserves existing records. Subsequent updates use only the v3 revision sequence.
@@ -114,10 +130,8 @@ acceptance gates, not guarantees supplied by the chart.
 Besides database backups, `GET /api/v1/export` produces a declarative document (upstreams and virtual servers; no secrets)
 that `POST /api/v1/apply` can load into another environment ([REST API and GitOps](REST-API.md)).
 
-## Historical pre-v3 session schema upgrade
-
-Drain old data-plane nodes before migration 17, replace every data-plane binary, and have clients initialize new sessions before restoring traffic. Legacy sessions lack a trustworthy subject binding and are rejected. Mixed versions and rollback need coordinated handling; see [Authorization and session consistency](AUTHORIZATION_CONSISTENCY.md#upgrade-and-rollback).
-
-## Legacy audit schema upgrade
-
-Apply schema 18 before starting the new data plane. Drain and replace all legacy writers before claiming strict coverage. Strict tool admission requires durable PostgreSQL storage; failures return 503. Archive audit rows and exporter checkpoints before rollback, which removes lifecycle metadata and started rows. See [Audit durability](AUDIT_DURABILITY.md#retention-export-and-rollout).
+Composite upstreams are excluded from declarative export and prune. Keep the
+reviewed packages and bindings separately. Provision providers, upload packages,
+restore bindings and then import dependent virtual servers. Verify the selected
+digests and permissions. Export does not replace a database and key backup.
+See [Composite REST publication](REST-API.md#composite-rest-publication).

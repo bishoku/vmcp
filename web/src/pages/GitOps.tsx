@@ -124,7 +124,7 @@ export default function GitOps() {
       <section aria-label="Configuration as code" className="layout-stack">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="section-title">Configuration as code</h2>
+            <h1 className="page-title">Configuration as code</h1>
             <p className="section-description mt-1 text-sm text-ink-muted">
               Export saved configuration or review a proposed import before applying it.
             </p>

@@ -16,6 +16,7 @@
 {{- end }}
 {{- if eq $c "control-plane" }}
 {{ include "vmcp.secretEnv" (dict "root" $r "id" "admin-token" "source" $v.credentials.adminToken "env" "VMCP_ADMIN_TOKEN") }}
+- {name: VMCP_AUDIT_MODE, value: {{ $v.runtime.auditMode | quote }}}
 - {name: VMCP_CP_ADDR, value: ":8081"}
 - {name: VMCP_AUDIT_RETENTION_DAYS, value: {{ $v.runtime.auditRetentionDays | quote }}}
 {{- with $v.runtime.oidc }}
@@ -36,6 +37,15 @@
 {{- end }}
 {{- if eq $c "data-plane" }}
 - {name: VMCP_DP_ADDR, value: ":8080"}
+{{- $pool := $v.runtime.composite }}
+{{- $legacy := or (hasKey $cfg.env "VMCP_COMPOSITE_MEMORY_MIB") (hasKey $cfg.env "VMCP_COMPOSITE_MIN_IDLE") (hasKey $cfg.secretEnv "VMCP_COMPOSITE_MEMORY_MIB") (hasKey $cfg.secretEnv "VMCP_COMPOSITE_MIN_IDLE") }}
+{{- if $legacy }}
+{{- if or $pool.memoryMiB $pool.minIdle }}{{ fail "Use runtime.composite or legacy composite environment variables, never both" }}{{ end }}
+{{- else }}
+{{- if and $pool.minIdle (not $pool.memoryMiB) }}{{ fail "runtime.composite.minIdle requires positive memoryMiB" }}{{ end }}
+- {name: VMCP_COMPOSITE_MEMORY_MIB, value: {{ int64 $pool.memoryMiB | quote }}}
+- {name: VMCP_COMPOSITE_MIN_IDLE, value: {{ int64 $pool.minIdle | quote }}}
+{{- end }}
 - {name: VMCP_NODE_ID, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
 - {name: VMCP_AUDIT_MODE, value: {{ $v.runtime.auditMode | quote }}}
 - {name: VMCP_AUTH_MAX_STALE, value: {{ $v.runtime.authorizationMaxStale | quote }}}

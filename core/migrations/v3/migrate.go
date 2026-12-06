@@ -12,6 +12,8 @@ import (
 )
 
 // Safe to show even when other database errors may include connection details.
+var ErrBaseline = errors.New("incompatible pre-release v3 database. Preserve it and install this build in a separate empty database")
+
 var ErrOccupied = errors.New("vMCP v3 requires a fresh database. It cannot be installed over v2. Create a separate empty database and point VMCP_DATABASE_URL to it. Keep the existing database unchanged")
 
 type reader interface {
@@ -38,9 +40,12 @@ func current(ctx context.Context, q reader) (int, error) {
 	if !marked {
 		return 0, nil
 	}
-	var major, version int
-	if err := q.QueryRow(ctx, "SELECT major,version FROM vmcp_schema WHERE singleton").Scan(&major, &version); err != nil {
+	var major, version, baseline int
+	if err := q.QueryRow(ctx, "SELECT major,version,coalesce((to_jsonb(s)->>'baseline')::int,0) FROM vmcp_schema s WHERE singleton").Scan(&major, &version, &baseline); err != nil {
 		return 0, fmt.Errorf("invalid vMCP schema marker: %w", err)
+	}
+	if baseline != 9 {
+		return 0, ErrBaseline
 	}
 	if major != 3 || version < 1 {
 		return 0, fmt.Errorf("unsupported vMCP schema %d.%d", major, version)

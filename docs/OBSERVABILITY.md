@@ -1,5 +1,7 @@
 # Operations and measured baseline
 
+[OpenTelemetry](#opentelemetry) · [WASM pools](#embedded-wasm-pools) · [Database and quotas](#database-and-quota-budgets) · [Maintenance](#background-maintenance-metrics) · [Readiness](#readiness-hardening-signals)
+
 Control-plane, data-plane and omni-mcp serve Prometheus text at `/metrics`. Restrict this endpoint to the
 monitoring network. HTTP histogram labels are one of `api`, `mcp`, `probe` or
 `other`; paths, query parameters, methods supplied by callers,
@@ -9,9 +11,15 @@ MCP calls; `streams_active` reports downstream SSE streams. Data-plane
 metrics include sessions, snapshot confirmation age/revision and last refresh
 latency, listener reconnects, aggregate breaker states, pool acquisition counts,
 cumulative wait time, audit failures/loss/queue and durable incomplete age.
-Each plane samples audit backlog on startup and every 30 seconds with a one-second query timeout. Prometheus scrapes and OTLP exports read the same snapshot. The two audit backlog gauges are absent until the first success and after a failed refresh. The separate HTTPS audit
-exporter logs delivery-state counts each minute; Prometheus export-lag/dead-letter
-metrics remain on the production roadmap. See [audit operations](AUDIT_OPERATIONS.md).
+Each plane samples the exact incomplete-operation count at startup. After
+each attempt it waits 30 times the query duration, bounded to 30–120 seconds.
+The query timeout is five seconds. Prometheus and OTLP read the same in-memory
+sample. A failed refresh removes both backlog gauges. Monitor the last successful
+sample timestamp and failure counter alongside backlog age.
+
+Exporters log receipt counts once a minute. Set `VMCP_AUDIT_EXPORT_METRICS_ADDR`
+on a private listener to expose receipt counts, oldest undelivered age and sample
+availability. See [audit operations](AUDIT_OPERATIONS.md).
 
 Import [the Grafana dashboard](../deploy/observability/dashboard.json) and load
 [Prometheus rules](../deploy/observability/alerts.yml). Change the stale-age alert
@@ -106,6 +114,75 @@ Bounded asynchronous log and trace batches can drop telemetry during
 outages. Collector availability is independent of readiness and durable audit.
 Each process allows up to three seconds for telemetry shutdown.
 
+For each gateway, compare `vmcp_snapshot_observed_revision` with
+`vmcp_snapshot_revision`. A persistent positive difference means the gateway
+has seen a newer revision than it has loaded. Check `vmcp_composite_pending_snapshot`
+and the local ready endpoint. Also compare revisions across replicas and watch
+`vmcp_snapshot_age_seconds`. A disconnected replica can have equal local
+revision gauges while other replicas have advanced. These observations use
+the existing in-memory snapshot.
+
+## Embedded WASM pools
+
+The [embedded gateway](composite-embedded.md) exports these series when its
+WASM memory budget is enabled. Create one budget per gateway after telemetry startup,
+close its pools and then close the budget before SDK shutdown. The
+`vmcp/wasm` meter uses the application provider, private Prometheus reader and
+configured OTLP exporter. Collection reads local memory and never queries SQL.
+
+All names below start with `vmcp_wasm_`. Plugin series use the host package
+record ID (`plugin_id`) and version (`plugin_version`). Independent security
+pools for one record contribute to the same series. A surplus in one pool
+cannot hide another pool's deficit. Closing the last pool removes that
+version's observations. A later activation starts fresh counters.
+
+| Metric suffix | Meaning |
+|---|---|
+| `budget_bytes`, `reserved_bytes`, `warm_target_bytes` | Pod linear memory limit, current reservations and sum of minIdle times each instance ceiling. The target is already accounted for when warm instances exist |
+| `plugin_active`, `plugin_idle`, `plugin_creating` | Non-idle live instances including reset or disposal, ready idle instances and ongoing initialization |
+| `plugin_draining_pools` | Retired pools awaiting cleanup by plugin version. Compare with active instances and reserved bytes during a switch. The series disappears after the last pool for that version closes |
+| `plugin_min_idle`, `plugin_idle_deficit` | Target and missing warm instances across scopes |
+| `plugin_reserved_bytes` | Sum of instance ceilings including initialization |
+| `plugin_linear_bytes`, `plugin_idle_bytes`, `plugin_largest_bytes` | Last observed linear memory across instances, idle subset and largest individual size. Samples at creation and return can lag growth during a call |
+| `plugin_events_total` | Bounded `event` values include created, reused, init_failed, reset_failed, rejected, refill_blocked, expired, oversized, call_failed and reclaimed. Reclaimed counts surplus closed in the donor pool |
+| `failures_total` | Pod failures by `reason` for invalid reset export, failed preparation probe or failed return reset. Remains visible when a failed pool disappears |
+| `checkout_seconds`, `reset_seconds` | Pod histograms. Checkout includes cold creation and pressure handling. Reset includes disposable preparation probes |
+| `prepare_seconds` | One sample per embedded pool preparation attempt. Includes artifact reads and compilation on cache misses, initialization and the reset probe. Asynchronous warm refill runs separately. |
+| `invoke_seconds` | One sample per embedded invocation, from input checks through checkout, guest execution, host callbacks, output validation and instance return. Gateway work outside the embedded runtime is excluded. |
+| `rest_wait_seconds` | One sample per invocation, including zero when no REST batch ran. Sums elapsed time inside synchronous host callbacks, including policy checks, scheduling and response projection. A parallel batch contributes its wall time once. |
+
+The three duration histograms use seconds and the bounded pod-level label
+`outcome` (`success` or `error` at the measured boundary). They use the existing
+OpenTelemetry provider and issue no database queries. Keeping plugin names,
+versions and request data out of synchronous histograms avoids retaining
+series for retired packages. The plugin memory and lifecycle observations
+above still identify individual versions.
+
+For the share of successful embedded execution time spent waiting on REST,
+divide the rate of `vmcp_wasm_rest_wait_seconds_sum` by the rate of
+`vmcp_wasm_invoke_seconds_sum` over the same interval and pod, filtering
+both to successful calls. Only interpret the ratio when the denominator is
+positive. Subtracting independently calculated percentiles is misleading.
+
+Compare reservations with pod working set, RSS, Go heap, GC and throttling.
+Compiled code, host buffers and allocator overhead fall outside the linear
+memory budget. Physical memory can remain resident after a reservation ends.
+
+Example PromQL for a persistent warm deficit and recent capacity rejections,
+using the pod labels supplied by your scraper.
+
+```promql
+min_over_time(vmcp_wasm_plugin_idle_deficit[5m]) > 0
+rate(vmcp_wasm_plugin_events_total{event="rejected"}[5m])
+vmcp_wasm_reserved_bytes / vmcp_wasm_budget_bytes
+```
+
+If the warm target alone nearly consumes the budget on idle pods, tune minIdle
+or increase per-pod memory and its budget together. Adding replicas duplicates
+the same warm target. If rejection and checkout latency rise with active traffic,
+check upstream latency and quotas before scaling out. During rollout, leave
+headroom for a new revision's disposable probe as well as old active calls.
+
 ## Database and quota budgets
 
 `VMCP_DB_MAX_CONNS=16`, `VMCP_DB_MIN_CONNS=2`, and
@@ -131,8 +208,9 @@ continues, and stale authorization fails closed. Data-plane readiness checks
 snapshot freshness, writable-primary database availability and draining state.
 Strict quota mode additionally checks Redis on readiness, so recovery does not
 depend on receiving requests while unready. Liveness stays dependency independent.
-A database role losing INSERT permission is enforced by durable admission even
-if the writable-primary readiness probe succeeds.
+A writable-primary probe can succeed after the writer loses INSERT permission.
+Strict admission then blocks protected dispatch. Relax can lose evidence, so
+alert on write failures and dropped records independently of readiness.
 
 With Redis, `VMCP_REDIS_FAILURE_POLICY=local` (default) falls back to per-node
 buckets. `strict` denies configured quotas during Redis failure and marks the

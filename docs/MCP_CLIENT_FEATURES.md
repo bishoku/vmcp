@@ -1,6 +1,6 @@
 # Negotiated client features
 
-The gateway's supported protocol revision is **2025-06-18**. Client requests
+These negotiated features apply to **2025-06-18** sessions. See the [revision matrix](MCP_PROTOCOL_CONTRACT.md). Client requests
 are routed inside admitted tool/resource/prompt operations;
 it does not advertise later revisions or URL elicitation.
 
@@ -15,7 +15,7 @@ it does not advertise later revisions or URL elicitation.
 | completion/complete | selected prompt/template | Upstream completion capability | Curated catalog routing |
 
 Implementation: `config/client_features.go`, `virtual/client_features.go`,
-`virtual/roots.go`, `virtual/streams.go` and `upstream/duplex.go`. Migration 21
+`virtual/roots.go`, `virtual/streams.go` and `upstream/duplex.go`. PostgreSQL
 stores virtual-server permissions, shared logging thresholds, root-change
 revisions and rich tool definitions. The management editor and API/GitOps
 include the permission block. All three permissions default to false:

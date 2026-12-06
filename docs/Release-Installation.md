@@ -4,6 +4,8 @@
 > the v2 to v3 boundary. Preserve v2 data, volumes and keys separately.
 > Follow the [v3 installation instructions](Deployment.md#v3-installation-boundary).
 
+[Download](#download-a-version) · [Configure](#prepare-configuration) · [Install](#install) · [Verify signatures](#verify-image-signatures) · [Recover](#upgrade-and-recover)
+
 Use a published release to install versioned container images and a packaged Helm
 chart without building vMCP. You do not need Docker Hub publishing credentials,
 GitHub Actions access or a repository publishing token.
@@ -23,6 +25,7 @@ Download these assets from the same release:
 - `vmcp-<chart-version>.tgz`: packaged chart, including locked dependencies.
 - `helm-images.yaml`: digest-pinned application image references.
 - `images.json`: application version and image inventory.
+- `images.sigstore.json`: Cosign signature bundle for the v3 inventory.
 - `SHA256SUMS`: checksums for the release assets.
 
 The application tag and chart version are independent. Use the archive name from
@@ -87,14 +90,24 @@ running Helm. From the downloaded release directory, with `jq` available:
 
 ```bash
 set -euo pipefail
-version=$(jq -r '.version' images.json)
+# Set this independently to the release you intend to install.
+version=v3.0.0
+identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
+cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json
+jq -e --arg version "$version" '.version == $version and (.images | length == 10)' images.json >/dev/null
 jq -r '.images[] | .image + "@" + .digest' images.json | while IFS= read -r image; do
   cosign verify \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity "https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version" \
+    --certificate-identity "$identity" \
     "$image" || exit 1
 done
 ```
+
+The inventory signature covers the exact bytes of `images.json`. Compare
+the image references in your rendered manifests with those verified digests.
+The chart, overlays and checksum list are separate files. Older releases
+may lack the inventory bundle. Follow their matching release instructions.
 
 Require the expected repository, workflow and version identity; a signature from
 an arbitrary signer is insufficient. A missing signature or verification failure
@@ -102,25 +115,9 @@ must stop installation. The chart itself does not install an admission controlle
 or enforce signatures inside the cluster; organizations can additionally enforce
 this identity with their existing image admission policy.
 
-## v2 authorization transition
+## V3 configuration
 
-v2.0.0 requires explicit control-plane permissions and new browser sign-in.
-Before upgrading a v1 installation, follow the [v2 release migration checklist](../release-notes/v2.0.0.md#installation-and-upgrade), including migrations 36–42,
-bootstrap recovery, role assignments and the tested database restore plan.
-Do not assume coarse roles or a mixed-version rolling deployment remain compatible.
-
-## v2.0.1 invocation security transition
-
-Upgrading from v2.0.0 adds migrations 43–44. The removed `VMCP_APPROVAL_URL`
-setting prevents data-plane startup; removing it alone does not recreate approval
-protection. Follow the [v2.0.1 upgrade checklist](../release-notes/v2.0.1.md#upgrade-from-v200)
-to configure replacement policies before reopening protected traffic. Custom roles
-need explicit invocation-security permissions. The source-built security demo is
-separate from the packaged production release.
-
-## v2.1.0 upstream-owned invocation security
-
-Migration 45 adds upstream policy revisions and scoped read/manage permissions.
-Existing verification and approval services are preserved as shared services.
-Review the [v2.1.0 upgrade checklist](../release-notes/v2.1.0.md#upgrade-from-v201)
-before assigning the new permissions to upstream owner teams.
+Use the [fresh installation procedure](Deployment.md#v3-installation-boundary).
+Recreate permissions and invocation policies before opening traffic. See the
+[embedded gateway guide](composite-embedded.md) to opt into Composite REST.
+Earlier version-specific upgrade instructions remain in their release notes.

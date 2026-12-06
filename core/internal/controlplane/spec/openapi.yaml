@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: vMCP Control Plane API
-  version: 2.4.9
+  version: 3.0.0
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -471,6 +471,260 @@ paths:
               schema: { $ref: '#/components/schemas/AuditPreview' }
         "403": { $ref: '#/components/responses/Forbidden' }
         "409": { $ref: '#/components/responses/Conflict' }
+  /api/v1/composite-options:
+    get:
+      operationId: newCompositeOptions
+      summary: List selectable packages before creating a composite upstream
+      parameters:
+        - { name: ownerTeam, in: query, schema: { type: string }, description: Omit for an unowned upstream. }
+        - { name: targets, in: query, schema: { type: boolean, default: false }, description: Include eligible REST operations for this owner. }
+      responses:
+        "200":
+          description: Enabled versions available to the proposed owner.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginOptions" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/composite-upstreams:
+    post:
+      operationId: createCompositeUpstream
+      summary: Save a disabled composite REST draft and pin its dependency contracts
+      description: Requires upstream create, connection update and REST management rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide REST management rights. No tool is published.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompositeDefinition" }
+      responses:
+        "201": { $ref: "#/components/responses/CompositeDraft" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /api/v1/composite-upstreams/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      operationId: getCompositeUpstream
+      summary: Read saved mappings for an existing draft
+      description: Requires read and connection update rights on the draft and read and catalog access to every target. A saved mapping does not imply current eligibility.
+      responses:
+        "200": { $ref: "#/components/responses/CompositeDraft" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: replaceCompositeUpstream
+      summary: Replace the complete definition and revalidate every selected tool
+      description: Keep the same slug and owner. Send the definition object from GET with any edits. Omitted tools are removed. Activation is preserved. Changing the package or pinned dependencies revokes affected pending and approved grants. Delete through the ordinary upstream endpoint.
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompositeDefinition" }
+      responses:
+        "200": { $ref: "#/components/responses/CompositeDraft" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { description: An explicit If-Match version is required. }
+  /api/v1/upstreams/{slug}/rest-quota:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      operationId: getRESTQuota
+      summary: Read the shared quota of a REST upstream
+      description: Requires upstream read access. Direct REST calls and composite steps consume the same quota.
+      responses:
+        "200": { $ref: "#/components/responses/RESTQuota" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: saveRESTQuota
+      summary: Set limits shared by all calls to this REST upstream
+      description: Requires upstream read and REST management rights. Changes take effect on snapshot refresh.
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RESTQuotaInput" }
+      responses:
+        "200": { $ref: "#/components/responses/RESTQuota" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { description: An explicit quota revision is required. }
+  /api/v1/upstreams/{slug}/plugin-options:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      operationId: listUpstreamPluginOptions
+      parameters:
+        - { name: targets, in: query, schema: { type: boolean, default: false }, description: Include eligible REST operations for this owner. }
+      summary: List eligible plugin versions and their tools for an existing upstream
+      description: Requires upstream read and connection update permissions. Selection grants no provider access.
+      responses:
+        "200":
+          description: Enabled tenant versions and matching owner team versions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginOptions" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/plugins:
+    get:
+      operationId: listPlugins
+      summary: List plugin versions and suggested execution settings
+      description: Platform administrators only. Returns metadata without package bytes.
+      responses:
+        "200":
+          description: Tenant catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, defaults, uses]
+                properties:
+                  uses:
+                    type: array
+                    description: Saved consumers, including disabled upstreams. Server and exposed alias appear for each selection.
+                    items:
+                      type: object
+                      required: [pluginId, upstream, tool, enabled]
+                      properties:
+                        pluginId: { type: string, format: uuid }
+                        upstream: { type: string }
+                        tool: { type: string }
+                        enabled: { type: boolean, description: Composite upstream activation requested. }
+                        server: { type: string }
+                        exposed: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/PluginVersion" } }
+                  defaults: { $ref: "#/components/schemas/PluginSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: uploadPlugin
+      summary: Register a scoped plugin version
+      description: Platform administrators only. Upload a checked c1 package with vmcp_reset() i32 along with a JSON metadata part. The repository URL is an operator declaration. The server does not fetch it. ABI validation does not establish provenance or publish a tool.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [metadata, package]
+              properties:
+                metadata:
+                  type: object
+                  additionalProperties: false
+                  required: [repository, scope]
+                  properties:
+                    repository: { type: string, format: uri, maxLength: 2048, description: HTTPS repository URL without credentials, query or fragment. }
+                    scope: { type: string, enum: [tenant, team] }
+                    team: { type: string, description: Team slug required only for team scope. }
+                    settings: { $ref: "#/components/schemas/PluginSettings" }
+                package: { type: string, format: binary, description: Original .vmcp file up to 16 MiB. }
+            encoding:
+              metadata: { contentType: application/json }
+              package: { contentType: application/octet-stream }
+      responses:
+        "201":
+          description: Registered and enabled
+          headers:
+            ETag: { schema: { type: string } }
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: Name and version already registered in this scope }
+        "422": { description: Invalid package, scope or settings }
+        "429": { description: Another upload is being validated }
+  /api/v1/plugins/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getPlugin
+      summary: Read plugin metadata as a platform administrator
+      responses:
+        "200":
+          description: Registered version
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown plugin version }
+    put:
+      operationId: updatePlugin
+      summary: Replace scope, enabled state and desired execution settings
+      description: Platform administrators only. Package bytes and repository are immutable. Settings revision identifies desired configuration and does not confirm activation on each gateway.
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PluginConfiguration" }
+      responses:
+        "200":
+          description: Updated metadata
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PluginVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown plugin version }
+        "409": { description: Scope collision }
+        "412": { description: Stale revision }
+        "422": { description: Invalid scope or settings }
+        "428": { description: Explicit If-Match required }
+  /api/v1/plugins/{id}/changes:
+    get:
+      operationId: listPluginChanges
+      summary: Read plugin configuration history as a platform administrator
+      description: Up to 50 changes in descending revision order. Pass the oldest returned revision as before to continue. Team IDs preserve ownership identity across renames.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: before, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Configuration history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        revision: { type: integer }
+                        changedAt: { type: string, format: date-time }
+                        actor: { $ref: "#/components/schemas/PluginVersion/properties/uploadedBy" }
+                        configuration:
+                          type: object
+                          properties:
+                            teamId: { type: string, format: uuid }
+                            scope: { type: string, enum: [tenant, team] }
+                            enabled: { type: boolean }
+                            settingsRevision: { type: integer }
+                            settings: { $ref: "#/components/schemas/PluginSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown plugin version }
+        "422": { description: Invalid revision cursor }
   /api/v1/admission-settings:
     get:
       operationId: getAdmissionSettings
@@ -1021,6 +1275,8 @@ paths:
       description: |
         Only the given fields change. Within `headers`, a `null` value deletes that single header,
         so one secret can be rotated without resending the others.
+        Composite REST accepts only `enabled`. Enabling requests publication through the
+        selected virtual servers. Discovery requires valid bindings and a prepared plugin on the serving gateway.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
@@ -3221,6 +3477,70 @@ components:
       schema: { type: integer, format: int64 }
 
   responses:
+    RESTQuota:
+      description: Current limits with their own revision and provider identity.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [upstreamId, revision, concurrent, perMinute]
+            properties:
+              upstreamId: { type: string, format: uuid }
+              revision: { type: integer, format: int64 }
+              uses:
+                type: array
+                description: Visible composite mappings that depend on this provider.
+                items:
+                  type: object
+                  required: [upstream, tool, operation]
+                  properties:
+                    upstream: { type: string }
+                    tool: { type: string }
+                    operation: { type: string }
+              concurrent: { $ref: "#/components/schemas/RESTQuotaInput/properties/concurrent" }
+              perMinute: { $ref: "#/components/schemas/RESTQuotaInput/properties/perMinute" }
+    CompositeDraft:
+      description: Saved composite upstream with configuration diagnostics. Gateway readiness is independent.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [definition, version, sha256, needsReview, enabled, pluginEligible, pluginName, pluginVersion]
+            properties:
+              enabled: { type: boolean, description: Publication requested by the operator. }
+              pluginEligible: { type: boolean }
+              pluginName: { type: string }
+              pluginVersion: { type: string }
+              issues:
+                type: array
+                items:
+                  type: object
+                  required: [tool, dependency, reason]
+                  properties:
+                    tool: { type: string }
+                    dependency: { type: string }
+                    reason: { type: string }
+              selections:
+                type: array
+                description: Selections on readable virtual servers. Status describes configuration only.
+                items:
+                  type: object
+                  required: [tool, server, exposed, status]
+                  properties:
+                    tool: { type: string }
+                    server: { type: string }
+                    exposed: { type: string }
+                    status: { type: string }
+              needsReview:
+                type: boolean
+                description: Package eligibility, ownership, provider revisions or operation contracts have changed. The ETag tracks edits to the definition only.
+              definition: { $ref: "#/components/schemas/CompositeDefinition" }
+              version: { type: integer, format: int64 }
+              sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
     AuditUnavailable:
       description: Audit admission or outcome persistence failed. An already admitted operation may have completed; reconcile using X-Request-Id before retrying a non-idempotent action.
       content:
@@ -3365,7 +3685,7 @@ components:
           description: Operator-controlled transport replay. Absent inherits the upstream setting, default never. Tool override is explicit; upstream annotations never authorize retry. Only MCP calls without approval or caller-context verification are eligible.
         readOnly:
           type: boolean
-          description: Operator classification for read-only tool filters, independent of retry. Absent inherits the upstream setting, default false. Does not prevent an upstream from writing; constrain its credentials.
+          description: Operator classification for read-only tool filters, independent of retry. Tool overrides upstream. If both are absent, use the saved REST operation flag or default to false for other tools. Does not prevent an upstream from writing; constrain its credentials.
         identity:
           type: object
           required: [source]
@@ -4065,6 +4385,142 @@ components:
           maxLength: 500
           description: Go RE2 expression; must not match empty strings. Matches are
             replaced with [REDACTED].
+    PluginSettings:
+      type: object
+      additionalProperties: false
+      required: [memoryMiB, calls, parallel, timeoutMs, bytes, pool]
+      properties:
+        memoryMiB: { type: integer, minimum: 1, maximum: 256 }
+        calls: { type: integer, minimum: 1, maximum: 64 }
+        parallel: { type: integer, minimum: 1, maximum: 64, description: Cannot exceed calls. }
+        timeoutMs: { type: integer, minimum: 1, maximum: 60000 }
+        bytes: { type: integer, minimum: 1, maximum: 16777216 }
+        pool:
+          type: object
+          description: Dynamic instance pool per gateway and security scope. Idle timeout cannot exceed lifetime.
+          additionalProperties: false
+          required: [idleSeconds, lifetimeSeconds, uses]
+          properties:
+            minIdle: { type: integer, minimum: 0, maximum: 4096, description: Omit to inherit VMCP_COMPOSITE_MIN_IDLE. Explicit zero disables warmup. }
+            retainMiB: { type: integer, minimum: 0, maximum: 256, default: 0, description: Discard larger instances after use. Zero follows memoryMiB. }
+            idleSeconds: { type: integer, minimum: 1, maximum: 9223372036, default: 60 }
+            lifetimeSeconds: { type: integer, minimum: 1, maximum: 9223372036, default: 1800 }
+            uses: { type: integer, minimum: 1, maximum: 9007199254740991, default: 10000 }
+    PluginConfiguration:
+      type: object
+      additionalProperties: false
+      required: [scope, enabled, settings]
+      properties:
+        scope: { type: string, enum: [tenant, team] }
+        team: { type: string, description: Team slug required only for team scope. }
+        enabled: { type: boolean }
+        settings: { $ref: "#/components/schemas/PluginSettings" }
+    PluginOptions:
+      type: object
+      required: [items]
+      properties:
+        targets:
+          type: array
+          description: Returned on request. Only readable, in-scope providers with eligible operations appear. Save rechecks authorization and contracts.
+          items:
+            type: object
+            required: [upstream, operations]
+            properties:
+              upstream: { type: string }
+              operations: { type: array, items: { type: string } }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, version, sha256, tools]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              version: { type: string }
+              sha256: { type: string }
+              tools: { $ref: "#/components/schemas/PluginVersion/properties/tools" }
+    RESTQuotaInput:
+      type: object
+      additionalProperties: false
+      required: [upstreamId, concurrent, perMinute]
+      properties:
+        upstreamId: { type: string, format: uuid }
+        concurrent: { type: integer, minimum: 0, maximum: 4096, default: 0, description: Maximum active calls per pod. Zero disables this limit. }
+        perMinute: { type: integer, minimum: 0, maximum: 1000000, default: 0, description: Token bucket capacity and refill per minute. Shared across pods with Redis. Zero disables this limit. }
+    CompositeDefinition:
+      type: object
+      additionalProperties: false
+      required: [slug, name, pluginId, tools]
+      properties:
+        slug: { $ref: "#/components/schemas/Slug" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 1000 }
+        ownerTeam: { type: string }
+        pluginId: { type: string, format: uuid }
+        tools:
+          type: array
+          minItems: 1
+          description: Select each tool at most once. Map every declared dependency exactly once.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, bindings]
+            properties:
+              name: { type: string }
+              bindings:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [dependency, upstream, operation]
+                  properties:
+                    dependency: { type: string }
+                    upstream: { $ref: "#/components/schemas/Slug" }
+                    operation: { type: string, description: Original enabled read-only GET operation within the team or tenant scope. }
+    PluginVersion:
+      type: object
+      required: [id, name, version, repository, sha256, abi, dependencies, tools, bindingEligible, minPages, uploadedBy, uploadedAt, revision, settingsRevision, scope, enabled, settings]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        version: { type: string }
+        repository: { type: string, format: uri }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        abi: { type: string }
+        bindingEligible:
+          type: boolean
+          description: Enabled with named tools. Owner scope and provider authorization still apply.
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, dependencies, inputSchema, outputSchema]
+            properties:
+              name: { type: string }
+              description: { type: string }
+              dependencies: { type: array, items: { type: string } }
+              inputSchema: { type: object }
+              outputSchema: { type: object }
+        dependencies:
+          type: array
+          description: Informational union only. Bind dependencies separately for each tool.
+          items: { type: string }
+        sourceCheck: { type: string, description: Unsigned source check declaration. }
+        minPages: { type: integer }
+        uploadedBy:
+          type: object
+          properties:
+            kind: { type: string }
+            id: { type: string }
+            issuer: { type: string }
+        uploadedAt: { type: string, format: date-time }
+        revision: { type: integer }
+        settingsRevision: { type: integer }
+        scope: { type: string, enum: [tenant, team] }
+        team: { type: string }
+        enabled: { type: boolean }
+        settings: { $ref: "#/components/schemas/PluginSettings" }
     AdmissionSettings:
       type: object
       additionalProperties: false
@@ -4285,6 +4741,7 @@ components:
       properties:
         state:
           type: string
+          description: omitted_overload indicates intentional omission under queue pressure. Content is null.
         content: {}
     Slug:
       type: string
@@ -4652,7 +5109,9 @@ components:
           items:
             $ref: "#/components/schemas/UpstreamUrl"
         transport:
-          $ref: "#/components/schemas/Transport"
+          oneOf:
+            - $ref: "#/components/schemas/Transport"
+            - { const: none }
         enabled:
           type: boolean
         health:
@@ -4694,7 +5153,8 @@ components:
             - mcp
             - rest
             - local
-          description: Immutable upstream kind. Defaults to mcp on create; omission preserves existing kind on update.
+            - composite_rest
+          description: Composite definitions use the dedicated composite endpoints and have no transport.
         requestHeaderMappings:
           type: array
           maxItems: 16
@@ -5512,11 +5972,12 @@ components:
         process:
           type: object
           properties:
-            mode: { type: string, enum: [ strict, best_effort ] }
+            mode: { type: string, enum: [ strict, relax, best_effort ] }
             blockedAdmissions: { type: integer, format: int64 }
             failedWrites: { type: integer, format: int64 }
             deadLetters: { type: integer, format: int64, description: Process-local permanent write rejections; no durable dead-letter queue is implied. }
-            dropped: { type: integer, format: int64 }
+            dropped: { type: integer, format: int64, description: Whole events lost by this process. }
+            payloadsOmitted: { type: integer, format: int64, description: Events queued without content due to relax writer pressure. Persistence can still fail. }
             pending: { type: integer, format: int64 }
             oldestPendingAgeSeconds: { type: number }
         durable:
@@ -5567,6 +6028,7 @@ components:
           format: uuid
         payloadState:
           type: string
+          description: omitted_overload means relax queue pressure prevented storage of the captured body. Metadata remains available and payloadStoredBytes is zero.
         payloadOriginalBytes:
           type: integer
         payloadStoredBytes:
@@ -5601,6 +6063,17 @@ components:
           description: "`tool_error` = the tool ran and reported isError; `error` = the call failed."
         reason: { type: [ string, "null" ] }
         durationMs: { type: integer }
+        step:
+          type: object
+          description: Combined relax dependency metadata. Dispatch and timing are final only on outcome. Dispatch does not guarantee delivery.
+          required: [ dispatched ]
+          properties:
+            method: { type: string }
+            dispatched: { type: boolean }
+            offsetUs: { type: integer, format: int64 }
+            durationUs: { type: integer, format: int64 }
+            httpStatus: { type: integer }
+            failedAt: { type: string }
         redactions: { type: integer, description: Number of PII values masked in this call. }
 
     # ---- Declarative ----

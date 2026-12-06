@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
-	"github.com/bishoku/vmcp/core/internal/authz"
 	"slices"
 	"strings"
+
+	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/authz"
 )
 
 type auditPolicyKey struct{}
@@ -17,12 +19,14 @@ func WithAuditPolicy(ctx context.Context, p authz.Policy, who authz.Principal) c
 	return context.WithValue(ctx, auditPolicyKey{}, auditPolicy{p, who})
 }
 
-// SQL predicates are generated from validated policy data using bind parameters.
-// They run before pagination and grouping; no payload columns are referenced.
-func (args *queryArgs) auditPermissionSQL(p authz.Policy, who authz.Principal, permission string) string {
-	return args.auditPermissionSQLFor(p, who, permission, "audit_events")
+func (p auditPolicy) tenantGrant(permission string) bool {
+	return p.policy.Decide(authz.Request{Principal: p.who, Permission: permission, Audit: true, Resource: authz.Resource{Kind: "tenant", Tenant: p.policy.Tenant}}).Allowed
 }
-func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal, permission, alias string) string {
+
+// Apply persisted access before pagination and grouping. Only metadata
+// permissions are supported here. Payload authorization also needs direction.
+func (args *queryArgs) auditPermissionSQL(reader auditPolicy, permission, alias string) string {
+	p, who := reader.policy, reader.who
 	if alias != "audit_events" && alias != "o" {
 		return "FALSE"
 	}
@@ -34,7 +38,17 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 	if !ok {
 		return "FALSE"
 	}
-	var domains, tenant []string
+	domainWhere := "d.event_id=" + alias + ".event_id AND d.domain_kind IN ('consumer','target')"
+	if reader.tenantGrant(permission) {
+		// Avoid hashing every domain for a small page.
+		exists := "EXISTS(SELECT 1 FROM audit_access_domains d WHERE " + domainWhere + " OFFSET 0)"
+		classes := "(" + alias + ".access_class='resource' AND " + exists + ") OR (" + alias + ".access_class='tenant' AND NOT " + exists + ")"
+		if reader.tenantGrant("audit.legacy.events.read") {
+			classes += " OR " + alias + ".access_class='legacy'"
+		}
+		return "(" + alias + ".tenant_id=" + args.bind(p.Tenant) + " AND (" + classes + "))"
+	}
+	var domains []string
 	for _, a := range p.Assignments {
 		if !a.Enabled || a.MappingID != "" || a.Principal != who || !slices.Contains(spec.Scopes, a.Scope.Kind) {
 			continue
@@ -50,11 +64,12 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 		}
 		match := "FALSE"
 		switch a.Scope.Kind {
-		case "tenant":
-			match = "TRUE"
-			tenant = append(tenant, "TRUE")
 		case "team":
-			match = "COALESCE(d.owner_team_id::text,'')=" + args.bind(a.Scope.ID)
+			if audit.ValidID(a.Scope.ID) {
+				match = "d.owner_team_id=" + args.bind(a.Scope.ID) + "::uuid"
+			} else {
+				match = "COALESCE(d.owner_team_id::text,'')=" + args.bind(a.Scope.ID)
+			}
 		case "project":
 			match = "d.project_id::text=" + args.bind(a.Scope.ID) + " AND COALESCE(d.owner_team_id::text,'')=" + args.bind(a.Scope.OwnerTeam)
 		case "unmanaged":
@@ -64,35 +79,15 @@ func (args *queryArgs) auditPermissionSQLFor(p authz.Policy, who authz.Principal
 				match = "d.resource_kind=" + args.bind(a.Scope.Kind) + " AND d.resource_id::text=" + args.bind(a.Scope.ID) + " AND d.epoch_id::text=" + args.bind(a.Scope.Epoch)
 			}
 		}
-		domains = append(domains, "COALESCE(("+match+"),FALSE)")
+		domains = append(domains, "("+match+")")
 	}
-	anyDomain := "FALSE"
-	if len(domains) > 0 {
-		anyDomain = "(" + strings.Join(domains, " OR ") + ")"
+	if len(domains) == 0 {
+		return "FALSE"
 	}
-	anyTenant := "FALSE"
-	if len(tenant) > 0 {
-		anyTenant = "TRUE"
-	}
-	contextMatch := "c.event_id=" + alias + ".event_id AND c.tenant_id=" + alias + ".tenant_id"
-	domainWhere := "d.event_id=" + alias + ".event_id AND d.domain_kind IN ('consumer','target')"
-	resource := `EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='resource') AND EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + ` AND NOT (` + anyDomain + `))`
-	tenantCase := `EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='tenant') AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE ` + domainWhere + `) AND ` + anyTenant
-	legacyGrant := "FALSE"
-	if permission == "audit.legacy.events.read" {
-		legacyGrant = anyTenant
-	} else {
-		for _, a := range p.Assignments {
-			if !a.Enabled || a.MappingID != "" || a.Principal != who || a.Scope.Kind != "tenant" {
-				continue
-			}
-			for _, r := range p.Roles {
-				if r.ID == a.RoleID && slices.Contains(r.Permissions, "audit.legacy.events.read") {
-					legacyGrant = "TRUE"
-				}
-			}
-		}
-	}
-	legacy := `(NOT EXISTS(SELECT 1 FROM audit_access_contexts c WHERE c.event_id=` + alias + `.event_id) OR EXISTS(SELECT 1 FROM audit_access_contexts c WHERE ` + contextMatch + ` AND c.classification='legacy')) AND ` + anyTenant + ` AND ` + legacyGrant
-	return "(" + alias + ".tenant_id=" + args.bind(p.Tenant) + " AND ((" + resource + ") OR (" + tenantCase + ") OR (" + legacy + ")))"
+	match := "(" + strings.Join(domains, " OR ") + ")"
+	// A positive match lets the planner start with a rare team. It is only
+	// a candidate. Reject every event with even one uncovered or NULL domain.
+	return "(" + alias + ".tenant_id=" + args.bind(p.Tenant) + " AND " + alias + ".access_class='resource'" +
+		" AND EXISTS(SELECT 1 FROM audit_access_domains d WHERE " + domainWhere + " AND " + match + ")" +
+		" AND NOT EXISTS(SELECT 1 FROM audit_access_domains d WHERE " + domainWhere + " AND " + match + " IS NOT TRUE OFFSET 0))"
 }

@@ -218,3 +218,34 @@ test('capability descriptions can be inspected without editing the virtual serve
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(dialog).not.toBeVisible()
 })
+
+test('saved capabilities search and filter the full catalog before paging', async ({ page }) => {
+  const tools = Array.from({ length: 105 }, (_, i) => ({
+    ...originalServer.tools[0],
+    tool: 'lookup_' + i,
+    alias: 'customer_' + i,
+    exposedName: 'customer_' + i,
+    upstream: i % 2 ? 'billing' : 'alpha',
+    orphaned: false,
+    approvalStatus: i === 103 ? 'pending' : 'approved',
+    upstreamDescription: 'Account record ' + i,
+  }))
+  const server = { ...originalServer, tools, catalog: [] }
+  await page.route('**/api/v1/virtual-servers*', (r) => r.fulfill({ json: { items: [server] } }))
+  await page.route('**/api/v1/virtual-servers/demo', (r) => r.fulfill({ json: server }))
+  await page.goto('/virtual-servers/demo/capabilities')
+  await page.getByLabel('Admin token').fill('test-token')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'capabilities pages' })
+    .getByRole('button', { name: 'Next', exact: true })
+    .click()
+  await expect(page.getByText('customer_20', { exact: true })).toBeVisible()
+  await page.getByLabel('Capability upstream').selectOption('billing')
+  await page.getByLabel('Capability status or policy').selectOption('approval')
+  await page.getByLabel('Search capabilities').fill('record 103')
+  await expect(page.getByText('customer_103', { exact: true })).toBeVisible()
+  await expect(page.getByText('Pending owner approval')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 900 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})

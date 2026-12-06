@@ -75,6 +75,19 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					if method == "PUT" {
 						op.Action = "invocation_security.manage"
 					}
+				case "rest-quota":
+					if len(parts) != 3 || (method != "GET" && method != "PUT") {
+						return op, false
+					}
+					op.Action = "read"
+					if method == "PUT" {
+						op.Action = "rest.manage"
+					}
+				case "plugin-options":
+					if len(parts) != 3 || method != "GET" {
+						return op, false
+					}
+					op.Action = "connection.update"
 				case "tools", "catalog":
 					op.Action = "catalog.read"
 				case "refresh-tools":
@@ -160,6 +173,18 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 			return op, false
 		}
 		return op, len(parts) == 1 || (len(parts) == 2 && parts[1] == "shared-services")
+	case "composite-options":
+		op.Family = "composite"
+		op.Verb = "options"
+		op.Body = map[string]any{"ownerteam": r.URL.Query().Get("ownerTeam")}
+		return op, r.Pattern == "GET /api/v1/composite-options"
+	case "composite-upstreams":
+		op.Family = "composite"
+		op.Verb = map[string]string{"POST /api/v1/composite-upstreams": "create", "GET /api/v1/composite-upstreams/{slug}": "read", "PUT /api/v1/composite-upstreams/{slug}": "update"}[r.Pattern]
+		return op, op.Verb != ""
+	case "plugins":
+		op.Family = "plugins"
+		return op, pluginRoute(r)
 	case "admission-settings":
 		op.Family = "admission"
 		if method == "GET" {
@@ -261,7 +286,9 @@ func (s *Server) prepareConfiguration(r *http.Request, p *principal) (*http.Requ
 	if !known {
 		decision = apierror.Forbidden("configuration route has no registered permission")
 	}
-	if decision == nil && r.Method != "GET" && r.Method != "HEAD" && r.Method != "DELETE" {
+	// Plugin uploads are bounded multipart streams. Their authorization depends
+	// only on the authenticated administrator, never on client-supplied fields.
+	if decision == nil && op.Family != "plugins" && r.Method != "GET" && r.Method != "HEAD" && r.Method != "DELETE" {
 		raw, readErr := io.ReadAll(io.LimitReader(r.Body, requestBodyLimit(r)+1))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		if readErr != nil || int64(len(raw)) > requestBodyLimit(r) {

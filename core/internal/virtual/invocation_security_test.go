@@ -2,7 +2,9 @@ package virtual
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"github.com/bishoku/vmcp/core/internal/callercontext"
@@ -28,7 +30,11 @@ func TestInvocationStepUpEnforcedBeforeExecution(t *testing.T) {
 		w := httptest.NewRecorder()
 		id := invocation.Identity{Mode: tc.mode, Subject: "alice", ACR: tc.acr, AuthTime: time.Now().Unix() - tc.age}
 		ctx := context.WithValue(context.Background(), assuranceKey{}, id)
-		got := h.enforceInvocation(ctx, w, msg, snap, config.VirtualServer{Slug: "server"}, Owner{Mode: tc.mode, Subject: "alice"}, "up", "original", []byte(`{}`), nil)
+		_, err := h.decideInvocation(ctx, msg, snap, config.VirtualServer{Slug: "server"}, Owner{Mode: tc.mode, Subject: "alice"}, "up", "original", []byte(`{}`), nil, nil)
+		if err != nil {
+			writeDenial(w, err)
+		}
+		got := err == nil
 		if got != tc.allowed || w.Code != tc.status {
 			t.Fatalf("%+v: allowed=%v status=%d", tc, got, w.Code)
 		}
@@ -42,7 +48,7 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	for _, appMode := range []string{"agent-key", "oauth"} {
 		t.Run(appMode, func(t *testing.T) {
-			for _, scenario := range []string{"valid", "missing", "forged", "weak", "changed_at_consume"} {
+			for _, scenario := range []string{"valid", "prepared", "missing", "forged", "weak", "changed_at_consume"} {
 				t.Run(scenario, func(t *testing.T) {
 					calls, reservations := 0, 0
 					server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +56,18 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 						var req invocation.Request
 						if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 							t.Fatal(err)
+						}
+						if scenario == "prepared" {
+							digest, _, err := invocation.Content(json.RawMessage(`{}`), nil)
+							if err != nil {
+								t.Error(err)
+							}
+							// Existing approvals bind the selected fields and headers in this order.
+							bound, _ := json.Marshal([]any{digest, []any{json.RawMessage(`{"app/customer":{"customerId":"alice","sessionId":"customer-session"}}`), http.Header{}}})
+							sum := sha256.Sum256(bound)
+							if req.Digest != hex.EncodeToString(sum[:]) {
+								t.Error("approval digest changed")
+							}
 						}
 						if req.Identity.Subject != "chat-application" || req.Identity.Mode != appMode {
 							t.Error("application identity changed")
@@ -81,8 +99,18 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 					h := &Handler{ReserveInvocation: func(context.Context, string, string) error { reservations++; return nil }}
 					msg, _ := mcp.NewRequest(mcp.NewIntID(1), "tools/call", nil)
 					ctx := context.WithValue(context.Background(), assuranceKey{}, invocation.Identity{Mode: appMode, Subject: "chat-application", ACR: "mfa", AuthTime: time.Now().Unix()})
-					allowed := h.enforceInvocation(ctx, httptest.NewRecorder(), msg, snap, config.VirtualServer{}, Owner{Mode: appMode, Subject: "chat-application"}, "up", "tool", []byte(`{}`), meta)
-					if allowed != (scenario == "valid") {
+					var target *targetContext
+					if scenario == "prepared" {
+						prepared, err := prepareTarget(snap.Upstreams["up"], meta, nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						target = &prepared
+					}
+					_, decisionErr := h.decideInvocation(ctx, msg, snap, config.VirtualServer{}, Owner{Mode: appMode, Subject: "chat-application"}, "up", "tool", []byte(`{}`), meta, target)
+					allowed := decisionErr == nil
+					valid := scenario == "valid" || scenario == "prepared"
+					if allowed != valid {
 						t.Fatalf("allowed=%v", allowed)
 					}
 					if (scenario == "missing" || scenario == "forged") && (calls != 0 || reservations != 0) {
@@ -91,7 +119,7 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 					if scenario == "weak" && reservations != 0 {
 						t.Fatal("application MFA substituted for customer MFA")
 					}
-					if scenario == "valid" && (calls != 2 || reservations != 1) {
+					if valid && (calls != 2 || reservations != 1) {
 						t.Fatal("check/consume missing")
 					}
 				})

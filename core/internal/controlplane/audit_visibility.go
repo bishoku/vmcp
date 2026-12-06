@@ -52,31 +52,20 @@ func (s *Server) auditVisibility(r *http.Request) (*http.Request, payloadPolicy,
 	r = r.WithContext(store.WithAuditPolicy(r.Context(), policy, who))
 	return r, v, p, identityFilters, nil
 }
-func (s *Server) auditWireEvents(r *http.Request, events []store.AuditEvent, v payloadPolicy, p *principal) ([]map[string]any, error) {
-	ids := make([]string, len(events))
-	for i, e := range events {
-		ids[i] = e.EventID
-	}
-	access, err := s.Store.AuditAccessBatch(r.Context(), ids)
-	if err != nil {
-		return nil, err
-	}
+func auditWireEvents(events []store.AuditEvent, v payloadPolicy, p *principal) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(events))
 	policy := v.effective(p)
 	who := payloadPrincipal(p)
 	for _, e := range events {
-		context, ok := access[e.EventID]
-		if !ok {
-			continue
-		}
+		access := e.Access
 		caps := auditCapabilities{AuthorizationRevision: v.Policy.Revision}
-		caps.CanReadMetadata = policy.CanReadAuditPermission(who, context, "audit.events.read")
+		caps.CanReadMetadata = policy.CanReadAuditPermission(who, access, "audit.events.read")
 		if !caps.CanReadMetadata {
 			continue
 		}
-		caps.CanReadIdentities = policy.CanReadAuditPermission(who, context, "audit.identities.read")
-		caps.CanReadDetails = policy.CanReadAuditPermission(who, context, "audit.details.read")
-		caps.CanReadPayload = policy.CanReadPayload(who, context)
+		caps.CanReadIdentities = policy.CanReadAuditPermission(who, access, "audit.identities.read")
+		caps.CanReadDetails = policy.CanReadAuditPermission(who, access, "audit.details.read")
+		caps.CanReadPayload = policy.CanReadPayload(who, access)
 		caps.CanReadRequestPayload = caps.CanReadPayload && e.Direction == "request"
 		caps.CanReadResponsePayload = caps.CanReadPayload && e.Direction == "response"
 		raw, err := json.Marshal(e)
@@ -95,6 +84,10 @@ func (s *Server) auditWireEvents(r *http.Request, events []store.AuditEvent, v p
 		if !caps.CanReadDetails {
 			delete(wire, "reason")
 			delete(wire, "target")
+			if step, ok := wire["step"].(map[string]any); ok {
+				delete(step, "httpStatus")
+				delete(step, "failedAt")
+			}
 		}
 		wire["capabilities"] = caps
 		out = append(out, wire)

@@ -10,12 +10,11 @@ SERVICES = {
 }
 
 
-def assemble(directory, output, version):
+def validate(entries, version):
     if not re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', version) or len(version) > 128:
         raise ValueError('invalid release tag')
     records = {}
-    for file in sorted(Path(directory).glob('*.json')):
-        record = json.loads(file.read_text())
+    for record in entries:
         service = record['service']
         if service not in SERVICES or service in records:
             raise ValueError('unexpected or duplicate image service')
@@ -28,6 +27,12 @@ def assemble(directory, output, version):
         records[service] = record
     if records.keys() != SERVICES:
         raise ValueError('release does not contain every required image')
+    return records
+
+
+def assemble(directory, output, version):
+    entries = (json.loads(file.read_text()) for file in sorted(Path(directory).glob('*.json')))
+    records = validate(entries, version)
     references = {name: f"{record['image']}@{record['digest']}" for name, record in records.items()}
     # JSON-quoted scalar values are valid YAML without a third-party YAML dependency.
     lines = [f'# Docker Hub images for {version}; layer over your production configuration.']

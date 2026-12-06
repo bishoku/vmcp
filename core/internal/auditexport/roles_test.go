@@ -50,6 +50,28 @@ func TestRestrictedExportRole(t *testing.T) {
 			}
 		}
 	}()
+	// Retention needs SHARE on the hold table, but must never edit holds.
+	rc := pool.Config()
+	rc.ConnConfig.RuntimeParams["role"] = "vmcp_audit_retention" + suffix
+	cleaner, err := pgxpool.NewWithConfig(ctx, rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleaner.Close()
+	if _, err = cleaner.Exec(ctx, "DELETE FROM audit_legal_holds"); err == nil {
+		t.Fatal("retention role can remove legal holds")
+	}
+	if _, err = pool.Exec(ctx, `WITH e AS (INSERT INTO audit_events(ts,virtual_server,method,status)
+ VALUES(now()-interval '3 days','v','expired','ok') RETURNING event_id)
+ INSERT INTO audit_payloads(event_id,ciphertext,expires_at) SELECT event_id,'x',now()-interval '1 day' FROM e`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := audit.PurgePayloads(ctx, cleaner); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if n, err := audit.Purge(ctx, cleaner, 24*time.Hour); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
 	if err = audit.Persist(ctx, pool, audit.Event{Action: "restricted-export", Status: "ok", Time: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

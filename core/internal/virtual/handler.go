@@ -22,7 +22,8 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/audit"
-	"github.com/bishoku/vmcp/core/internal/callercontext"
+
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/delivery"
 	"github.com/bishoku/vmcp/core/internal/mcp"
@@ -48,6 +49,8 @@ type SnapshotProvider interface {
 
 // Handler serves /mcp/v1/virtual/{slug}.
 type Handler struct {
+	composite          *singlePublication // C1 test fixture only.
+	CompositeLookup    func(composite.Ticket) composite.Invoker
 	OmniAllowAnonymous bool
 	omniMu             sync.Mutex
 	omniPublished      *omniPublishedCatalog
@@ -195,53 +198,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	ctx, dispatchSpan := h.Metrics.MCPRequest(ctx, msg.Method)
 	defer dispatchSpan.End()
 	r = r.WithContext(ctx)
-	var lastVerified atomic.Int64
-	ctx = context.WithValue(ctx, dialHookKey{}, func() {
-		lastVerified.Store(0)
-	})
-	ctx = context.WithValue(ctx, authorizationGuardKey{}, func(dispatchCtx context.Context) error {
-		request := r.WithContext(dispatchCtx)
-		current, ok := h.requestSnapshot(w, request)
-		if !ok {
-			return errAuthorizationChanged
-		}
-		if current.Revision != snap.Revision {
-			http.Error(w, "configuration changed; retry", http.StatusConflict)
-			return errAuthorizationChanged
-		}
-		sid := r.Header.Get("Mcp-Session-Id")
-		if sid != "" && h.Sessions.Store == nil {
-			if live := h.Sessions.Get(sid); live == nil || live.owner != owner {
-				http.Error(w, "unknown session", 404)
-				return errAuthorizationChanged
-			}
-		}
-		if last := lastVerified.Load(); last > 0 && time.Since(time.Unix(0, last)) < 50*time.Millisecond {
-			return nil
-		}
-		verified, ok := h.authenticate(w, request, vs, current)
-		if !ok {
-			return errAuthorizationChanged
-		}
-		if verified != owner {
-			http.Error(w, "authorization changed; retry", http.StatusConflict)
-			return errAuthorizationChanged
-		}
-		if sid != "" {
-			live, err := h.Sessions.Resolve(dispatchCtx, sid)
-			if err != nil {
-				http.Error(w, "session store unavailable", 503)
-				return errAuthorizationChanged
-			}
-			if live == nil || live.owner != owner {
-				http.Error(w, "unknown session", 404)
-				return errAuthorizationChanged
-			}
-		}
-		lastVerified.Store(time.Now().UnixNano())
-		return nil
-	})
-
+	ctx, guard := h.dispatchContext(ctx, r, snap, vs, owner)
 	if owner.Mode == discoveryOwnerMode && !discoveryMethodAllowed(msg) {
 		h.record(ctx, audit.Event{RequestID: telemetry.RequestID(ctx), TraceID: audit.TraceFrom(ctx), Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: slug, AgentKey: owner.Principal, ClientIP: h.ipString(r), Method: msg.Method, Status: "denied", Reason: "discovery key permits tool catalog access only"})
 		http.Error(w, "discovery key permits tool catalog access only", http.StatusForbidden)
@@ -287,6 +244,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing Mcp-Session-Id header", http.StatusBadRequest)
 		return
 	}
+	resolvedAt := time.Now()
 	sess, err := h.Sessions.Resolve(r.Context(), sid)
 	if err != nil {
 		h.Log.ErrorContext(r.Context(), "session store unavailable", "err", err)
@@ -297,8 +255,12 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
-	lastVerified.Store(time.Now().UnixNano())
+	guard.sessionAt = resolvedAt
+	// Preserve the existing initial JWT recheck window after session admission.
+	// Absolute token expiry is checked independently on every dispatch.
+	guard.credentialAt = time.Now()
 	if err := checkAuthorization(ctx); err != nil {
+		writeDenial(w, err)
 		return
 	}
 	sess.touch()
@@ -585,7 +547,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 
 	span.SetAttributes(attribute.String("vmcp.upstream", up.Slug))
-	selectedMeta, dynamicHeaders, contextErr := up.CallerContext.Prepare(p.Meta, up.Kind)
+	target, contextErr := prepareTarget(up, p.Meta, incoming)
 	if contextErr != nil {
 		if !finish("error", contextErr.Error()) {
 			http.Error(w, "audit outcome unavailable", 503)
@@ -594,25 +556,8 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		writeMessage(w, http.StatusOK, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, contextErr.Error()))
 		return
 	}
-	forwardedHeaders, headerErr := callercontext.PrepareHeaders(up.RequestHeaderMappings, incoming)
-	if headerErr != nil {
-		if !finish("error", headerErr.Error()) {
-			http.Error(w, "audit outcome unavailable", 503)
-			return
-		}
-		writeMessage(w, http.StatusOK, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, headerErr.Error()))
-		return
-	}
-	if dynamicHeaders == nil {
-		dynamicHeaders = http.Header{}
-	}
-	for name, values := range forwardedHeaders {
-		dynamicHeaders[name] = values
-	}
-	ctx = upstream.WithCallerMeta(ctx, selectedMeta)
-	ctx = callercontext.WithHeaders(ctx, dynamicHeaders)
 	ev.Upstream = up.Slug
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := target.bind(ctx)
 	defer cancel()
 
 	invalidArguments := func(raw json.RawMessage) bool {
@@ -648,12 +593,13 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			return
 		}
 	}
-	if !h.enforceInvocation(ctx, w, msg, snap, vs, sess.owner, up.ID, vt.UpstreamName, args, p.Meta, selectedMeta, dynamicHeaders) {
+	rule, decisionErr := h.decideInvocation(ctx, msg, snap, vs, sess.owner, up.ID, vt.UpstreamName, args, p.Meta, &target)
+	if decisionErr != nil {
+		writeDenial(w, decisionErr)
 		span.SetAttributes(attribute.String("vmcp.outcome", "denied"))
 		return
 	}
-	rule, _ := snap.InvocationSecurity.Effective(up.ID, vt.UpstreamName)
-	ctx = invocationGuard(ctx, w, msg, rule)
+	ctx = invocationGuard(ctx, msg, rule)
 	ctx = context.WithValue(ctx, retryInvocationKey{}, rule.Retry)
 	if len(rule.ApprovalServices) > 0 || (rule.Identity != nil && rule.Identity.Source == "caller_context") {
 		ctx = context.WithValue(ctx, approvedInvocationKey{}, true)
@@ -675,11 +621,49 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		ctx = audit.WithOperation(ctx, runtime, ev)
 	}
 	callStarted := time.Now()
-	result, err := h.callResilient(ctx, sess, up, vt, args)
+	var result json.RawMessage
+	var err error
+	if up.Kind == "composite_rest" {
+		if h.CompositeLookup != nil {
+			result, err = h.callComposite(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
+		} else {
+			result, err = h.callSingle(ctx, snap, vs, sess.owner, vt, args, p.Meta, incoming, &ev.Redactions)
+		}
+		if errors.Is(err, composite.ErrBusy) || errors.Is(err, composite.ErrUnavailable) {
+			reason := "composite runtime unavailable"
+			if errors.Is(err, errCompositeInterrupted) {
+				reason = errCompositeInterrupted.Error()
+			}
+			if !finish("error", reason) {
+				http.Error(w, "audit outcome unavailable", 503)
+				return
+			}
+			writeMessage(w, 503, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, reason))
+			return
+		}
+	} else {
+		result, err = h.callResilient(ctx, sess, up, vt, args)
+	}
 	callDuration := time.Since(callStarted)
 	if err != nil {
+		if limited, ok := err.(*targetLimitError); ok {
+			if !finish("denied", limited.Error()) {
+				http.Error(w, "audit outcome unavailable", 503)
+				return
+			}
+			if limited.retry > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(limited.retry.Seconds())))))
+			}
+			code := codeRateLimited
+			if limited.status == http.StatusServiceUnavailable {
+				code = mcp.CodeInternalError
+			}
+			writeMessage(w, limited.status, mcp.NewErrorResponse(msg.ID, code, limited.Error()))
+			return
+		}
 		if errors.Is(err, errAuthorizationChanged) {
 			_ = finish("denied", "authorization changed before dispatch")
+			writeDenial(w, err)
 			return
 		}
 		if errors.Is(err, errCircuitOpen) {
@@ -737,7 +721,8 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		writeMessage(w, http.StatusOK, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "upstream unavailable"))
 		return
 	}
-	if vs.PII != nil {
+	// Composite execution already masked and validated both MCP representations.
+	if up.Kind != "composite_rest" && vs.PII != nil {
 		masked, n, err := vs.PII.MaskJSON(result)
 		if err != nil {
 			// Never forward a result we could not inspect.
@@ -841,6 +826,9 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 				return nil, err
 			case <-time.After(50*time.Millisecond + rand.N(200*time.Millisecond)):
 			}
+			// A replay must still see remote termination even within the
+			// longer request-local session window.
+			invalidateDispatch(ctx)
 		}
 		if err := checkAuthorization(ctx); err != nil {
 			return nil, err
@@ -981,11 +969,6 @@ func checkAuthorization(ctx context.Context) error {
 
 // Admission counters are removed on release, so arbitrary identities cannot grow the map.
 func (h *Handler) acquire(owner Owner, server, clientIP string, settings ...admission.Settings) (func(), bool) {
-	h.budgetMu.Lock()
-	defer h.budgetMu.Unlock()
-	if h.budgets == nil {
-		h.budgets = map[string]int{}
-	}
 	principalKey := "principal:" + owner.Mode + ":" + owner.Principal + ":" + owner.Subject
 	if owner.Mode == "anonymous" && clientIP != "" {
 		principalKey = "principal:anonymous:" + clientIP
@@ -998,7 +981,16 @@ func (h *Handler) acquire(owner Owner, server, clientIP string, settings ...admi
 	if cfg.Validate() != nil {
 		return nil, false
 	}
-	limits := []int{cfg.Total, cfg.PerServer, cfg.PerPrincipal}
+	return h.acquireBudgets(keys, []int{cfg.Total, cfg.PerServer, cfg.PerPrincipal})
+}
+
+func (h *Handler) acquireBudgets(keys []string, limits []int) (func(), bool) {
+	h.budgetMu.Lock()
+	defer h.budgetMu.Unlock()
+	if h.budgets == nil {
+		h.budgets = map[string]int{}
+	}
+
 	for i, key := range keys {
 		if h.budgets[key] >= limits[i] {
 			return nil, false

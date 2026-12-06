@@ -1,9 +1,7 @@
 # Resources and prompts
 
-The 2025-06-18 gateway exposes explicitly selected resources, URI templates and
-prompts. Tool selection grants no resource or prompt access. The implementation
-is in `core/internal/virtual/catalog.go`, `config/catalog.go`, `store/catalog.go`
-and migration 20. Protocol reference:
+Use the [2025-06-18 session contract](MCP_PROTOCOL_CONTRACT.md) for selected resources, URI templates and prompts. Native MCP upstreams can supply these catalogs. REST and Composite REST publish tools. You can also define [local guidance](Virtual-Servers.md#agent-guidance). Tool selection grants no resource or prompt access. The implementation
+is in `core/internal/virtual/catalog.go`, `config/catalog.go`, and `store/catalog.go`. Protocol reference:
 [resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources),
 [prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts),
 [completion](https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/completion).
@@ -45,7 +43,17 @@ to the exposed URI. Unselected names and direct physical URIs fail closed.
 
 Supported operations: resources/list, resources/templates/list, resources/read,
 resources/subscribe, resources/unsubscribe, prompts/list, prompts/get and
-completion/complete. Lists page at 200 objects with revision-bound cursors.
+completion/complete.
+
+Tool, resource, template and prompt lists return up to 200 entries per page.
+Pass the opaque `nextCursor` back unchanged. It identifies the virtual server,
+list kind, configuration revision and ordered visible metadata after masking.
+Replicas with the same view can continue each other's pages. A composite tool
+can become ready between pages even at the same revision. On a stale cursor
+(`-32602`), discard the partial result and restart without a cursor. Do the same
+after upgrading from the old cursor format. If a capability disappears, refresh
+discovery. See [change notifications](MCP_DELIVERY.md#discovery-and-shutdown).
+
 Prompt arguments must be strings with known names and required arguments present.
 Completion references route only through selected prompts/templates and upstreams
 that advertise completion. Resource/prompt capabilities are omitted when no
@@ -72,8 +80,10 @@ Last-Event-ID and session ownership rules from the delivery contract apply. A hi
 before the client opens GET. PostgreSQL fencing rejects superseded workers.
 
 Limits are 32 subscriptions cluster-wide and 16 per session. Each replica runs
-32 bounded workers. Physical leases last 15 seconds and renew every second,
-including during handshake. Workers rotate after 65 seconds; interrupted streams
+up to 32 workers. Physical leases last 15 seconds. During the handshake the
+worker renews every second. Once active, it checks session and ownership in
+one PostgreSQL statement every second and extends the lease when at most
+10 seconds remain. Workers rotate after 65 seconds; interrupted streams
 are reconnected. A crashed replica is replaced after lease expiry; update hints
 may be missed during physical reconnect, so clients should refresh subscribed
 resources after reconnect. Hints are not an exactly-once change feed. Replay is
@@ -89,8 +99,9 @@ every client GET/reply still revalidates its current JWT. Arbitrary provider JWT
 early revocation is not supplied by catalog support.
 
 Catalog changes observed during active calls enqueue control-plane discovery;
-the existing 30-second catalog polling fallback covers idle upstreams. Revision
-changes generate deduplicated resource/prompt list notifications on GET streams.
+the existing 30-second catalog polling fallback covers idle upstreams. Changes to visible lists trigger
+[refresh hints](MCP_DELIVERY.md#discovery-and-shutdown) on GET streams.
+Replicas can send duplicate hints as their catalogs converge.
 Review [client permissions](MCP_CLIENT_FEATURES.md) and
 [privacy and identity controls](SECURITY_OPERATIONS.md) alongside catalog settings.
 Catalog support alone does not establish production readiness.

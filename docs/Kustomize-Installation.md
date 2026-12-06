@@ -1,5 +1,9 @@
 # Install vMCP with Kustomize or Argo CD
 
+[Prepare](#prepare-the-environment-repository) · [kubectl](#install-and-upgrade-with-kubectl) · [Argo CD](#install-and-upgrade-with-argo-cd) · [Composite capacity](#optional-composite-rest-capacity)
+
+Use a bundle and images from the same release. Before syncing v3, verify the database target against the [fresh installation boundary](Deployment.md#v3-installation-boundary). A sync wave cannot upgrade a v2 database to v3.
+
 Choose a [release](https://github.com/bishoku/vmcp/releases) that lists
 `vmcp-kustomize-<tag>.tar.gz`. Older releases may only offer Helm. The bundle
 contains ordinary Kubernetes resources rendered from that release's production
@@ -135,3 +139,33 @@ Argo CD retains the completed Job across ordinary syncs. The Job has no TTL,
 so self-heal will not rerun it due to TTL expiry. The new tag creates a fresh
 Job and final pruning removes the superseded one after a healthy rollout.
 See [Argo CD sync waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+
+## Optional Composite REST capacity
+
+The default bundle leaves execution disabled. To enable it, append this patch to
+`prod/app/kustomization.yaml` (merge into any existing `patches` list). Size the
+budget per replica and leave headroom for compilation, Go, HTTP and audit.
+The example starts pools on demand.
+
+```yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: vmcp-data-plane
+      spec:
+        template:
+          spec:
+            containers:
+              - name: data-plane
+                env:
+                  - name: VMCP_COMPOSITE_MEMORY_MIB
+                    value: "512"
+                  - name: VMCP_COMPOSITE_MIN_IDLE
+                    value: "0"
+```
+
+Inspect `kubectl kustomize prod/app` before syncing. Check gateway readiness
+after rollout. See [embedded runtime operations](composite-embedded.md) for
+capacity, trust and monitoring guidance.

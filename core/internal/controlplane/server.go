@@ -34,6 +34,7 @@ const (
 
 // Server is the control plane HTTP API.
 type Server struct {
+	AuditMode      string
 	Metrics        *telemetry.Registry
 	Store          *store.Store
 	AdminToken     string
@@ -179,6 +180,9 @@ func (s *Server) Handler() http.Handler {
 	api("PUT /api/v1/upstreams/{slug}", s.putUpstream)
 	api("PATCH /api/v1/upstreams/{slug}", s.patchUpstream)
 	api("DELETE /api/v1/upstreams/{slug}", s.deleteUpstream)
+	api("GET /api/v1/upstreams/{slug}/rest-quota", s.restQuota)
+	api("PUT /api/v1/upstreams/{slug}/rest-quota", s.restQuota)
+	api("GET /api/v1/upstreams/{slug}/plugin-options", s.pluginOptions)
 	api("GET /api/v1/upstreams/{slug}/tools", s.listUpstreamTools)
 	api("POST /api/v1/upstreams/{slug}/rest/{action}", s.restOperation)
 	api("GET /api/v1/upstreams/{slug}/catalog", s.listUpstreamCatalog)
@@ -236,6 +240,15 @@ func (s *Server) Handler() http.Handler {
 	api("PUT /api/v1/invocation-security/shared-services", s.sharedInvocationServices)
 	api("GET /api/v1/invocation-security", s.invocationSecurity)
 	api("PUT /api/v1/invocation-security", s.invocationSecurity)
+	api("GET /api/v1/composite-options", s.newCompositeOptions)
+	api("POST /api/v1/composite-upstreams", s.compositeUpstream)
+	api("GET /api/v1/composite-upstreams/{slug}", s.compositeUpstream)
+	api("PUT /api/v1/composite-upstreams/{slug}", s.compositeUpstream)
+	api("GET /api/v1/plugins", s.listPlugins)
+	api("GET /api/v1/plugins/{id}", s.getPlugin)
+	api("GET /api/v1/plugins/{id}/changes", s.pluginChanges)
+	api("POST /api/v1/plugins", s.uploadPlugin)
+	api("PUT /api/v1/plugins/{id}", s.updatePlugin)
 	api("GET /api/v1/admission-settings", s.getAdmissionSettings)
 	api("PUT /api/v1/admission-settings", s.putAdmissionSettings)
 	api("GET /api/v1/audit-settings", s.getAuditSettings)

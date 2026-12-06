@@ -34,6 +34,7 @@ type Config struct {
 
 // Identity is a verified caller.
 type Identity struct {
+	Expiry  time.Time `json:"-"`
 	Subject string
 	Claims  map[string]any
 }
@@ -161,7 +162,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	if t.Subject == "" {
 		return nil, fmt.Errorf("%w: no subject", ErrInvalidToken)
 	}
-	id := &Identity{Subject: t.Subject, Claims: claims}
+	id := &Identity{Subject: t.Subject, Claims: claims, Expiry: t.Expiry}
 	if now.Before(t.Expiry) {
 		v.mu.Lock()
 		if len(v.verified) >= 4096 {

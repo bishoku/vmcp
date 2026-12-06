@@ -436,3 +436,67 @@ test('authors and tries a local tool before saving its source', async () => {
   )
   expect(preview).toHaveBeenCalledTimes(2)
 })
+
+test('shows saved composite mappings without opening the connection editor', async () => {
+  vi.mocked(api.getUpstream).mockResolvedValue({
+    ...upstream,
+    kind: 'composite_rest',
+    transport: 'none',
+    enabled: false,
+  })
+  vi.spyOn(api, 'getCompositeDraft').mockResolvedValue({
+    version: 2,
+    needsReview: true,
+    sha256: 'a'.repeat(64),
+    definition: {
+      slug: 'alpha',
+      name: 'Alpha',
+      pluginId: 'plugin-id',
+      tools: [
+        {
+          name: 'overview',
+          bindings: [{ dependency: 'customer', upstream: 'crm', operation: 'lookup' }],
+        },
+      ],
+    },
+  })
+  open()
+  expect(await screen.findByText('overview')).toBeTruthy()
+  expect(screen.getByText(/Review required/)).toBeTruthy()
+  expect(screen.getByText('lookup')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
+  expect(await screen.findByRole('button', { name: 'Edit upstream' })).toBeTruthy()
+  expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
+  expect(screen.queryByText('Authentication, TLS & headers')).toBeNull()
+  expect(api.listTools).not.toHaveBeenCalled()
+})
+
+test('edits the shared REST target quota without rewriting the upstream', async () => {
+  const { emptyREST } = await import('../connections/rest-config')
+  vi.mocked(api.getUpstream).mockResolvedValue({ ...upstream, kind: 'rest', rest: emptyREST() })
+  const quota = { upstreamId: 'source-id', revision: 3, concurrent: 8, perMinute: 600 }
+  vi.spyOn(api, 'getRESTQuota').mockResolvedValue(quota)
+  const save = vi
+    .spyOn(api, 'saveRESTQuota')
+    .mockResolvedValue({ ...quota, revision: 4, concurrent: 0 })
+  open()
+  const input = await screen.findByLabelText('Concurrent calls per pod')
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit upstream' }))
+  expect(screen.getByText(/Direct REST calls and composite steps/)).toBeTruthy()
+  fireEvent.change(input, { target: { value: '' } })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true),
+  )
+  fireEvent.change(input, { target: { value: '0' } })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith('/upstreams/alpha/rest-quota', {
+      ...quota,
+      concurrent: 0,
+    }),
+  )
+  expect(api.patchUpstream).not.toHaveBeenCalled()
+})

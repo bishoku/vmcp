@@ -246,7 +246,7 @@ test('configuration JSON errors stay beside the document and do not submit a req
   page,
 }) => {
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/configuration')
   await page.getByLabel('Configuration document', { exact: true }).fill('{ invalid JSON')
   await page.getByRole('button', { name: 'Preview changes', exact: true }).click()
   await expect(page.getByLabel('Configuration document', { exact: true })).toBeFocused()

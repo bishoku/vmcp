@@ -1,5 +1,18 @@
 # Agent keys and authentication
 
+Choose credentials for the correct hop. A console administrator token cannot
+substitute for a virtual-server grant. Keep provider credentials on the upstream.
+
+```mermaid
+flowchart TD
+    Operator["Operator"] -->|Admin token or browser SSO| CP["Control plane"]
+    Agent["Agent"] -->|Agent key or verified JWT binding| DP["Protected virtual server"]
+    DP -->|Configured provider credentials| API["Upstream"]
+```
+
+See [console roles](SSO-and-RBAC.md), [agent OAuth](OAuth-for-Agents.md)
+and [upstream service OAuth](Upstream-OAuth.md).
+
 ## Agent keys (data plane)
 
 Agents authenticate to virtual servers with an **agent key**, sent as `Authorization: Bearer vmcp_...`.
@@ -20,7 +33,7 @@ curl -X POST -H "$A" -H 'Content-Type: application/json' $B/agent-keys -d '{
   configure `VMCP_TRUSTED_PROXIES` so the real client IP is used.
 - `POST /agent-keys/{slug}/rotate` issues a new secret; `/revoke` disables the key in PostgreSQL. Data-plane enforcement follows notification/polling convergence, bounded by `VMCP_AUTH_MAX_STALE` (default 30s); expired confirmation fails closed. See [Authorization consistency](AUTHORIZATION_CONSISTENCY.md).
 - A virtual server with `authRequired: false` accepts anonymous callers. Keep that for local use.
-- Every call is attributed to its key in the [audit log](Audit-Log.md).
+- Stored [audit records](Audit-Log.md) can identify the key, subject to visibility permissions and the configured durability mode.
 
 ## OAuth 2.0 JWTs (Identity Provider tokens)
 
@@ -43,4 +56,4 @@ Send admin tokens as `Authorization: Bearer ...` to `/api/v1`. `GET /api/v1/me` 
 An agent key can optionally map client-specific `params._meta` fields to
 conversation, root conversation and turn IDs. Use **Audit correlation** in the key
 editor; an Antigravity preset is available. See [Conversation audit correlation](Audit-Conversation-Correlation.md)
-for pointer syntax, metadata visibility, limits and migration 35.
+for pointer syntax, metadata visibility and limits.

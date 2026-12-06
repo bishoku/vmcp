@@ -30,6 +30,7 @@ import ClaimSessionNotice from './ClaimSessionNotice'
 import InteractionProvider from './InteractionProvider'
 import { RoleContext, Drafts, useOperation } from './interaction'
 import Upstreams from './pages/Upstreams'
+import Plugins from './pages/Plugins'
 import VirtualServers from './pages/VirtualServers'
 import AgentKeys from './pages/AgentKeys'
 import Identities from './pages/Identities'
@@ -166,6 +167,14 @@ function Application() {
               ) : (
                 <Routes>
                   <Route
+                    path="/plugins/*"
+                    element={
+                      <ConfigurationRoute>
+                        <Plugins />
+                      </ConfigurationRoute>
+                    }
+                  />
+                  <Route
                     path="/omni"
                     element={
                       <ConfigurationRoute>
@@ -279,14 +288,7 @@ function Application() {
                       </ConfigurationRoute>
                     }
                   />
-                  <Route
-                    path="/settings"
-                    element={
-                      <ConfigurationRoute>
-                        <SettingsPage role={me.role} />
-                      </ConfigurationRoute>
-                    }
-                  />
+                  <Route path="/settings/*" element={<SettingsPage role={me.role} />} />
                   <Route
                     path="/access"
                     element={

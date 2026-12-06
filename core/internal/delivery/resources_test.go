@@ -50,7 +50,7 @@ func TestResourceHintsAreFencedSessionScopedAndRevocable(t *testing.T) {
 	if err != nil || len(events) != 1 {
 		t.Fatalf("hint queued before GET missing: %d %v", len(events), err)
 	}
-	if _, _, err := s.Resume(ctx, "b", events[0].ID); err == nil {
+	if _, _, _, err := s.Resume(ctx, "b", events[0].ID); err == nil {
 		t.Fatal("cross-session resource replay")
 	}
 	if _, err := pool.Exec(ctx, `UPDATE sessions SET terminated_at=now() WHERE id='a'`); err != nil {

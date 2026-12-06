@@ -1,5 +1,10 @@
 # Control-plane SQL budgets
 
+These measurements cover management API operations. They cannot estimate the
+request cost of an agent tool call. For the latter see the
+[v3 gateway measurements](../maintainer/V3_PRE_RELEASE.md) and the
+[tool SQL regression tests](../core/internal/e2e/tool_sql_test.go).
+
 ## PostgreSQL 17 comparison
 
 The same tagged HTTP test ran against production code from f44dc12 and the revised code on one disposable PostgreSQL 17 server. Each run used its own migrated database, a bootstrap administrator and five requests per case. Counts show the lowest warm observations, including transaction commands. CI requires all three limits to pass in the same request at least once in five attempts.

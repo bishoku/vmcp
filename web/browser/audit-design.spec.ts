@@ -363,7 +363,10 @@ for (const role of ['admin', 'viewer'])
       await request.getByRole('button', { name: 'Load audit payload' }).click()
       await expect(request.locator('pre')).toContainText('root-in')
     }
-    await dialog.getByRole('button', { name: /Linked child operation/ }).click()
+    await dialog
+      .getByRole('region', { name: 'Operation flow' })
+      .getByRole('button', { name: /orders-rest/ })
+      .click()
     await expect(request.locator('pre')).toHaveCount(0)
     if (role === 'admin') {
       await request.getByRole('button', { name: 'Load audit payload' }).click()

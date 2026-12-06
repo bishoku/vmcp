@@ -56,15 +56,15 @@ func TestProvenanceBatchAtomicityAndLegacyReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy[0].event.Access = tenantAccess()
-	if err := persistBatch(ctx, pool, legacy); err != nil {
-		t.Fatal(err)
+	if err := persistBatch(ctx, pool, legacy); err == nil {
+		t.Fatal("accepted new provenance on replay")
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_access_contexts WHERE event_id=$1`, legacy[0].event.EventID).Scan(&n); err != nil || n != 0 {
 		t.Fatal("replay backfilled legacy evidence", n, err)
 	}
 }
 
-func TestBulkProvenanceDuplicateWithinBatchKeepsFirstContext(t *testing.T) {
+func TestBulkProvenanceConflictingDuplicateRejectsBatch(t *testing.T) {
 	pool := batchDatabase(t)
 	ctx := context.Background()
 	batch := batchEvents(t, 2)
@@ -72,8 +72,14 @@ func TestBulkProvenanceDuplicateWithinBatchKeepsFirstContext(t *testing.T) {
 	duplicate := *batch[0]
 	duplicate.event.Access = tenantAccess()
 	duplicate.event.Access.Origin = "must-not-replace-first"
-	batch = append(batch, &duplicate)
-	if err := persistBatch(ctx, pool, batch); err != nil {
+	if err := persistBatch(ctx, pool, append(batch, &duplicate)); err == nil {
+		t.Fatal("accepted conflicting duplicate")
+	}
+	var partial int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_events").Scan(&partial); err != nil || partial != 0 {
+		t.Fatal("partial conflicting batch", partial, err)
+	}
+	if err := persistBatch(ctx, pool, append(batch, batch[0])); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -152,8 +158,8 @@ func TestControlEventProvenanceReplayAndRollback(t *testing.T) {
 	}
 	original.Access = tenantAccess()
 	original.Access.Origin = "control"
-	if err := Persist(ctx, pool, original); err != nil {
-		t.Fatal(err)
+	if err := Persist(ctx, pool, original); err == nil {
+		t.Fatal("accepted conflicting origin")
 	}
 	var n int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM audit_access_contexts WHERE event_id=$1", original.EventID).Scan(&n); err != nil || n != 0 {

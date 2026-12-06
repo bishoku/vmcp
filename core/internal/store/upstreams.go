@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/localtools"
@@ -273,6 +275,9 @@ func (t *Tx) UpstreamConnInfo(ctx context.Context, slug string) (*UpstreamConn, 
 	if err != nil {
 		return nil, err
 	}
+	if r.Kind == "composite_rest" {
+		return nil, invalidPlugin("composite drafts have no direct connection")
+	}
 	return &UpstreamConn{RequestHeaderMappings: r.RequestHeaderMappings, CallerContext: r.CallerContext, Version: r.Version, Enabled: r.Enabled, Kind: r.Kind, REST: r.rest, URL: r.URL, FallbackURLs: r.FallbackURLs, Transport: r.Transport, Headers: r.headers, TLS: r.tls, OAuth: r.oauthPtr(), ToolCount: r.ToolCount}, nil
 }
 
@@ -483,6 +488,19 @@ func (t *Tx) PatchUpstream(ctx context.Context, slug string, p UpstreamPatch, if
 	if err != nil {
 		return nil, err
 	}
+	if cur.Kind == "composite_rest" {
+		if p.Enabled == nil || !reflect.DeepEqual(p, UpstreamPatch{Enabled: p.Enabled}) {
+			return nil, invalidPlugin("only enabled can be patched on a composite upstream")
+		}
+		tag, err := t.q.Exec(ctx, `UPDATE upstreams SET enabled=$2,version=version+1,updated_at=now() WHERE id=$1 AND ($3::bigint IS NULL OR version=$3)`, cur.id, *p.Enabled, ifMatch)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, apierror.PreconditionFailed()
+		}
+		return t.GetUpstream(ctx, slug)
+	}
 	in := UpstreamInput{OwnerTeam: p.OwnerTeam, RequestHeaderMappings: cur.RequestHeaderMappings, CallerContext: cur.CallerContext, Kind: cur.Kind, Local: cur.Local, REST: cur.rest, Name: cur.Name, Description: cur.Description, URL: cur.URL, FallbackURLs: cur.FallbackURLs, Transport: cur.Transport, Enabled: cur.Enabled}
 	if p.FallbackURLs != nil {
 		in.FallbackURLs = *p.FallbackURLs
@@ -619,6 +637,10 @@ func (t *Tx) DeleteUpstream(ctx context.Context, slug string, force bool, ifMatc
 			slug, strings.Join(users, ", ")))
 	}
 	_, err = t.q.Exec(ctx, `DELETE FROM upstreams WHERE id = $1::uuid`, cur.id)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == "composite_target_fk" {
+		return apierror.InUse("remove composite dependency bindings before deleting this upstream")
+	}
 	return err
 }
 

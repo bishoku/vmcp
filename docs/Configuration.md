@@ -1,20 +1,35 @@
 # Configuration reference
 
-All configuration is through environment variables. Durations use Go syntax (`30s`, `5m`).
+[Shared](#shared) · [Control plane](#control-plane) · [Data plane](#data-plane) · [Health](#health-endpoints) · [Pools and telemetry](#pool-telemetry-identity-and-operational-services) · [Exporters](#independent-audit-exporter-processes) · [Omni](#optional-omni-mcp-process)
+
+Use environment variables for process settings. Use the console or management
+API for saved providers, grants, runtime protection and audit policy. A saved
+audit mode takes precedence over the environment. Durations use Go syntax
+(`30s`, `5m`). Roll out process changes consistently across replicas.
+
+For Omni-specific settings see [installation](Omni-MCP-Installation.md).
+Remove the retired `VMCP_APPROVAL_URL` and `VMCP_COMPOSITE_WORKER_ADDR`
+settings before startup. Use [invocation policies](Invocation-Security.md)
+and the [embedded runtime](composite-embedded.md).
 
 ## Shared
 
 | Variable | Default | Used by | Meaning |
 |---|---|---|---|
+| `VMCP_MCP_20260728` | unset | both and Omni | Set to `1` consistently for [modern synchronous tools](MCP_PROTOCOL_CONTRACT.md). The default supports 2025-06-18. |
+| `VMCP_OMNI_SECRET` | unset | both and Omni | Shared private bridge credential when using Omni. See [Omni deployment](Omni-MCP.md#deployment). |
+| `VMCP_OMNI_ALLOW_ANONYMOUS` | `false` | data plane and Omni | Explicit opt-in for anonymous access to published anonymous servers. |
+| `VMCP_AUDIT_MODE` | `relax` | both | Both planes use best-effort asynchronous recording by default. Records can be lost. Use `strict` for durable admission and atomic configuration audit. Explicit stored policy overrides the environment. `best_effort` aliases `relax`. |
 | `VMCP_DATABASE_URL` | required | both | PostgreSQL connection string |
-| `VMCP_EGRESS_ALLOW_CIDRS` | empty | both | Comma-separated private/loopback CIDRs allowed for MCP upstreams and upstream OAuth token endpoints; metadata and prohibited destinations remain denied |
-| `VMCP_EGRESS_ALLOW_HOSTS` | empty | both | Optional exact DNS names/IP literals allowed for MCP/token HTTP traffic; when empty, public unicast destinations are allowed. Host grants do not override private CIDR checks |
-| `VMCP_MASTER_KEY` | required | both | Base64 32-byte key (`openssl rand -base64 32`) encrypting upstream headers and client keys. Retain recovery keys; use the reader-first keyring/rotation procedure rather than replacing it blindly. Both planes in one tenant share the keyring |
+| `VMCP_EGRESS_ALLOW_CIDRS` | empty | both | Comma-separated private/loopback CIDRs allowed for MCP and REST upstreams and upstream OAuth token endpoints; metadata and prohibited destinations remain denied |
+| `VMCP_EGRESS_ALLOW_HOSTS` | empty | both | Optional exact DNS names/IP literals allowed for outbound provider and token HTTP traffic; when empty, public unicast destinations are allowed. Host grants do not override private CIDR checks |
+| `VMCP_MASTER_KEY` | required | both | Base64 32-byte key (`openssl rand -base64 32`) protecting credentials and other encrypted records. Retain recovery keys; use the reader-first keyring/rotation procedure rather than replacing it blindly. Both planes in one tenant share the keyring |
 
 ## Control plane
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `VMCP_WIREMOCK_URL` | unset | Internal WireMock origin. Enables [mock upstream management](Mock-Upstreams.md). |
 | `VMCP_ADMIN_TOKEN` | required | Bootstrap admin token (admin role) |
 | `VMCP_CP_ADDR` | `:8081` | Listen address |
 | `VMCP_AUDIT_RETENTION_DAYS` | `90` | Audit events older than this are deleted; `0` keeps forever |
@@ -24,6 +39,7 @@ All configuration is through environment variables. Durations use Go syntax (`30
 | `VMCP_OIDC_CLIENT_SECRET` | empty | OIDC client secret |
 | `VMCP_OIDC_REDIRECT_URL` | required with issuer | Public URL of `/auth/callback` |
 | `VMCP_OIDC_PROVIDER_LOGOUT_ENABLED` | `true` | By default (`true`), redirect to the advertised provider logout endpoint after local sign-out. Set to `false` to sign out of vMCP only. |
+| `VMCP_OIDC_CLAIM_TTL_SECONDS` | `900` | Positive lifetime in seconds for verified console claims, also bounded by token expiry. See [roles](SSO-and-RBAC.md). |
 | `VMCP_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim carrying groups or roles. Nested paths work, e.g. `realm_access.roles` (Keycloak realm roles) |
 | `VMCP_OIDC_ADMIN_GROUPS`, `VMCP_OIDC_EDITOR_GROUPS`, `VMCP_OIDC_VIEWER_GROUPS` | empty | Comma-separated groups per role |
 
@@ -31,7 +47,9 @@ All configuration is through environment variables. Durations use Go syntax (`30
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VMCP_AUDIT_MODE` | `strict` | `strict` persists tool admission before dispatch; `best_effort` permits queue loss and does not provide complete audit coverage. Control-plane administrative audit is always strict |
+| `VMCP_DB_AUDIT_CONNS` | `0` | Data plane only. Share the pool at zero, or reserve 1–2 connections within the existing maximum for journal writes. Leave at least two general connections. |
+| `VMCP_COMPOSITE_MEMORY_MIB` | `0` | Per-gateway WASM linear memory budget in MiB. Zero disables execution. See [pool sizing](composite-embedded.md). |
+| `VMCP_COMPOSITE_MIN_IDLE` | `0` | Default warm instances per eligible pool. A positive target needs a positive memory budget. Restart gateways after changing either variable. |
 | `VMCP_AUTH_MAX_STALE` | `30s` | Maximum age of successfully confirmed authorization configuration; positive Go duration. Stale MCP requests return 503 |
 | `VMCP_DP_ADDR` | `:8080` | Listen address |
 | `VMCP_ALLOWED_ORIGINS` | empty | Comma-separated exact browser origins for MCP POST/GET/DELETE, e.g. `https://agent.example`; no paths. Empty denies all supplied Origins. Native clients may omit Origin |
@@ -57,11 +75,11 @@ Both services expose `GET /healthz` (liveness) and `GET /readyz`. Control-plane 
 
 ## MCP network policy
 
-Set the same egress policy on both services and restart after changes. See [MCP network security](MCP_NETWORK_SECURITY.md) for defaults, private-network examples, disabled redirects/proxies, TLS behavior and deployment compatibility. MCP POST requires `Content-Type: application/json` and `Accept: application/json, text/event-stream`; GET requires `Accept: text/event-stream` and opens an authenticated, session-scoped SSE stream when durable delivery is enabled.
+Set the same egress policy on both services and restart after changes. See [MCP network security](MCP_NETWORK_SECURITY.md) for defaults, private-network examples, disabled redirects/proxies, TLS behavior and deployment compatibility. For the default session protocol, MCP POST requires `Content-Type: application/json` and `Accept: application/json, text/event-stream`; GET requires `Accept: text/event-stream` and opens an authenticated, session-scoped SSE stream when durable delivery is enabled.
 
 ## Audit durability
 
-Data-plane `/audit-status` and authenticated control-plane `/api/v1/audit-status` expose failure counters and incomplete operations. Read [Audit durability](AUDIT_DURABILITY.md) before choosing best-effort mode or rolling back migration 18.
+Data-plane `/audit-status` and authenticated control-plane `/api/v1/audit-status` expose failure counters and incomplete operations. Read [Audit durability](AUDIT_DURABILITY.md) before choosing relax or strict mode.
 
 ### Resource and drain limits
 
@@ -76,7 +94,7 @@ Data-plane `/audit-status` and authenticated control-plane `/api/v1/audit-status
  remains available. Shutdown does not revoke sessions stored for other nodes.
 
 Each data-plane pod defaults to 1,024 concurrent admissions, 128 per virtual server
-and 16 per principal. **Settings → Security & audit → Runtime protection** lets a
+and 16 per principal. **Settings → Runtime protection** lets a
 platform operator change these values through `/api/v1/admission-settings` with
 `admission.read` / `admission.update` tenant permissions. The total must be 1–65,536;
 server/principal limits must be positive and no greater than total. Saving requires
@@ -90,9 +108,7 @@ resolver when available. Each replica has an independent budget, so replicas and
 rolling surge increase aggregate capacity. These are overload guards, not global
 quotas. PostgreSQL retains operation IDs, fencing, leases, replay and durable audit,
 but no capacity count or capacity advisory lock. Redis is not required for admission.
-During a mixed-version rollout old pods retain the old DB gate; complete the rollout
-before comparing costs. Rolling back restores the old gate; retain migration 46
-while any new pods are running. Session cache capacity remains fixed at 10,000.
+Session cache capacity remains fixed at 10,000.
 Request bodies and JSON response writes have ten-second deadlines.
 Upstream JSON responses and assembled SSE data frames are limited to 10 MiB;
 discovery stops at 100 pages or 10,000 tools and rejects repeated/oversized

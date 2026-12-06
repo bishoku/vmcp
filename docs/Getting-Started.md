@@ -16,15 +16,24 @@ For an existing development cluster, use [Kubernetes quickstart](HELM_QUICKSTART
 
 ## 1. Start the demo
 
+Download or clone the [repository](https://github.com/bishoku/vmcp) at the
+tag or branch matching these instructions. Run the commands from its root.
+Restrict access to the published demo ports. The sample credentials are public.
+Keep existing v2 volumes separate and follow the
+[v3 installation boundary](Deployment.md#v3-installation-boundary).
+
 ```sh
-git clone https://github.com/bishoku/vmcp.git
-cd vmcp
 docker compose -f benchmark/compose.yaml up -d --build
 docker compose -f benchmark/compose.yaml ps
 curl -fsS http://localhost:8801/readyz
 curl -fsS http://localhost:8802/readyz
 curl -fsS http://localhost:8803/readyz
 ```
+
+The sandbox explicitly selects strict audit on the data planes and strict Redis
+quota failure handling. A saved audit policy can override the environment.
+The [product audit default](AUDIT_DURABILITY.md) is relax. To try WebAssembly
+with sample REST providers use the separate [composite lab](Composite-REST.md).
 
 Wait for the migration service to complete and the planes to become ready.
 Keycloak may take a minute on first boot. If a readiness request fails, inspect

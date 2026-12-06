@@ -118,7 +118,7 @@ func (s *Server) getAuditPayload(w http.ResponseWriter, r *http.Request) error {
 	}
 	var state string
 	var cipher []byte
-	err = s.Store.Pool.QueryRow(r.Context(), `SELECT a.payload_state,p.ciphertext FROM audit_events a LEFT JOIN audit_payloads p ON p.event_id=a.event_id AND p.tenant_id=a.tenant_id WHERE a.event_id=$1::uuid AND a.tenant_id=vmcp_tenant_id()`, id).Scan(&state, &cipher)
+	err = s.Store.Pool.QueryRow(r.Context(), `SELECT a.payload_state,p.ciphertext FROM audit_events a LEFT JOIN audit_payloads p ON p.event_id=a.event_id WHERE a.event_id=$1::uuid AND a.tenant_id=vmcp_tenant_id() AND (p.event_id IS NULL OR p.tenant_id=a.tenant_id)`, id).Scan(&state, &cipher)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return apierror.New(404, "not_found", "Not found", "Audit event not found")
 	}
@@ -130,7 +130,7 @@ func (s *Server) getAuditPayload(w http.ResponseWriter, r *http.Request) error {
 		if s.Store.Box == nil {
 			return apierror.New(503, "payload_unavailable", "Payload unavailable", "Audit encryption unavailable")
 		}
-		content, err = s.Store.Box.OpenBound(cipher, id, "audit.payload")
+		content, err = audit.OpenPayload(s.Store.Box, id, cipher)
 		if err != nil {
 			return apierror.New(503, "payload_unavailable", "Payload unavailable", "Audit payload could not be decrypted")
 		}

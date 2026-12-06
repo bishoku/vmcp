@@ -1,5 +1,7 @@
 # Security operations
 
+[Key rotation](#encryption-upgrades-and-recovery) · [Identity incidents](#identity-containment) · [Privacy](#privacy-and-approvals) · [Administrator recovery](#administrator-recovery)
+
 ## Encryption upgrades and recovery
 
 `VMCP_MASTER_KEY` remains a base64 encoded 32-byte primary key.
@@ -11,17 +13,16 @@ and field purpose. Renaming an upstream preserves decryption. Legacy ciphertext
 has no context authentication; it remains readable only to support migration.
 
 1. Back up PostgreSQL and recovery keys in separately controlled storage.
-2. Deploy these readers to every plane with `VMCP_CIPHERTEXT_WRITE_VERSION=legacy` and explicit
-   `VMCP_ALLOW_LEGACY_CIPHERTEXT=true`
-   while older readers remain. Keep the existing primary key during this step.
-3. After every reader supports envelopes, enable `v1` writes everywhere.
-4. Distribute the old/new keyring everywhere before changing the primary ID/key.
-5. Run `go run ./cmd/rotate-secrets` from `core/` with the database URL and keyring
+2. Keep bound `v1` writes enabled and legacy reads disabled on a fresh v3 install.
+   Encryption compatibility settings cannot import a v2 database.
+3. Distribute both keys to every reader before switching the primary ID and key
+   on writers. Include exporters and recovery jobs.
+4. Run `go run ./cmd/rotate-secrets` from `core/` with the database URL and keyring
    injected through the environment. Legacy input requires explicit
    `VMCP_ALLOW_LEGACY_CIPHERTEXT=true` during rotation. Batches scan 100 rows; individual updates
    compare the old ciphertext to preserve concurrent changes. Committed rows are
    checkpoints: rerunning skips records already using the primary key.
-6. Repeat after writers converge, verify no legacy/old-key records remain, and
+5. Repeat after writers converge, verify no legacy/old-key records remain, and
    restore a backup with retained recovery keys before retiring any key. Set
    `VMCP_ALLOW_LEGACY_CIPHERTEXT=false` everywhere after rotation and verify all
    readers. Unset now also means false; old installations must explicitly opt in

@@ -87,10 +87,12 @@ test('Omni capture and bounded discovery details save independently of model pay
   const save = vi.spyOn(api, 'saveAuditSettings').mockImplementation(async (s) => s)
   render(<AuditSettingsPanel />)
   await screen.findByLabelText('Audit mode')
+  fireEvent.click(screen.getByRole('button', { name: 'Payload capture' }))
   fireEvent.click(screen.getByRole('checkbox', { name: 'Omni MCP calls request capture' }))
   fireEvent.click(
     screen.getByRole('checkbox', { name: 'Omni discovery pipeline response capture' }),
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Omni diagnostics' }))
   fireEvent.click(screen.getByLabelText('Include candidate identities, rankings and scores'))
   fireEvent.click(
     screen.getByLabelText(
@@ -122,14 +124,19 @@ test('regex editor applies a tested zero-match draft only to the pattern field',
       .mockResolvedValue({ parts: [], count: 0, masked: '' })
     const save = vi.spyOn(api, 'saveAuditSettings')
     render(<AuditSettingsPanel />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Masking rules' }))
     const field = (await screen.findByLabelText('Audit rule 1 regex')) as HTMLInputElement
     const open = screen.getByRole('button', { name: 'Edit and test' })
     fireEvent.click(open)
-    fireEvent.change(screen.getByLabelText('RE2 pattern'), { target: { value: 'TEST' } })
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('RE2 pattern'), {
+      target: { value: 'TEST' },
+    })
     fireEvent.click(screen.getByText('Cancel', { selector: 'button' }))
     expect(field.value).toBe('example')
     fireEvent.click(open)
-    fireEvent.change(screen.getByLabelText('RE2 pattern'), { target: { value: 'TEST' } })
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('RE2 pattern'), {
+      target: { value: 'TEST' },
+    })
     fireEvent.click(screen.getByText('Test pattern'))
     await screen.findByText('0 matches')
     expect(preview).toHaveBeenCalledWith('audit', 'email', 'TEST', '', expect.any(AbortSignal))
@@ -142,4 +149,31 @@ test('regex editor applies a tested zero-match draft only to the pattern field',
     Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
     Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
   }
+})
+
+test('one draft spans sections, loads preview context on demand and discards only on confirmation', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  render(<AuditSettingsPanel />)
+  fireEvent.change(await screen.findByLabelText('Payload retention days'), {
+    target: { value: '30' },
+  })
+  const select = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  select('Masking rules')
+  fireEvent.change(screen.getByLabelText('Audit rule 1 name'), { target: { value: 'changed' } })
+  expect(screen.getByText(/Unsaved · Storage & durability, Masking rules/)).toBeTruthy()
+  expect(api.listUpstreams).not.toHaveBeenCalled()
+  select('Test current draft')
+  await waitFor(() => expect(api.listUpstreams).toHaveBeenCalledOnce())
+  fireEvent.change(screen.getByLabelText('Example audit response'), { target: { value: 'bad' } })
+  select('Preview audit payloads')
+  await screen.findByText(/Response JSON is invalid/)
+  select('Masking rules')
+  select('Discard changes')
+  expect(screen.getByDisplayValue('changed')).toBeTruthy()
+  select('Discard changes')
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(await screen.findByDisplayValue('email')).toBeTruthy()
+  select('Storage & durability')
+  expect(screen.getByDisplayValue('7')).toBeTruthy()
+  expect(api.auditSettings).toHaveBeenCalledOnce()
 })

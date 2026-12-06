@@ -1,3 +1,4 @@
+import { approvalLabel } from '../ownership/grants'
 import DescriptionOverride from '../DescriptionOverride'
 import { StatusBadge, TagBadge } from '../Badge'
 import { DataTable } from '../DataTable'
@@ -7,9 +8,15 @@ import type { Capability } from './model'
 export default function CapabilityTable({
   objects,
   limit,
+  start = 0,
+  compact = false,
+  onSort,
 }: {
   objects: Capability[]
   limit?: number
+  start?: number
+  compact?: boolean
+  onSort?: () => void
 }) {
   const sorting = useTableSort(objects, {
     Kind: (o) => o.kind,
@@ -19,10 +26,10 @@ export default function CapabilityTable({
     Discovery: (o) => (o.missing ? 'missing' : 'discovered'),
   })
   return (
-    <div className="mt-4">
+    <div className={compact ? 'mt-4 capability-summary' : 'mt-4'}>
       <p className="mb-3 text-xs leading-relaxed text-ink-muted">
-        Configured capabilities; missing objects are not exposed. Read-only tool policy requires an
-        operator classification in the upstream invocation policy.
+        These are saved selections. Access also depends on discovery, approvals and invocation
+        policies.
       </p>
       <DataTable
         caption="Configured capabilities"
@@ -34,10 +41,20 @@ export default function CapabilityTable({
           'Policy',
           'Discovery',
         ]}
-        sorting={sorting}
+        sorting={{
+          ...sorting,
+          toggle: (key) => {
+            onSort?.()
+            sorting.toggle(key)
+          },
+          select: (value) => {
+            onSort?.()
+            sorting.select(value)
+          },
+        }}
         primary={2}
       >
-        {sorting.rows.slice(0, limit ?? objects.length).map((object, index) => (
+        {sorting.rows.slice(start, start + (limit ?? objects.length)).map((object, index) => (
           <tr
             key={JSON.stringify([object.kind, object.upstream, object.original, index])}
             className="border-t border-line hover:bg-canvas/50"
@@ -49,13 +66,14 @@ export default function CapabilityTable({
               {object.upstream} / {object.original}
             </td>
             <td className="break-all px-4 py-3 font-mono text-xs">{object.exposed}</td>
-            <td className="max-w-md min-w-64 px-4 py-3">
+            <td className="max-w-md px-4 py-3">
               {object.source === 'local' ? (
                 <p className="line-clamp-3 whitespace-pre-wrap text-xs text-ink-muted">
                   {object.description || 'No description'}
                 </p>
               ) : (
                 <DescriptionOverride
+                  compact={compact}
                   name={`capabilities.${index}.description`}
                   identity={`${object.upstream}/${object.original}`}
                   exposedName={object.exposed}
@@ -67,6 +85,9 @@ export default function CapabilityTable({
             </td>
             <td className="px-4 py-3 text-xs">
               <StatusBadge status={object.policy} />
+              {['required', 'pending', 'rejected', 'revoked'].includes(
+                object.approvalStatus ?? '',
+              ) && <p className="mt-1 text-amber-700">{approvalLabel(object.approvalStatus)}</p>}
             </td>
             <td className="px-4 py-3">
               <StatusBadge

@@ -51,26 +51,43 @@ type Preview struct {
 
 // Build performs schema validation and URL encoding without network access or authentication side effects.
 func (c *Compiled) Build(base, name string, args json.RawMessage, common map[string]string, identity Identity) (*http.Request, error) {
-	op, ok := c.Operations[name]
-	if !ok {
-		return nil, errors.New("REST operation unavailable")
+	prepared, err := c.prepare(base, name, args, common, identity)
+	return prepared.request, err
+}
+
+// Preview, audit and transport use the same validated bytes. Keep the
+// operation selected during preparation through response validation.
+type preparedRequest struct {
+	request   *http.Request
+	operation *PreparedOperation
+	body      json.RawMessage
+}
+
+func (c *Compiled) prepare(base, name string, args json.RawMessage, common map[string]string, identity Identity) (preparedRequest, error) {
+	op := c.Operations[name]
+	if op == nil {
+		return preparedRequest{}, errors.New("REST operation unavailable")
 	}
 	var values map[string]any
 	if decodeJSON(args, &values) != nil || values == nil {
-		return nil, errors.New("arguments must be a JSON object")
+		return preparedRequest{}, errors.New("arguments must be a JSON object")
 	}
 	if err := op.Input.Validate(values); err != nil {
-		return nil, errors.New("arguments do not match the operation input schema")
+		return preparedRequest{}, errors.New("arguments do not match the operation input schema")
 	}
-	if c.Config.RequireIdentity && identity.AgentID() == "" {
-		return nil, errors.New("verified caller identity is required")
+	var agentID string
+	if c.Config.ForwardIdentity || c.Config.RequireIdentity {
+		agentID = identity.AgentID()
+	}
+	if c.Config.RequireIdentity && agentID == "" {
+		return preparedRequest{}, errors.New("verified caller identity is required")
 	}
 	path := op.Definition.Path
 	q := url.Values{}
 	for _, p := range op.Definition.Parameters {
 		v, ok := values[p.Name]
 		if ok && p.ExposeToMCP != nil && !*p.ExposeToMCP {
-			return nil, errors.New("arguments do not match the operation input schema")
+			return preparedRequest{}, errors.New("arguments do not match the operation input schema")
 		}
 		if !ok {
 			v, ok = op.ParameterDefaults[p.Name]
@@ -85,7 +102,7 @@ func (c *Compiled) Build(base, name string, args json.RawMessage, common map[str
 		if p.In == "path" {
 			escaped, err := p.escapePath(value)
 			if err != nil {
-				return nil, err
+				return preparedRequest{}, err
 			}
 			path = strings.ReplaceAll(path, "{"+p.Name+"}", escaped)
 		} else {
@@ -111,13 +128,17 @@ func (c *Compiled) Build(base, name string, args json.RawMessage, common map[str
 			payload = values[op.BodyArgument]
 		}
 		if err := op.Body.Validate(payload); err != nil {
-			return nil, errors.New("arguments do not match the request body schema")
+			return preparedRequest{}, errors.New("arguments do not match the request body schema")
 		}
-		body, _ = json.Marshal(payload)
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return preparedRequest{}, errors.New("cannot encode REST request body")
+		}
+		body = encoded
 	}
 	req, err := http.NewRequest(op.Definition.Method, target, bytes.NewReader(body))
 	if err != nil {
-		return nil, errors.New("cannot construct REST request")
+		return preparedRequest{}, errors.New("cannot construct REST request")
 	}
 	// A non-rewindable body prevents net/http from replaying GET or requests
 	// with Idempotency-Key after losing a response on a reused connection.
@@ -133,22 +154,23 @@ func (c *Compiled) Build(base, name string, args json.RawMessage, common map[str
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.Config.ForwardIdentity && identity.AgentID() != "" {
-		req.Header.Set("X-VMCP-Agent-Id", identity.AgentID())
+	if c.Config.ForwardIdentity && agentID != "" {
+		req.Header.Set("X-VMCP-Agent-Id", agentID)
 		req.Header.Set("X-VMCP-Auth-Type", identity.Type)
 		req.Header.Set("X-VMCP-Virtual-Server", identity.VirtualServer)
 	}
-	return req, nil
+	return preparedRequest{request: req, operation: op, body: body}, nil
 }
 func (c *Compiled) Preview(base, name string, args json.RawMessage, common map[string]string) (Preview, error) {
 	// Operator preview never impersonates an agent. Missing required identity is represented separately by the UI.
 	clone := *c
 	clone.Config.RequireIdentity = false
-	req, err := clone.Build(base, name, args, common, Identity{})
+	prepared, err := clone.prepare(base, name, args, common, Identity{})
 	if err != nil {
 		return Preview{}, err
 	}
-	result := Preview{Method: req.Method, URL: req.URL.String(), Headers: map[string]string{}}
+	req := prepared.request
+	result := Preview{Body: prepared.body, Method: req.Method, URL: req.URL.String(), Headers: map[string]string{}}
 	for k := range req.Header {
 		result.Headers[k] = "[configured]"
 	}
@@ -158,9 +180,6 @@ func (c *Compiled) Preview(base, name string, args json.RawMessage, common map[s
 	}
 	if c.Config.ForwardIdentity {
 		result.Headers["X-VMCP-Agent-Id"] = "[verified caller, when available]"
-	}
-	if req.Body != nil {
-		result.Body, _ = io.ReadAll(req.Body)
 	}
 	return result, nil
 }
@@ -177,35 +196,35 @@ func (c *Compiled) Execute(ctx context.Context, base, name string, args json.Raw
 // ExecuteOperation runs one prepared REST operation. Callers supply the
 // dispatch guard and remain responsible for virtual policy and output masking.
 func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args json.RawMessage, headers map[string]string, tl tlsconf.Settings, identity Identity, authorize func() error) (result OperationResult, executionErr error) {
-	req, err := c.Build(base, name, args, headers, identity)
+	prepared, err := c.prepare(base, name, args, headers, identity)
 	if err != nil {
 		return failure(err.Error()), nil
 	}
+	req := prepared.request
+	op := prepared.operation
 	callercontext.ApplyHeaders(ctx, req)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Config.TimeoutSeconds)*time.Second)
 	defer cancel()
 	req = req.WithContext(ctx)
-	observing := audit.ObservationEnabled(ctx)
-	var requestBody json.RawMessage
-	if req.Body != nil && observing {
-		raw, _ := io.ReadAll(req.Body)
-		req.Body = io.NopCloser(bytes.NewReader(raw))
-		if len(raw) > 0 {
-			requestBody = raw
-		}
+	attempt, err := audit.BeginObservation(ctx, req.Method, func() any {
+		return map[string]any{"operation": name, "path": req.URL.Path, "query": req.URL.Query(), "body": prepared.body}
+	})
+	if err != nil {
+		return OperationResult{}, err
 	}
-	complete, startErr := audit.Observe(ctx, req.Method, map[string]any{"operation": name, "path": req.URL.Path, "query": req.URL.Query(), "body": requestBody})
-	if startErr != nil {
-		return OperationResult{}, startErr
-	}
-	op := c.Operations[name]
 	var observed responseObservation
-	if observing {
+	if attempt != nil {
 		defer func() {
-			result, executionErr = observed.finish(complete, result, executionErr)
+			attempt.EndHTTP()
+			if !attempt.WantsResponse() {
+				if err := attempt.Complete(ctx, audit.ProtocolOutcome{HTTPStatus: observed.status}, nil, executionErr); err != nil {
+					result, executionErr = OperationResult{}, err
+				}
+				return
+			}
+			result, executionErr = observed.finish(ctx, attempt.Complete, result, executionErr)
 		}()
 	}
-
 	var tokenSource *oauthtoken.Source
 	var token string
 	switch a := c.Config.Auth; a.Type {
@@ -232,6 +251,7 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 			return OperationResult{}, err
 		}
 	}
+	attempt.StartHTTP()
 	resp, err := client.Do(req)
 	if err != nil {
 		return OperationResult{}, &ExecutionError{Stage: "request", cause: err}
@@ -243,13 +263,14 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 		tokenSource.Invalidate(token)
 	} // Never replay an operation, including after token renewal.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 || (len(op.Definition.SuccessStatuses) > 0 && !slices.Contains(op.Definition.SuccessStatuses, resp.StatusCode)) {
-		if observing {
+		if attempt != nil && attempt.WantsResponse() {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 			observed.body = body
 		}
 		return failure(fmt.Sprintf("REST service returned HTTP %d", resp.StatusCode)), nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
+	attempt.EndHTTP()
 	if err != nil || len(raw) > MaxResponseBytes {
 		return failure("REST response exceeded the size limit or could not be read; operation may have completed"), nil
 	}
@@ -265,7 +286,7 @@ type responseObservation struct {
 	body   json.RawMessage
 }
 
-func (o responseObservation) finish(complete func(json.RawMessage, error) error, result OperationResult, executionErr error) (OperationResult, error) {
+func (o responseObservation) finish(ctx context.Context, complete func(context.Context, audit.ProtocolOutcome, json.RawMessage, error) error, result OperationResult, executionErr error) (OperationResult, error) {
 	var content json.RawMessage
 	if o.status != 0 {
 		var body any
@@ -279,7 +300,8 @@ func (o responseObservation) finish(complete func(json.RawMessage, error) error,
 		// Token failures have no HTTP response. Preserve their audit classification.
 		content = encodeToolError(result.toolError)
 	}
-	if err := complete(content, executionErr); err != nil {
+	state := audit.ProtocolOutcome{HTTPStatus: o.status, ToolError: o.status == 0 && result.IsError()}
+	if err := complete(ctx, state, content, executionErr); err != nil {
 		return OperationResult{}, err
 	}
 	return result, executionErr

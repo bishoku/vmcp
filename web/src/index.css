@@ -58,6 +58,27 @@ body:has(dialog[open]) #main-content {
   padding: 1rem;
   vertical-align: top;
 }
+@media (min-width: 640px) {
+  .capability-summary .data-table-scroll {
+    max-height: min(38rem, 65vh);
+  }
+  .capability-summary thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-canvas);
+  }
+  .capability-summary .data-table :is(th, .data-cell) {
+    padding: 0.75rem 0.5rem;
+  }
+  .capability-summary .badge-label {
+    white-space: nowrap;
+  }
+  .capability-summary [data-label='Description'] {
+    width: 25%;
+    min-width: 10rem;
+  }
+}
 .data-table .data-row {
   border-top: 1px solid var(--color-line);
   transition: background-color var(--motion-duration-fast) var(--motion-ease);

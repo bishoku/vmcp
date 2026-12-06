@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"github.com/bishoku/vmcp/core/internal/admission"
+	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/correlation"
 	"github.com/bishoku/vmcp/core/internal/invocation"
 	"net/netip"
@@ -22,8 +23,13 @@ import (
 // Snapshot is the immutable, versioned configuration the data plane serves from.
 // The control plane produces it; the data plane swaps it in atomically.
 type Snapshot struct {
+	catalogBases       map[string]VirtualServer
+	RESTOwners         map[string]string
+	Publications       composite.Catalog
+	CompositeSources   map[string]composite.Source
 	Admission          admission.Settings
 	InvocationSecurity invocation.Settings
+	invocationPlans    *invocation.Plans
 	AuditTenant        string
 	Audit              audit.Settings
 	Revision           int64
@@ -32,6 +38,21 @@ type Snapshot struct {
 	AgentKeys          map[string]AgentKey      // keyed by string(SHA-256 of the key)
 	KeyLimits          map[string]int           // principal (agent key slug or "oauth:<binding>") -> calls per minute
 	Bindings           []Binding                // identity bindings of enabled bindings, ordered by slug
+}
+
+// PrepareInvocationPlans runs before publication. Never carry compiled
+// policies across snapshots, even if REST schemas can be reused.
+func (s *Snapshot) PrepareInvocationPlans() error {
+	plans, err := s.InvocationSecurity.CompilePlans()
+	s.invocationPlans = plans
+	return err
+}
+
+func (s *Snapshot) InvocationPlan(upstream, tool string) (invocation.Plan, error) {
+	if s.invocationPlans == nil {
+		return s.InvocationSecurity.Plan(upstream, tool)
+	}
+	return s.invocationPlans.Lookup(upstream, tool), nil
 }
 
 // AgentKey authorizes an agent to use some virtual servers. Revoked keys are not loaded.
@@ -75,6 +96,7 @@ type Upstream struct {
 	Kind                  string
 	Tenant                string
 	REST                  *restapi.Compiled
+	RESTQuota             restapi.Quota `json:"-"`
 	Local                 *localtools.Compiled
 	// RESTSourceHash identifies decrypted source bytes for immutable schema reuse.
 	RESTSourceHash [32]byte `json:"-"`

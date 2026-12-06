@@ -9,6 +9,7 @@ type Resolve = { resource: string; targets: string[]; actions: string[] }
 const families = new Map(
   Object.entries({
     upstreams: 'upstreams',
+    plugins: 'plugins',
     'virtual-servers': 'virtual_servers',
     'agent-keys': 'agent_keys',
     'identity-bindings': 'identity_bindings',

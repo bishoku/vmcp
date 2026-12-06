@@ -1,3 +1,4 @@
+import { SearchField } from '../SearchControls'
 import { useEffect, useState, useCallback, type InputHTMLAttributes } from 'react'
 import {
   parameterBehavior,
@@ -10,13 +11,14 @@ import { flushSync } from 'react-dom'
 import { useConfirm } from '../confirmation'
 import MockRulesEditor from './MockRulesEditor'
 import SchemaEditor from './SchemaEditor'
+import RESTToolPreview from './RESTToolPreview'
 import { Wrench } from 'lucide-react'
 import type { RESTOperation } from '../api'
 import { FormField } from '../FormField'
 import Select from '../Select'
 import { Switch } from '../SelectionControls'
 import { useUnsaved } from '../interaction'
-import { btn, input } from '../styles'
+import { btn, input, primary } from '../styles'
 import { ServerPanel } from './ServerPanels'
 import { pathParameters, schemaObject, responseSelectionError } from './rest-tool-preview'
 
@@ -39,7 +41,9 @@ export default function RESTOperationEditor({
   names: string[]
 }) {
   // Invalid JSON remains local until corrected. Navigation must explicitly discard it.
-  const [view, setView] = useState<'tool' | 'parameters' | 'schemas' | 'advanced' | 'mock'>('tool')
+  const [view, setView] = useState<
+    'tool' | 'parameters' | 'schemas' | 'advanced' | 'mock' | 'preview'
+  >('tool')
   const [parameterQuery, setParameterQuery] = useState('')
   const [body, setBody] = useState(json(operation.bodySchema))
   const [response, setResponse] = useState(json(operation.responseSchema))
@@ -62,14 +66,21 @@ export default function RESTOperationEditor({
     !!operation.responseFields?.length ||
     !!operation.responseFieldPaths?.length ||
     !!errors.responseSchema
-  const invalid =
-    operation.parameters.some((parameter) => !!parameterValueError(parameter, operation.path)) ||
-    Object.values(errors).some(Boolean) ||
-    !!responseSelectionError(
+  const invalidSections = [
+    operation.parameters.some((p) => !!parameterValueError(p, operation.path)) ? 'Parameters' : '',
+    responseSelectionError(
       operation.responseSchema,
       operation.responseFields,
       operation.responseFieldPaths,
     )
+      ? 'Request & response schemas'
+      : '',
+    errors.mock ? 'Mock responses' : '',
+    Object.entries(errors).some(([key, value]) => key !== 'mock' && value)
+      ? 'Advanced settings'
+      : '',
+  ].filter(Boolean)
+  const invalid = invalidSections.length > 0
   // Valid edits belong to the parent's draft, which is cleaned on Save. Only
   // unparsed local text needs a separate navigation guard.
   useUnsaved(invalid ? { body, response, headers, statuses, parametersJSON } : null)
@@ -115,6 +126,38 @@ export default function RESTOperationEditor({
       }))
     }
   }
+  const [scope, setScope] = useState('all')
+  const [editing, setEditing] = useState<number | null>(null)
+  const resetFilters = () => {
+    setScope('all')
+    setParameterQuery('')
+    setEditing(null)
+  }
+  const params = operation.parameters
+  const counts = new Map<string, number>()
+  for (const { name } of params) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const nameError = (name: string) =>
+    !validName.test(name)
+      ? 'Use a valid parameter name.'
+      : (counts.get(name) ?? 0) > 1
+        ? 'Parameter names must be unique.'
+        : undefined
+  const problems = params.map(
+    (v) => !!nameError(v.name) || !!parameterValueError(v, operation.path),
+  )
+  const visible = params.map(
+    (v, i) =>
+      i === editing ||
+      ((scope === 'all' ||
+        scope === v.in ||
+        (scope === 'fixed' && v.exposeToMcp === false) ||
+        (scope === 'agent' && v.exposeToMcp !== false) ||
+        (scope === 'issues' && problems[i])) &&
+        [v.name, v.schema.description, v.schema.type, v.in]
+          .join(' ')
+          .toLowerCase()
+          .includes(parameterQuery.trim().toLowerCase())),
+  )
   const parameter = (position: number, patch: Partial<RESTOperation['parameters'][number]>) =>
     set({
       parameters: operation.parameters.map((value, i) =>
@@ -126,7 +169,11 @@ export default function RESTOperationEditor({
       title="Request & tool"
       description={
         onChange
-          ? 'Define the HTTP request, then choose which inputs and response fields the tool exposes.'
+          ? [
+              operation.method + ' ' + operation.path,
+              operation.name || 'Unnamed tool',
+              operation.enabled ? 'Enabled' : 'Disabled',
+            ].join(' · ')
           : 'Saved operation definition'
       }
       icon={Wrench}
@@ -142,11 +189,12 @@ export default function RESTOperationEditor({
             'schemas',
             ...(mockMode ? ['mock' as const] : []),
             'advanced',
+            'preview',
           ] as const
         ).map((tab) => (
           <button
             key={tab}
-            className={btn}
+            className={view === tab ? primary : btn}
             aria-pressed={view === tab}
             onClick={() => setView(tab)}
           >
@@ -158,11 +206,25 @@ export default function RESTOperationEditor({
                   ? 'Request & response schemas'
                   : tab === 'mock'
                     ? 'Mock responses'
-                    : 'Advanced settings'}
+                    : tab === 'preview'
+                      ? 'MCP preview'
+                      : 'Advanced settings'}
           </button>
         ))}
       </nav>
-      <fieldset disabled={!onChange} className="panel-body layout-stack min-w-0">
+      {invalid && (
+        <p role="status" className="panel-inset py-2 text-sm text-amber-700">
+          Check {invalidSections.join(', ')} before applying this operation.
+        </p>
+      )}
+      <div hidden={view !== 'preview'} className="panel-body">
+        <RESTToolPreview operation={operation} invalid={invalid} />
+      </div>
+      <fieldset
+        hidden={view === 'preview'}
+        disabled={!onChange}
+        className="panel-body layout-stack min-w-0"
+      >
         <div hidden={view !== 'tool'} className="layout-stack">
           <div className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
             <FormField name={field('method')} label="HTTP method">
@@ -210,7 +272,7 @@ export default function RESTOperationEditor({
                       aria-label={`Edit path parameter ${p.name}`}
                       onClick={() => {
                         flushSync(() => {
-                          setParameterQuery('')
+                          resetFilters()
                           setView('parameters')
                         })
                         const row = document.getElementById(
@@ -279,6 +341,11 @@ export default function RESTOperationEditor({
               checked={operation.readOnly}
               onChange={(event) => set({ readOnly: event.target.checked })}
             />
+            <p className="text-xs text-ink-muted">
+              Sets the default for read-only filters. Composite dependencies require this setting
+              and an effective read-only classification. Invocation security can override the
+              default.
+            </p>
           </div>
         </div>
         <section
@@ -303,63 +370,126 @@ export default function RESTOperationEditor({
                 This request has no path or query parameters.
               </p>
             )}
-            <label className="text-xs">
-              Find a parameter
-              <input
-                aria-label="Find parameters"
-                className={`${input} mt-2`}
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchField
+                className="flex-1 basis-52"
+                label="Find parameters"
+                placeholder="Name, type or description"
                 value={parameterQuery}
-                onChange={(e) => setParameterQuery(e.target.value)}
+                onChange={(v) => {
+                  setParameterQuery(v)
+                  setEditing(null)
+                }}
               />
-            </label>
+              <div className="min-w-0 w-44">
+                <Select
+                  className={input}
+                  aria-label="Filter parameters"
+                  value={scope}
+                  onChange={(e) => {
+                    setScope(e.target.value)
+                    setEditing(null)
+                  }}
+                >
+                  {Object.entries({
+                    all: 'All parameters',
+                    path: 'Path',
+                    query: 'Query',
+                    agent: 'Exposed to MCP',
+                    fixed: 'Fixed by upstream',
+                    issues: 'Needs attention',
+                  }).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </div>{' '}
+              {onChange && (
+                <button
+                  className={`${btn} self-start`}
+                  disabled={operation.parameters.length >= 100}
+                  onClick={() => {
+                    flushSync(() => {
+                      resetFilters()
+                      set({
+                        parameters: [
+                          ...operation.parameters,
+                          { name: '', in: 'query', required: false, schema: { type: 'string' } },
+                        ],
+                      })
+                    })
+                    const row = document.getElementById(
+                      field('row.' + operation.parameters.length),
+                    ) as HTMLDetailsElement | null
+                    if (row) {
+                      row.open = true
+                      row.querySelector('input')?.focus()
+                    }
+                  }}
+                >
+                  Add query parameter
+                </button>
+              )}
+            </div>
+            {!!params.length && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-2 text-xs text-ink-muted"
+              >
+                {visible.some(Boolean)
+                  ? visible.filter(Boolean).length + ' of ' + params.length + ' shown'
+                  : 'No matching parameters'}{' '}
+                · {params.filter((v) => v.in === 'path').length} path ·{' '}
+                {params.filter((v) => v.in === 'query').length} query ·{' '}
+                {params.filter((v) => v.exposeToMcp === false).length} fixed
+                {problems.some(Boolean) &&
+                  ' · ' + problems.filter(Boolean).length + ' need attention'}
+                {(scope !== 'all' || parameterQuery) && (
+                  <button type="button" className={btn} onClick={resetFilters}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            )}
             {operation.parameters.map((value, position) => (
               <details
                 open={operation.parameters.length <= 2}
                 id={field('row.' + position)}
                 key={position}
-                hidden={
-                  !!parameterQuery &&
-                  !`${value.name} ${value.schema.description ?? ''}`
-                    .toLowerCase()
-                    .includes(parameterQuery.toLowerCase())
-                }
+                hidden={!visible[position]}
+                onChangeCapture={() => setEditing(position)}
                 role="group"
                 aria-label={`Parameter ${position + 1}`}
                 className="surface-inset p-3 layout-stack"
               >
-                <summary className="cursor-pointer break-words">
+                <summary className="cursor-pointer [overflow-wrap:anywhere]">
                   <strong>{value.name || 'New parameter'}</strong> · {value.in} ·{' '}
                   {String(value.schema.type ?? 'string')} · {parameterBehavior(value)}
+                  {value.exposeToMcp !== false ? ' · MCP input' : ''}
+                  {problems[position] && <span className="text-amber-800"> · Needs attention</span>}
                   {value.pathMode === 'relative' ? ' · Relative path' : ''}
                 </summary>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <FormField
                     name={field(`parameters.${position}.name`)}
-                    label={`Parameter ${position + 1} name`}
+                    label="Name"
                     hint={
                       value.in === 'path' ? 'Path · edit the name in the URL.' : 'Query parameter'
                     }
-                    error={
-                      !validName.test(value.name)
-                        ? 'Use a valid parameter name.'
-                        : operation.parameters.filter((other) => other.name === value.name).length >
-                            1
-                          ? 'Parameter names must be unique.'
-                          : undefined
-                    }
+                    error={nameError(value.name)}
                   >
                     <input
+                      aria-label={`Parameter ${position + 1} name`}
                       className={input}
                       readOnly={value.in === 'path'}
                       value={value.name}
                       onChange={(event) => parameter(position, { name: event.target.value })}
                     />
                   </FormField>
-                  <FormField
-                    name={field(`parameters.${position}.schema.type`)}
-                    label={`Parameter ${position + 1} type`}
-                  >
+                  <FormField name={field(`parameters.${position}.schema.type`)} label="Type">
                     <Select
+                      aria-label={`Parameter ${position + 1} type`}
                       className={input}
                       value={String(value.schema.type ?? 'string')}
                       onChange={(event) =>
@@ -376,9 +506,10 @@ export default function RESTOperationEditor({
                 </div>
                 <FormField
                   name={field(`parameters.${position}.schema.description`)}
-                  label={`Parameter ${position + 1} description`}
+                  label="Description"
                 >
                   <input
+                    aria-label={`Parameter ${position + 1} description`}
                     className={input}
                     value={String(value.schema.description ?? '')}
                     onChange={(event) =>
@@ -388,9 +519,10 @@ export default function RESTOperationEditor({
                     }
                   />
                 </FormField>
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="grid items-start gap-3 sm:grid-cols-2">
                   <Switch
-                    label={`Parameter ${position + 1} expose to MCP`}
+                    label="Expose to MCP"
+                    aria-label={`Parameter ${position + 1} expose to MCP`}
                     checked={value.exposeToMcp !== false}
                     onChange={(event) =>
                       parameter(position, {
@@ -425,7 +557,8 @@ export default function RESTOperationEditor({
                     </FormField>
                   )}
                   <Switch
-                    label={`Parameter ${position + 1} required`}
+                    label="Required"
+                    aria-label={`Parameter ${position + 1} required`}
                     disabled={
                       (value.in === 'path' && !value.pathMode) || hasParameterDefault(value)
                     }
@@ -435,33 +568,30 @@ export default function RESTOperationEditor({
                     }
                     onChange={(event) => parameter(position, { required: event.target.checked })}
                   />
-                  {value.in === 'query' && onChange && (
-                    <button
-                      className={btn}
-                      onClick={() =>
-                        set({ parameters: operation.parameters.filter((_, i) => i !== position) })
-                      }
-                    >
-                      Remove parameter {position + 1}
-                    </button>
-                  )}
+
+                  <Switch
+                    label="Use default value"
+                    aria-label={`Parameter ${position + 1} use default value`}
+                    disabled={value.exposeToMcp === false}
+                    checked={hasParameterDefault(value)}
+                    onChange={(event) =>
+                      parameter(position, {
+                        defaultValue: event.target.checked
+                          ? initialParameterDefault(value)
+                          : undefined,
+                      })
+                    }
+                  />
                 </div>
-                <Switch
-                  label={`Parameter ${position + 1} use default value`}
-                  disabled={value.exposeToMcp === false}
-                  checked={hasParameterDefault(value)}
-                  onChange={(event) =>
-                    parameter(position, {
-                      defaultValue: event.target.checked
-                        ? initialParameterDefault(value)
-                        : undefined,
-                    })
-                  }
-                />
+                {!hasParameterDefault(value) && (
+                  <p className="text-xs text-ink-muted">
+                    Turn off MCP exposure to supply a fixed value.
+                  </p>
+                )}
                 {hasParameterDefault(value) && (
                   <FormField
                     name={field(`parameters.${position}.defaultValue`)}
-                    label={`Parameter ${position + 1} ${value.exposeToMcp === false ? 'fixed' : 'default'} value`}
+                    label={value.exposeToMcp === false ? 'Fixed value' : 'Default value'}
                     error={parameterValueError(value, operation.path)}
                     hint={
                       value.exposeToMcp === false
@@ -471,6 +601,7 @@ export default function RESTOperationEditor({
                   >
                     {value.schema.type === 'boolean' ? (
                       <Select
+                        aria-label={`Parameter ${position + 1} ${value.exposeToMcp === false ? 'fixed' : 'default'} value`}
                         className={input}
                         value={String(value.defaultValue)}
                         onChange={(event) =>
@@ -482,6 +613,7 @@ export default function RESTOperationEditor({
                       </Select>
                     ) : (
                       <ParameterDefaultInput
+                        aria-label={`Parameter ${position + 1} ${value.exposeToMcp === false ? 'fixed' : 'default'} value`}
                         className={input}
                         configured={value.defaultValue}
                         valueType={value.schema.type}
@@ -514,37 +646,27 @@ export default function RESTOperationEditor({
                     </pre>
                   </details>
                 )}
+                {value.in === 'query' && onChange && (
+                  <button
+                    className={btn}
+                    onClick={() => {
+                      setEditing(null)
+                      set({ parameters: operation.parameters.filter((_, i) => i !== position) })
+                    }}
+                  >
+                    Remove parameter {position + 1}
+                  </button>
+                )}
               </details>
             ))}
-            {onChange && (
-              <button
-                className={`${btn} self-start`}
-                disabled={operation.parameters.length >= 100}
-                onClick={() => {
-                  flushSync(() => {
-                    setParameterQuery('')
-                    set({
-                      parameters: [
-                        ...operation.parameters,
-                        { name: '', in: 'query', required: false, schema: { type: 'string' } },
-                      ],
-                    })
-                  })
-                  const row = document.getElementById(
-                    field('row.' + operation.parameters.length),
-                  ) as HTMLDetailsElement | null
-                  if (row) {
-                    row.open = true
-                    row.querySelector('input')?.focus()
-                  }
-                }}
-              >
-                Add query parameter
-              </button>
-            )}
           </fieldset>
         </section>
         <div hidden={view !== 'schemas'} className="layout-stack">
+          {operation.method === 'GET' && (
+            <p className="text-sm text-ink-muted">
+              GET requests use path and query parameters. There is no request body.
+            </p>
+          )}
           {operation.method !== 'GET' && (
             <SchemaEditor
               label="Request body"

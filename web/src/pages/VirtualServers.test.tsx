@@ -237,3 +237,45 @@ test('loads full guidance before editing and preserves it on unrelated saves', a
   const [, body] = await save()
   expect(body).not.toHaveProperty('guidance')
 })
+
+test('a filtered edit and a cross-page move preserve the entire selection and its policies', async () => {
+  const tools = Array.from({ length: 85 }, (_, i) => ({
+    ...server.tools[0],
+    tool: 'tool_' + i,
+    alias: 'alias_' + i,
+    exposedName: 'alias_' + i,
+    descriptionDrift: i === 84,
+  }))
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    tools,
+    policy: { default: 'allow', tools: { alias_84: 'deny' } },
+  })
+  render(
+    <MemoryRouter>
+      <VirtualServerEditor initialSelection="demo" />
+    </MemoryRouter>,
+  )
+  const search = await screen.findByLabelText('Search exposed tools')
+  expect(screen.getAllByRole('button', { name: /^Configure alpha\// })).toHaveLength(20)
+  fireEvent.change(screen.getByLabelText('Exposed tool filter'), { target: { value: 'attention' } })
+  fireEvent.change(search, { target: { value: 'alias_84' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Configure alpha/tool_84' }))
+  fireEvent.change(screen.getByLabelText('Alias for alpha/tool_84'), {
+    target: { value: 'renamed' },
+  })
+  expect(screen.getByDisplayValue('renamed')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear tool filters' }))
+  for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  fireEvent.change(screen.getByLabelText('Move alpha/tool_84 to position'), {
+    target: { value: '0' },
+  })
+  const [, body] = await save()
+  expect(body.tools).toHaveLength(85)
+  expect((body.tools as VirtualServer['tools'])[0]).toMatchObject({
+    tool: 'tool_84',
+    alias: 'renamed',
+  })
+  expect((body.tools as VirtualServer['tools'])[1]).toMatchObject({ tool: 'tool_0' })
+  expect(body.policy).toEqual({ default: 'allow', tools: { renamed: 'deny' } })
+})

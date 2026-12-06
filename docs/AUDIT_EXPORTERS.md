@@ -1,10 +1,20 @@
 # Independent audit exporters
 
+[Deployment](#build-and-deploy) · [HTTPS](#https) · [Kafka](#kafka) · [RabbitMQ](#rabbitmq) · [Payload delivery](#optional-payload-export)
+
 vMCP offers three separately deployed binaries:
 
 - `audit-exporter`: HTTPS JSON POST.
 - `audit-exporter-kafka`: Kafka producer.
 - `audit-exporter-rabbitmq`: RabbitMQ AMQP 0-9-1 publisher.
+
+Relax events with payload_state set to omitted_overload have no stored body.
+Payload-enabled exports carry the same state in payload.state and null content.
+Consumers should preserve this distinction from expiry and disabled capture.
+
+New envelopes select public event fields explicitly. The internal replay_digest
+stays in PostgreSQL. Retries reuse any previously frozen envelope byte for byte,
+including fields that were present when that envelope was created.
 
 They read persisted audit events directly from PostgreSQL using their own
 connection pools (maximum two connections per process). They do not run inside
@@ -204,6 +214,5 @@ continue to receive metadata. The exporter combines metadata and decrypted,
 policy-masked content into a single event message. It freezes delivery bytes
 before sending and preserves them on retry. Payload-enabled exporters require
 `VMCP_MASTER_KEY`, compatible `VMCP_KEY_ID` / `VMCP_DECRYPT_KEYS`, and the same tenant
-namespace as the writers. Apply migration 29 and the updated PostgreSQL role grants
-before upgrading. See [payload capture](Audit-Log.md#payload-capture-and-masking)
+namespace as the writers. Apply the v3 PostgreSQL role grants after installation. See [payload capture](Audit-Log.md#payload-capture-and-masking)
 for retention, access control and the accepted relax-mode loss windows.

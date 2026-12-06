@@ -319,6 +319,9 @@ export default function Audit({
               sortScope="Sorting applies to loaded records only; more events may be available."
             >
               {sorting.rows.map(({ events, event: e, missing }) => {
+                const omitted = events.filter(
+                  (record) => record.payloadState === 'omitted_overload',
+                ).length
                 return (
                   <tr
                     key={e.id}
@@ -342,6 +345,11 @@ export default function Audit({
                         Details
                         <ArrowUpRight aria-hidden="true" className="icon-inline" />
                       </button>
+                      {omitted > 0 && (
+                        <p className="mt-1 text-xs font-medium text-ink-muted">
+                          {omitted} {omitted === 1 ? 'payload' : 'payloads'} omitted under load
+                        </p>
+                      )}
                       {events.length > 1 && (
                         <span className="ml-2 text-[11px] text-ink-muted">
                           {events.length} records

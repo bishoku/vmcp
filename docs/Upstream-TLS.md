@@ -1,7 +1,15 @@
 # Upstream TLS (self-signed certificates, private CAs, mTLS)
 
-Internal MCP servers often use certificates from a private CA or self-signed ones. Give the upstream a `tls` block
-instead of weakening verification:
+Choose where to establish trust before configuring an MCP or REST connection.
+
+| Need | Configure |
+|---|---|
+| Trust an organization CA across providers | [Install the CA on the planes](#corporate-roots-and-composite-rest) |
+| Restrict trust to a provider-specific bundle | Set `tls.caPem` on that upstream |
+| Verify a DNS name while connecting to an IP | Set `tls.serverName` to a name covered by the certificate |
+| Authenticate vMCP with a client certificate | Provide the matching certificate and key together |
+
+The example shows all fields. Omit those you do not use.
 
 ```json
 {
@@ -21,6 +29,27 @@ instead of weakening verification:
 | `clientCertPem` + `clientKeyPem` | Client certificate for mutual TLS. Must be a valid pair |
 
 Applies everywhere vMCP connects: tool discovery, connection tests, health checks and agent sessions.
+
+## Corporate roots and composite REST
+
+A WASM tool requests a named operation. The data-plane opens the HTTPS
+connection using the target REST upstream's TLS settings. The same trust
+rules apply to direct REST calls and composite steps.
+
+- Leave `tls.caPem` empty to use the process system roots. On Linux, mount
+  a PEM bundle and set `SSL_CERT_FILE` before starting the data-plane. Include
+  the normal public roots in the bundle if public services are also used.
+  Roll the pods after rotation because Go caches system roots and HTTP clients.
+  Install the same trust in other processes that independently probe the
+  provider, including the control-plane for connection tests.
+- Prefer trusting the corporate root and serving the leaf plus intermediate
+  chain from the REST service. Installing an intermediate in the root pool
+  makes it a trust anchor. A genuinely self-signed leaf needs explicit trust.
+  For one service, scope that trust to its own `tls.caPem`. Hostname and
+  validity checks still apply.
+- A nonempty upstream `tls.caPem` replaces system trust for that provider.
+  Include every required trust anchor there. Composite steps use the same gateway REST
+  transport and trust settings. Plugins never receive the provider's TLS keys.
 
 ## Rules
 

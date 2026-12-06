@@ -21,7 +21,7 @@ func TestAdmissionSurvivesProcessCrash(t *testing.T) {
 			os.Exit(2)
 		}
 		d := audit.NewDurable(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		if _, err := d.Admit(context.Background(), audit.Event{Method: "tools/call", Action: "crash-test", VirtualServer: "agent"}); err != nil {
+		if _, err := d.Admit(context.Background(), audit.Event{Method: "tools/call", Action: "crash-test", VirtualServer: "agent", Time: time.Now().Add(-365 * 24 * time.Hour)}); err != nil {
 			os.Exit(3)
 		}
 		// Simulate abrupt death: no deferred shutdown or outcome writer runs.
@@ -53,9 +53,6 @@ func TestAdmissionSurvivesProcessCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Retention preserves incomplete records even when their timestamps are old.
-	if _, err := pool.Exec(ctx, `UPDATE audit_events SET ts=now()-interval '365 days'`); err != nil {
-		t.Fatal(err)
-	}
 	if n, err := audit.Purge(ctx, pool, 24*time.Hour); err != nil || n != 0 {
 		t.Fatalf("retention erased incomplete admission: %d %v", n, err)
 	}
@@ -81,13 +78,19 @@ func TestAdmissionSurvivesProcessCrash(t *testing.T) {
 		t.Fatalf("retention split operation: %d %v", n, err)
 	}
 	// Clock skew can make an outcome older than admission; retention still preserves the pair.
-	if _, err := pool.Exec(ctx, `UPDATE audit_events SET ts=CASE WHEN stage='admission' THEN now() ELSE now()-interval '365 days' END`); err != nil {
+	if _, err := pool.Exec(ctx, `WITH op AS (SELECT gen_random_uuid() id)
+ INSERT INTO audit_events(operation_id,request_id,method,virtual_server,stage,status,ts)
+ SELECT id,id,'retention','agent',stage,status,ts FROM op CROSS JOIN
+ (VALUES ('admission','started',now()),('outcome','ok',now()-interval '365 days')) AS facts(stage,status,ts)`); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := audit.Purge(ctx, pool, 24*time.Hour); err != nil || n != 0 {
 		t.Fatalf("clock skew split operation: %d %v", n, err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE audit_events SET ts=now()-interval '365 days'`); err != nil {
+	if _, err := pool.Exec(ctx, `WITH op AS (SELECT gen_random_uuid() id)
+ INSERT INTO audit_events(operation_id,request_id,method,virtual_server,stage,status,ts)
+ SELECT id,id,'retention','agent',stage,status,ts FROM op CROSS JOIN
+ (VALUES ('admission','started',now()-interval '365 days'),('outcome','ok',now()-interval '365 days')) AS facts(stage,status,ts)`); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := audit.Purge(ctx, pool, 24*time.Hour); err != nil || n != 2 {

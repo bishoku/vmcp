@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
+
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
@@ -124,7 +124,8 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 			}
 		}()
 		recorder := newCapture()
-		guarded := h.authorizationContext(ctx, recorder, r.WithContext(ctx), snap, vs, sess.owner)
+		// The request guard survives detachment and never captures the HTTP writer.
+		guarded := ctx
 		var incoming mcp.CallToolParams
 		_ = json.Unmarshal(msg.Params, &incoming)
 		var meta map[string]json.RawMessage
@@ -238,46 +239,6 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 	h.serveStream(w, r, sess, op.Stream, 0, true)
 }
 
-func (h *Handler) authorizationContext(ctx context.Context, w http.ResponseWriter, r *http.Request, snap *config.Snapshot, vs config.VirtualServer, owner Owner) context.Context {
-	var lastVerified atomic.Int64
-	lastVerified.Store(time.Now().UnixNano())
-	ctx = context.WithValue(ctx, dialHookKey{}, func() {
-		lastVerified.Store(0)
-	})
-	return context.WithValue(ctx, authorizationGuardKey{}, func(dispatchCtx context.Context) error {
-		request := r.WithContext(dispatchCtx)
-		current, ok := h.requestSnapshot(w, request)
-		if !ok {
-			return errAuthorizationChanged
-		}
-		if current.Revision != snap.Revision {
-			http.Error(w, "configuration changed; retry", 409)
-			return errAuthorizationChanged
-		}
-		sid := r.Header.Get("Mcp-Session-Id")
-		if sid != "" && h.Sessions.Store == nil {
-			if live := h.Sessions.Get(sid); live == nil || live.owner != owner {
-				http.Error(w, "session unavailable", 503)
-				return errAuthorizationChanged
-			}
-		}
-		if last := lastVerified.Load(); last > 0 && time.Since(time.Unix(0, last)) < 50*time.Millisecond {
-			return nil
-		}
-		verified, ok := h.authenticate(w, request, vs, current)
-		if !ok || verified != owner {
-			return errAuthorizationChanged
-		}
-		live, err := h.Sessions.Resolve(dispatchCtx, sid)
-		if err != nil || live == nil || live.owner != owner {
-			http.Error(w, "session unavailable", 503)
-			return errAuthorizationChanged
-		}
-		lastVerified.Store(time.Now().UnixNano())
-		return nil
-	})
-}
-
 func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 	snap, fresh := h.requestSnapshot(w, r)
 	if !fresh {
@@ -321,8 +282,9 @@ func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 	}
 	var stream string
 	var seq int64
+	var operation bool
 	if event := r.Header.Get("Last-Event-ID"); event != "" {
-		stream, seq, err = h.Delivery.Resume(r.Context(), sess.id, event)
+		stream, seq, operation, err = h.Delivery.Resume(r.Context(), sess.id, event)
 	} else {
 		stream, err = h.Delivery.GetStream(r.Context(), sess.id)
 	}
@@ -330,9 +292,9 @@ func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown or expired replay cursor", 400)
 		return
 	}
-	h.serveStream(w, r, sess, stream, seq, false)
+	h.serveStream(w, r, sess, stream, seq, operation)
 }
-func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream string, seq int64, post bool) {
+func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream string, seq int64, operation bool) {
 	owner := delivery.UUID()
 	if err := h.Delivery.Claim(r.Context(), sess.id, stream, owner); err != nil {
 		http.Error(w, "stream already owned or unavailable", 409)
@@ -352,19 +314,19 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 		return
 	}
 	duration := 65 * time.Second
-	if post {
+	if r.Method == http.MethodPost {
 		duration = 75 * time.Second
 	}
 	timeout := time.NewTimer(duration)
 	defer timeout.Stop()
 	wake, unsubscribe := h.Delivery.Subscribe(sess.id)
 	defer unsubscribe()
-	tick := time.NewTicker(250 * time.Millisecond)
-	defer tick.Stop()
+	poll := time.NewTimer(time.Second)
+	defer poll.Stop()
 	// The caller just authenticated, resolved the session, and claimed the stream.
 	checked := time.Now()
 	for {
-		if time.Since(checked) > time.Second {
+		if time.Since(checked) >= time.Second {
 			// Reauthenticate reconnects and active streams. Never write auth errors into SSE.
 			checkCtx, checkCancel := context.WithTimeout(r.Context(), time.Second)
 			checkRequest := r.WithContext(checkCtx)
@@ -384,12 +346,8 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 				checkCancel()
 				return
 			}
-			live, err := h.Sessions.Resolve(checkCtx, sess.id)
+			live, err := h.resolveLease(checkCtx, streamLease, sess.id, stream, owner)
 			if err != nil || live == nil || live.owner != sess.owner {
-				checkCancel()
-				return
-			}
-			if err := h.Delivery.Claim(checkCtx, sess.id, stream, owner); err != nil {
 				checkCancel()
 				return
 			}
@@ -411,12 +369,22 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 				return
 			}
 		}
+		// Idle notification streams poll at the existing authorization deadline.
+		// Keep fast polling for operation replies, including resumed POST streams.
+		wait := time.Until(checked.Add(time.Second))
+		if operation {
+			wait = 250 * time.Millisecond
+		}
+		if len(events) == delivery.EventPageSize {
+			wait = 0
+		}
+		poll.Reset(wait)
 		select {
 		case <-r.Context().Done():
 			return
 		case <-timeout.C:
 			return
-		case <-tick.C:
+		case <-poll.C:
 		case <-wake:
 		}
 	}

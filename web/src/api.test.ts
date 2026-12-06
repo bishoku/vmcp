@@ -115,3 +115,29 @@ test('local draft validation and rendering authenticate directly against the tra
     setToken('')
   }
 })
+
+test('plugin uploads preserve binary multipart data, authentication and browser boundaries', async () => {
+  setToken('admin')
+  const send = vi.fn().mockResolvedValue(new Response('{}', { status: 201 }))
+  stubConfigurationFetch(send)
+  const file = new File([new Uint8Array([0, 97, 115, 109])], 'tools.vmcp')
+  const metadata = {
+    repository: 'https://git.example/team/tools',
+    scope: 'tenant' as const,
+    settings: {
+      pool: { retainMiB: 0, idleSeconds: 60, lifetimeSeconds: 1800, uses: 10000 },
+      memoryMiB: 32,
+      calls: 4,
+      parallel: 2,
+      timeoutMs: 1000,
+      bytes: 4096,
+    },
+  }
+  await api.uploadPlugin(file, metadata)
+  const [url, init] = send.mock.calls[0]
+  expect(url).toBe('/api/v1/plugins')
+  expect(init.headers).toMatchObject({ Authorization: 'Bearer admin', 'X-VMCP-CSRF': '1' })
+  expect(init.headers['Content-Type']).toBeUndefined()
+  expect(init.body.get('metadata')).toBe(JSON.stringify(metadata))
+  expect(init.body.get('package')).toBe(file)
+})

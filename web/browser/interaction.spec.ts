@@ -63,6 +63,7 @@ for (const role of ['viewer', 'editor', 'admin'] as const) {
       return body.checks.some((check) => check.permission === 'control_tokens.create')
     })
     await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
     const permissionResponse = await tokenPermissions
     const checks = permissionResponse.request().postDataJSON().checks as { permission?: string }[]
     expect(

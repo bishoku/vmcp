@@ -3,18 +3,26 @@
 This is a maintainer backlog, not a deployment procedure. Operators should use the
 [production deployment guide](../docs/PRODUCTION_DEPLOYMENT.md).
 
+Use the [release checklist](V3_PRE_RELEASE.md) for candidate acceptance.
+Revisit the following items after the freeze.
 
-The June MCP feature families above are implemented within their documented limits.
-The next milestone is reliable, secure operation under real deployment failures.
-These items remain open; their order reflects production risk, not release dates.
-
-- [ ] **Least-privilege audit identities:** make exporter startup and audit inserts work with the supplied restricted roles after tenant identity migration; test allowed and forbidden SQL operations with real runtime logins.
-- [ ] **Policy and audit parity:** record catalog denial decisions, bind approval to executed/returned content, clarify prompt-content trust, and align background subscription revocation/fallback behavior.
-- [ ] **Sustained audit operations:** separately privileged retention runner, large-operation handling, exporter lag/dead-letter metrics and alerts, authenticated SIEM sinks, and representative purge/WAL measurements.
-- [ ] **Repeatable correctness gates:** diagnose intermittent mixed-workload failures, validate fresh update/export/apply API examples, broaden browser GitOps/SSO coverage, and require exact-commit tests/scans before release artifacts.
-- [ ] **Deployment evidence:** sustained multi-node load with p95/p99 and database budgets; rolling restart, PostgreSQL promotion, LISTEN loss and Redis outage drills; restore configuration, encrypted secrets, audit receipts and legal holds with measured RPO/RTO.
-- [ ] **Tenant and routing assurance:** canonical target-origin checks, streaming-aware proxy deadlines and complete deployed cross-tenant credential/session/audit tests. Dedicated databases/processes remain the supported model; shared-schema tenant switching is a separate future design.
-- [ ] **Management and supply-chain polish:** explicit per-object description-drift acknowledgment, complete service image scanning, artifact provenance/SBOM/signing and documented support/security response commitments.
+- **Authorization**. Measure the extra revocation delay when JWT validation
+  waits for a session. The current window is accepted for release preparation.
+  Profile repeated Omni JWT checks in parallel REST steps without sharing
+  authorization results between requests. Review subscription revocation,
+  catalog denial evidence, approval binding and prompt trust.
+- **Audit**. Exercise restricted logins on every maintenance path. Evaluate
+  long-history query costs, oversized operations, dead-letter alerting and
+  authenticated sinks using representative retention and recovery workloads.
+- **Resilience**. Drill PostgreSQL promotion, LISTEN loss, Redis outages and
+  rolling restarts. Extend deployed cross-tenant routing, credential, session
+  and audit tests. Keep dedicated databases and processes per tenant.
+- **Composite REST**. Consider signed packages, registry integration, staged
+  rollouts, write operations and GitOps portability. Today provision plugins
+  and composite dependencies before applying referencing virtual servers.
+- **Delivery**. Expand GitOps and SSO browser coverage, description drift
+  acknowledgment, image provenance, SBOMs and signing. Define support and
+  incident response commitments.
 
 Production acceptance also needs organization-owned secret custody, access reviews,
 retention/privacy decisions and an independently administered immutable audit sink

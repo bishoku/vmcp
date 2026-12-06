@@ -21,7 +21,7 @@ test('operator updates local limits with saved revision', async () => {
     .spyOn(api, 'saveAdmissionSettings')
     .mockImplementation(async (s) => ({ ...s, revision: 4 }))
   render(<AdmissionSettingsPanel />)
-  const field = await screen.findByLabelText('Concurrent requests per principal')
+  const field = await screen.findByLabelText('Per principal')
   fireEvent.change(field, { target: { value: '20' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save runtime protection' }))
   await waitFor(() => expect(save).toHaveBeenCalledWith({ ...settings, perPrincipal: 20 }))
@@ -32,7 +32,7 @@ test('invalid limits cannot be saved and conflict preserves draft', async () => 
     new Error('Reload admission settings before saving'),
   )
   render(<AdmissionSettingsPanel />)
-  const field = await screen.findByLabelText('Concurrent requests per principal')
+  const field = await screen.findByLabelText('Per principal')
   fireEvent.change(field, { target: { value: '0' } })
   expect(
     (screen.getByRole('button', { name: 'Save runtime protection' }) as HTMLButtonElement).disabled,
@@ -52,7 +52,7 @@ test('unprivileged caller does not fetch settings', async () => {
   render(<AdmissionSettingsPanel />)
   await waitFor(() => expect(api.configurationAccess).toHaveBeenCalled())
   expect(api.admissionSettings).not.toHaveBeenCalled()
-  expect(screen.queryByText('Runtime protection')).toBeNull()
+  expect(screen.queryByText('Concurrent request limits')).toBeNull()
 })
 test('read permission does not allow editing', async () => {
   vi.spyOn(api, 'configurationAccess').mockResolvedValue({
@@ -60,13 +60,9 @@ test('read permission does not allow editing', async () => {
     allowed: [true, false],
   })
   render(<AdmissionSettingsPanel />)
-  await screen.findByLabelText('Concurrent requests per principal')
+  await screen.findByLabelText('Per principal')
   expect(screen.queryByRole('button', { name: 'Save runtime protection' })).toBeNull()
   expect(
-    (
-      screen
-        .getByLabelText('Concurrent requests per principal')
-        .closest('fieldset') as HTMLFieldSetElement
-    ).disabled,
+    (screen.getByLabelText('Per principal').closest('fieldset') as HTMLFieldSetElement).disabled,
   ).toBe(true)
 })

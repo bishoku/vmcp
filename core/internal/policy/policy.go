@@ -2,7 +2,6 @@
 package policy
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 )
@@ -11,7 +10,7 @@ import (
 const (
 	Allow    = "allow"
 	Deny     = "deny"
-	ReadOnly = "read_only" // allowed only if the upstream declares readOnlyHint: true
+	ReadOnly = "read_only" // requires explicit operator classification
 )
 
 // Config is stored per virtual server. The zero value allows everything.
@@ -70,8 +69,8 @@ func escape(s string) string {
 }
 
 // Decide returns whether the tool may be used and, if not, why.
-// annotations is the upstream's raw tool annotations (may be empty).
-func (c Config) Decide(exposed string, annotations json.RawMessage) (ok bool, reason string) {
+// Only the effective operator rule may classify a tool as read-only.
+func (c Config) Decide(exposed string, readOnly *bool) (ok bool, reason string) {
 	mode := c.Default
 	if m, found := c.Tools[exposed]; found {
 		mode = m
@@ -80,21 +79,11 @@ func (c Config) Decide(exposed string, annotations json.RawMessage) (ok bool, re
 	case Deny:
 		return false, "policy: deny"
 	case ReadOnly:
-		if !readOnlyHint(annotations) {
+		if readOnly == nil || !*readOnly {
 			return false, "policy: read_only"
 		}
 	}
 	return true, ""
-}
-
-func readOnlyHint(a json.RawMessage) bool {
-	if len(a) == 0 {
-		return false
-	}
-	var v struct {
-		ReadOnlyHint *bool `json:"readOnlyHint"`
-	}
-	return json.Unmarshal(a, &v) == nil && v.ReadOnlyHint != nil && *v.ReadOnlyHint
 }
 
 // SortedTools lists overridden tool names deterministically.

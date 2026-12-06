@@ -7,6 +7,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/testdb"
 	"github.com/bishoku/vmcp/core/migrations/v3"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -69,7 +70,7 @@ func TestBatchAtomicityIdempotencyAndFallback(t *testing.T) {
 	peers := batchEvents(t, 2)
 	peers[1].event.Status = "invalid"
 	d := NewDurable(pool, nil)
-	d.pendingBatch = peers
+	d.pendingBatch = append([]*persistReq(nil), peers...) // The writer owns and clears its queue.
 	d.flushing = true
 	d.flushPendingBatches()
 	if err := <-peers[0].done; err != nil {
@@ -124,5 +125,48 @@ func BenchmarkAuditBatch(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+type countingJournal struct {
+	Sink
+	calls int
+}
+
+func (q *countingJournal) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	q.calls++
+	return q.Sink.Exec(ctx, sql, args...)
+}
+
+func TestRelaxSingleStatementAndReplayIsolation(t *testing.T) {
+	pool := batchDatabase(t)
+	q := &countingJournal{Sink: pool}
+	var events []Event
+	for _, r := range batchEvents(t, batchSize) {
+		r.event.Mode = "relax"
+		events = append(events, r.event)
+	}
+	for i := 1; i <= 2; i++ {
+		if err := InsertBatch(t.Context(), q, events); err != nil || q.calls != i {
+			t.Fatalf("flush %d: calls=%d err=%v", i, q.calls, err)
+		}
+	}
+	w := testWriter(nil)
+	w.pool = pool
+	fresh := batchEvents(t, 2)
+	bad := fresh[0].event
+	bad.Method = "different"
+	w.Record(fresh[0].event)
+	w.Record(bad)
+	w.Record(fresh[1].event)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w.run(ctx)
+	if s := w.Stats(); s.Dropped != 1 || s.DeadLetters != 1 || s.Pending != 0 || s.PendingBytes != 0 {
+		t.Fatalf("isolation: %+v", s)
+	}
+	var n int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM audit_events").Scan(&n); err != nil || n != batchSize+2 {
+		t.Fatalf("rows=%d err=%v", n, err)
 	}
 }

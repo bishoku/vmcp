@@ -104,6 +104,15 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 	}
 
 	tenant := authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}
+	if op.Family == "composite" {
+		return t.checkComposite(ctx, c)
+	}
+	if op.Family == "plugins" {
+		if !op.GlobalAdmin {
+			return apierror.Forbidden("platform admin required for plugin management")
+		}
+		return nil
+	}
 	if op.Family == "self" {
 		return nil
 	}
@@ -351,6 +360,11 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 	if op.Verb == "read" || op.Verb == "delete" || op.Action != "" {
 		if !exists {
 			return apierror.NotFound(kind, slug)
+		}
+		if op.Family == "upstreams" && ((op.Verb == "read" && op.Action == "connection.update") || op.Action == "rest.manage") {
+			if err := c.require("upstreams.read", old); err != nil {
+				return err
+			}
 		}
 		return c.require(configurationPermission(op), old)
 	}

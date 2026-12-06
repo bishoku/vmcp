@@ -35,6 +35,8 @@ def stage_manifest(manifest, output, version):
             Path(temp, f'{index}.json').write_text(json.dumps(record))
         # Regenerate the overlay from validated digests instead of trusting artifact YAML.
         images.assemble(temp, output, version)
+        # Keep the signed bytes, including ordering and whitespace.
+        (Path(output) / 'images.json').write_bytes(Path(manifest).read_bytes())
 
 
 if __name__ == '__main__':

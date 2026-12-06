@@ -1,0 +1,93 @@
+name: vmcp-manual
+x-runtime: &runtime
+  image: alpine:3.24.3
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  volumes: ["./.local/bin:/app:ro"]
+x-settings: &settings
+  VMCP_MASTER_KEY: ${LAB_MASTER_KEY:?run start.sh}
+  VMCP_DATABASE_URL: postgres://vmcp:${LAB_DB_PASSWORD:?run start.sh}@db:5432/vmcp?sslmode=disable
+  VMCP_EGRESS_ALLOW_HOSTS: fixture-mcp,customers,billing
+  VMCP_EGRESS_ALLOW_CIDRS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
+x-rest: &rest
+  image: python:3.12-slim-bookworm
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  volumes:
+    - ./services.py:/app/services.py:ro
+    - ./customers.json:/app/customers.json:ro
+    - ./billing.json:/app/billing.json:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+    interval: 10s
+    start_interval: 1s
+    start_period: 10s
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: vmcp
+      POSTGRES_PASSWORD: ${LAB_DB_PASSWORD}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "vmcp"]
+      interval: 3s
+      retries: 20
+  control-plane:
+    <<: *runtime
+    command: /app/control-plane
+    environment:
+      <<: *settings
+      VMCP_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?run start.sh}
+    ports: ["127.0.0.1:18081:8081"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/readyz"]
+      interval: 5s
+      retries: 20
+  data-plane:
+    <<: *runtime
+    command: /app/data-plane
+    environment:
+      <<: *settings
+      VMCP_COMPOSITE_MEMORY_MIB: "512"
+      VMCP_COMPOSITE_MIN_IDLE: "1"
+      VMCP_AUTH_MAX_STALE: 5s
+      VMCP_PUBLIC_URL: http://127.0.0.1:18080
+      VMCP_ALLOWED_ORIGINS: http://localhost:6274,http://127.0.0.1:6274
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on:
+      control-plane: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      retries: 20
+    stop_grace_period: 105s
+  fixture-mcp:
+    <<: *runtime
+    command: /app/fixture-mcp
+    ports: ["127.0.0.1:19100:9100"]
+  customers:
+    <<: *rest
+    command: python -u /app/services.py customers
+    ports: ["127.0.0.1:19101:8000"]
+  billing:
+    <<: *rest
+    command: python -u /app/services.py billing
+    ports: ["127.0.0.1:19102:8000"]
+  web:
+    image: nginx@sha256:d9322bba63c6cfc63dc9e86522fd4f95fd4d9020a02b5bced282bbf38b8c3960
+    environment:
+      VMCP_CONTROL_PLANE_URL: http://control-plane:8081
+      NGINX_ENVSUBST_FILTER: ^VMCP_CONTROL_PLANE_URL$
+    volumes:
+      - ../../web/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./.local/web:/usr/share/nginx/html:ro
+    ports: ["127.0.0.1:15173:8080"]
+    depends_on:
+      control-plane: {condition: service_healthy}
+volumes:
+  pgdata:

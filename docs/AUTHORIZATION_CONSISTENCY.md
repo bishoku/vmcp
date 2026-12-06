@@ -10,9 +10,48 @@ An unchanged, successfully queried revision renews confirmation. A newer revisio
 
 A revocation normally propagates via notifications or polling. Under notification loss, database outage or a failed credential load, a node cannot authorize indefinitely from an old snapshot: it refuses new admission at the freshness deadline. Use the same bound on all nodes. Very short values increase database work and can reduce availability during ordinary query latency.
 
+### Composite execution on multiple gateways
+
+Each gateway independently enforces the last confirmed configuration. A pod
+that cannot observe a revocation can still admit work until its local freshness
+deadline. Set the same `VMCP_AUTH_MAX_STALE` on every replica. The five seconds
+used in the pod test is an explicit override of the 30-second default.
+
+Once a newer revision is observed, the gateway pauses new composite dispatch
+and further REST steps until it loads the revision. Even an unrelated edit can
+briefly make a call unavailable. A successful reload keeps continuously eligible
+pools. If loading the newer revision fails, the gateway cancels outstanding
+composite work and retires the pools, even within the normal freshness window.
+Ordinary REST and MCP admission retains its existing freshness policy.
+
+If the database is unreachable, an independent local timer interrupts composite
+work at expiry, including when the revision query itself is blocked. Cancellation
+cannot undo an already completed provider action. The gateway never replays it.
+After an interruption, recovery requires current authorization and fresh pools,
+including when the database revision stayed unchanged. Discovery may still
+describe the last loaded catalog during a reload. Dispatch checks local eligibility
+again before using a published tool.
+
+See the [two-pod exercise](composite-embedded.md#test-replica-convergence).
+
 ## Session ownership and authoritative termination
 
-Every shared-session request queries PostgreSQL, even when the node already holds the session and upstream connections. There is **no positive cache lease** for session validity. Pool acquisition and store operations have a five-second timeout, further bounded by the caller's deadline. Database read failures return 503; the local cache never supplies authorization fallback. Use the writable primary or an equivalently consistent endpoint, not an asynchronously replicated read endpoint.
+Every shared-session request queries PostgreSQL, even when the node already holds the session and upstream connections. Successful checks are never shared across incoming requests. Pool acquisition and store operations have a five-second timeout, further bounded by the caller's deadline. Database read failures return 503; the local cache never supplies authorization fallback. Use the writable primary or an equivalently consistent endpoint, not an asynchronously replicated read endpoint.
+
+Within one admitted virtual tool request, including its detached SSE work,
+parallel dispatch checks share a successful PostgreSQL session lookup for
+up to **five seconds** from the start of the read. A remote DELETE can
+therefore take that long to affect further dispatches in the same request.
+Local removal is checked on every dispatch. Opening an MCP connection or
+retrying forces revalidation. A refresh in progress cannot override that
+invalidation. Waiting callers can cancel independently.
+
+This window covers only session existence and ownership. Each dispatch
+still checks the confirmed snapshot and its revision. Agent key expiry,
+verified token expiry and OAuth step-up remain local checks. The short
+interval for repeated JWT revocation checks within a virtual request
+remains 50 ms. Omni retains its own credential checks. The SSE delivery
+poll and reconnect checks are independent of the dispatch window.
 
 Ownership is persisted as authentication mode, principal, immutable key/binding ID, and, for OAuth, verified issuer and subject. Two subjects sharing a binding cannot use each other's sessions. A new token for the same identity can resume the session. Changing authentication mode or deleting/recreating a key or binding with the same slug requires a new session. Credentials, expiry, grants and IP restrictions are checked again on each request.
 
@@ -28,19 +67,20 @@ Authorization is rechecked after body reading, after session resolution, and bef
 
 A call dispatched before a revocation, credential rotation or DELETE may finish within its existing deadline and return its result. Automatic retries must pass authorization again. There is no atomic transaction between the authorization check and an external tool's side effect, and cancellation cannot undo an upstream side effect. SSE reconnects and active streams use the same freshness/ownership contract and reauthenticate periodically; see [delivery](MCP_DELIVERY.md).
 
-## Upgrade and rollback
+## Changing deployments
 
-Migration `00017_session_ownership.sql` adds ownership and termination columns. Existing sessions receive `owner_mode='legacy'`: their original OAuth subject cannot be recovered safely, so current nodes reject them and clients must initialize new sessions. Upgrade tests preserve the old lifecycle fields; rollback drops the new fields and does not preserve tombstones or identity ownership enforcement.
+Follow the [v3 installation boundary](Deployment.md#v3-installation-boundary).
+Drain old sessions and reconnect against the new deployment with newly
+provisioned credentials. Keep both evidence stores and their keys.
 
-Drain all old data-plane binaries, apply migrations through the control plane, then replace all data-plane nodes before restoring traffic. Mixed versions cannot enforce this contract because old binaries ignore ownership and tombstones. Treat rollback as a coordinated maintenance operation: drain traffic, discard existing session rows, and reconnect clients before restoring traffic. Back up configuration and secrets before schema changes.
-
-## Regression coverage
+## Verification
 
 - `core/internal/snapshot/freshness_test.go`: unchanged confirmations, database failure, decryption/load failure, observed revision rollback, exact expiry, slow-query timing and recovery.
 - `core/internal/snapshot/syncer_test.go`: real PostgreSQL ciphertext corruption expires authorization and repair restores it.
+- `core/internal/virtual/dispatch_test.go` covers concurrent checks, invalidation during refresh, cancellation, expiry and JWT revocation.
 - `core/internal/virtual/consistency_test.go`: warm-cache store failures and termination, visible DELETE failure, all-method stale rejection, generation coverage, leased-client retirement and configuration change during upstream initialization without tool dispatch.
 - `core/internal/e2e/consistency_test.go`: independent nodes with warm caches, key revocation, grant changes, endpoint/header rotation, immediate cross-node termination, persisted OAuth ownership, subject/issuer isolation and replacement binding identity.
-- `core/internal/store/migrations_test.go`: upgrade and rollback from schemas 15 and 16, with explicit legacy ownership defaults.
+- `core/internal/store/migrations_test.go`: fresh installs and refusal of incompatible schemas.
 - `core/internal/oauthtoken/oauthtoken_test.go`: current sources remain shared; obsolete sources are removed and cannot repopulate the registry.
 
 The gateway also implements durable audit admission, bidirectional SSE and negotiated

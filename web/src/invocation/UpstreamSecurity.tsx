@@ -24,7 +24,7 @@ import { useUpstreamEdit, useUpstreamSection } from '../pages/upstream-edit-sess
 import Services from './Services'
 
 const ToolSecurity = createContext<{
-  renderLink: (name: string) => ReactNode
+  renderLink: (name: string, compact?: boolean) => ReactNode
   dirty: boolean
   open: () => void
 } | null>(null)
@@ -40,15 +40,17 @@ export function InvocationSecurityLink() {
   )
 }
 
-export function ToolInvocationPolicy({ name }: { name: string }) {
-  return useContext(ToolSecurity)?.renderLink(name) ?? null
+export function ToolInvocationPolicy({ name, compact }: { name: string; compact?: boolean }) {
+  return useContext(ToolSecurity)?.renderLink(name, compact) ?? null
 }
 
 export default function UpstreamSecurity({
+  rest,
   slug,
   version,
   children,
 }: {
+  rest?: import('../api').RESTConfig
   slug: string
   version: number
   children: ReactNode
@@ -60,6 +62,7 @@ export default function UpstreamSecurity({
   ])
   return (
     <Editor
+      restReadOnly={rest ? new Map(rest.operations.map((op) => [op.name, op.readOnly])) : undefined}
       slug={slug}
       path={path}
       version={version}
@@ -76,6 +79,7 @@ function toolRule(policy: UpstreamInvocationPolicy, name: string): InvocationRul
 }
 
 function Editor({
+  restReadOnly,
   slug,
   path,
   version,
@@ -86,6 +90,7 @@ function Editor({
   slug: string
   path: string
   version: number
+  restReadOnly?: ReadonlyMap<string, boolean>
   readable: boolean
   writable: boolean
   children: ReactNode
@@ -204,7 +209,7 @@ function Editor({
     if (!saved || (!saved.tools.includes(name) && !toolRule(policy, name))) return null
     const specific = toolRule(policy, name)
     const inCatalog = saved.tools.includes(name)
-    const effective = effectivePolicy(policy, specific)
+    const effective = effectivePolicy(policy, specific, restReadOnly?.get(name))
     return (
       <div className="space-y-2">
         <h4 className="text-sm font-medium">Effective invocation policy</h4>
@@ -255,8 +260,12 @@ function Editor({
   const affected =
     saved && dirty
       ? saved.tools.flatMap((name) => {
-          const before = effectivePolicy(saved.policy, toolRule(saved.policy, name)).rule
-          const next = effectivePolicy(policy, toolRule(policy, name))
+          const before = effectivePolicy(
+            saved.policy,
+            toolRule(saved.policy, name),
+            restReadOnly?.get(name),
+          ).rule
+          const next = effectivePolicy(policy, toolRule(policy, name), restReadOnly?.get(name))
           const after = next.rule
           const recipients = referencedServices([after])
           return next.error ||
@@ -297,15 +306,18 @@ function Editor({
       destination?.querySelector('summary')?.focus({ preventScroll: true })
     })
   }
-  const renderLink = (name: string) => {
+  const renderLink = (name: string, compact = false) => {
     if (!saved || (!saved.tools.includes(name) && !toolRule(policy, name))) return null
     const specific = toolRule(policy, name)
     return (
       <div className="space-y-1">
-        <p className="text-xs text-ink-muted">
-          {specific ? 'Tool-specific invocation policy' : 'Uses upstream invocation default'}
-        </p>
+        {!compact && (
+          <p className="text-xs text-ink-muted">
+            {specific ? 'Tool-specific invocation policy' : 'Uses upstream invocation default'}
+          </p>
+        )}
         <button
+          aria-label={'View invocation policy for ' + name}
           className="text-xs font-medium text-accent-700 underline"
           onClick={() => {
             setQuery(name)
@@ -314,7 +326,11 @@ function Editor({
             open(name)
           }}
         >
-          View invocation policy for {name}
+          {compact
+            ? specific
+              ? 'Tool-specific invocation policy'
+              : 'Uses upstream invocation default'
+            : 'View invocation policy for ' + name}
         </button>
       </div>
     )
@@ -363,7 +379,10 @@ function Editor({
                   }
                 >
                   <div className="panel-body space-y-3">
-                    <PolicySummary rule={effectivePolicy(policy).rule} />
+                    <PolicySummary
+                      inheritsREST={!!restReadOnly}
+                      rule={effectivePolicy(policy).rule}
+                    />
                     {editable && defaultConfigured && (
                       <Button
                         variant="danger-outline"
@@ -486,6 +505,7 @@ function Editor({
                 )}
                 {editable && target !== undefined && (
                   <RuleEditor
+                    restReadOnly={restReadOnly}
                     key={target ?? ''}
                     doc={{ ...saved, policy }}
                     tool={target}

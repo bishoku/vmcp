@@ -29,8 +29,9 @@ Only the exact Git tag is pushed as an image tag. There is no `latest`, major, o
 minor alias to move accidentally. Prerelease tags such as `v1.2.0-rc.1` work too.
 Version components must not have leading zeroes; build-metadata suffixes containing
 `+` are excluded because Docker tags do not support that character. Never move a
-published Git tag. Registry version tags can still be overwritten on a rerun unless
-you configure Docker Hub immutable-tag rules; deploy by digest for a stable identity.
+published Git tag. Enable Docker Hub immutable-tag rules for version tags on all ten repositories.
+The workflow refuses conflicting tags. Only registry immutability closes the race
+with another writer between checking and creating a tag. Deploy by digest.
 
 ## One-time Docker Hub setup
 
@@ -97,16 +98,47 @@ those binaries are not attached to the public release. Neither workflow deploys 
 Kubernetes application. Pushing a version tag does publish images; ordinary pushes
 to `main` only run CI/wiki workflows.
 
-If a matrix job fails, some other images may already have been pushed. A complete
-image set is ready only after all ten publishing jobs and the `helm-values` job
-succeed; the public GitHub Release appears after its separate packaging job succeeds. Re-run failed jobs for transient errors. Fix source defects with a new
-version tag rather than moving the old tag. Image publication is not atomic across
-Docker Hub repositories.
+### Recovering a failed publication
+
+```mermaid
+flowchart LR
+    B[Build by digest] --> I[Save ten digests]
+    I --> S[Scan both platforms]
+    S --> K[Sign each digest]
+    K --> V[Verify registry signatures]
+    V --> M[Sign images.json]
+    M --> T[Check and apply version tags]
+    T --> R[Verify and package GitHub release]
+```
+
+Use **Re-run failed jobs** on the original run. Keep its successful artifacts.
+A full rerun can produce different index digests even for identical executable
+layers. Candidates, reports and signature bundles have a requested 90-day
+retention. Repository policy and the Actions rerun window can be shorter.
+
+- **Build or scan**. Inspect the failing service. An incomplete inventory or
+  a failed scan blocks signing. Resolve source or dependency defects in a new
+  release. Keep existing Git tags fixed.
+- **Sign**. Check OIDC and registry write access. Only signing jobs request an
+  OIDC token. Per-image bundles are retained as `image-signature-*` artifacts.
+- **Verify**. Public Docker Hub signature discovery may lag upload. Verification
+  retries missing signatures and selected transient network errors with increasing
+  delays and jitter for up to 15 minutes. Retry the failed verification job on
+  the saved digest. Investigate certificate or identity mismatches immediately.
+  A local bundle alone cannot pass the public registry check.
+- **Promote**. All ten registry signatures and the inventory signature must
+  pass first. All target tags are checked before the first write. Matching
+  tags are reused. Conflicts stop the run. Docker Hub writes across repositories
+  are separate, so a failure can leave a partial set. Resume with the same
+  inventory. Never delete or overwrite a published version to resolve a conflict.
+- **Package**. The GitHub release job checks the signed inventory again and
+  verifies every registry signature. Retry that job separately if packaging
+  fails. The public release is the signal that the entire set is ready.
 
 ## Use the images with Helm
 
 After successful publication, open [GitHub Releases](https://github.com/bishoku/vmcp/releases)
-and download `helm-images.yaml`, `images.json`, the `vmcp-<chart-version>.tgz` chart
+and download `helm-images.yaml`, `images.json`, `images.sigstore.json`, the `vmcp-<chart-version>.tgz` chart
 and `SHA256SUMS` for your version. Public release assets require no GitHub login
 and do not expire like Actions artifacts. The Actions artifact
 **docker-images-v1.2.0** remains available for troubleshooting.
@@ -114,6 +146,8 @@ It contains:
 
 - `helm-images.yaml`: immutable multi-platform manifest references for web, both
   planes, Omni, migrations, router and exporters.
+- `images.sigstore.json`: signature bundle for the exact inventory. Follow the
+  [verification guide](../docs/Release-Installation.md#verify-image-signatures).
 - `images.json`: version, image repository and digest for all ten images,
   including the secret rotation utility.
 
@@ -176,13 +210,9 @@ tag without an explicit `target_commitish`: supplying an older commit with workf
 changes can trigger a workflow-write permission check that `GITHUB_TOKEN` cannot
 satisfy. See [GitHub release API permissions](https://docs.github.com/en/rest/releases/releases#create-a-release).
 
-To publish the already uploaded **v0.0.2** images after this workflow reaches
-`main`, select **Actions → publish-github-release → Run workflow**, choose `main`,
-and enter source run ID **38241826020**. This reuses the successful image artifact
-and packages the chart from its original commit; it does not move the version tag.
-Manual runs require an unexpired artifact from a successful version-tag Docker
-publishing run. Future versions publish their GitHub Release automatically once
-this workflow exists on the default branch.
+For manual recovery, run **publish-github-release** from main with the successful
+Docker workflow run ID. It requires an unexpired signed inventory. Historical
+unsigned inventories cannot be republished through this workflow.
 
 Install directly from downloaded release assets without cloning the repository
 or fetching chart dependencies separately:

@@ -5,23 +5,34 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/bishoku/vmcp/core/internal/audit"
 )
 
-func visibilityEvent(t *testing.T, a *api, team, direction string) string {
+func visibilityEvent(t *testing.T, a *api, team, direction, stage string) string {
 	t.Helper()
 	ctx := context.Background()
-	id := payloadEvent(t, a, direction)
+	id, err := audit.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var operation any
+	if stage != "event" {
+		operation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	}
+	if _, err := a.pool.Exec(ctx, `INSERT INTO audit_events
+ (event_id,method,status,virtual_server,scope,direction,payload_state,config_revision,access_class,access_origin,
+ operation_id,request_id,stage,actor_id,issuer,agent_key,subject,client_ip,reason,target,conversation_id,root_conversation_id,conversation_group_id,step_detail)
+ VALUES($1,'payload-fixture',CASE WHEN $4='admission' THEN 'started' ELSE 'ok' END,'','virtual',$2,'captured',1,'resource','virtual',
+ $3,$3,$4,'private-actor','private-issuer','private-key','private-subject','private-ip','private-reason','private-target','one','root','shared-group','{"method":"GET","dispatched":true,"httpStatus":403,"failedAt":"dispatch"}')`, id, direction, operation, stage); err != nil {
+		t.Fatal(err)
+	}
+	insertFixturePayload(t, a, id)
 	var epoch, resource string
 	if err := a.pool.QueryRow(ctx, `INSERT INTO audit_resource_epochs(resource_kind,resource_id,owner_team_id,start_revision) VALUES('virtual_server',gen_random_uuid(),$1,1) RETURNING epoch_id::text,resource_id::text`, team).Scan(&epoch, &resource); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.pool.Exec(ctx, `INSERT INTO audit_access_contexts(event_id,classification,origin,operation_config_revision,provenance_state) VALUES($1,'resource','virtual',1,'verified')`, id); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := a.pool.Exec(ctx, `INSERT INTO audit_access_domains(event_id,domain_kind,resource_kind,resource_id,owner_team_id,epoch_id) VALUES($1,'consumer','virtual_server',$2,$3,$4)`, id, resource, team, epoch); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.pool.Exec(ctx, `UPDATE audit_events SET actor_id='private-actor',issuer='private-issuer',agent_key='private-key',subject='private-subject',client_ip='private-ip',reason='private-reason',target='private-target',conversation_id='one',root_conversation_id='root',conversation_group_id='shared-group' WHERE event_id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -32,9 +43,9 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 	tok, id := payloadReader(t, a)
 	const teamA = "11111111-1111-1111-1111-111111111111"
 	const teamB = "22222222-2222-2222-2222-222222222222"
-	req := visibilityEvent(t, a, teamA, "request")
-	resp := visibilityEvent(t, a, teamA, "response")
-	hidden := visibilityEvent(t, a, teamB, "response") // newest hidden row cannot consume page slots
+	req := visibilityEvent(t, a, teamA, "request", "admission")
+	resp := visibilityEvent(t, a, teamA, "response", "event")
+	hidden := visibilityEvent(t, a, teamB, "response", "outcome") // newest hidden row cannot consume page slots
 	payloadGrant(t, a, id, []string{"audit.events.read", "audit.payloads.request.read"}, "team", teamA, nil)
 
 	hdr := map[string]string{"Authorization": "Bearer " + tok}
@@ -47,7 +58,11 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 		t.Fatal("filter after pagination", page)
 	}
 	first := items[0].(map[string]any)
-	for _, key := range []string{"actorId", "issuer", "agentKey", "subject", "clientIp", "reason", "target"} {
+	step, ok := first["step"].(map[string]any)
+	if !ok || step["method"] != "GET" || step["httpStatus"] != nil || step["failedAt"] != nil {
+		t.Fatal("step visibility", step)
+	}
+	for _, key := range []string{"Access", "access", "Domains", "domains", "actorId", "issuer", "agentKey", "subject", "clientIp", "reason", "target"} {
 		if _, exists := first[key]; exists {
 			t.Fatal("sensitive metadata delivered", key, first)
 		}
@@ -80,13 +95,6 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 		t.Fatal("group identity leaked", group)
 	}
 	// An invisible outcome cannot change the reader's incomplete-operation view.
-	const operation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	if _, err := a.pool.Exec(ctx, `UPDATE audit_events SET operation_id=$2,request_id=$2,stage='admission',status='started' WHERE event_id=$1`, req, operation); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.pool.Exec(ctx, `UPDATE audit_events SET operation_id=$2,request_id=$2,stage='outcome' WHERE event_id=$1`, hidden, operation); err != nil {
-		t.Fatal(err)
-	}
 	_, _, incomplete := a.do("GET", "/api/v1/audit-events?incomplete=true", nil, hdr)
 	pending := incomplete["items"].([]any)
 	if len(pending) != 1 || pending[0].(map[string]any)["eventId"] != req {

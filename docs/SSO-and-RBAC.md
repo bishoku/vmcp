@@ -1,5 +1,7 @@
 # SSO and roles
 
+[Enable SSO](#enable-it) · [Roles](#roles) · [Teams](#team-ownership) · [Claims](#verified-claim-mappings) · [Access management](#access-management-interface) · [Administrators](#platform-administrators-and-operator-roles)
+
 The UI can sign users in through any OpenID Connect provider (authorization-code flow with PKCE and nonce).
 
 ## Enable it
@@ -69,8 +71,7 @@ An `admin` token is a platform administrator. Token identity scope and granular 
 ## Good to know
 
 - Session cookies are valid for **8 hours** and contain only a signed reference (`vmcp_session_v2`). Identity and the
-  required verified ID-token claim subset are encrypted in shared PostgreSQL session records. Migration 39 requires
-  existing browser users to sign in again; old session data is not given an inferred issuer or claims.
+  required verified ID-token claim subset are encrypted in shared PostgreSQL session records. Sign in again when required claims change.
 - Mapping-derived permissions use the configured claim lifetime (default **15 minutes**), capped by the verified ID token expiry. A newly required claim
   path needs a new sign-in. Direct subject assignments remain usable within the valid session lifetime. Platform role
   changes require sign-in; mapping/assignment edits affect the next protected request.
@@ -152,11 +153,7 @@ For resource-local audit rule management, resource pages use their own audit-set
 audit.settings.read controls reading local rules; audit.redaction.local.update controls saving;
 audit.redaction.preview plus settings.read controls synthetic preview. Global settings remain tenant scoped.
 
-Migration 40 removes both authorization mode selectors and their trigger. Policy revision advances to invalidate
-in-flight decisions. Fresh installs apply it automatically. There is no migration/activation API or mode field on
-`/me`, capability decisions, simulation or access status. Historical audit provenance classification is a separate
-concept and remains protected.
-
+There is no activation switch for authorization. Historical audit provenance remains separately protected.
 
 ### Builtin workflow dependencies
 
@@ -167,7 +164,7 @@ or permission to change publication, ownership or target configuration.
 Automation Deployer supports tenant-wide export and resource-document deployment.
 A full exported document may require additional governance, binding and audit
 settings write roles to restore; prune and ownership transfer remain separate.
-Migration 41 updates builtin templates; existing custom copies are unchanged.
+Review custom role copies separately when builtin permissions change.
 
 A valid OIDC session labelled `team` can use independent subject assignments after
 team membership changes. Expired group/claim data grants nothing; direct grants
@@ -196,13 +193,7 @@ rotate administrator credentials. Custom roles containing `access.*` also cannot
 establish administrator identity; `access.mappings.manage` can independently be
 required for authorized team issuer/group configuration changes.
 
-Migration 42 renames the old builtin `platform-admin` while preserving its UUID
-and assignments, removes its `access.*` permissions, and increments its version.
-Existing custom copies keep their names and permissions and do not become
-administrators. Update scripts that address the old builtin slug; it has no API
-alias. A conflicting custom `platform-operator` slug causes the migration to fail
-transactionally rather than overwriting that role; resolve the custom role name
-by creating a differently named copy and explicitly moving its assignments.
+Use the builtin slug `platform-operator` in automation. Custom names and copied permissions cannot establish administrator identity.
 
 Operator assignments and mappings may all be disabled or removed. Their count
 cannot prove that a working administrator login exists. Referenced roles/mappings,

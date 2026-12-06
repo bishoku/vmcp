@@ -5,14 +5,16 @@ package health
 import (
 	"context"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 )
@@ -53,37 +55,88 @@ func (c *Checker) Run(ctx context.Context) {
 
 // CheckOnce probes all upstreams concurrently and records the results.
 func (c *Checker) CheckOnce(ctx context.Context) {
+	snapshot := c.Snap.Snapshot()
+	var targets []config.Upstream
+	for _, up := range snapshot.Upstreams {
+		if up.Kind != "local" && up.Kind != "composite_rest" && up.REST == nil && up.Kind != "rest" {
+			targets = append(targets, up)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	jobs := make(chan config.Upstream)
+	results := make(chan observation, 16)
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 16)
-	for _, up := range c.Snap.Snapshot().Upstreams {
-		if up.Kind == "local" || up.REST != nil {
-			continue
-		}
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			wg.Wait()
-			return
-		}
+	for range min(16, len(targets)) {
 		wg.Add(1)
 		go func() {
-			defer lifecycle.Guard(ctx, "health probe")
 			defer wg.Done()
-			defer func() { <-slots }()
-			c.check(ctx, up)
+			defer lifecycle.Guard(ctx, "health probe")
+			for up := range jobs {
+				result := c.check(ctx, up)
+				select {
+				case results <- result:
+				case <-ctx.Done():
+					return
+				}
+			}
 		}()
 	}
-	wg.Wait()
+	go func() {
+		defer lifecycle.Guard(ctx, "health dispatch")
+		defer close(results)
+		defer wg.Wait()
+		defer close(jobs)
+		for _, up := range targets {
+			select {
+			case jobs <- up:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	// Flush partial groups promptly even when another endpoint is slow.
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	batch := make([]observation, 0, 64)
+	flush := func() {
+		if len(batch) > 0 && ctx.Err() == nil {
+			c.record(ctx, batch)
+		}
+		batch = batch[:0]
+	}
+	for {
+		select {
+		case result, ok := <-results:
+			if !ok {
+				flush()
+				return
+			}
+			batch = append(batch, result)
+			if len(batch) == cap(batch) {
+				flush()
+			}
+		case <-tick.C:
+			flush()
+		}
+	}
 }
 
-func (c *Checker) check(ctx context.Context, up config.Upstream) {
+type observation struct {
+	id, state, breaker, url string
+	latency                 int64
+	message                 *string
+}
+
+func (c *Checker) check(ctx context.Context, up config.Upstream) observation {
 	url, took, err := Probe(ctx, up)
 	br := c.Breakers.Get(up.ID)
 	state, breaker := "healthy", "closed"
 	var msg *string
 	if err != nil {
 		state = "unhealthy"
-		s := err.Error()
+		s := strings.ReplaceAll(strings.ToValidUTF8(err.Error(), "�"), "\x00", "�")
 		msg = &s
 		if br != nil && resilience.Classify(ctx, err) == resilience.Failed {
 			br.Failure()
@@ -94,21 +147,47 @@ func (c *Checker) check(ctx context.Context, up config.Upstream) {
 	if br != nil {
 		breaker = br.State().String()
 	}
-	if ctx.Err() != nil {
+	return observation{up.ID, state, breaker, url, took.Milliseconds(), msg}
+}
+
+func (c *Checker) record(ctx context.Context, batch []observation) {
+	var ids, states, breakers, urls []string
+	var delays []int64
+	var messages []*string
+	for _, r := range batch {
+		ids = append(ids, r.id)
+		states = append(states, r.state)
+		breakers = append(breakers, r.breaker)
+		urls = append(urls, r.url)
+		delays = append(delays, r.latency)
+		messages = append(messages, r.message)
+	}
+	// Ignore upstreams removed during probing. Stable lock order across pods.
+	_, err := c.Pool.Exec(ctx, `INSERT INTO upstream_health(upstream_id,node,state,breaker,url,latency_ms,error,checked_at)
+ SELECT u.id,$1,r.state,r.breaker,r.url,r.delay,r.message,now()
+ FROM unnest($2::uuid[],$3::text[],$4::text[],$5::text[],$6::bigint[],$7::text[]) r(id,state,breaker,url,delay,message)
+ JOIN upstreams u ON u.id=r.id ORDER BY u.id
+ ON CONFLICT(upstream_id,node) DO UPDATE SET state=excluded.state,breaker=excluded.breaker,
+ url=excluded.url,latency_ms=excluded.latency_ms,error=excluded.error,checked_at=excluded.checked_at`, c.Node, ids, states, breakers, urls, delays, messages)
+	// A concurrent upstream deletion can race the join and fail its FK
+	// check. Isolate that row without multiplying retries on transport errors.
+	var pgErr *pgconn.PgError
+	if len(batch) > 1 && errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		mid := len(batch) / 2
+		c.record(ctx, batch[:mid])
+		c.record(ctx, batch[mid:])
 		return
 	}
-	if _, err := c.Pool.Exec(ctx, `
-		INSERT INTO upstream_health (upstream_id, node, state, breaker, url, latency_ms, error, checked_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, now())
-		ON CONFLICT (upstream_id, node) DO UPDATE
-		SET state = $3, breaker = $4, url = $5, latency_ms = $6, error = $7, checked_at = now()`,
-		up.ID, c.Node, state, breaker, url, took.Milliseconds(), msg); err != nil && c.Log != nil {
-		c.Log.WarnContext(ctx, "cannot record upstream health", "upstream", up.Slug, "err", err)
+	if err != nil && c.Log != nil {
+		c.Log.WarnContext(ctx, "cannot record upstream health", "count", len(batch), "err", err)
 	}
 }
 
 // Probe connects to the upstream (trying its URLs in order) and returns the URL that answered.
 func Probe(ctx context.Context, up config.Upstream) (url string, took time.Duration, err error) {
+	if up.Kind == "composite_rest" {
+		return "", 0, errors.New("composite tools have no connection to probe")
+	}
 	if up.Kind == "local" {
 		return "", 0, errors.New("local tools run inside VMCP")
 	}

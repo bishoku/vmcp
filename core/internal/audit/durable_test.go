@@ -208,3 +208,22 @@ func TestWriterIsolatesPoisonPillEvent(t *testing.T) {
 		t.Fatalf("poison pill not isolated: saved=%v stats=%+v", saved, w.Stats())
 	}
 }
+
+func TestRelaxFlushesLargeGroupsByBytes(t *testing.T) {
+	sizes := make(chan int, 4)
+	w := testWriter(func(_ context.Context, b []Event) error { sizes <- len(b); return nil })
+	for range 5 {
+		w.Record(Event{Status: "ok", Ciphertext: make([]byte, 1<<20)})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w.run(ctx)
+	close(sizes)
+	var got []int
+	for n := range sizes {
+		got = append(got, n)
+	}
+	if len(got) != 3 || got[0] != 2 || got[1] != 2 || got[2] != 1 || w.Stats().PendingBytes != 0 || w.Dropped() != 0 {
+		t.Fatalf("groups=%v stats=%+v", got, w.Stats())
+	}
+}

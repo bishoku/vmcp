@@ -57,6 +57,11 @@ class MainEvidenceTests(unittest.TestCase):
         self.assertEqual(self.decide(jobs=[dict(self.jobs[0], conclusion="skipped"), *self.jobs[1:]]), "full")
         self.assertEqual(self.decide(total=101), "full")
 
+    def test_composite_jobs_must_be_present_even_when_core_passed(self):
+        for name in ("composite-sdk", "composite-pods", "control-integration", "core-integration"):
+            with self.subTest(job=name):
+                self.assertEqual(self.decide(jobs=[j for j in self.jobs if j["name"] != name]), "full")
+
     def test_old_evidence_refreshes_security_scans(self):
         self.run["created_at"] = "2026-11-19T00:00:00Z"
         self.assertEqual(self.decide(), "refresh")

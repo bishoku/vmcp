@@ -16,6 +16,7 @@ BEGIN
 CREATE TABLE vmcp_schema (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     major integer NOT NULL CHECK (major = 3),
+    baseline integer NOT NULL DEFAULT 9 CHECK (baseline = 9),
     version integer NOT NULL CHECK (version > 0)
 );
 
@@ -79,21 +80,6 @@ CREATE TABLE agent_keys (
     CONSTRAINT discovery_key_digest CHECK (((NOT discovery_only) OR (octet_length(key_hash) = 33)))
 );
 
-CREATE TABLE audit_access_contexts (
-    event_id uuid NOT NULL,
-    tenant_id text DEFAULT vmcp_tenant_id() NOT NULL,
-    context_version integer DEFAULT 1 NOT NULL,
-    classification text NOT NULL,
-    origin text NOT NULL,
-    operation_config_revision bigint NOT NULL,
-    provenance_state text NOT NULL,
-    CONSTRAINT audit_access_contexts_check CHECK (((classification = 'legacy'::text) = (provenance_state = 'legacy'::text))),
-    CONSTRAINT audit_access_contexts_classification_check CHECK ((classification = ANY (ARRAY['resource'::text, 'tenant'::text, 'legacy'::text]))),
-    CONSTRAINT audit_access_contexts_context_version_check CHECK ((context_version = 1)),
-    CONSTRAINT audit_access_contexts_operation_config_revision_check CHECK ((operation_config_revision >= 0)),
-    CONSTRAINT audit_access_contexts_provenance_state_check CHECK ((provenance_state = ANY (ARRAY['verified'::text, 'legacy'::text])))
-);
-
 CREATE TABLE audit_access_domains (
     event_id uuid NOT NULL,
     domain_kind text NOT NULL,
@@ -120,8 +106,23 @@ CREATE TABLE audit_deliveries (
 );
 
 CREATE TABLE audit_events (
+    -- Keep fixed-width fields together to limit alignment padding.
+    -- Readers and writers name columns explicitly. See benchmark/audit/COLUMNS.md.
+    event_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    operation_id uuid,
+    request_id uuid,
+    parent_operation_id uuid,
     id bigint NOT NULL,
+    config_revision bigint DEFAULT 0 NOT NULL,
+    policy_revision bigint DEFAULT 0 NOT NULL,
     ts timestamp with time zone DEFAULT now() NOT NULL,
+    step_detail jsonb,
+    duration_ms integer DEFAULT 0 NOT NULL,
+    redactions integer DEFAULT 0 NOT NULL,
+    schema_version integer DEFAULT 1 NOT NULL,
+    payload_original_bytes integer DEFAULT 0 NOT NULL,
+    payload_stored_bytes integer DEFAULT 0 NOT NULL,
+    payload_redactions integer DEFAULT 0 NOT NULL,
     virtual_server text NOT NULL,
     agent_key text,
     client_ip text,
@@ -130,41 +131,44 @@ CREATE TABLE audit_events (
     upstream text,
     status text NOT NULL,
     reason text,
-    duration_ms integer DEFAULT 0 NOT NULL,
-    redactions integer DEFAULT 0 NOT NULL,
     subject text,
-    event_id uuid DEFAULT gen_random_uuid() NOT NULL,
-    operation_id uuid,
-    request_id uuid,
     trace_id text DEFAULT ''::text NOT NULL,
-    schema_version integer DEFAULT 1 NOT NULL,
     actor_type text DEFAULT ''::text NOT NULL,
     actor_id text DEFAULT ''::text NOT NULL,
     issuer text DEFAULT ''::text NOT NULL,
     action text DEFAULT ''::text NOT NULL,
     target text DEFAULT ''::text NOT NULL,
-    config_revision bigint DEFAULT 0 NOT NULL,
     stage text DEFAULT 'event'::text NOT NULL,
     tenant_id text DEFAULT vmcp_tenant_id() NOT NULL,
     audit_mode text DEFAULT 'legacy'::text NOT NULL,
-    policy_revision bigint DEFAULT 0 NOT NULL,
     scope text DEFAULT ''::text NOT NULL,
     boundary text DEFAULT ''::text NOT NULL,
     direction text DEFAULT ''::text NOT NULL,
-    parent_operation_id uuid,
     payload_state text DEFAULT 'disabled'::text NOT NULL,
-    payload_original_bytes integer DEFAULT 0 NOT NULL,
-    payload_stored_bytes integer DEFAULT 0 NOT NULL,
-    payload_redactions integer DEFAULT 0 NOT NULL,
     conversation_id text DEFAULT ''::text NOT NULL,
     root_conversation_id text DEFAULT ''::text NOT NULL,
     turn_id text DEFAULT ''::text NOT NULL,
     conversation_group_id text DEFAULT ''::text NOT NULL,
     correlation_status text DEFAULT ''::text NOT NULL,
+    access_class text NOT NULL DEFAULT 'legacy',
+    access_origin text NOT NULL DEFAULT '',
+    -- Internal replay evidence survives payload expiry and key rotation.
+    replay_digest bytea CHECK (octet_length(replay_digest)=32),
+    CONSTRAINT audit_event_access CHECK (
+        (access_class='legacy' AND access_origin='') OR
+        (access_class IN ('resource','tenant') AND access_origin<>'' AND config_revision>0)
+    ),
     CONSTRAINT audit_events_lifecycle_check CHECK ((((stage <> ALL (ARRAY['admission'::text, 'outcome'::text])) OR ((operation_id IS NOT NULL) AND (request_id IS NOT NULL))) AND ((stage <> 'admission'::text) OR (status = 'started'::text)) AND ((stage <> 'outcome'::text) OR (status <> 'started'::text)) AND (schema_version > 0))),
     CONSTRAINT audit_events_stage_check CHECK ((stage = ANY (ARRAY['event'::text, 'admission'::text, 'outcome'::text, 'mutation'::text]))),
     CONSTRAINT audit_events_status_check CHECK ((status = ANY (ARRAY['started'::text, 'ok'::text, 'tool_error'::text, 'error'::text, 'denied'::text])))
 );
+
+-- Read projection for evidence inspection. There is no second context row.
+CREATE VIEW audit_access_contexts AS
+SELECT event_id, tenant_id, 1 AS context_version, access_class AS classification,
+       access_origin AS origin, config_revision AS operation_config_revision,
+       'verified'::text AS provenance_state
+FROM audit_events WHERE access_class <> 'legacy';
 
 ALTER TABLE audit_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME audit_events_id_seq
@@ -545,8 +549,13 @@ CREATE TABLE upstreams (
     owner_team_id uuid,
     invocation_security_revision bigint DEFAULT 0 NOT NULL,
     local_config jsonb,
-    CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text]))),
-    CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])))
+    -- Independent revision so tuning admission never changes a pinned REST contract.
+    rest_quota_revision bigint NOT NULL DEFAULT 1 CHECK (rest_quota_revision>0),
+    rest_concurrent integer NOT NULL DEFAULT 0 CHECK (rest_concurrent BETWEEN 0 AND 4096),
+    rest_per_minute integer NOT NULL DEFAULT 0 CHECK (rest_per_minute BETWEEN 0 AND 1000000),
+    CONSTRAINT upstreams_kind_check CHECK ((kind = ANY (ARRAY['mcp'::text, 'rest'::text, 'local'::text, 'composite_rest'::text]))),
+    CONSTRAINT composite_no_transport CHECK (kind <> 'composite_rest' OR ( url='' AND transport='none')),
+    CONSTRAINT upstreams_transport_check CHECK ((transport = ANY (ARRAY['streamable_http'::text, 'sse'::text])) OR (kind='composite_rest' AND transport='none'))
 );
 
 CREATE TABLE virtual_catalog (
@@ -618,9 +627,6 @@ ALTER TABLE ONLY agent_keys
 
 ALTER TABLE ONLY agent_keys
     ADD CONSTRAINT agent_keys_tenant_id_slug_key UNIQUE (tenant_id, slug);
-
-ALTER TABLE ONLY audit_access_contexts
-    ADD CONSTRAINT audit_access_contexts_pkey PRIMARY KEY (event_id);
 
 ALTER TABLE ONLY audit_access_domains
     ADD CONSTRAINT audit_access_domains_pkey PRIMARY KEY (event_id, domain_kind, resource_kind, resource_id);
@@ -791,17 +797,22 @@ CREATE INDEX audit_events_key_idx ON audit_events USING btree (agent_key, id DES
 
 CREATE UNIQUE INDEX audit_events_operation_stage_idx ON audit_events USING btree (operation_id, stage) WHERE (stage = ANY (ARRAY['admission'::text, 'outcome'::text]));
 
+-- Linked reads also need mutations and standalone facts. Leave the lifecycle
+-- index and its uniqueness checks untouched. Ordinary admission/outcome
+-- writes add no entries to this complementary index.
+CREATE INDEX audit_events_fact_operation_idx ON audit_events (operation_id)
+    WHERE operation_id IS NOT NULL AND stage NOT IN ('admission','outcome');
+
 CREATE INDEX audit_events_parent_operation_idx ON audit_events USING btree (parent_operation_id) WHERE (parent_operation_id IS NOT NULL);
 
 CREATE INDEX audit_events_pending_idx ON audit_events USING btree (ts, operation_id) WHERE (stage = 'admission'::text);
 
 CREATE INDEX audit_events_request_id_idx ON audit_events USING btree (request_id);
 
+-- Also serves newest-first time scans in reverse order.
 CREATE INDEX audit_events_retention ON audit_events USING btree (ts, id);
 
 CREATE INDEX audit_events_server_idx ON audit_events USING btree (virtual_server, id DESC);
-
-CREATE INDEX audit_events_ts_idx ON audit_events USING btree (ts DESC);
 
 CREATE INDEX audit_payloads_expiry_idx ON audit_payloads USING btree (expires_at);
 
@@ -917,10 +928,10 @@ BEGIN
  RETURN NEW;
 END $$;
 
-CREATE FUNCTION reject_audit_context_update() RETURNS trigger
+CREATE FUNCTION reject_audit_evidence_update() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-BEGIN RAISE EXCEPTION 'audit access provenance is immutable'; END $$;
+BEGIN RAISE EXCEPTION 'audit evidence is immutable'; END $$;
 
 CREATE FUNCTION sync_audit_resource_epoch(k text, rid uuid, pid uuid, tid uuid, removed boolean) RETURNS void
     LANGUAGE plpgsql
@@ -942,14 +953,30 @@ BEGIN
  END IF;
 END $$;
 
-CREATE FUNCTION validate_audit_context() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE recorded_tenant text;
+-- Only called for IDs skipped by ON CONFLICT. VOLATILE takes a fresh snapshot
+-- after waiting for a concurrent inserter under READ COMMITTED. Missing evidence
+-- (including a concurrent purge) fails closed. Never UPDATE a row on replay.
+CREATE FUNCTION verify_audit_replay(candidate uuid, expected bytea)
+RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
- SELECT tenant_id INTO recorded_tenant FROM audit_events WHERE event_id=NEW.event_id;
- IF recorded_tenant IS NULL OR recorded_tenant<>NEW.tenant_id THEN
-  RAISE EXCEPTION 'audit context tenant does not match event';
+ IF NOT EXISTS (SELECT 1 FROM audit_events
+                WHERE event_id=candidate AND replay_digest=expected) THEN
+  RAISE EXCEPTION 'conflicting audit event replay' USING ERRCODE='23505';
+ END IF;
+END $$;
+
+-- A journal append can run in an implicit transaction or inside a control
+-- mutation. The local setting survives trigger return until transaction end.
+CREATE FUNCTION require_audit_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM set_config('synchronous_commit','on',true);
+ RETURN NULL;
+END $$;
+
+CREATE FUNCTION validate_audit_tenant() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.tenant_id IS DISTINCT FROM vmcp_tenant_id() THEN
+  RAISE EXCEPTION 'audit context tenant does not match deployment' USING ERRCODE='23514';
  END IF;
  RETURN NEW;
 END $$;
@@ -957,14 +984,15 @@ END $$;
 CREATE FUNCTION validate_audit_domain() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE e audit_resource_epochs; c audit_access_contexts;
+DECLARE e audit_resource_epochs; recorded_tenant text;
 BEGIN
  SELECT * INTO e FROM audit_resource_epochs WHERE epoch_id=NEW.epoch_id;
- SELECT * INTO c FROM audit_access_contexts WHERE event_id=NEW.event_id;
- IF e.epoch_id IS NULL OR c.event_id IS NULL OR c.classification<>'resource' OR
-    e.tenant_id<>c.tenant_id OR e.resource_kind<>NEW.resource_kind OR e.resource_id<>NEW.resource_id OR
+ SELECT tenant_id INTO recorded_tenant FROM audit_events
+ WHERE event_id=NEW.event_id AND access_class='resource';
+ IF e.epoch_id IS NULL OR recorded_tenant IS NULL OR
+    e.tenant_id<>recorded_tenant OR e.resource_kind<>NEW.resource_kind OR e.resource_id<>NEW.resource_id OR
     e.project_id IS DISTINCT FROM NEW.project_id OR e.owner_team_id IS DISTINCT FROM NEW.owner_team_id THEN
-  RAISE EXCEPTION 'audit domain does not match its recorded epoch and tenant';
+  RAISE EXCEPTION 'audit domain does not match its recorded epoch and tenant' USING ERRCODE='23514';
  END IF;
  RETURN NEW;
 END $$;
@@ -1271,11 +1299,16 @@ CREATE TRIGGER agent_key_servers_bump AFTER INSERT OR DELETE OR UPDATE ON agent_
 
 CREATE TRIGGER agent_keys_bump AFTER INSERT OR DELETE OR UPDATE ON agent_keys FOR EACH STATEMENT EXECUTE FUNCTION bump_config_revision();
 
-CREATE TRIGGER audit_access_contexts_immutable BEFORE UPDATE ON audit_access_contexts FOR EACH ROW EXECUTE FUNCTION reject_audit_context_update();
+CREATE TRIGGER audit_commit BEFORE INSERT ON audit_events
+FOR EACH STATEMENT EXECUTE FUNCTION require_audit_commit();
 
-CREATE TRIGGER audit_access_contexts_validate BEFORE INSERT ON audit_access_contexts FOR EACH ROW EXECUTE FUNCTION validate_audit_context();
+CREATE TRIGGER audit_tenant BEFORE INSERT ON audit_events
+FOR EACH ROW WHEN (NEW.access_class <> 'legacy') EXECUTE FUNCTION validate_audit_tenant();
 
-CREATE TRIGGER audit_access_domains_immutable BEFORE UPDATE ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION reject_audit_context_update();
+CREATE TRIGGER audit_event_immutable BEFORE UPDATE ON audit_events
+FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
+
+CREATE TRIGGER audit_access_domains_immutable BEFORE UPDATE ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION reject_audit_evidence_update();
 
 CREATE TRIGGER audit_access_domains_validate BEFORE INSERT ON audit_access_domains FOR EACH ROW EXECUTE FUNCTION validate_audit_domain();
 
@@ -1339,14 +1372,11 @@ ALTER TABLE ONLY agent_key_servers
 ALTER TABLE ONLY agent_keys
     ADD CONSTRAINT agent_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY audit_access_contexts
-    ADD CONSTRAINT audit_access_contexts_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_events(event_id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY audit_access_domains
     ADD CONSTRAINT audit_access_domains_epoch_id_fkey FOREIGN KEY (epoch_id) REFERENCES audit_resource_epochs(epoch_id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY audit_access_domains
-    ADD CONSTRAINT audit_access_domains_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_access_contexts(event_id) ON DELETE CASCADE;
+    ADD CONSTRAINT audit_access_domains_event_id_fkey FOREIGN KEY (event_id) REFERENCES audit_events(event_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY audit_deliveries
     ADD CONSTRAINT audit_deliveries_consumer_fkey FOREIGN KEY (consumer) REFERENCES audit_export_state(consumer);
@@ -1455,6 +1485,85 @@ ALTER TABLE ONLY virtual_servers
 
 ALTER TABLE ONLY virtual_servers
     ADD CONSTRAINT virtual_servers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE;
+
+-- Immutable upload bytes are kept out of catalog reads and configuration snapshots.
+CREATE TABLE plugin_artifacts (
+ tenant_id uuid NOT NULL REFERENCES tenants(id),
+ digest bytea NOT NULL,
+ package bytea NOT NULL CHECK (octet_length(package) BETWEEN 1 AND 16777216),
+ PRIMARY KEY (tenant_id,digest),
+ CHECK (sha256(package)=digest)
+);
+
+CREATE TABLE plugin_versions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tenant_id uuid NOT NULL REFERENCES tenants(id),
+ digest bytea NOT NULL,
+ name text NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+ version text NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
+ repository text NOT NULL CHECK (length(repository) BETWEEN 1 AND 2048),
+ abi text NOT NULL CHECK (abi='c1'),
+ tools json NOT NULL CHECK (json_typeof(tools)='array' AND json_array_length(tools)>0),
+ dependencies jsonb NOT NULL CHECK (jsonb_typeof(dependencies)='array' AND jsonb_array_length(dependencies)>0),
+ source_check text NOT NULL CHECK (source_check='go-stateless-c0'),
+ min_pages integer NOT NULL CHECK (min_pages BETWEEN 0 AND 4096),
+ scope text NOT NULL,
+ team_id uuid REFERENCES teams(id) ON DELETE RESTRICT,
+ enabled boolean NOT NULL,
+ settings jsonb NOT NULL CHECK (
+   jsonb_typeof(settings)='object' AND settings ?& ARRAY['memoryMiB','calls','parallel','timeoutMs','bytes','pool']
+   AND NOT (settings ?| ARRAY['mode','acceptSharedState'])
+   AND jsonb_typeof(settings->'pool')='object'
+   AND (settings->'pool') ?& ARRAY['idleSeconds','lifetimeSeconds','uses','retainMiB']
+   AND NOT ((settings->'pool') ?| ARRAY['instances','waiting'])
+ ),
+ revision bigint NOT NULL DEFAULT 1,
+ settings_revision bigint NOT NULL DEFAULT 1,
+ uploaded_by jsonb NOT NULL,
+ uploaded_at timestamptz NOT NULL DEFAULT now(),
+ CHECK ((scope='tenant' AND team_id IS NULL) OR (scope='team' AND team_id IS NOT NULL)),
+ UNIQUE(id,digest),
+ FOREIGN KEY (tenant_id,digest) REFERENCES plugin_artifacts(tenant_id,digest)
+);
+CREATE UNIQUE INDEX plugin_tenant_version ON plugin_versions(tenant_id,name,version) WHERE scope='tenant';
+CREATE UNIQUE INDEX plugin_team_version ON plugin_versions(tenant_id,team_id,name,version) WHERE scope='team';
+CREATE INDEX plugin_team_refs ON plugin_versions(team_id) WHERE team_id IS NOT NULL;
+CREATE TABLE plugin_changes (
+ plugin_id uuid NOT NULL REFERENCES plugin_versions(id),
+ revision bigint NOT NULL,
+ actor jsonb NOT NULL,
+ changed_at timestamptz NOT NULL DEFAULT now(),
+ configuration jsonb NOT NULL,
+ PRIMARY KEY(plugin_id,revision)
+);
+CREATE TRIGGER plugin_revision AFTER INSERT OR UPDATE OR DELETE ON plugin_versions
+ FOR EACH ROW EXECUTE FUNCTION bump_config_revision();
+
+-- Drafts share upstream identity, ownership, optimistic version and revision triggers.
+-- Pin the exact package bytes even if a future catalog edit tries to change the digest.
+CREATE TABLE composite_bindings (
+ upstream_id uuid PRIMARY KEY REFERENCES upstreams(id) ON DELETE CASCADE,
+ plugin_id uuid NOT NULL,
+ digest bytea NOT NULL,
+ FOREIGN KEY(plugin_id,digest) REFERENCES plugin_versions(id,digest) ON DELETE RESTRICT
+);
+CREATE INDEX composite_plugin_users ON composite_bindings(plugin_id);
+CREATE TABLE composite_dependencies (
+ upstream_id uuid NOT NULL REFERENCES composite_bindings(upstream_id) ON DELETE CASCADE,
+ tool text NOT NULL,
+ dependency text NOT NULL,
+ target_id uuid NOT NULL,
+ operation text NOT NULL,
+ target_version bigint NOT NULL,
+ target_security_revision bigint NOT NULL,
+ target_epoch uuid NOT NULL,
+ public_digest bytea NOT NULL CHECK (octet_length(public_digest)=32),
+ internal_digest bytea NOT NULL CHECK (octet_length(internal_digest)=32),
+ PRIMARY KEY(upstream_id,tool,dependency),
+ CONSTRAINT composite_target_fk FOREIGN KEY(target_id) REFERENCES upstreams(id) ON DELETE RESTRICT,
+ CHECK (target_id<>upstream_id)
+);
+CREATE INDEX composite_target_users ON composite_dependencies(target_id,operation);
 
 INSERT INTO vmcp_schema (major,version) VALUES (3,1);
 END

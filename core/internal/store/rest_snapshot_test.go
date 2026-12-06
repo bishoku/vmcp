@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/invocation"
 	"github.com/bishoku/vmcp/core/internal/restapi"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/testdb"
@@ -55,6 +57,30 @@ func TestRESTSnapshotReuseInvalidation(t *testing.T) {
 	same := load(first)
 	if same.Upstreams[id].REST != first.Upstreams[id].REST {
 		t.Fatal("unchanged schemas recompiled")
+	}
+	// Policy changes must take effect even when the REST source is identical.
+	if err := st.Do(ctx, func(tx *Tx) error {
+		settings, err := tx.InvocationSecurity(ctx)
+		if err != nil {
+			return err
+		}
+		settings.Upstreams[id] = invocation.UpstreamPolicy{Rule: invocation.Rule{Retry: "never"}, Tools: map[string]invocation.Rule{"get": {Retry: "once"}}}
+		return tx.SaveInvocationSecurity(ctx, settings)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	same = load(first)
+	oldPlan, err := first.InvocationPlan(id, "get")
+	if err != nil || oldPlan.Rule.Retry != "" {
+		t.Fatal("original policy mutated", err)
+	}
+	current, err := same.InvocationPlan(id, "get")
+	if err != nil || current.Rule.Retry != "once" || same.Upstreams[id].REST != first.Upstreams[id].REST {
+		t.Fatal("policy refresh coupled to REST schema reuse", err)
+	}
+	fallback, err := same.InvocationPlan(id, "other")
+	if err != nil || fallback.Rule.Retry != "never" {
+		t.Fatal("upstream default lost", err)
 	}
 	in.Name = "Renamed"
 	save()
@@ -128,5 +154,30 @@ func TestRESTSnapshotReuseInvalidation(t *testing.T) {
 	}
 	if _, err := LoadSnapshotWithPrevious(ctx, pool, box, same); err == nil {
 		t.Fatal("reuse bypassed authenticated decryption")
+	}
+}
+
+func BenchmarkUnchangedREST(b *testing.B) {
+	cfg := restapi.Config{Auth: restapi.Auth{Type: "none"}, TimeoutSeconds: 5}
+	for i := range 100 {
+		cfg.Operations = append(cfg.Operations, restapi.Operation{Name: fmt.Sprintf("read%d", i), Enabled: true, Method: "GET", Path: "/items"})
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	raw := string(data)
+	base := config.Upstream{ID: "id", URL: "https://example.com", Tenant: "tenant"}
+	old := base
+	if err := prepareREST(&old, raw, nil); err != nil {
+		b.Fatal(err)
+	}
+	previous := &config.Snapshot{Upstreams: map[string]config.Upstream{base.ID: old}}
+	b.ReportAllocs()
+	for b.Loop() {
+		next := base
+		if err := prepareREST(&next, raw, previous); err != nil || next.REST != old.REST {
+			b.Fatal("reuse failed", err)
+		}
 	}
 }

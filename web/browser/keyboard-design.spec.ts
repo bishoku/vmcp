@@ -50,6 +50,9 @@ test('skip navigation and keyboard route changes land on content with a shared f
   await settings.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeFocused()
+  await page.getByRole('link', { name: 'Admin API tokens' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Admin API tokens', level: 1 })).toBeFocused()
   const open = page.getByRole('button', { name: 'New token', exact: true })
   await open.focus()
   await expect(open).toHaveCSS('outline-style', 'solid')
@@ -65,7 +68,7 @@ test('mobile dialogs cycle focus, calendar Escape closes only the picker and res
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const writes = await setup(page)
-  await page.goto('/settings')
+  await page.goto('/settings/tokens')
   const open = page.getByRole('button', { name: 'New token', exact: true })
   await open.focus()
   await page.keyboard.press('Enter')

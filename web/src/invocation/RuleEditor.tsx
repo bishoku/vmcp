@@ -16,11 +16,13 @@ const toggle = (values: string[], value: string, checked: boolean) =>
   checked ? [...values, value] : values.filter((item) => item !== value)
 
 export default function RuleEditor({
+  restReadOnly,
   doc,
   tool,
   onClose,
   onStage,
 }: {
+  restReadOnly?: ReadonlyMap<string, boolean>
   doc: UpstreamInvocationSecurity
   tool: string | null
   onClose: () => void
@@ -80,7 +82,9 @@ export default function RuleEditor({
     approvalServices: draft.approvals.length ? draft.approvals : undefined,
     shareFields: shareFields.length ? shareFields : undefined,
   }
-  const preview = tool ? effectivePolicy(doc.policy, rule) : effectivePolicy(rule)
+  const preview = tool
+    ? effectivePolicy(doc.policy, rule, restReadOnly?.get(tool))
+    : effectivePolicy(rule)
   const blockedTools = tool
     ? []
     : Object.entries(doc.policy.tools ?? {}).flatMap(([name, child]) => {
@@ -180,14 +184,24 @@ export default function RuleEditor({
           <FormField
             name="readOnly"
             label="Read-only classification"
-            hint="Independent of retry. This operator decision controls read-only tool filters; upstream hints alone do not grant access. Restrict upstream credentials accordingly."
+            hint={
+              restReadOnly
+                ? 'Tool overrides take precedence over upstream defaults. Leave both unset to use the saved REST operation. Composite dependencies also require the operation checkbox. Retry is independent.'
+                : 'Independent of retry. This operator decision controls read-only tool filters; upstream hints alone do not grant access. Restrict upstream credentials accordingly.'
+            }
           >
             <Select
               className={input}
               value={draft.readOnly}
               onChange={(event) => setDraft({ ...draft, readOnly: event.target.value })}
             >
-              <option value="">{tool ? 'Use upstream default' : 'Not classified (default)'}</option>
+              <option value="">
+                {tool
+                  ? 'Use upstream default'
+                  : restReadOnly
+                    ? 'Use saved REST operation'
+                    : 'Not classified (default)'}
+              </option>
               <option value="false">Not read-only</option>
               <option value="true">Classify as read-only</option>
             </Select>
@@ -357,7 +371,12 @@ export default function RuleEditor({
             </p>
             <p className="text-xs text-ink-muted">
               Automatic retry: {retrySummary(preview.rule)}. Read-only classification:{' '}
-              {preview.rule.readOnly ? 'yes' : 'no'}.
+              {!tool && restReadOnly && preview.rule.readOnly === undefined
+                ? 'from each saved REST operation'
+                : preview.rule.readOnly
+                  ? 'yes'
+                  : 'no'}
+              .
             </p>
             <p className="break-words text-xs text-ink-muted">
               {preview.error?.message ?? ruleSummary(preview.rule)}

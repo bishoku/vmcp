@@ -1,12 +1,14 @@
 # Omni MCP
 
+[Publication](#publication-and-access) · [Agent workflow](#agent-workflow-guidance-updated-in-v220) · [Deployment](#deployment) · [Search](#index-and-search) · [Audit](#omni-call-audit-and-discovery-diagnostics-v125) · [Verification](#local-verification-2026-10-27)
+
 Omni is an optional, separately deployed entry point at `/mcp/v1/omni`. Existing
 `/mcp/v1/virtual/{slug}` endpoints keep their current behavior. Omni exposes three
 tools: `discover_tools`, `get_tool_schema`, and `invoke_tool`.
 
 ## Publication and access
 
-Migration 34 adds `omniEnabled`, false for every existing virtual server. Enable
+Publication is opt-in (`omniEnabled` defaults to false). Enable
 **Publish through Omni MCP** in a virtual server's editor. The server description
 and its published tool descriptions are search inputs. Existing description
 overrides can improve search without maintaining another catalog.
@@ -69,9 +71,6 @@ must start with `discover_tools` using `query`, optional `project`, and optional
 tool calls and removed input fields return an invalid-parameters error.
 Server metadata in results and internal routing remain available; schema retrieval
 and invocation continue to use `tool_ref`, without a separate server input.
-
-Deploy a newly built Omni binary or image to use this change; the guide is embedded
-in the binary. No new environment settings or database migration are required.
 
 ## Deployment
 
@@ -300,7 +299,7 @@ gets 503 and the operation may already have executed: never automatically retry
 an invocation. Missing outcomes remain incomplete. Relax mode uses the existing
 bounded asynchronous audit queue and loss counters. Deploy matching Omni and
 DP binaries/images together; the new Omni audit bridge requires the matching DP.
-No schema migration or new environment variable is required.
+See [audit durability](AUDIT_DURABILITY.md) for the failure behavior of each mode.
 
 ## Local verification (2026-10-27)
 

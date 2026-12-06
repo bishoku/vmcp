@@ -1,29 +1,28 @@
 package policy
 
 import (
-	"encoding/json"
 	"testing"
 )
 
 func TestDecide(t *testing.T) {
-	ro := json.RawMessage(`{"readOnlyHint":true}`)
+	ro, rw := true, false
 	cases := []struct {
-		name string
-		c    Config
-		tool string
-		ann  json.RawMessage
-		want bool
+		name           string
+		c              Config
+		tool           string
+		classification *bool
+		want           bool
 	}{
 		{"zero allows", Config{}, "a", nil, true},
-		{"deny", Config{Default: Deny}, "a", ro, false},
-		{"read_only with hint", Config{Default: ReadOnly}, "a", ro, true},
-		{"read_only without annotations", Config{Default: ReadOnly}, "a", nil, false},
-		{"read_only hint false", Config{Default: ReadOnly}, "a", json.RawMessage(`{"readOnlyHint":false}`), false},
+		{"deny", Config{Default: Deny}, "a", &ro, false},
+		{"explicit read only", Config{Default: ReadOnly}, "a", &ro, true},
+		{"unclassified", Config{Default: ReadOnly}, "a", nil, false},
+		{"explicit write", Config{Default: ReadOnly}, "a", &rw, false},
 		{"override allows", Config{Default: Deny, Tools: map[string]string{"a": Allow}}, "a", nil, true},
-		{"override denies", Config{Tools: map[string]string{"a": Deny}}, "a", ro, false},
+		{"override denies", Config{Tools: map[string]string{"a": Deny}}, "a", &ro, false},
 	}
 	for _, tc := range cases {
-		if got, _ := tc.c.Decide(tc.tool, tc.ann); got != tc.want {
+		if got, _ := tc.c.Decide(tc.tool, tc.classification); got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
 	}

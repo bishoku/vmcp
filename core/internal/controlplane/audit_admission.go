@@ -185,7 +185,7 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	if slug := r.PathValue("slug"); store.ValidSlug(slug) {
 		target += ":" + slug
 	}
-	if authorizationManagementRoute(r) && audit.ValidID(r.PathValue("id")) {
+	if (authorizationManagementRoute(r) || pluginRoute(r)) && audit.ValidID(r.PathValue("id")) {
 		target += ":" + r.PathValue("id")
 	}
 	if strings.HasSuffix(r.URL.Path, "/payload") && audit.ValidID(r.PathValue("event")) {
@@ -210,13 +210,13 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 		e.Scope = "reads"
 	}
 	// Object context comes from matched routes, never arbitrary body data.
-	if strings.HasPrefix(r.URL.Path, "/api/v1/upstreams/") {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/upstreams/") || strings.HasPrefix(r.URL.Path, "/api/v1/composite-upstreams/") {
 		e.Upstream = r.PathValue("slug")
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/virtual-servers/") {
 		e.VirtualServer = r.PathValue("slug")
 	}
-	excluded := r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
+	excluded := strings.HasPrefix(r.URL.Path, "/api/v1/composite-") || pluginRoute(r) || r.Pattern == "GET /api/v1/upstreams/{slug}/plugin-options" || r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
 	if excluded {
 		e.Scope = ""
 	}
@@ -313,11 +313,15 @@ func (s *Server) auditStatus(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, map[string]any{"process": s.auditRecorder().Stats(), "durable": pending})
 }
 
+// AuditCounters returns a process-only sampler. Initialize the writer at setup
+// so metric callbacks cannot start it during shutdown.
+func (s *Server) AuditCounters() func() audit.Counters { return s.auditRecorder().Stats }
+
 func (s *Server) auditRecorder() *audit.Runtime {
 	s.auditOnce.Do(func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		s.auditCancel = cancel
-		s.auditor = audit.NewRuntime(ctx, s.Store.Pool, s.Store.Box, s.Log, "strict")
+		s.auditor = audit.NewRuntime(ctx, s.Store.Pool, s.Store.Box, s.Log, s.AuditMode)
 	})
 	return s.auditor
 }

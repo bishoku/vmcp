@@ -107,7 +107,7 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 		c := strconv.FormatInt(items[len(items)-1].ID, 10)
 		next = &c
 	}
-	wire, err := s.auditWireEvents(r, items, visibility, principal)
+	wire, err := auditWireEvents(items, visibility, principal)
 	if err != nil {
 		return err
 	}
