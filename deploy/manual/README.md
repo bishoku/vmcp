@@ -64,7 +64,7 @@ virtual server'da yayınlamak zorunlu değil.
 Go 1.27.4 veya üzeri, TinyGo 0.45.0 ve Binaryen 134.a kullan.
 `tinygo` ve `wasm-opt` komutlarını PATH üzerinden erişilebilir hale getir.
 Yerel laboratuvar araçlarını kurduysan aşağıdaki PATH bunları da içerir.
-CLI, oluşturduğu projede yayımlanmış SDK sürümünü kullanır.
+Örnek SDK v1.0.0 kullanır. Sıfırdan başlamak için `vmcp-tools composite-rest initialize` ve `vmcp-tools composite-rest tool add` kullanabilirsin.
 
 ```sh
 export VMCP_LAB=$HOME/devel/vmcp/deploy/manual
@@ -73,16 +73,16 @@ export GOBIN="${GOBIN:-$(go env GOPATH)/bin}"
 export PATH="$GOBIN:$VMCP_LAB/.local/tools:$VMCP_LAB/.local/tools/tinygo/bin:$PATH"
 tinygo version
 wasm-opt --version
-go install github.com/bishoku/vmcp-tools/cmd/vmcp-tools@v1.0.0
+go install github.com/bishoku/vmcp-tools/cli/cmd/vmcp-tools@v1.1.0
 vmcp-tools version
 
 cd "$HOME/devel"
-vmcp-tools init customer-demo
+cp -R "$VMCP_LAB/../../tests/composite/customer" customer-demo
 cd customer-demo
 go mod tidy
 ```
 
-Şablon, bu iki servise uygun **iki tool içeren tek WASM** üretir. İlk denemede
+Bu örnek, bu iki servise uygun **iki tool içeren tek WASM** üretir. İlk denemede
 olduğu gibi kullanabilir veya aşağıdaki dosyaları değiştirebilirsin.
 
 | Dosya | Ne yapacaksın |
@@ -109,12 +109,12 @@ Proje dizininde komutları sırayla çalıştır. Her adımın başarılı oldu�
 Başarısız bir derlemeden sonra önceki artifact diskte kalabilir.
 
 ```sh
-vmcp-tools test
-vmcp-tools check
-vmcp-tools mock
-vmcp-tools build
-vmcp-tools validate plugin.vmcp
-vmcp-tools mock --package plugin.vmcp
+vmcp-tools composite-rest test
+vmcp-tools composite-rest check
+vmcp-tools composite-rest mock
+vmcp-tools composite-rest build
+vmcp-tools composite-rest validate plugin.vmcp
+vmcp-tools composite-rest mock --package plugin.vmcp
 ```
 
 Varsayılan derleyici TinyGo. Son komut yükleyeceğin dosyayı doğrudan sınar.
@@ -122,7 +122,7 @@ Varsayılan derleyici TinyGo. Son komut yükleyeceğin dosyayı doğrudan sınar
 
 1. **Upstreams → Manage plugins → Upload plugin** ekranını aç.
 2. Kaynak kodunun HTTPS repo adresini gir. Değiştirilmemiş SDK şablonunun
-   kaynağı `https://github.com/bishoku/vmcp-tools`. Kendi kodunda kendi repo
+   kaynağı `https://github.com/bishoku/vmcp`. Kendi kodunda kendi repo
    adresini kullan. Bu bilgi izlenebilirlik için kaydedilir.
 3. `customer-demo/plugin.vmcp` dosyasını seç. Ham `.wasm` yükleme.
 4. İlk denemede varsayılanları koru. `overview` en fazla dört REST çağrısı

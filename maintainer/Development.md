@@ -42,22 +42,21 @@ upstreams (including TLS/mTLS with generated certificates) and one or two data-p
 
 ### Composite release checks
 
-Use the vmcp-tools commit pinned in the `composite-sdk` job in
-[ci.yml](../.github/workflows/ci.yml). The pin must be publicly readable before
-running PR checks, including forks. Never give PR jobs a private repository token.
-When updating the pin, review the SDK changes and run the following from the
+The fixture pins the SDK in `tests/composite/customer/go.mod` and the CLI
+independently in `scripts/build-composite-fixture.sh`. Both modules must be
+publicly available for fork checks. Run the following from the
 vMCP root with TinyGo 0.45.0 and Binaryen 134.a on PATH.
 
 ```sh
 fixture_dir=$(mktemp -d)
 export VMCP_TEST_RESET_PLUGIN="$fixture_dir/plugin.vmcp"
 export VMCP_TEST_PLUGIN="$VMCP_TEST_RESET_PLUGIN"
-scripts/build-composite-fixture.sh ../vmcp-tools "$VMCP_TEST_RESET_PLUGIN"
+scripts/build-composite-fixture.sh "$VMCP_TEST_RESET_PLUGIN"
 make composite-pods
 ```
 
-The builder compares both repositories' contracts, tests the SDK and CLI,
-builds the two-tool template, validates it and runs mock cases against the
+The builder checks both resolved contracts against the gateway,
+builds the gateway-owned two-tool example, validates it and runs mock cases against the
 actual package. All CI consumers use that same artifact. Keep it outside
 the checkout. Remove the temporary directory after verification.
 

@@ -1,0 +1,99 @@
+{
+  "abi": "c1",
+  "name": "customer-overview",
+  "version": "0.2.0",
+  "tools": [
+    {
+      "name": "overview",
+      "description": "Return order count, overdue balance and applicable risk for a customer.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "type": "object",
+            "required": [
+              "orders",
+              "overdue"
+            ],
+            "properties": {
+              "orders": {
+                "type": "integer"
+              },
+              "overdue": {
+                "type": "integer"
+              },
+              "risk": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "dependencies": [
+        "customer",
+        "orders",
+        "payments",
+        "risk"
+      ]
+    },
+    {
+      "name": "account",
+      "description": "Look up the customer account.",
+      "dependencies": [
+        "customer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "type": "object",
+            "required": [
+              "account"
+            ],
+            "properties": {
+              "account": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

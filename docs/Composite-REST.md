@@ -8,7 +8,7 @@ TLS settings, policy and shared quota.
 
 ## Example — customer overview
 
-The [SDK template](https://github.com/bishoku/vmcp-tools) includes two tools
+The [gateway example](../tests/composite/customer) includes two tools
 in one package. The overview tool looks up an account, fetches orders and
 payments in parallel and checks risk only when money is overdue.
 
@@ -46,27 +46,33 @@ and import [customers](../deploy/manual/customers.json) and
 
 ## 2. Build and verify the exact artifact
 
-Use [vmcp-tools v1.0.0](https://github.com/bishoku/vmcp-tools/releases/tag/v1.0.0)
+Use [CLI v1.1.0](https://github.com/bishoku/vmcp-tools/releases/tag/cli/v1.1.0)
 with Go 1.27.4 or later, TinyGo 0.45.0 and Binaryen 134.a. Put `tinygo`,
-`wasm-opt` and your Go binary directory on PATH. The generated project pins
-the matching SDK.
+`wasm-opt` and your Go binary directory on PATH. Run from the vMCP checkout root. The example pins
+SDK v1.0.0 independently. Updating the CLI leaves existing go.mod pins intact.
+For older instructions, move plugin commands under `vmcp-tools composite-rest`.
 
 ```sh
 set -e
-go install github.com/bishoku/vmcp-tools/cmd/vmcp-tools@v1.0.0
+go install github.com/bishoku/vmcp-tools/cli/cmd/vmcp-tools@v1.1.0
 vmcp-tools version
-vmcp-tools init customer-demo
+cp -R tests/composite/customer customer-demo
 cd customer-demo
 go mod tidy
-vmcp-tools test
-vmcp-tools check
-vmcp-tools mock
-vmcp-tools build
-vmcp-tools validate plugin.vmcp
-vmcp-tools mock --package plugin.vmcp
+vmcp-tools composite-rest test
+vmcp-tools composite-rest check
+vmcp-tools composite-rest mock
+vmcp-tools composite-rest build
+vmcp-tools composite-rest validate plugin.vmcp
+vmcp-tools composite-rest mock --package plugin.vmcp
 ```
 
-Declare tools, schemas and dependency names in `plugin.json`. Keep provider
+For a new managed project use `vmcp-tools composite-rest initialize example.org/myplugin`
+and then `vmcp-tools composite-rest tool add lookup` inside it. The CLI generates
+schemas and exports from handlers. The gateway example keeps its explicit c1
+manifest to test compatibility with existing projects.
+
+In the example, declare tools, schemas and dependency names in `plugin.json`. Keep provider
 URLs and credentials out of the plugin. Test success, conditional skips,
 provider errors and repeated calls with different inputs. Keep request data
 local to the handler. The SDK reset cannot erase arbitrary globals or guarantee

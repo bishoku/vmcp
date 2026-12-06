@@ -70,17 +70,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Pin the SDK independently of the PR branch. Forks must not need secrets.
-      - uses: actions/checkout@v7
-        with:
-          repository: bishoku/vmcp-tools
-          ref: 849b1bec218e7a80c482f171a3be028c0aca8a10 # v1.0.0
-          path: .ci-sdk
-          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
-          cache-dependency-path: .ci-sdk/go.sum
+          cache-dependency-path: |
+            tests/composite/customer/go.sum
+            scripts/build-composite-fixture.sh
       - name: Install verified TinyGo and Binaryen tools
         working-directory: ${{ runner.temp }}
         run: |
@@ -93,7 +88,7 @@ jobs:
           tar -xzf binaryen.tgz --strip-components=1 -C binaryen-bin
           echo "$PWD/tinygo-bin/bin" >> "$GITHUB_PATH"
           echo "$PWD/binaryen-bin/bin" >> "$GITHUB_PATH"
-      - run: scripts/build-composite-fixture.sh .ci-sdk "$RUNNER_TEMP/plugin.vmcp"
+      - run: scripts/build-composite-fixture.sh "$RUNNER_TEMP/plugin.vmcp"
       - uses: actions/upload-artifact@v7
         with:
           name: composite-fixture

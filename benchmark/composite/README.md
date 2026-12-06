@@ -1,7 +1,7 @@
 # Composite gateway capacity rehearsal
 
 Run from the repository root on a disposable Docker host with Go, Python 3,
-kind, kubectl, OpenSSL, the pinned vmcp-tools CLI, TinyGo and wasm-opt on PATH.
+kind, kubectl, OpenSSL, vmcp-tools CLI v1.1.0, TinyGo and wasm-opt on PATH.
 Allow several GiB for Docker. Use only packages generated here. The harness
 executes the supplied code and creates a temporary cluster with synthetic keys.
 

@@ -1,0 +1,115 @@
+[
+  {
+    "tool": "overview",
+    "name": "paid",
+    "input": {
+      "id": "A"
+    },
+    "batches": [
+      [
+        {
+          "name": "customer",
+          "args": {
+            "id": "A"
+          },
+          "reply": {
+            "account": "B"
+          }
+        }
+      ],
+      [
+        {
+          "name": "orders",
+          "args": {
+            "account": "B"
+          },
+          "reply": 2
+        },
+        {
+          "name": "payments",
+          "args": {
+            "account": "B"
+          },
+          "reply": 0
+        }
+      ]
+    ],
+    "want": {
+      "orders": 2,
+      "overdue": 0
+    }
+  },
+  {
+    "tool": "overview",
+    "name": "overdue",
+    "input": {
+      "id": "A"
+    },
+    "batches": [
+      [
+        {
+          "name": "customer",
+          "args": {
+            "id": "A"
+          },
+          "reply": {
+            "account": "B"
+          }
+        }
+      ],
+      [
+        {
+          "name": "orders",
+          "args": {
+            "account": "B"
+          },
+          "reply": 2
+        },
+        {
+          "name": "payments",
+          "args": {
+            "account": "B"
+          },
+          "reply": 7
+        }
+      ],
+      [
+        {
+          "name": "risk",
+          "args": {
+            "account": "B"
+          },
+          "reply": "high"
+        }
+      ]
+    ],
+    "want": {
+      "orders": 2,
+      "overdue": 7,
+      "risk": "high"
+    }
+  },
+  {
+    "tool": "account",
+    "name": "lookup",
+    "input": {
+      "id": "A"
+    },
+    "batches": [
+      [
+        {
+          "name": "customer",
+          "args": {
+            "id": "A"
+          },
+          "reply": {
+            "account": "B"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "account": "B"
+    }
+  }
+]

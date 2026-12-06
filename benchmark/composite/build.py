@@ -33,11 +33,12 @@ def build(index, output):
     name = f"load{index:03d}"
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp, "guest")
-        subprocess.run(["vmcp-tools", "init", project], check=True, stdout=subprocess.DEVNULL)
-        template = json.loads((project / "plugin.json").read_text())["tools"]
+        fixture = Path(__file__).resolve().parents[2] / "tests/composite/customer"
+        project.mkdir()
+        for file in ("go.mod", "go.sum"):
+            shutil.copyfile(fixture / file, project / file)
+        template = json.loads((fixture / "plugin.json").read_text())["tools"]
         account = next(tool for tool in template if tool["name"] == "account")
-        for file in project.glob("*.go"):
-            file.unlink()
         source = SOURCE.replace("PLUGIN", name)
         tools = []
         for n in range(5):
@@ -46,7 +47,7 @@ def build(index, output):
             source += f"\n//go:wasmexport vmcp_tool_{tool}\nfunc {tool}() {{ sdk.Run(lookup) }}\n"
         (project / "main.go").write_text(source)
         (project / "plugin.json").write_text(json.dumps(dict(abi="c1", name=name, version="1.0.0", tools=tools)))
-        for cmd in (["go", "mod", "tidy"], ["vmcp-tools", "build"], ["vmcp-tools", "validate", "plugin.vmcp"]):
+        for cmd in (["go", "mod", "tidy"], ["vmcp-tools", "composite-rest", "build"], ["vmcp-tools", "composite-rest", "validate", "plugin.vmcp"]):
             subprocess.run(cmd, cwd=project, check=True)
         path = output / (name + ".vmcp")
         shutil.copyfile(project / "plugin.vmcp", path)
