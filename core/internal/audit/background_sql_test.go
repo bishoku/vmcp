@@ -101,7 +101,8 @@ func TestIdleRetentionBudget(t *testing.T) {
 // Opt in on disposable PostgreSQL. Compare plans on the same relation and
 // retain buffer/WAL counts in verbose test output, without timing assertions.
 func TestBackgroundSQLPlans(t *testing.T) {
-	if os.Getenv("VMCP_TEST_BACKGROUND_PLANS") != "1" {
+	// Required integration runs exercise EXPLAIN even without pg_stat_statements.
+	if os.Getenv("VMCP_TEST_BACKGROUND_PLANS") != "1" && os.Getenv("VMCP_REQUIRE_INTEGRATION") != "1" {
 		t.Skip("opt-in journal measurement")
 	}
 	p := batchDatabase(t)
