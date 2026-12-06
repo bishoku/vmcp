@@ -61,26 +61,26 @@ virtual server'da yayınlamak zorunlu değil.
 
 ## 3. Kendi Go plugin projenle başla
 
-Bu makinede CLI, TinyGo ve wasm-opt yerel olarak hazırlandı. Her yeni terminalde
-PATH satırlarını çalıştır. Yeni proje için boşta olan bir dizin adı seç.
+Go 1.27.4 veya üzeri, TinyGo 0.45.0 ve Binaryen 134.a kullan.
+`tinygo` ve `wasm-opt` komutlarını PATH üzerinden erişilebilir hale getir.
+Yerel laboratuvar araçlarını kurduysan aşağıdaki PATH bunları da içerir.
+CLI, oluşturduğu projede yayımlanmış SDK sürümünü kullanır.
 
 ```sh
 export VMCP_LAB=$HOME/devel/vmcp/deploy/manual
-export PATH="$VMCP_LAB/.local/tools:$VMCP_LAB/.local/tools/tinygo/bin:$PATH"
-export VMCP_SDK=$HOME/devel/vmcp-tools
+export GOBIN="$(go env GOBIN)"
+export GOBIN="${GOBIN:-$(go env GOPATH)/bin}"
+export PATH="$GOBIN:$VMCP_LAB/.local/tools:$VMCP_LAB/.local/tools/tinygo/bin:$PATH"
 tinygo version
 wasm-opt --version
+go install github.com/bishoku/vmcp-tools/cmd/vmcp-tools@v1.0.0
+vmcp-tools version
 
-cd $HOME/devel
+cd "$HOME/devel"
 vmcp-tools init customer-demo
 cd customer-demo
-go mod edit -replace="github.com/bishoku/vmcp-tools=$VMCP_SDK"
 go mod tidy
 ```
-
-Başka bir makinede Go, TinyGo ve Binaryen kur. Yerel SDK deposunda
-`go build -o "$HOME/.local/bin/vmcp-tools" ./cmd/vmcp-tools` çalıştır.
-PATH ve SDK konumlarını kendi dizinlerine göre ayarla.
 
 Şablon, bu iki servise uygun **iki tool içeren tek WASM** üretir. İlk denemede
 olduğu gibi kullanabilir veya aşağıdaki dosyaları değiştirebilirsin.

@@ -13,9 +13,10 @@ REST calls in a WebAssembly plugin. Keep provider credentials in the gateway.
 
 </div>
 
-> **v3 development builds require a fresh PostgreSQL database.** Keep existing
+> **v3 requires a fresh PostgreSQL database.** Keep existing
 > v2 deployments on their matching binaries and database. Read the
-> [installation boundary](docs/Deployment.md#v3-installation-boundary) before deploying this branch.
+> [installation boundary](docs/Deployment.md#v3-installation-boundary) before deploying v3. See the
+> [v3.0.0 release notes](release-notes/v3.0.0.md) for breaking changes and rollback.
 
 ## What an agent sees
 
@@ -56,7 +57,7 @@ Open [the console](http://localhost:3300) with the local token
 | Goal | Start here |
 |---|---|
 | Connect existing services | [Upstream types](docs/Upstreams.md) · [REST operations](docs/REST-Operations.md) |
-| Combine REST calls in one tool | [Composite REST walkthrough](docs/Composite-REST.md) · [Go SDK and CLI](https://github.com/bishoku/vmcp-tools) |
+| Combine REST calls in one tool | [Composite REST walkthrough](docs/Composite-REST.md) · [Go SDK and CLI](https://github.com/bishoku/vmcp-tools/releases/tag/v1.0.0) |
 | Control what agents can use | [Virtual servers](docs/Virtual-Servers.md) · [Agent access](docs/Agent-Keys-and-Authentication.md) · [Invocation security](docs/Invocation-Security.md) |
 | Investigate a call | [Audit timeline](docs/Audit-Log.md) · [Metrics and traces](docs/OBSERVABILITY.md) |
 | Install or operate | [Docker and Kubernetes](docs/Deployment.md) · [Production checklist](docs/PRODUCTION_DEPLOYMENT.md) |

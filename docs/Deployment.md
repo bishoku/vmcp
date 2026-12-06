@@ -106,16 +106,11 @@ PostgreSQL volume. Changing only the schema or search path is insufficient.
    databases and reconcile actions already dispatched. Switching traffic
    cannot undo external side effects.
 
-During v3 development, incompatible edits to the initial SQL file change the
-baseline marker. A database created by an earlier development build may still
-report revision 1. If the baseline check fails, retain it with matching binaries
-and provision another empty database. Never edit the marker or mix builds.
-
-Compatible index changes also live in the initial SQL until v3 ships. An
-existing development database can pass the baseline check while lacking
-the complementary index for non-lifecycle operation facts. Activity and linked audit reads can then
-scan large parts of the journal. Use a separate fresh database to evaluate
-[audit read performance](../benchmark/audit/README.md#read-and-maintenance-tests). Preserve prior evidence.
+For pre-release v3 installations, start with a fresh database as well.
+Several development schemas report revision 1. Some have incompatible
+baseline markers and others lack indexes used for audit reads even when
+the marker matches. Preserve old evidence with its matching binaries.
+Never edit the marker to force compatibility.
 
 The installer serializes concurrent starts and commits the schema, defaults
 and independent v3 revision together. Repeating it on a current v3 database

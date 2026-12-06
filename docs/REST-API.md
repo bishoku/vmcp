@@ -1,13 +1,12 @@
 # REST API and GitOps
 
-[Endpoints](#endpoint-overview) · [OpenAPI](#download-the-api-specification) · [GitOps](#export-and-apply-gitops) · [Plugins](#composite-plugin-catalog-v3-development) · [Composite bindings](#composite-rest-publication) · [REST quotas](#rest-target-quotas)
+[Endpoints](#endpoint-overview) · [OpenAPI](#download-the-api-specification) · [GitOps](#export-and-apply-gitops) · [Plugins](#composite-plugin-catalog) · [Composite bindings](#composite-rest-publication) · [REST quotas](#rest-target-quotas)
 
 The contract is [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1). Base path
 `/api/v1`, authenticated with `Authorization: Bearer <admin token>` (or an SSO cookie from the UI).
 
 For a running installation, download its [served contract](#download-the-api-specification).
-The version metadata on a development branch can still refer to the previous
-release. Match requests to the operations and schemas served by your deployment.
+Match requests to the operations and schemas served by your deployment.
 
 ## Conventions
 
@@ -19,7 +18,7 @@ release. Match requests to the operations and schemas served by your deployment.
 - Secrets are write-only and appear once at creation: upstream headers and client keys never, agent/admin keys only in the
   creation or rotation response.
 
-## Composite plugin catalog (v3 development)
+## Composite plugin catalog
 
 For the console workflow and a working example, see [Composite REST](Composite-REST.md).
 
@@ -206,10 +205,6 @@ zero, which disables that limit independently.
 Each pod applies changes on snapshot refresh. Existing counter keys remain
 stable. No tool rebinding, pool restart or per-call SQL lookup is required.
 During propagation pods may briefly enforce different settings.
-
-The pre-release v3 endpoint replaces `composite-quota`. The initial v3 schema
-changed in place. Recreate development databases built with the earlier
-schema in a fresh database before deploying this revision.
 
 ## Endpoint overview
 

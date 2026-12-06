@@ -131,7 +131,7 @@ jobs:
             --wait --wait-for-jobs --timeout 15m
           \`\`\`
 
-          The chart version and application version are independent. Optional brokers, exporters, and monitoring are not enabled by the image overlay. Review database migrations and back up before upgrading.
+          The chart version and application version are independent. Optional brokers, exporters, and monitoring are not enabled by the image overlay. Follow the installation boundary for your source and target versions. Moving from v2 to v3 requires a separate installation and an empty database.
           EOF
       - name: Upload assets to a draft, then publish
         env:

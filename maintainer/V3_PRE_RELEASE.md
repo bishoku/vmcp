@@ -1,25 +1,25 @@
 # v3 pre-release review
 
-Feature freeze remains in effect. This record covers preparation before R6.
-Keep the two repositories, their merge approvals and their release tags separate.
+Feature freeze remains in effect during R6. Track decisions in
+[#182](https://github.com/bishoku/vmcp/issues/182). The SDK has shipped.
+Gateway merge and publication still require separate approvals.
 
-## Decision before R6
+## R6 release checklist
 
-The frozen scope is ready for release preparation review. Publication is pending.
-Track decisions in [#182](https://github.com/bishoku/vmcp/issues/182).
-Measurements below describe individual rehearsals on different revisions.
-Repeat the release checks on the exact candidate.
-
-- [ ] Verify the final [SDK](https://github.com/bishoku/vmcp-tools/pull/2)
-  checks, obtain merge and release approval and publish v1.0.0 from verified
-  main. Exercise a clean CLI install, scaffold, mock, build and validation
-  from the public tag. Match the gateway CI pin to the released source.
-  Update the historical package header in both repositories together.
+- [x] Publish [vmcp-tools v1.0.0](https://github.com/bishoku/vmcp-tools/releases/tag/v1.0.0)
+  from [verified main](https://github.com/bishoku/vmcp-tools/actions/runs/47626417641).
+  Gateway CI pins the tagged commit `849b1bec218e7a80c482f171a3be028c0aca8a10`.
+  A fresh public Go module cache with checksum verification resolved v1.0.0
+  without a local replacement. The generated project passed native tests,
+  checks, TinyGo build, package validation and all three mock scenarios
+  before and after packaging. Coordinate any shared source header changes
+  with a future SDK revision to preserve byte-for-byte comparison.
+- [x] Set the management OpenAPI version and chart to 3.0.0, regenerate
+  embedded contracts, set appVersion to v3.0.0 and prepare
+  [release notes](../release-notes/v3.0.0.md). The image workflow derives
+  application tags and the digest overlay at publication time.
 - [ ] Record functional acceptance and the disposition of each environment
   check below. Document any limits on production claims.
-- [ ] In R6 align OpenAPI, generated contracts, Helm and image versions.
-  Include fresh installation, v2 refusal, rollback, audit durability defaults,
-  SDK compatibility and known limitations in the release notes.
 - [ ] Review the complete [gateway diff](https://github.com/bishoku/vmcp/pull/184).
   Run required checks without unexpected skips on the final head, including
   Linux integration, browser, real SDK, SQL budgets and security scans.
@@ -27,22 +27,40 @@ Repeat the release checks on the exact candidate.
 - [ ] Obtain merge approval, verify main and its checks, then obtain separate
   approval to publish v3.0.0. Record immutable commit and artifact identities.
 
-## Latest local review
+## R6 local verification
+
+The contract validator checked 126 operations, six captured examples and the
+invocation contract. Helm lint, 17 chart tests and 52 installer tests passed.
+The packaged chart rendered with production values. Upgrade, bundled and
+Kustomize rendering also passed. Local rendering used example digests.
+Verify actual signed image identities and release assets at publication.
+
+On macOS the public CLI package passed upload and embedded execution tests.
+PostgreSQL 17 and Redis backed the race run. Control-plane and tool SQL
+budgets passed, including target quotas on and off. Go vet passed. The
+opt-in background plan test also passed separately with required integration
+enabled on stock PostgreSQL. Linux trust roots, Kafka, RabbitMQ, WireMock
+and the pinned interoperability matrix still require the full CI services.
+
+## Earlier evidence
+
+The following rehearsals span multiple revisions. Repeat release checks on
+the exact candidate.
+
 
 At gateway `1a77637` the last four runtime fixes followed the tested PR
 revision `09b3b55`. They cover retention progress, WASI services, catalog
 pagination and notifications, and background database work. Local checks
 included Go race tests, vet, PostgreSQL 17, Redis, both quota settings and
 two gateway pods exercising revocation, recovery, SSE, pod loss and shared
-quota. The SDK comparison uses `e28c2c0`. Recheck both heads before merging.
+quota. The SDK comparison at that point used `e28c2c0`.
 
 ## R1 and R2 — reproducible inputs and deployment
 
 - Original gateway baseline `5512dfb`, public [SDK candidate](https://github.com/bishoku/vmcp-tools/commit/b948825bd1ce62751c986dc9c45b5a3e57483daf),
   ABI c1, TinyGo 0.45.0. A clean Go module cache resolved the public commit.
   The scaffold, tests, mocks and validation ran without a sibling checkout.
-  Repeat against the actual v1.0.0 tag after approval. Apache 2.0 and NOTICE
-  are in the candidate branch. Check the default branch after merge.
+  The published module includes Apache 2.0 and NOTICE.
 - Helm lint and 17 chart tests passed. The packaged Kustomize app rendered
   disabled by default and with the documented 512 MiB patch. Compose started
   with a positive budget. The Helm smoke exercised install, MCP, Omni upgrade
@@ -201,9 +219,8 @@ for overload tests and separate evidence checks.
 
 ## WASI contract and default memory rehearsal
 
-The current [vmcp-tools candidate](https://github.com/bishoku/vmcp-tools/commit/e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb)
-supersedes the original R1 pin. The gateway CI compares the reactor source
-and its WASI probe with that exact checkout. The package ABI stays c1.
+The [vmcp-tools candidate](https://github.com/bishoku/vmcp-tools/commit/e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb)
+superseded the original R1 pin. Its tree matches the published merge commit. The package ABI stays c1.
 The [runtime guide](../docs/composite-embedded.md#wasi-services-and-deadlines)
 describes changes visible even to packages built before this fix.
 
