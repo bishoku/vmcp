@@ -11,6 +11,8 @@ GRANT SELECT ON tenants TO vmcp_audit_export;
 GRANT SELECT ON audit_events TO vmcp_audit_query, vmcp_audit_export, vmcp_audit_retention;
 GRANT SELECT,INSERT,UPDATE ON audit_export_state,audit_deliveries TO vmcp_audit_export;
 GRANT SELECT ON audit_export_state,audit_deliveries,audit_legal_holds TO vmcp_audit_retention;
+-- PostgreSQL 17 MAINTAIN permits SHARE locking while preserving read-only hold data.
+GRANT MAINTAIN ON audit_legal_holds TO vmcp_audit_retention;
 GRANT DELETE ON audit_events TO vmcp_audit_retention;
 -- The gateway's separately provisioned application LOGIN role needs INSERT on
 -- audit_events plus USAGE on audit_events_id_seq, not UPDATE/DELETE on audit_events.

@@ -166,6 +166,41 @@ for overload tests and separate evidence checks.
   security job passed on the gateway baseline. Recheck the current PR head
   and repeat scans on the final release inputs.
 
+## Retention under concurrent writes
+
+The pre-R6 review reproduced a stalled v2 cleanup path on PostgreSQL 17.
+With 500 expired admissions before their 500 outcomes, two consecutive
+passes each deleted zero rows. The old schedule also capped one continuously
+running cleaner at 100,000 metadata records per 15 minutes, about 111/s.
+
+The new regression locks one outcome and checks that 998 other records
+expire, then both remaining records expire after unlock. Other tests cover
+a protected first page, equal payload timestamps, oversized groups, concurrent
+hold creation and restricted cleanup credentials. A local PostgreSQL 17
+plan over 100,000 interleaved events removed a 1,000-row page in about
+15 ms including triggers, inside a rolled-back transaction. This single
+plan excludes commit and scheduling overhead.
+
+To measure the paced worker, point `VMCP_TEST_DATABASE_URL` at a disposable
+PostgreSQL 17 server with create-database privileges and run from `core/`:
+
+```sh
+go test -count=3 -run '^$' -bench '^BenchmarkRetentionWithWrites$' -benchtime=1x ./internal/audit
+```
+
+Each run starts with 40,000 expired events and writes 100 fresh events every
+50 ms. Three local arm64 runs removed all expired records at 14,264–14,527
+rows/s while inserting 1,996–1,997 rows/s. These are synthetic metadata rows
+inserted directly into PostgreSQL. The experiment measures cleanup progress
+with concurrent writes. It excludes gateway traffic, payloads, access-domain
+fan-out, multiple replicas, exporters, long-history vacuum and remote latency.
+Repeat with representative evidence before sizing production storage.
+
+No migration or request-path query was added. The background worker spends
+a short transaction per page, including a legal-hold lock before the delete
+snapshot. Review the [cleanup role and metrics](../docs/AUDIT_OPERATIONS.md#cleanup-and-backlog)
+before deployment. A separate cleanup login needs the documented lock grant.
+
 ## Review boundary
 
 Keep B4.1–3 open for long-history reads during writes, multi-writer exporter

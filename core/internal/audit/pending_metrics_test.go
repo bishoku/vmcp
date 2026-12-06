@@ -48,3 +48,19 @@ func TestMetricReadersNeverRefreshPending(t *testing.T) {
 		t.Fatalf("queries=%d, err=%v", queries.Load(), err)
 	}
 }
+
+func TestPendingSampleFailureIsVisible(t *testing.T) {
+	cache, stop := samplePendingMetrics(t.Context(), func(context.Context) (PendingStatus, error) {
+		return PendingStatus{}, context.DeadlineExceeded
+	})
+	defer stop()
+	deadline := time.Now().Add(time.Second)
+	for cache.failures.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	g := map[string]float64{}
+	cache.AppendTo(g)
+	if _, ok := g["audit_incomplete"]; ok || g["audit_pending_sample_failures_total"] != 1 || g["audit_pending_sample_last_success_timestamp_seconds"] != 0 {
+		t.Fatal(g)
+	}
+}

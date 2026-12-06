@@ -473,6 +473,48 @@ audit ve hata senaryolarını ortam sınırlarıyla birlikte kaydeder.
 özellikle uzak veritabanı, arşiv ve kuruma özgü kurtarma hedeflerini değerlendir.
 Bu kayıt merge, etiket veya yayın onayı vermez.
 
+### R6 öncesi inceleme ve düzeltme sırası
+
+Kapsam donduruldu. #182 üzerinde aşağıdaki sırayla ilerleyeceğiz.
+Her adımda kota açık ve kapalı normal tool çağrılarının ön plan SQL
+bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
+
+1. **Audit saklama ve kapasite.** Operasyon bütünlüğünü koruyan sayfalama,
+   kilitli ve korumalı sayfalardan sonra ilerleme, yük varken sürekli temizleme,
+   boşta seyrek çalışma ve OpenTelemetry ölçümleri uygulandı.
+   [İşletim rehberi](docs/AUDIT_OPERATIONS.md) ve
+   [yerel deney](maintainer/V3_PRE_RELEASE.md#retention-under-concurrent-writes)
+   sınırları açıklıyor. B4.1 ve B4.2 için büyük veri, gerçek payload,
+   exporter ve çoklu temizleyici altında WAL, vacuum ve gecikme ölçümü açık.
+   Sonucu eksik relax kayıtlarını otomatik silmeden önce ayrı saklama kararı al.
+2. **WASM çalışma sözleşmesi.** Rastgelelik, saat ve CLI benzerliğini doğrula.
+   Gerçek bellek tavanları, sürüm geçişi ve pod RSS ölçümünü birlikte değerlendir.
+3. **Katalog bütünlüğü.** Aynı revizyonda değişen hazır tool listesini
+   cursor ve bildirimlere yansıt. Bildirim kararının eksik veya gecikmiş
+   relax audit satırlarına bağımlılığını kaldır. İki pod ve açık SSE ile doğrula.
+4. **Arka plan SQL maliyeti.** Aşağıdaki envanteri ölç ve sonuçlara göre
+   düzelt. Katalog çalışmasıyla ortak sorguları birlikte ele al.
+5. **Düşük öncelikli JWT zamanlaması.** Session bekleme süresinin iptal
+   yayılımını uzatabildiği pencereyi kabul ediyoruz. Bu madde tek başına R6
+   engeli değil. Mutlak token süresi ve yetki iptal kontrolleri korunacak.
+   Omni üzerinden JWT ile paralel REST adımlarında yinelenen iptal sorgularını
+   ayrıca ön plan maliyeti olarak ölç. İstekler arasında yetki sonucu paylaşma.
+
+#### Arka plan SQL incelemesi
+
+| Sıra | Bugünkü erişim | Ölçüm ve karar |
+|---|---|---|
+| 1 | Delivery her saniye bildirim ve temizlik çalıştırıyor. Değişen revizyonda stream başına mutation geçmişini sorguluyor. | 0, 100 ve 1.000 açık stream ile planları ve zaman aşımını karşılaştır. Revizyon başına toplu hesapla. Geçici indeksin yazma maliyetini ölçmeden ekleme. |
+| 2 | Snapshot revizyon kontrolü varsayılan olarak en çok 5 saniye aralıklı. Yerel WASM hazırlığı aynı revizyonda tam yükleme tetikleyebiliyor. | Boşta, soğuk açılışta ve sürüm değişiminde pod başına tam yükleme ve artifact okuma say. Yerel yayın görünümünü ayırırken DB doğrulama saatini ve iptal bariyerini koru. |
+| 3 | Eksik audit örnekleyicisi 30 saniyede bir geçmişte karşılığı olmayan admission arıyor. Bir saniyelik süre aşımı sonrası örnek kayboluyor. | Son başarılı ölçüm ve hata sayacı eklendi. Büyük günlükte anti-join maliyetini ölç. Kalıcı özet gerekirse yeni yazma ve kurtarma maliyetini karşılaştır. |
+| 4 | Retention, exporter claim/receipt ve istatistik sorguları aynı journal üzerinde çalışıyor. | Normal akış, kesinti sonrası birikim, legal hold ve çoklu replica ile tampon okuma, kilit bekleme, WAL ve temizleme hızını ölç. |
+| 5 | Session reaper, açık bağlantı ve abonelik kontrolleri, sağlık ve discovery işleri pod veya bağlantı sayısıyla artabilir. | Boşta ve trafik altında SQL/s, bağlantı havuzu beklemesi ve döngü başına sorgu sayısını ayır. Güvenlik tazeliğini bozmadan ortak okumaları birleştir. |
+
+Ölçüm için izole PostgreSQL üzerinde pg_stat_statements farklarını, sorgu
+planlarını ve mevcut OpenTelemetry sinyallerini kullan. İstemci çağrısı,
+SQL statement, ağ turu ve WAL ayrı ölçülerdir. Ölçüm sorgularını üretim
+isteklerine veya metrik okuma yoluna ekleme.
+
 ### Sonraki sürümlere ayrılan işler
 
 Composite GitOps taşıma, plugin imzalama ve registry, kademeli plugin yayını,

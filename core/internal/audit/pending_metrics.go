@@ -10,7 +10,10 @@ import (
 
 // PendingMetrics samples the database independently of metric readers. A failed
 // or timed-out refresh removes the sample until another refresh succeeds.
-type PendingMetrics struct{ latest atomic.Pointer[PendingStatus] }
+type PendingMetrics struct {
+	latest                atomic.Pointer[PendingStatus]
+	failures, lastSuccess atomic.Int64
+}
 
 func StartPendingMetrics(ctx context.Context, pool *pgxpool.Pool) (*PendingMetrics, func()) {
 	return samplePendingMetrics(ctx, func(c context.Context) (PendingStatus, error) { return Pending(c, pool) })
@@ -31,8 +34,12 @@ func (m *PendingMetrics) run(ctx context.Context, load func(context.Context) (Pe
 		sample, err := load(query)
 		cancel()
 		if err == nil {
+			m.lastSuccess.Store(time.Now().Unix())
 			m.latest.Store(&sample)
 		} else {
+			if ctx.Err() == nil {
+				m.failures.Add(1)
+			}
 			m.latest.Store(nil)
 		}
 		select {
@@ -43,6 +50,8 @@ func (m *PendingMetrics) run(ctx context.Context, load func(context.Context) (Pe
 	}
 }
 func (m *PendingMetrics) AppendTo(gauges map[string]float64) {
+	gauges["audit_pending_sample_failures_total"] = float64(m.failures.Load())
+	gauges["audit_pending_sample_last_success_timestamp_seconds"] = float64(m.lastSuccess.Load())
 	if s := m.latest.Load(); s != nil {
 		gauges["audit_incomplete"] = float64(s.Incomplete)
 		gauges["audit_oldest_incomplete_seconds"] = s.OldestIncompleteAgeSeconds

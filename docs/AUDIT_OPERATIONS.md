@@ -37,23 +37,64 @@ Do not change a consumer's destination without managing its receipt history.
 
 Claims expire after 30 seconds; fenced completions prevent stale workers from
 marking another worker's lease complete. Retry backoff grows from 2 seconds to
-one hour. After 20 failed attempts an event enters `dead`; it remains protected
-from retention. Investigate destination/certificates/access, then an evidence
+one hour. After 20 failed attempts an event enters `dead`. A dead receipt can
+release metadata after twice the metadata lifetime if all other checks pass. Investigate destination/certificates/access, then an evidence
 operator can reset that consumer/event to `state='pending',attempts=0,
 next_attempt=now(),lease_until=NULL,lease_token=NULL`. Never reset delivered
 receipts casually. Restrict delivery-state access: rewriting receipts can subvert
 retention. Counts by state are logged each minute without event metadata.
 Alert on dead deliveries, backlog growth, database errors and disk/WAL growth.
 
-Retention keeps at most 500 candidate rows per transaction, uses skip-locked
-selection and a five-second deadline, preserves operation pairs and legal holds,
-and never deletes incomplete admissions. Very large operations exceeding a
-batch remain retained for operator review. A legal hold on one event protects
-its complete operation. The existing control-plane retention loop runs hourly;
-backlogs may need scheduled bounded runs with the dedicated retention identity.
-`VMCP_AUDIT_RETENTION_DAYS=0` disables deletion. The current control-plane
-retention loop uses its application connection: organizations enforcing strict
-separation should disable it and run retention with the dedicated role.
+### Cleanup and backlog
+
+The control plane runs one cleanup worker per replica. It tracks metadata and
+payload expiry separately. **Setting `VMCP_AUDIT_RETENTION_DAYS=0` keeps event
+metadata indefinitely. Expired payloads are still cleaned up.** Existing holds
+and active consumer obligations continue to apply.
+
+Each sweep fixes its cutoff using database time. It visits up to 500 chronological
+entries per page, even when none can be removed. Metadata cleanup expands the
+selected operations and locks at most 1,000 members. It skips the entire operation
+if any member is locked, recent, protected or still has a payload. Admissions
+without outcomes and operations larger than 500 records stay for review.
+A standalone event can expire independently. Payload cleanup handles up to
+500 bodies per page. An active payload consumer needs a delivered receipt or
+a saved envelope before cleanup can release the body.
+
+A hold protects the event and records sharing its operation or request ID.
+Each cleanup transaction takes a shared lock on `audit_legal_holds` before
+reading protection state. A concurrent hold writer may wait for that page.
+Apply holds before expiry. Cleanup cannot restore already deleted evidence.
+For an existing restricted PostgreSQL 17 cleanup login, grant `MAINTAIN` on
+`audit_legal_holds` as in [the role script](../deploy/postgres/audit-roles.sql).
+The built-in worker uses the control-plane login. Verify its lock permission
+as well. The retention role does not need permission to edit holds.
+
+Pages have a five-second deadline. The worker waits 50 ms between busy pages.
+It revisits the oldest entries after each sweep, including previously skipped
+locks. A productive sweep restarts after one second. Empty or fully protected
+sweeps back off from one to fifteen minutes. Errors retry the same position
+with a delay of one second to one minute. A restart safely begins at the oldest
+entry. Several replicas can inspect the same page, so measure combined throughput.
+
+### Monitor cleanup
+
+Use the control-plane OpenTelemetry series with prefixes
+`vmcp_audit_retention_metadata_` and `vmcp_audit_retention_payload_`.
+
+| Suffix | Interpretation |
+|---|---|
+| `deleted_total` | Compare the deletion rate with the rate at which records expire. |
+| `failures_total` | Check permissions, timeouts and database pressure when this rises. |
+| `last_success_timestamp_seconds` | Last committed page, including empty pages. Allow for idle backoff and disabled metadata cleanup. |
+| `sweeps_total` | Completed passes. A long pass may still be advancing. |
+| `cursor_lag_seconds` | Distance from the current position to the fixed cutoff. Includes protected rows. Resets to zero between passes. |
+
+Zero cursor lag alone cannot prove that all expired evidence was removed.
+Monitor disk, WAL and vacuum alongside these signals. If incomplete-operation
+gauges disappear, check `vmcp_audit_pending_sample_failures_total` and
+`vmcp_audit_pending_sample_last_success_timestamp_seconds`. A failed sample
+does not mean zero incomplete operations. Metric reads execute no SQL.
 
 Indexes cover `(ts,id)` retention selection, `(operation_id,stage)` lifecycle
 lookups, event UUIDs and due consumer deliveries. Evaluate `EXPLAIN (ANALYZE,

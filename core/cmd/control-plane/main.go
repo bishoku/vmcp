@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -94,7 +93,7 @@ func run(sdk *telemetry.SDK) error {
 		return err
 	}
 
-	// Audit retention: 0 keeps events forever.
+	var retention audit.Retention
 	if days, err := strconv.Atoi(config.Env("VMCP_AUDIT_RETENTION_DAYS", "90")); err != nil || days < 0 {
 		return errors.New("VMCP_AUDIT_RETENTION_DAYS must be a non-negative integer")
 	} else {
@@ -102,7 +101,7 @@ func run(sdk *telemetry.SDK) error {
 		go func(d int) {
 			defer lifecycle.Guard(ctx, "audit retention")
 			defer bgWg.Done()
-			purgeLoop(ctx, log, pool, time.Duration(d)*24*time.Hour)
+			retention.Run(ctx, log, pool, time.Duration(d)*24*time.Hour)
 		}(days)
 	}
 
@@ -155,6 +154,7 @@ func run(sdk *telemetry.SDK) error {
 		}
 		a.AppendTo(gauges)
 		pendingMetrics.AppendTo(gauges)
+		retention.AppendTo(gauges)
 		return gauges
 	})
 
@@ -193,40 +193,6 @@ func run(sdk *telemetry.SDK) error {
 	}
 	log.Info("stopped")
 	return supervisor.Err()
-}
-
-func purgeLoop(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, retention time.Duration) {
-	t := time.NewTicker(15 * time.Minute)
-	defer t.Stop()
-	for {
-		start := time.Now()
-		var total int64
-		for batch := 0; batch < 200 && ctx.Err() == nil; batch++ {
-			payloadN, payloadErr := audit.PurgePayloads(ctx, pool)
-			if payloadErr != nil && ctx.Err() == nil {
-				log.Error("audit payload purge failed")
-			}
-			n, err := audit.Purge(ctx, pool, retention)
-			if err != nil {
-				if ctx.Err() == nil {
-					log.Error("audit purge failed", "err", err)
-				}
-				break
-			}
-			total += n
-			if n < 500 && payloadN < 500 {
-				break
-			}
-		}
-		if total > 0 {
-			log.Info("audit events purged", "count", total, "duration_ms", time.Since(start).Milliseconds())
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
 }
 
 // oidcFromEnv returns nil when VMCP_OIDC_ISSUER is unset (sign-in with tokens only).
