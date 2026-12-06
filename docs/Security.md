@@ -55,10 +55,12 @@ also keep `core/go.mod` and the Docker builder version aligned.
 Every published application image is scanned in CI. Release candidates are pushed
 by digest, then the exact candidate digest is scanned for both Linux AMD64 and
 ARM64, signed with Cosign, verified against the publishing workflow's GitHub OIDC
-identity and assigned its version tag. HIGH/CRITICAL findings, including findings
+identity and included in a signed inventory. Version tagging waits for the
+complete set. HIGH/CRITICAL findings, including findings
 without a fix, block promotion. Scanner errors also fail the gate. JSON scan
 reports are retained as workflow artifacts; SBOM and provenance remain attached
-to the image. The GitHub release job independently checks all nine signatures
+to the image. The GitHub release job independently verifies the exact inventory
+and all ten image signatures
 before creating release assets. Untagged candidate manifests can remain in the
 registry after a failed scan and are not approved release images.
 

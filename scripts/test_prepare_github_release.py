@@ -36,6 +36,7 @@ class GitHubReleaseTests(unittest.TestCase):
                     image=f'barishoku/vmcp-{s}', digest='sha256:' + 'a' * 64) for s in sorted(release.images.SERVICES)]}
             manifest.write_text(json.dumps(data))
             release.stage_manifest(manifest, root / 'valid', 'v0.0.2')
+            self.assertEqual((root / 'valid/images.json').read_bytes(), manifest.read_bytes())
             self.assertIn('barishoku/vmcp-web@sha256:', (root / 'valid/helm-images.yaml').read_text())
             for change in ['version', 'missing', 'duplicate', 'digest']:
                 bad = copy.deepcopy(data)

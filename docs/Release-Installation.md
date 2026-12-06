@@ -25,6 +25,7 @@ Download these assets from the same release:
 - `vmcp-<chart-version>.tgz`: packaged chart, including locked dependencies.
 - `helm-images.yaml`: digest-pinned application image references.
 - `images.json`: application version and image inventory.
+- `images.sigstore.json`: Cosign signature bundle for the v3 inventory.
 - `SHA256SUMS`: checksums for the release assets.
 
 The application tag and chart version are independent. Use the archive name from
@@ -89,14 +90,24 @@ running Helm. From the downloaded release directory, with `jq` available:
 
 ```bash
 set -euo pipefail
-version=$(jq -r '.version' images.json)
+# Set this independently to the release you intend to install.
+version=v3.0.0
+identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
+cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json
+jq -e --arg version "$version" '.version == $version and (.images | length == 10)' images.json >/dev/null
 jq -r '.images[] | .image + "@" + .digest' images.json | while IFS= read -r image; do
   cosign verify \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity "https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version" \
+    --certificate-identity "$identity" \
     "$image" || exit 1
 done
 ```
+
+The inventory signature covers the exact bytes of `images.json`. Compare
+the image references in your rendered manifests with those verified digests.
+The chart, overlays and checksum list are separate files. Older releases
+may lack the inventory bundle. Follow their matching release instructions.
 
 Require the expected repository, workflow and version identity; a signature from
 an arbitrary signer is insufficient. A missing signature or verification failure

@@ -23,7 +23,7 @@ jobs:
   release:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: write
       actions: read
@@ -72,11 +72,22 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
         run: |
           set -euo pipefail
+          identity="https://github.com/$GH_REPO/.github/workflows/docker-publish.yml@refs/tags/$VERSION"
+          cosign verify-blob --bundle published-images/images.sigstore.json \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com published-images/images.json
           python3 automation/scripts/prepare-github-release.py stage published-images/images.json release-assets --version "$VERSION"
-          jq -r '.images[] | .image + "@" + .digest' release-assets/images.json | while IFS= read -r image; do
-            automation/scripts/verify-image-signature.sh "$image" \
-              "https://github.com/$GH_REPO/.github/workflows/docker-publish.yml@refs/tags/$VERSION"
-          done
+          cmp published-images/images.json release-assets/images.json
+          cp published-images/images.sigstore.json release-assets/
+          jq -r '.images[] | .image + "@" + .digest' release-assets/images.json > targets
+          pids=()
+          while IFS= read -r image; do
+            automation/scripts/verify-image-signature.sh "$image" "$identity" &
+            pids+=("$!")
+          done < targets
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          exit "$status"
       - uses: azure/setup-helm@v5.0.1
         with:
           version: v3.17.3
@@ -96,7 +107,7 @@ jobs:
           "$RUNNER_TEMP/kustomize-env/bin/python" automation/scripts/package-kustomize.py \
             release-assets/vmcp-*.tgz "$VERSION" release-assets \
             source/deploy/helm/vmcp/examples/production.yaml release-assets/helm-images.yaml
-          (cd release-assets && sha256sum helm-images.yaml images.json vmcp-*.tgz vmcp-kustomize-*.tar.gz > SHA256SUMS)
+          (cd release-assets && sha256sum helm-images.yaml images.json images.sigstore.json vmcp-*.tgz vmcp-kustomize-*.tar.gz > SHA256SUMS)
       - name: Create release notes
         env:
           VERSION: ${{ steps.source.outputs.version }}
@@ -117,6 +128,7 @@ jobs:
           Download the assets below:
           - \`helm-images.yaml\`: immutable image digests for this application version.
           - \`images.json\`: complete image inventory, including the secret rotation utility.
+          - \`images.sigstore.json\`: Cosign bundle for the exact inventory. Verify it and each image using the [signature guide](https://github.com/$GH_REPO/blob/$VERSION/docs/Release-Installation.md#verify-image-signatures).
           - \`$chart\`: Helm chart with locked optional dependency subcharts included.
           - \`vmcp-kustomize-$VERSION.tar.gz\`: production manifests and overlays for [kubectl and Argo CD](https://github.com/$GH_REPO/wiki/Kustomize-Installation).
           - \`SHA256SUMS\`: asset checksums.
