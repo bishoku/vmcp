@@ -40,6 +40,10 @@ product default of 64 MiB, the same budget holds at most 32 instances instead
 of 256. Measure real plugin high water before changing limits. A successful
 run here cannot establish capacity at other settings.
 
+Use `CAPACITY_DEFAULT_MEMORY=1 benchmark/composite/run.sh /tmp/new-packages`
+to leave the uploaded plugin memory ceiling at the product default. The test
+logs the effective ceiling. Use the same packages and pod budget for comparison.
+
 Repeat with `CAPACITY_DB_DELAY_MS=2` to route gateway database traffic through
 a test TCP relay. It waits before forwarding each outbound chunk. This can
 split or coalesce writes and cannot reproduce a particular network RTT. The

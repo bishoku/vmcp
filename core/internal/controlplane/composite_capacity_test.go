@@ -40,6 +40,10 @@ func TestCompositeCapacity(t *testing.T) {
 	if os.Getenv("CAPACITY_SMOKE") != "1" && len(files) != 100 {
 		t.Fatal("full rehearsal requires 100 plugins")
 	}
+	useDefault := os.Getenv("CAPACITY_DEFAULT_MEMORY")
+	if useDefault != "" && useDefault != "0" && useDefault != "1" {
+		t.Fatal("CAPACITY_DEFAULT_MEMORY must be 0 or 1")
+	}
 	var hits atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/customer", func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +78,12 @@ func TestCompositeCapacity(t *testing.T) {
 		v := upload(t, a, token, tenantUpload, raw, 201)
 		cfg := v.Configuration
 		cfg.Enabled = true
-		cfg.Settings.MemoryMiB = 8
+		if useDefault != "1" {
+			cfg.Settings.MemoryMiB = 8
+		}
+		if i == 0 {
+			t.Log("per-instance ceiling MiB", cfg.Settings.MemoryMiB)
+		}
 		if code, _, body := a.do("PUT", "/api/v1/plugins/"+v.ID, cfg, map[string]string{"If-Match": `"1"`}); code != 200 {
 			t.Fatal(code, body)
 		}

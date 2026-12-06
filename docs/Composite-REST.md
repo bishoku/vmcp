@@ -47,7 +47,7 @@ and import [customers](../deploy/manual/customers.json) and
 ## 2. Build and verify the exact artifact
 
 Install the CLI and matching SDK using the
-[tools installation instructions](https://github.com/bishoku/vmcp-tools/blob/b948825bd1ce62751c986dc9c45b5a3e57483daf/README.md).
+[tools installation instructions](https://github.com/bishoku/vmcp-tools/blob/e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb/README.md).
 For the pre-release build, use the temporary public installer in that guide.
 Use Go 1.27.4 or later, TinyGo 0.45.0 and Binaryen 134.a for this example.
 

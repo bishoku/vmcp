@@ -5,7 +5,7 @@ Keep the two repositories, their merge approvals and their release tags separate
 
 ## R1 and R2 — reproducible inputs and deployment
 
-- Gateway baseline `5512dfb`, public [SDK candidate](https://github.com/bishoku/vmcp-tools/commit/b948825bd1ce62751c986dc9c45b5a3e57483daf),
+- Original gateway baseline `5512dfb`, public [SDK candidate](https://github.com/bishoku/vmcp-tools/commit/b948825bd1ce62751c986dc9c45b5a3e57483daf),
   ABI c1, TinyGo 0.45.0. A clean Go module cache resolved the public commit.
   The scaffold, tests, mocks and validation ran without a sibling checkout.
   Repeat against the actual v1.0.0 tag after approval. Apache 2.0 and NOTICE
@@ -165,6 +165,63 @@ for overload tests and separate evidence checks.
 - Local gateway govulncheck and web npm audit reported no findings. The native image
   security job passed on the gateway baseline. Recheck the current PR head
   and repeat scans on the final release inputs.
+
+## WASI contract and default memory rehearsal
+
+The current [vmcp-tools candidate](https://github.com/bishoku/vmcp-tools/commit/e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb)
+supersedes the original R1 pin. The gateway CI compares the reactor source
+and its WASI probe with that exact checkout. The package ABI stays c1.
+The [runtime guide](../docs/composite-embedded.md#wasi-services-and-deadlines)
+describes changes visible even to packages built before this fix.
+
+- A direct WASI probe checked distinct random bytes in fresh instances and
+  after reuse, current wall time, monotonic elapsed time and cancellation of
+  a three-second wait by a 30 ms reset deadline.
+- SDK and gateway race tests passed in the selected packages. With Go 1.27.4,
+  a fresh module cache resolved the public candidate. A temporary plugin read
+  secure bytes and checked time across a short sleep during reset. Both its
+  TinyGo and standard Go builds passed mock and gateway reuse tests. The
+  isolated v1.0.0 install rehearsal passed without creating a release tag.
+- PostgreSQL integration exercised package upload, publication, version
+  replacement and pool retirement. Ordinary tool SQL budgets passed with
+  target quotas enabled and disabled. The control-plane SQL budget passed.
+- A separate two-pod run with the new CLI fixture passed delayed snapshot,
+  revocation, shared Redis quota and pod replacement checks without replay.
+
+### Two pods with the default 64 MiB ceiling
+
+Run `CAPACITY_DEFAULT_MEMORY=1 benchmark/composite/run.sh /path/to/packages`
+with the same 100 previously built TinyGo packages as the 8 MiB rehearsal.
+The new gateway ran all 500 tools without rebuilding those packages.
+Both pods were ready within 36.2 seconds of the harness timer. Each had
+a 2 GiB linear reservation budget and minIdle zero. The same local kind
+topology, 15 ms synthetic providers, public stateless access and metadata-only
+relax audit limitations apply.
+
+| Phase | Calls | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|---:|
+| Direct REST | 2,500 | 17.28 | 19.02 | 19.92 |
+| MCP echo | 2,500 | 49.98 | 52.72 | 54.35 |
+| Uniform composite, 250/s | 15,000 | 18.01 | 20.06 | 20.83 |
+| Skewed composite, 250/s | 5,000 | 17.56 | 19.52 | 20.53 |
+| Burst, 500/s for 10 seconds | 5,000 | 17.56 | 19.14 | 20.03 |
+| Recovery, 250/s | 2,500 | 17.83 | 20.06 | 28.93 |
+
+All 32,500 calls and 55,000 REST steps completed. The harness verified
+175,000 audit records, zero invalid trees, no pool rejection and no pod
+restart. Peak RSS was 1,189 and 1,195 MiB. At the end of uniform traffic
+each pod held 32 idle instances and 28 MiB of guest linear memory while
+reserving the full 2 GiB. Mean checkout rose from the earlier 0.079 ms to
+0.240 ms. The two runs used different gateway revisions, so this comparison
+cannot isolate the effect of the ceiling.
+
+Keep the default for now. Measure the actual package mix before assigning
+warm floors. With 100 independent pools, one warm instance each at 64 MiB
+would require at least 6,400 MiB of reservation on **each** replica. Adding
+replicas distributes active work but repeats each floor. Monitor checkout
+latency, rejections, CPU and RSS together. This rehearsal did not measure
+peak RSS during a simultaneous fleet-wide version change. Guest tables,
+compiled code and host buffers remain outside the linear memory limit.
 
 ## Retention under concurrent writes
 

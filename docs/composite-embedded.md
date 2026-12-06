@@ -59,6 +59,31 @@ Follow the [fresh database requirement](Deployment.md#v3-installation-boundary).
 Review each version for safe
 reuse before uploading it again.
 
+## WASI services and deadlines
+
+The gateway and the matching vmcp-tools mock run checked c1 packages with
+the same host services. Existing c1 packages pick up the change when the
+host is updated. Retest packages that use dates, random values or timers.
+
+| Guest operation | Host behavior |
+|---|---|
+| `random_get` | Reads from Go's `crypto/rand.Reader`. Fresh instances no longer start with the same predictable byte sequence. Use `crypto/rand` for security-sensitive randomness. |
+| Realtime clock | Reads the host wall clock. It may move when the system clock is corrected. |
+| Monotonic clock | Measures elapsed time. Never compare its absolute values across hosts. |
+| Relative timer wait | Waits consume the current phase's time budget. Cancellation wakes the wait during initialization, invocation or reset. |
+
+Initialization has a three-second ceiling. The gateway applies the configured
+invocation deadline and a separate 100 ms reset deadline. A failed reset
+retires the instance. A successful operation is never replayed just because
+cleanup failed. The mock uses a five-second scenario deadline and reports
+reset failures to the author. Keep exact mock outputs repeatable by passing
+business dates or identifiers explicitly where appropriate.
+
+These services do not grant filesystem mounts, environment variables, sockets
+or gateway credentials. They do not erase guest globals. Only deploy reviewed
+code. Linear memory accounting excludes compiled code, WASM tables and host
+buffers. Check pod RSS during rollout as well as the reservation gauges.
+
 ## Pool settings
 
 In **Upstreams → Manage plugins**, set limits during upload or edit a saved

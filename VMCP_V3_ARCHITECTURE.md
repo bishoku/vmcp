@@ -457,7 +457,7 @@ girer. Güvenlik, veri bütünlüğü veya SQL bütçesi regresyonu açıkken ya
 
 [vmcp-tools #2](https://github.com/bishoku/vmcp-tools/pull/2) üzerinde
 Apache 2.0 lisansı, NOTICE, sürüm notları, kurulum provası ve CI hazırlandı.
-Gateway doğrulaması `b948825bd1ce62751c986dc9c45b5a3e57483daf` sürümüne
+Gateway doğrulaması `e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb` sürümüne
 sabitlendi. Temiz modül önbelleğiyle public commit indirildi. Yerel replace
 olmadan init, tidy, verify, test, check, mock, build, validate ve yükleme
 paketiyle mock geçti. Ayrı geçici dosya proxy'si v1.0.0 etiketli kurulumu
@@ -487,8 +487,15 @@ bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
    sınırları açıklıyor. B4.1 ve B4.2 için büyük veri, gerçek payload,
    exporter ve çoklu temizleyici altında WAL, vacuum ve gecikme ölçümü açık.
    Sonucu eksik relax kayıtlarını otomatik silmeden önce ayrı saklama kararı al.
-2. **WASM çalışma sözleşmesi.** Rastgelelik, saat ve CLI benzerliğini doğrula.
-   Gerçek bellek tavanları, sürüm geçişi ve pod RSS ölçümünü birlikte değerlendir.
+2. **WASM çalışma sözleşmesi.** Gateway ve CLI aynı c1 çalıştırıcısını
+   kullanıyor. Güvenli rastgelelik, gerçek duvar saati, monoton saat ve iptal
+   edilebilir bekleme doğrulandı. CI iki depodaki çalıştırıcı ve regresyon
+   testlerinin eşitliğini denetliyor. [Çalışma sözleşmesi](docs/composite-embedded.md#wasi-services-and-deadlines)
+   mevcut paketlerin yeniden test edilmesi gereken durumları açıklar.
+   [Varsayılan 64 MiB denemesinde](maintainer/V3_PRE_RELEASE.md#two-pods-with-the-default-64-mib-ceiling)
+   100 plugin ve 500 tool ile 250 TPS hedefi karşılandı. Lineer bellek tavanı
+   pod RSS sınırı sağlamaz. Güvenilir plugin varsayımı sürüyor. Toplu sürüm
+   değişiminde tepe bellek ölçümü hedef ortam için açık.
 3. **Katalog bütünlüğü.** Aynı revizyonda değişen hazır tool listesini
    cursor ve bildirimlere yansıt. Bildirim kararının eksik veya gecikmiş
    relax audit satırlarına bağımlılığını kaldır. İki pod ve açık SSE ile doğrula.

@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: bishoku/vmcp-tools
-          ref: b948825bd1ce62751c986dc9c45b5a3e57483daf
+          ref: e28c2c0c4e3a41e84fd496ebe9458dd08c578dfb
           path: .ci-sdk
           persist-credentials: false
       - uses: actions/setup-go@v7

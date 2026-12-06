@@ -39,8 +39,7 @@ type Stats struct {
 }
 
 type instance struct {
-	m            api.Module
-	reset        api.Function
+	m            *contract.Reactor
 	born, parked time.Time
 	uses, bytes  uint64
 }
@@ -194,7 +193,7 @@ func (p *Pool) instantiate(ctx context.Context, reason creationReason) (*instanc
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	defer cancel()
-	m, err := p.runtime.InstantiateModule(init, p.code, wazero.NewModuleConfig().WithName("").WithStartFunctions("_initialize"))
+	m, err := contract.Instantiate(init, p.runtime, p.code)
 	if err != nil && ctx.Err() != nil {
 		err = errors.Join(ctx.Err(), err)
 	}
@@ -204,7 +203,7 @@ func (p *Pool) instantiate(ctx context.Context, reason creationReason) (*instanc
 		_ = m.Close(context.Background())
 	}
 	if err == nil {
-		i = &instance{m: m, reset: m.ExportedFunction("vmcp_reset"), born: time.Now(), bytes: uint64(m.Memory().Size())}
+		i = &instance{m: m, born: time.Now(), bytes: uint64(m.Memory().Size())}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -288,7 +287,7 @@ func (p *Pool) Run(parent context.Context, fn func(context.Context, api.Module) 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = fn(ctx, i.m); err != nil {
+	if err = i.m.Run(ctx, fn); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
@@ -342,8 +341,7 @@ func (p *Pool) reset(parent context.Context, i *instance) error {
 	stop := context.AfterFunc(parent, cancel)
 	defer stop()
 	defer cancel()
-	result, err := i.reset.Call(ctx)
-	if err != nil || ctx.Err() != nil || len(result) != 1 || result[0] != 0 || i.m.IsClosed() {
+	if err := i.m.Reset(ctx); err != nil {
 		return errors.Join(ErrReset, parent.Err(), ctx.Err(), err)
 	}
 	return nil

@@ -34,7 +34,7 @@ kubectl wait --for=condition=Ready pod/db --timeout=90s
 for i in {1..60}; do kubectl exec db -- pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
 db=db
 common=(--env=VMCP_MCP_20260728=1 --env="VMCP_MASTER_KEY=$(openssl rand -base64 32)")
-run check "$image" --env=VMCP_DISPOSABLE_CAPACITY=1 --env="CAPACITY_DB_DELAY_MS=${CAPACITY_DB_DELAY_MS:-0}" "${common[@]}" --env="CAPACITY_SMOKE=${CAPACITY_SMOKE:-0}" --command -- sh -ec '
+run check "$image" --env=VMCP_DISPOSABLE_CAPACITY=1 --env="CAPACITY_DEFAULT_MEMORY=${CAPACITY_DEFAULT_MEMORY:-0}" --env="CAPACITY_DB_DELAY_MS=${CAPACITY_DB_DELAY_MS:-0}" "${common[@]}" --env="CAPACITY_SMOKE=${CAPACITY_SMOKE:-0}" --command -- sh -ec '
  while [ ! -f /start ]; do sleep 1; done
  export POD_IP=$(hostname -i)
  exec /check -test.run "^TestCompositeCapacity$" -test.v -test.timeout=25m'
