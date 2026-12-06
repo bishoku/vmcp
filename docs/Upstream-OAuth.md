@@ -1,5 +1,7 @@
 # Upstream OAuth (Gateway to Upstream)
 
+This page covers the gateway authenticating to a provider. For incoming agent tokens use [agent OAuth](OAuth-for-Agents.md). For browser sign-in use [console SSO](SSO-and-RBAC.md).
+
 When an upstream MCP server requires OAuth 2.0 authentication, vMCP can act as an **OAuth client**, automatically obtaining and presenting `Bearer` access tokens using the **OAuth 2.0 Client Credentials Grant** (RFC 6749 §4.4).
 
 ---

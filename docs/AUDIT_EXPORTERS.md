@@ -1,5 +1,7 @@
 # Independent audit exporters
 
+[Deployment](#build-and-deploy) · [HTTPS](#https) · [Kafka](#kafka) · [RabbitMQ](#rabbitmq) · [Payload delivery](#optional-payload-export)
+
 vMCP offers three separately deployed binaries:
 
 - `audit-exporter`: HTTPS JSON POST.

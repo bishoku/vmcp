@@ -1,5 +1,7 @@
 # Integrating an existing enterprise approval service
 
+[Lifecycle](#map-the-lifecycle-not-only-json-fields) · [HTTP examples](#http-examples) · [Recovery](#failure-and-recovery-contract) · [Production checks](#production-checklist-and-acceptance-scenarios)
+
 Use this guide when an existing workflow cannot directly implement the
 [v1 decision contract](../api/invocation-service.openapi.yaml). Authentication and
 timeout options are described in [Invocation security](Invocation-Security.md).

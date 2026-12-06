@@ -1,8 +1,15 @@
 # Enterprise audit operations
 
+[Retention](#delivery-and-retention) · [Evidence](#evidence-and-governance) · [Alerts](#writer-pressure-alerts) · [Isolation](#export-isolation-and-recovery-drill)
+
 Run independent HTTPS, Kafka or RabbitMQ workers as appropriate for your
 infrastructure. See [exporter configuration and delivery contracts](AUDIT_EXPORTERS.md).
 Use a distinct consumer name per transport/destination; there is no cross-check.
+
+When investigating missing evidence, first check [capture and visibility](Audit-Log.md).
+Then check [writer pressure](#writer-pressure-alerts) on the originating replica.
+Only committed events are available to exporters. A healthy exporter cannot
+recover unflushed relax events from a lost pod.
 
 ## Delivery and retention
 

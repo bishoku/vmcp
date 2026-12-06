@@ -1,7 +1,20 @@
 # Upstreams
 
-An **upstream** is an MCP server or a REST API that vMCP exposes through virtual servers.
-The connection/discovery instructions below apply to MCP servers; see [REST API upstreams](#rest-api-upstreams) for REST configuration.
+[MCP](#mcp-connection) · [REST](#rest-api-upstreams) · [Schema editor](#rest-operation-and-schema-workspaces) · [Header mappings](#per-call-request-header-mappings) · [Deletion](#deleting)
+
+Choose the source by what one published tool needs to do.
+
+| Type | Use it for | Configuration |
+|---|---|---|
+| MCP | Existing tools, resources or prompts | Connect an HTTP server and refresh discovery below |
+| REST API | One HTTP operation per tool | [First operation](REST-Operations.md) or [detailed reference](#rest-api-upstreams) |
+| Composite REST | Several calls, conditional logic or a combined result | [Upload and bind a plugin](Composite-REST.md) |
+
+Saving a source does not expose it to agents. Select its capabilities on a
+[virtual server](Virtual-Servers.md). Keep ownership and [approval](Teams-and-Projects.md)
+separate from the credentials used to contact the provider.
+
+## MCP connection
 
 | Field | Meaning |
 |---|---|
@@ -35,7 +48,7 @@ discovery. Existing `?inspect=<slug>` links redirect to the dedicated detail pag
 `added`, `removed`, `changed` and **orphaned selections** (virtual-server entries whose upstream tool vanished).
 `POST /api/v1/connection-tests` tries a connection without saving anything (the UI's "Test connection").
 
-Tool schemas are cached, so virtual servers keep working while an upstream is briefly down. Refresh when an upstream
+Cached schemas help discovery during an outage. Live calls still require an available provider. Refresh when an upstream
 changes its tools, resources or prompts. Discovery also caches advertised resources,
 URI templates, prompts and capability metadata. See [catalogs](MCP_CATALOGS.md).
 A saved upstream can be tested with `POST /api/v1/upstreams/{slug}/connection-test`
@@ -51,28 +64,18 @@ and others are merged. Exported configuration never contains header values.
 Deleting an upstream used by virtual servers returns `409` unless you pass `?force=true`, which also removes those
 selections.
 
-## HTTP-only upgrade
-
-Only HTTP endpoints are supported. Before upgrading an existing deployment, remove
-any upstream whose transport is neither `streamable_http` nor `sse`, or replace it
-with an actual HTTP MCP endpoint. Remove or update its virtual-server selections
-as needed. Migration 26 enforces the HTTP-only database constraint and refuses to
-proceed while unsupported configurations exist; it does not delete configurations.
-Migration version 24 is retained as a no-op for migration-history compatibility.
-Run the migration command before restarting the control and data planes.
-
 ## REST API upstreams
 
 Choose **REST API** when creating an upstream to publish existing JSON HTTP services
 as MCP tools. Existing upstreams remain MCP servers; `kind` cannot change after creation.
 REST operations participate in the same virtual-server selection, aliases, description
-overrides, tool policies, approvals, rate limits, PII handling and durable audit flow.
+overrides, tool policies, approvals, rate limits, PII handling and configured audit mode.
 Local virtual-server guidance can refer to them like other tools.
 
-In the saved detail page, **Edit upstream** opens the **REST → MCP workspace**.
-Select an operation on the left, edit its request and tool information in the center,
-and inspect the live **MCP preview** on the right. On narrower screens, use **Editor**
-and **MCP preview** to switch views. Import and operation editing stay on the same page.
+Open the saved upstream and edit its operations. Each opens a separate
+[operation and schema workspace](#rest-operation-and-schema-workspaces).
+Apply changes to the draft and save the upstream. Use [preview and explicit testing](#preview-explicit-testing-and-api-automation)
+to check the generated contract and request before publication.
 
 Each enabled operation defines a tool name, description (up to 20,000 characters),
 method, path and schemas. Entering `/orders/{id}` automatically creates a required path
@@ -215,10 +218,7 @@ The canonical OpenAPI document describes all REST fields and endpoints. For exam
 }
 ```
 
-Run migration **28** before deploying the updated control/data planes. It adds the kind
-and encrypted REST configuration columns while preserving existing MCP records. Deploy
-all nodes with REST support before configuring REST upstreams; older data planes do not
-understand this upstream kind. Existing secret-key rotation includes REST configuration.
+Secret rotation includes encrypted REST configuration.
 Snapshot refreshes reuse immutable prepared REST schemas when the decrypted
 configuration, base URL and common headers are unchanged. Changed definitions are
 revalidated; snapshot freshness, authenticated decryption and authorization checks
@@ -358,150 +358,9 @@ verify whether the service created the order first.
 
 ### Optional mock upstreams with shared WireMock
 
-Mock upstreams reuse the REST-to-MCP operation definitions and execution path.
-One continuously running WireMock instance serves multiple independent mock
-upstreams; no per-user pods, ownership model, or user isolation layer is added.
-Mock mode is stored as `kind: rest` with `rest.mock: {}`. It cannot be switched on
-or off for an existing upstream; create a separate upstream instead.
-
-Set `VMCP_WIREMOCK_URL` on the control plane to an internal HTTP(S) origin, for
-example `http://wiremock:8080`. Do not include a path, credentials, query or
-fragment. The URL is an operator setting and replaces any URL supplied for a
-mock upstream. Configure the normal vMCP egress policy on **both planes** to allow
-the WireMock service. Enable the explicit insecure-HTTP development/internal
-exception for HTTP mock endpoints. HTTPS uses the normal trust policy.
-
-Without this setting, the feature is disabled and the application has no
-WireMock runtime dependency. With it enabled, an unavailable WireMock affects
-mock calls and their publication status; it does not block readiness, ordinary
-MCP/REST calls, or configuration writes. Configuration saves do not call WireMock
-inside the database transaction.
-
-In the web UI:
-
-1. Choose **Add upstream → Mock upstream (WireMock)**. The shared URL is read-only.
-2. Choose **Quick mock operation** to paste JSON request/response examples, method,
-   path and status. Review the generated operation before applying it. Request
-   examples generate the MCP body schema; response schema inference is optional.
-   Examples do not automatically constrain matching. Alternatively, use the
-   existing operation editor or import OpenAPI / Swagger.
-3. Open **Mock responses** in the operation modal. The **Visual editor** shows
-   response cards in matching order, with name, status, latency, conditions and
-   fallback indicators. Duplicate/remove responses or move them earlier/later.
-   Edit query/header/body conditions, status, headers, delay and JSON/text body.
-   **WireMock JSON** edits the same rules and preserves complex matchers.
-4. Apply the operation and save the upstream. The publication panel shows
-   **pending**, **active**, **unavailable**, or **disabled**. Wait for active before
-   testing. Admins can choose **Apply mock definitions now** with version checking.
-5. Bind the configured tools to a virtual server as usual. REST argument mapping and
-   the output `result` envelope, headers/caller context, defaults, output projection,
-   authentication, audit capture, and timeouts keep their existing behavior.
-
-The visual condition builder supports equals, contains, regex, present and absent
-(header/query) matches. Conditions are ANDed. Body fields come from the request
-schema, including nested objects and array items; paths address the actual REST
-body. For an array field, choose **Any array item
-equals**. The builder generates a JSONPath filter such as
-`$.order.items[?(@.productId == "SKU-42")]`. Plain input is treated as text;
-JSON numbers, booleans and null are typed values (quote numeric text to keep it
-as a string). Saved filters can be edited as **Is present** JSONPath conditions.
-Presence requires a non-null scalar or a nonempty selection. Conditions on two
-array fields are independent; use a combined JSONPath filter in JSON view if
-both must match the **same** array item.
-
-Simple conditions can be edited or removed individually. Advanced matchers are
-shown verbatim and preserved when changing other fields; edit them in JSON view.
-Query/header fields cannot silently overwrite existing conditions with the same
-name. Use JSON view for combined matchers on a single field. Request condition
-inputs must be applied or cancelled before switching responses or saving.
-
-A rule without conditions is a fallback. The editor warns when it precedes other
-responses and offers **Move fallback last**. **Make fallback and move last**
-explicitly clears all conditions after confirmation. Move actions assign
-consecutive priorities in displayed matching order; simply opening the editor
-never changes priorities. Equal priorities retain WireMock's tie-breaking behavior.
-
-Response presets cover success, empty list, not found, unauthorized and server
-error. JSON bodies can be formatted and statically previewed. Invalid JSON,
-duplicate/invalid response headers and invalid rule fields prevent Apply while
-retaining the draft. Enable **Dynamic response templates** to evaluate WireMock
-templates. The static preview does not execute templates or predict rule matching:
-save, wait for **active**, then use **Operation preview & test → Execute test
-request** against the saved upstream. A response schema applies to all responses,
-including error presets, so review inferred schemas before publishing.
-
-For example, add an optional string query parameter named `name` and use:
-
-```json
-[
-  {
-    "name": "Greeting", "priority": 1,
-    "request": {"queryParameters": {"name": {"matches": ".+"}}},
-    "response": {
-      "status": 200,
-      "jsonBody": {"message": "Hello {{request.query.name}}"},
-      "transformers": ["response-template"]
-    }
-  },
-  {
-    "name": "Fallback", "priority": 10,
-    "response": {"status": 200, "jsonBody": {"message": "No name supplied"}}
-  }
-]
-```
-
-Lower priority numbers match first. Use distinct priorities for overlapping
-rules. Request conditions support `queryParameters`, `headers`, and `bodyPatterns`
-(including nested JSONPath matching). Responses support `status`, `headers`,
-`jsonBody` or a string `body`, `fixedDelayMilliseconds`, and the `response-template`
-transformer. Use valid JSON replies for successful REST calls. Malformed or
-schema-incompatible mock replies produce the same tool errors as real REST
-responses, which can be useful for negative tests.
-
-Method, URL path, mapping IDs, metadata, and namespaces are generated by vMCP;
-users cannot replace them. The initial editor excludes proxying, body files,
-custom extensions, stateful scenarios, and global WireMock settings. Limits are
-20 rules per operation, 1000 per upstream, 128 UTF-8 bytes per rule name,
-priorities 1–1000, and delays 0–120000 ms; the existing 512 KiB REST configuration
-and runtime body limits also apply.
-
-The database is the source of truth. Control-plane replicas reconcile mappings
-every five seconds, using a shared lock and a consistent configuration snapshot.
-The owner is derived from the database's stable tenant UUID, and namespaces from
-that owner plus the upstream slug. Identical operation paths in different mock
-upstreams cannot collide. Updating/disabling/deleting a mock only changes its
-managed mappings. Unrelated WireMock mappings are preserved; no global reset is
-used. Missing managed mappings are restored after WireMock restarts. Publication
-is eventual, not an atomic multi-mapping transaction; network failures remain
-pending/unavailable and are retried. All replicas managing a database must use
-the same endpoint.
-
-Keep WireMock's admin API private and managed through vMCP. This integration uses
-its internal admin API without additional authentication. The optional deployment
-examples disable the request journal and system-property template access, and
-bound template cache and JVM memory. A shared process still shares CPU, memory,
-and failure scope across mocks; it is not a security boundary between hostile
-users or an emulator for native MCP transport/session behavior.
-
-The optional demo overlay is `benchmark/compose.mock.yaml`. For Kubernetes,
-`deploy/wiremock/kubernetes.yaml` creates one private Deployment/Service, and
-`deploy/wiremock/values.yaml` shows the vMCP Helm environment overlay. Merge its
-egress host list with your existing allowlist and permit the service in any
-cluster NetworkPolicies. The default Helm chart and demo remain unchanged when
-the overlay is not used.
-
-To decommission the integration, disable/delete mock upstreams while WireMock is
-still reachable so their mappings can be cleaned, then remove the environment
-setting. Clearing the setting stops management and prevents new mock creation;
-it does not turn off already saved data-plane tools. Existing mocks can still be
-disabled or edited while management is disabled.
-
-No new database migration is required. Upgrade the web UI and **all control-plane
-and data-plane instances before creating mock upstreams**. Older binaries ignore
-mock settings and do not apply the namespace prefix. Refresh clients' `tools/list`
-after saving. Export/import includes mock rules; importing into another database
-regenerates the namespace. Removing a database/deployment without reconciling
-deletions may leave its old mappings, which must then be removed by the operator.
+To serve synthetic HTTP responses through normal REST operations, follow the
+[WireMock setup and rule guide](Mock-Upstreams.md). To exercise compiled WASM
+without starting an HTTP service, use [CLI mocks](Composite-REST.md).
 
 ### Fixed parameters and fallback values
 
@@ -556,9 +415,7 @@ parameters, not request-body properties.
 fallback. This preserves existing definitions and imported OpenAPI behavior.
 Enable **Use default value** to activate a fallback; an imported schema default
 is offered as the initial value. Omitted `exposeToMcp` preserves the existing
-behavior of exposing the parameter. No database migration is needed. Update all
-control-plane and data-plane instances before using these options: older
-binaries do not enforce fixed values or apply fallbacks. Refresh clients'
+behavior of exposing the parameter. Refresh clients’
 `tools/list` after saving.
 
 ### Select the fields returned to agents
@@ -588,20 +445,20 @@ The API stores nested selections as literal property-name segments, with arrays
 traversed implicitly:
 
 ```json
-"responseFieldPaths": [
-  ["order", "id"],
-  ["order", "items", "productId"],
-  ["order", "items", "quantity"]
-]
+{
+  "responseFieldPaths": [
+    ["order", "id"],
+    ["order", "items", "productId"],
+    ["order", "items", "quantity"]
+  ]
+}
 ```
 
 Paths support up to 256 selections, 32 property names per path and 1024 UTF-8
 bytes per property name. Duplicate or overlapping parent/child paths are rejected.
 Dots, slashes and asterisks in names are literal. Existing `responseFields` remains
 supported for literal top-level properties; do not set both options. Empty or
-omitted selections return the full response. No database migration is needed.
-Update all control-plane and data-plane nodes before saving nested selections;
-older binaries do not recognize `responseFieldPaths` and may return the full
+omitted selections return the full response. Verify the projected
 response. Refresh clients' `tools/list` after saving.
 
 ### Per-call caller context
@@ -668,8 +525,7 @@ replaces previous rules. The editor stores mapping rules, never runtime tokens.
 REST preview shows mapping placeholders. Admin execution tests cannot supply caller
 context; test required fields using an actual MCP tool call instead.
 
-Apply migration **30 (`00030_caller_context.sql`)** before starting the updated
-services. Existing upstreams default to disabled. Audit/log masking behavior is
+Caller context defaults off. Audit and log masking behavior is
 unchanged by this feature; it does not guarantee exclusion of caller tokens from
 existing recording paths. Configure and evaluate those policies separately.
 
@@ -720,7 +576,7 @@ must be tested through an actual MCP tool call.
 
 New upstreams start with no request header mappings.
 
-### Editing upstream configuration
+## Editing upstream configuration
 
 Both MCP and REST details use transport, authentication, tool count, and recorded
 health summary cards. Connection and identity settings appear first. Security and
@@ -728,7 +584,7 @@ shared headers, per-call context, and REST operations are separate expandable
 sections. Header mappings are edited in a modal: **Use mappings** adds them to
 the draft, **Cancel** discards modal edits, and **Save** persists the upstream.
 
-### REST operation and schema workspaces
+## REST operation and schema workspaces
 
 The REST operations list opens each operation in a modal. Use the operation's
 Request & tool, Parameters, Request & response schemas, and Advanced settings

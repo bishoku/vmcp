@@ -1,5 +1,10 @@
 # PII masking
 
+Use the virtual server policy below to change what crosses the gateway.
+[Audit capture and masking](Audit-Log.md#payload-capture-and-masking) controls
+what is recorded. Test both with synthetic values. A masked audit preview
+alone says nothing about the result delivered to the agent.
+
 Per virtual server, vMCP can replace sensitive values in tool **results** (and optionally **arguments**) before they leave
 the gateway. Matches become `[REDACTED:<name>]`.
 

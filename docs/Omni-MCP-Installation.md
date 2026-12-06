@@ -1,5 +1,7 @@
 # Install Omni MCP without Helm
 
+[Enable](#enable-omni-in-v3) · [Variables](#environment-variables) · [Routing](#public-routing-and-oauth) · [Verify](#verify-installation) · [Diagnostics](#embedding-diagnostics-in-pod-logs) · [Certificates](#model-endpoint-network-and-certificate-policy)
+
 Omni MCP is an optional third process, alongside the control plane and data plane.
 Use the same v3 release for all components. Pin the published image digest
 in production. See [Omni behavior and security](Omni-MCP.md).
@@ -19,8 +21,7 @@ in production. See [Omni behavior and security](Omni-MCP.md).
 
 To disable Omni, remove its public route and stop the process; normal endpoints
 remain available. Remove the bridge secret from CP/DP and restart to disable the
-private interfaces. Do not drop team/project or publication columns as a routine
-rollback; retain the upgraded schema and backup.
+private interfaces. Keep the database and its recovery keys.
 
 ## Environment variables
 
@@ -80,7 +81,7 @@ overlay passes the flag through. TLS remains encrypted, but the server certifica
 and hostname are not verified. This applies only to the embedding client, not
 Omni’s data-plane connection or upstream settings. The default is `false`; invalid
 boolean values stop startup. Plain `http://` embedding URLs are already supported
-and do not need this flag. This option is available from **v1.2.1**; v1.2.0 does not support it.
+and do not need this flag.
 
 ### Docker on an existing private network
 
@@ -226,13 +227,12 @@ search is active.
 
 ## Embedding diagnostics in pod logs
 
-The diagnostic logging below is available from v1.2.2; v1.2.1 contains the TLS
-flag but not these diagnostic records.
+Set `NAMESPACE` and `OMNI_POD` to the namespace and running pod name.
 
 ```sh
-kubectl logs -n <namespace> <omni-pod> --since=15m -f
+kubectl logs -n "$NAMESPACE" "$OMNI_POD" --since=15m -f
 # If the process restarted:
-kubectl logs -n <namespace> <omni-pod> --previous
+kubectl logs -n "$NAMESPACE" "$OMNI_POD" --previous
 ```
 
 No debug flag is required. Startup logs `omni embedding configuration` with
@@ -276,7 +276,7 @@ their existing safe error messages; internal diagnostics stay in process logs.
 
 ## Anonymous published servers
 
-This option requires v1.2.2 or later.
+Apply the same settings to each Omni replica.
 Set `VMCP_OMNI_ALLOW_ANONYMOUS=true` on **both DP and Omni** and restart/recreate
 both processes. In Helm set `omni.allowAnonymous: true`; Compose passes the same
 environment variable to both services. The default is false and invalid boolean
@@ -303,8 +303,7 @@ clients can use the public endpoint without one when the feature is enabled.
 
 For the separate model API contract, keyless/bearer configuration, TLS controls,
 score calibration and closed/fallback behavior, see
-[Omni reranking and no-match calibration](Omni-MCP-Reranking.md). This optional
-feature is available from v1.2.2 and does not require a vector database or a database migration.
+[Omni reranking and no-match calibration](Omni-MCP-Reranking.md). Reranking needs no separate vector database.
 
 ## Model endpoint network and certificate policy
 

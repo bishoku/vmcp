@@ -1,5 +1,7 @@
 # Operations and measured baseline
 
+[OpenTelemetry](#opentelemetry) · [WASM pools](#embedded-wasm-pools) · [Database and quotas](#database-and-quota-budgets) · [Maintenance](#background-maintenance-metrics) · [Readiness](#readiness-hardening-signals)
+
 Control-plane, data-plane and omni-mcp serve Prometheus text at `/metrics`. Restrict this endpoint to the
 monitoring network. HTTP histogram labels are one of `api`, `mcp`, `probe` or
 `other`; paths, query parameters, methods supplied by callers,
@@ -200,8 +202,9 @@ continues, and stale authorization fails closed. Data-plane readiness checks
 snapshot freshness, writable-primary database availability and draining state.
 Strict quota mode additionally checks Redis on readiness, so recovery does not
 depend on receiving requests while unready. Liveness stays dependency independent.
-A database role losing INSERT permission is enforced by durable admission even
-if the writable-primary readiness probe succeeds.
+A writable-primary probe can succeed after the writer loses INSERT permission.
+Strict admission then blocks protected dispatch. Relax can lose evidence, so
+alert on write failures and dropped records independently of readiness.
 
 With Redis, `VMCP_REDIS_FAILURE_POLICY=local` (default) falls back to per-node
 buckets. `strict` denies configured quotas during Redis failure and marks the

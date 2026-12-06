@@ -1,13 +1,15 @@
 # FAQ and troubleshooting
 
 ## Which upstream transports does vMCP support?
-Only HTTP endpoints: Streamable HTTP and legacy HTTP+SSE. vMCP does not launch upstream server processes.
+Native MCP servers use Streamable HTTP or legacy HTTP+SSE. vMCP does not
+launch stdio processes. You can also [map REST operations](REST-Operations.md)
+and [compose them in WASM](Composite-REST.md).
 
 ## Resources and prompts?
 Curated resources, templates and prompts are supported with explicit selections, aliases, namespace validation, completion and subscription grants. See [catalog contract](MCP_CATALOGS.md).
 
 ## Do I need Redis?
-No. Redis only makes rate limits global across nodes ([Rate limits](Rate-Limits.md)). Everything else uses PostgreSQL.
+No. Redis only makes rate limits global across nodes ([Rate limits](Rate-Limits.md)). PostgreSQL stores shared durable state. Connections, compiled modules and instance pools stay local.
 
 ## A tool I selected does not show up
 Check, in order: the upstream is enabled and healthy; the tool still exists after a refresh (orphaned selections are not
@@ -55,9 +57,32 @@ Edit the virtual server and enable authentication required. Issuing a key does
 not change `authRequired:false`. Also check that the key grants access to the
 intended virtual server. See [Authentication](Agent-Keys-and-Authentication.md).
 
+## Why is the composite operation list empty?
+
+Check [binding eligibility](Composite-REST.md#when-an-operation-is-missing).
+The REST read-only flag is inherited unless overridden. Check ownership,
+permissions and effective invocation policy on each missing source.
+
+## Why is the gateway ready while a composite tool is missing?
+
+Inspect the composite section of `/readyz` on **each replica**. Check the
+pod memory budget, version availability, dependency changes and pending
+reasons. See [pool operations](composite-embedded.md#operations).
+
+## Why are there more audit records than calls?
+
+The [timeline](Audit-Log.md#investigate-one-call) groups linked operations.
+Admissions, outcomes and dependency steps are separate records. A missing
+outcome warrants investigation before retrying a write.
+
+## Can I reuse my v2 database?
+
+No. Keep the original instance and keys. Follow the
+[v3 installation procedure](Deployment.md#v3-installation-boundary).
+
 ## Known limitations
 
-- Protocol baseline is 2025-06-18; newer revisions and March batching are not advertised.
+- Default protocol is 2025-06-18. Optional 2026-07-28 support covers synchronous tools. See [protocol scope](MCP_PROTOCOL_CONTRACT.md).
 - Resource update hints can be missed during physical watcher reconnection; durable gateway replay does not make upstream events exactly once.
 - Unsafe calls with ambiguous outcomes are not automatically repeated.
 - Circuit-breaker state and local fallback rate limits are per node; shared strict rate limits require Redis.

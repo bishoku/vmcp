@@ -1,5 +1,29 @@
 # Audit log
 
+[Investigate](#investigate-one-call) · [Guarantees](#choose-the-guarantee) · [System events](#background-work-and-meaningful-system-changes) · [Capture and masking](#payload-capture-and-masking) · [Visibility](#audit-list-and-detail-visibility)
+
+## Investigate one call
+
+1. Find the request in **Operations** by time, virtual server and exposed name.
+   Keep the operation ID when narrowing the investigation.
+2. Open **Details → Operation timeline**. The root represents the client call.
+   Child rows show linked work. Overlapping durations can represent parallel
+   calls. Adding them can exceed the elapsed time seen by the agent.
+3. Select a row to inspect **Span attributes** and the visible request and
+   response. Switch to **Raw events** to distinguish admission from outcome.
+   This view uses audit evidence and works without an external tracing backend.
+4. If a body is missing, check scope, capture policy, payload visibility,
+   retention and `payloadState`. In particular, `omitted_overload` means the
+   writer kept metadata under pressure. A blank body alone cannot explain why.
+
+For example, a successful [customer overview](Composite-REST.md) with three
+instrumented steps normally produces four operations in relax mode. With an
+admission and outcome for each, that is eight records. The conditional risk
+lookup adds a pair when it runs. Strict can also record nested provider attempts.
+Counts depend on policy, visibility and which operations actually ran.
+
+## Choose the guarantee
+
 Both planes default to `VMCP_AUDIT_MODE=relax`. Operations can succeed before
 audit persistence. A crash, a full queue or a failed write can leave missing
 records, including administrative changes. Select `strict` explicitly where
@@ -94,6 +118,21 @@ Existing audit history is retained; no records are deleted by this change.
 
 ## Payload capture and masking
 
+Start with capture off. In **Settings → Audit capture & masking**, decide
+which question requires a body before expanding access.
+
+| Investigation | Start with | Check before enabling more capture |
+|---|---|---|
+| Who called a tool and how long did it take? | Operation metadata and timeline | Identity and detail permissions |
+| What did the agent send or receive? | Virtual request or response scope | Masking preview with synthetic inputs |
+| What did a REST dependency see? | Upstream scope and the linked step | Provider secrets and resource-local rules |
+| What changed through the management API? | Control-plane events | Whether read bodies are necessary |
+| Can an external consumer receive bodies? | Export consumer permissions | Retention, destination access and independent payload grants |
+
+Set a byte limit and retention period, preview the effective rules, save and
+verify with a fresh test call. Earlier uncaptured bodies cannot be reconstructed.
+For changing live arguments or results, use [virtual server masking](PII-Masking.md).
+
 **Payload omitted under load.** In relax mode the writer can save the event
 without its body to preserve metadata. The audit list flags affected groups.
 Details identify the affected request or response. The operation status and
@@ -168,7 +207,7 @@ configuration export/apply; applying it requires administrator access.
 
 Authorization is always enforced for audit metadata, identity/details and request/response payloads.
 Named tokens and OIDC subjects need explicit assignments, including verified claim/scope mappings.
-Migration 40 removes both authorization mode selectors; no mode switch can disable these checks.
+No mode switch disables these checks.
 Role and assignment administration is available in Access Management.
 
 Records without
@@ -220,8 +259,7 @@ capture-disabled, redacted, expired, and retrieval-error states kept distinct.
 
 ### Snapshot ownership provenance
 
-Migration 38 establishes current ownership epochs for existing resources without
-backfilling any historical event. Database triggers rotate epochs when an upstream
+Database triggers rotate epochs when an upstream
 changes owner, a virtual server moves project, or its project's owner changes.
 Deleting and recreating a slug creates a distinct resource identity. Metadata-only
 edits preserve the epoch. Live resource assignments are disabled on transfer;
@@ -246,8 +284,7 @@ using the rules below. Context-free maintenance facts remain legacy. Existing
 event visibility and payload permissions always apply. Provisioned database roles
 must include the provenance INSERT/SELECT privileges described in
 [the role script](../deploy/postgres/audit-roles.sql). A snapshot missing a live
-resource epoch is rejected. Migration rollback/re-upgrade retains historical epoch
-evidence; perform schema rollback with services stopped.
+resource epoch is rejected. Preserve the original database and keys for historical access.
 
 ### Control-plane request and response scope
 

@@ -1,12 +1,22 @@
 # Resilience and high availability
 
-Everything here needs only PostgreSQL. Redis is not required.
-
 ## Multiple data-plane nodes
 
-Run as many nodes as you like on the same database. Session records are shared, so a session opened on one node can
-continue on another (its upstream sessions are re-established on first use). Add a load balancer; affinity on
-`Mcp-Session-Id` is an optimization. Every shared-session lookup checks PostgreSQL, including warm caches. Successful DELETE is enforced on the next lookup across nodes; database failures return 503. Authorization snapshots expire after `VMCP_AUTH_MAX_STALE` (default 30s) without successful confirmation. See [Authorization consistency](AUTHORIZATION_CONSISTENCY.md) for ownership, rotation, in-flight behavior and upgrade requirements.
+Load balance replicas of the same tenant against the same PostgreSQL database.
+Each replica keeps its own provider connections, circuit breakers and WASM
+pools. Budget database connections and warm memory again for every replica.
+Redis is optional for sharing rate counters.
+
+| Failure or change | What the client can rely on |
+|---|---|
+| Session request reaches another replica | The gateway checks shared ownership. It may reopen an upstream session. Affinity is optional. |
+| A session is deleted elsewhere | The next authoritative lookup sees termination. In-flight dispatch can briefly reuse a valid check. |
+| A gateway loses database contact | Session checks can fail immediately. Snapshot authorization expires at `VMCP_AUTH_MAX_STALE` (default 30 s). |
+| A pod disappears during a call | Other pods can serve new requests. Reconcile the interrupted action before retrying it. Relax can lose queued evidence. |
+| A rollout starts | Verify each replica's composite readiness and leave room for draining pools and surge replicas. |
+
+See [authorization windows](AUTHORIZATION_CONSISTENCY.md),
+[replay limits](MCP_DELIVERY.md) and [pool retirement](composite-embedded.md).
 
 ## Circuit breaker
 

@@ -1,5 +1,7 @@
 # Dedicated tenant operations
 
+Use a separate deployment and database for each tenant. For collaboration inside a tenant, start with [teams and projects](Teams-and-Projects.md). For a v2 estate, follow the [fresh installation procedure](Deployment.md#v3-installation-boundary) independently per tenant.
+
 ## Tenant isolation model
 
 vMCP hosts multiple tenants using **dedicated deployments and databases**, routed

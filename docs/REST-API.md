@@ -1,12 +1,18 @@
 # REST API and GitOps
 
-The contract is [`api/openapi.yaml`](https://github.com/bishoku/vmcp/blob/main/api/openapi.yaml) (OpenAPI 3.1). Base path
+[Endpoints](#endpoint-overview) · [OpenAPI](#download-the-api-specification) · [GitOps](#export-and-apply-gitops) · [Plugins](#composite-plugin-catalog-v3-development) · [Composite bindings](#composite-rest-publication) · [REST quotas](#rest-target-quotas)
+
+The contract is [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1). Base path
 `/api/v1`, authenticated with `Authorization: Bearer <admin token>` (or an SSO cookie from the UI).
+
+For a running installation, download its [served contract](#download-the-api-specification).
+The version metadata on a development branch can still refer to the previous
+release. Match requests to the operations and schemas served by your deployment.
 
 ## Conventions
 
-- Resources are addressed by **slug**: `/upstreams/{slug}`, `/virtual-servers/{slug}`, `/agent-keys/{slug}`.
-- `PUT` is an idempotent create-or-replace; `POST` on the collection creates (409 if it exists); `PATCH` is a JSON merge patch.
+- Many resources are addressed by **slug**: `/upstreams/{slug}`, `/virtual-servers/{slug}`, `/agent-keys/{slug}`.
+- Check the operation contract before writing. Some updates require a saved revision, an existing identifier or a complete document.
 - Optimistic concurrency: reads return an `ETag`; send `If-Match` on writes to avoid lost updates (`412` on mismatch).
 - Errors are `application/problem+json` with stable `code`s and per-field `errors[]` (JSON-pointer `field`s).
 - Lists use cursor paging: `?limit=` and `?cursor=`, with `nextCursor` in the response.
@@ -14,6 +20,8 @@ The contract is [`api/openapi.yaml`](https://github.com/bishoku/vmcp/blob/main/a
   creation or rotation response.
 
 ## Composite plugin catalog (v3 development)
+
+For the console workflow and a working example, see [Composite REST](Composite-REST.md).
 
 Platform administrators can register a CLI package in a fresh v3 installation.
 Open **Upstreams → Manage plugins → Upload plugin**. Select the CLI package,
@@ -219,8 +227,18 @@ schema in a fresh database before deploying this revision.
 
 ## Export and apply (GitOps)
 
-`GET /api/v1/export` returns upstreams, virtual servers, and identity bindings as one document, without any secret values (headers, client keys, and OAuth client secrets are omitted). `POST /api/v1/apply`
-loads such a document atomically in one transaction:
+Treat the export as configuration, not a complete backup. Protect it as
+sensitive material even when credential fields are omitted. Keep a separate
+database backup, keyring and copies of plugin artifacts.
+
+1. Read `GET /api/v1/export`. Review the resources and permissions needed in
+   the destination. Supply omitted provider credentials through protected channels.
+2. Provision providers first. Upload the required plugin versions and recreate
+   composite bindings before applying virtual servers that reference them.
+   Composite upstreams are excluded from declarative export and prune.
+3. Preview `POST /api/v1/apply?dryRun=true`. Review deletions and the base
+   revision. Resolve conflicts against a new preview. Apply the approved
+   document through `POST /api/v1/apply`, then verify discovery as a real caller.
 
 | Query | Effect |
 |---|---|

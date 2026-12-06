@@ -78,7 +78,7 @@ Exact filters: `conversationId`, `rootConversationId`, `turnId`,
 `conversationGroupId`. Existing filters and permissions still apply. Audit exporters
 include the new database metadata fields in their existing envelopes.
 
-## Storage and upgrade
+## Storage and privacy
 
 Extraction defaults off for existing/new keys. Enabling it stores the selected IDs
 as searchable **audit metadata even when payload capture is off**. Use non-sensitive
@@ -87,9 +87,4 @@ correlation columns. Unselected fields (such as artifact filesystem paths) are n
 promoted to indexed metadata; existing payload capture/masking still governs the
 original request. Ordinary audit retention also covers correlation metadata.
 
-Run migration **35 (`00035_audit_conversations.sql`)** before starting the updated
-control/data planes and audit writers. It adds the key configuration, audit
-columns and partial indexes. Existing rows retain empty correlation metadata; no
-backfill is attempted. Existing clients without metadata continue unchanged. Back
-up before upgrades. Rollback removes the new mapping/correlation columns and
-indexes, losing their contents, while preserving existing key/audit rows.
+Enabling extraction affects new calls. Historical rows are not backfilled.

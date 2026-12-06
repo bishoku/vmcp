@@ -1,4 +1,39 @@
-# Durable audit admission
+# Audit durability and failure handling
+
+[Relax](#relax-mode-default) · [Strict](#postgresql-baseline-and-guarantees) · [Incomplete calls](#incomplete-operations-and-diagnostics) · [Retention](#retention-export-and-rollout)
+
+| Question | Relax (default) | Strict |
+|---|---|---|
+| What must finish before protected dispatch? | Best-effort enqueue | PostgreSQL admission commit |
+| What if the writer falls behind? | Bodies can be omitted first. Whole events can still be lost. | Admission can fail and stop dispatch. |
+| Can a caller see failure after a provider acted? | Yes | Yes, including when outcome persistence fails |
+| What does a restart recover? | Only committed evidence | Committed admissions, including those still missing an outcome |
+
+```mermaid
+sequenceDiagram
+    participant G as Gateway
+    participant J as Journal
+    participant P as Provider
+    alt Strict
+        G->>J: Commit admission
+        J-->>G: Acknowledge or block dispatch
+    else Relax
+        G-)J: Queue admission if possible
+    end
+    opt Dispatch allowed
+        G->>P: Execute
+        P-->>G: Result or error
+        alt Strict
+            G->>J: Commit outcome
+            J-->>G: Acknowledge or report failure
+        else Relax
+            G-)J: Queue outcome if possible
+        end
+    end
+```
+
+Use [audit investigation](Audit-Log.md) to interpret missing evidence and
+[operations](AUDIT_OPERATIONS.md) to monitor backlog and retention.
 
 ## PostgreSQL baseline and guarantees
 
@@ -182,7 +217,7 @@ Rollback removes new correlation/lifecycle fields and deletes `started` rows to 
 - `core/internal/audit/persistence_test.go`: real child-process abrupt exit after admission, restart inspection, outcome replay deduplication, and retention preserving incomplete operations and operation pairs.
 - `core/internal/virtual/durable_audit_test.go`: strict success lifecycle, database outage and injected PostgreSQL disk-full block upstream initialization; failed outcome leaves an incomplete admission after dispatch; arguments never enter audit rows.
 - `core/internal/controlplane/audit_test.go`: administrative admissions/outcomes, concrete mutation targets, transactional rollback on audit failure, blocked admission, privileged export, named token attribution, query validation and secret/payload exclusion.
-- `core/internal/store/migrations_test.go`: schema-17 upgrade and rollback preserving historical audit events, alongside earlier migration tests.
+- `core/internal/store/migrations_test.go` checks fresh installation, incompatible databases and retry safety.
 
 The current implementation also includes shutdown/resource bounds, metrics and independent HTTPS/Kafka/RabbitMQ
 SIEM delivery. Real full-disk/restore drills, scalable retention scheduling and

@@ -1,15 +1,13 @@
 # Embedding models for Omni MCP
 
+[Deployment](#deployment-choices) · [API contract](#required-request-and-response-contract) · [Configure](#configure-an-on-prem-model-without-an-api-key) · [Verify](#verify-compatibility-before-connecting-omni) · [Change models](#change-a-model-version-or-vector-dimension)
+
 Omni supports a configured **OpenAI-compatible text embeddings HTTP API**. It
 ships no embedding model, model weights, vector database or implicit provider.
 A model name alone is insufficient: run the model behind a compatible API, then
 configure the complete endpoint and the model identifier that endpoint accepts.
 
-The API contract and limits below are based on the current Omni implementation.
-Basic embeddings and optional provider authentication are available in v1.2.0;
-the insecure TLS flag requires v1.2.1. The detailed diagnostic logs described in
-the [installation guide](Omni-MCP-Installation.md#embedding-diagnostics-in-pod-logs)
-require v1.2.2 or later.
+See [provider diagnostics](Omni-MCP-Installation.md#embedding-diagnostics-in-pod-logs) when a model fails or the index stays empty.
 
 ## Deployment choices
 
@@ -138,8 +136,7 @@ credentials or raw vectors.
 A same-size replacement behind an unchanged provider alias cannot be detected
 from numbers alone. Bump `VMCP_OMNI_EMBEDDING_REVISION` and restart all replicas
 when changing provider model weights/version. There is no automatic model revision
-discovery. These profile/coverage/prefix features require the discovery-quality
-update in v1.2.2; v1.2.1 does not recognize the new variables.
+discovery.
 
 The v1.2.0 development acceptance used
 `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` behind the repository's

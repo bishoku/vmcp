@@ -1,5 +1,9 @@
 # Try vMCP on Kubernetes
 
+[Preview](#preview-manifests-without-deploying) · [Install](#start) · [Playground](#ready-to-use-playground---mock) · [Keycloak](#optional-keycloak-and-group-identities---keycloak) · [Brokers](#optional-brokers-and-exporters) · [Troubleshooting](#reruns-troubleshooting-and-cleanup)
+
+Use a separate release, database and volumes for v3. Read the [installation boundary](Deployment.md#v3-installation-boundary) before rerunning against an existing cluster.
+
 The quickstart installs a small trial stack into your selected Kubernetes cluster:
 PostgreSQL, authenticated Redis, migrations, the console, one control plane and two
 data planes. Omni MCP, a seeded WireMock playground, Keycloak, Kafka, RabbitMQ,
@@ -14,8 +18,7 @@ For production, follow [Production deployment](PRODUCTION_DEPLOYMENT.md).
 ## Prerequisites
 
 - A clone of this repository containing `deploy/helm/vmcp/quickstart.sh` and its
-  adjacent `quickstart/` directory. The published v0.0.2 source predates this script;
-  use the current main branch to try that application release.
+  adjacent `quickstart/` directory. Match the installer to the selected release.
 - Bash, Python 3.9+, kubectl, Helm 3.17+, and Kubernetes 1.27+.
 - Permission to create namespace-scoped workloads, Secrets, PVCs and Helm releases,
   and read nodes, cluster version and StorageClasses. Monitoring also reads CRDs.
@@ -31,11 +34,12 @@ cluster command. It does not switch your kubeconfig context or create a cluster.
 ## Preview manifests without deploying
 
 Use `--dry-run` to render a **fresh-install preview** without accessing Kubernetes
-or reading existing credentials. For the v2.2.0 PostgreSQL, Redis and Omni demo:
+or reading existing credentials. Choose a published version matching your installer. For an unreleased checkout, use the matching local chart and image inventory described below.
 
 ```sh
+: "${VERSION:?Set VERSION to the matching published tag}"
 ./deploy/helm/vmcp/quickstart.sh \
-  --version v2.2.0 --omni --ephemeral \
+  --version "$VERSION" --omni --ephemeral \
   --dry-run --output-dir /tmp/vmcp-preview
 
 less /tmp/vmcp-preview/02-infra.yaml
@@ -70,11 +74,11 @@ with `--dry-run`.
 
 ## Optional Omni MCP
 
-Use the current repository quickstart with v1.2.0 or later. For example:
+Use the matching release tag in `VERSION` throughout this guide.
 
 ```sh
 ./deploy/helm/vmcp/quickstart.sh \
-  --context microk8s --version v1.3.0 --omni \
+  --context microk8s --version "${VERSION:?Set the matching release tag}" --omni \
   --storage-class microk8s-hostpath \
   --web-host vmcp.kube.local --gateway-host mcp.kube.local \
   --ingress-class nginx --no-port-forward --timeout 20m
@@ -110,11 +114,11 @@ For an already running stack, use the standalone
 [playground importer](../deploy/helm/vmcp/quickstart/IMPORT_PLAYGROUND.md)
 to load only the mock data without installing or upgrading the stack.
 
-Use the current repository script with v1.2.0 or later. No model endpoint is needed:
+This example runs without a model endpoint.
 
 ```sh
 ./deploy/helm/vmcp/quickstart.sh \
-  --context microk8s --version v1.3.0 --mock --omni \
+  --context microk8s --version "${VERSION:?Set the matching release tag}" --mock --omni \
   --keycloak-host sso.kube.local \
   --storage-class microk8s-hostpath \
   --web-host vmcp.kube.local --gateway-host mcp.kube.local \
@@ -178,7 +182,7 @@ Add it to the playground in a later run, retaining the original flags:
 
 ```sh
 ./deploy/helm/vmcp/quickstart.sh \
-  --context microk8s --version v1.3.0 --mock --omni --keycloak \
+  --context microk8s --version "${VERSION:?Set the matching release tag}" --mock --omni --keycloak \
   --storage-class microk8s-hostpath \
   --web-host vmcp.kube.local --gateway-host mcp.kube.local \
   --keycloak-host sso.kube.local --ingress-class nginx \
@@ -303,7 +307,7 @@ From the repository root:
 
 ```sh
 ./deploy/helm/vmcp/quickstart.sh --help
-./deploy/helm/vmcp/quickstart.sh --context YOUR_CONTEXT --version v0.0.2
+./deploy/helm/vmcp/quickstart.sh --context YOUR_CONTEXT --version "${VERSION:?Set the matching release tag}"
 ```
 
 It downloads the selected release's chart, checksums and image inventory, checks
@@ -397,7 +401,7 @@ For a **fresh install behind an external HTTPS proxy**, use `--external-https`
 instead of `--tls-secret` (since v1.2.4):
 
 ```sh
-./deploy/helm/vmcp/quickstart.sh --context microk8s --version v1.3.0 \
+./deploy/helm/vmcp/quickstart.sh --context microk8s --version "${VERSION:?Set the matching release tag}" \
   --storage-class microk8s-hostpath --mock --omni --keycloak \
   --web-host console.example.com --gateway-host mcp.example.com \
   --keycloak-host sso.example.com --external-https \

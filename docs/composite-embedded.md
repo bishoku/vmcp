@@ -1,8 +1,10 @@
 # Embedded composite REST execution
 
+[Enable](#enable-composite-rest) · [Pool settings](#pool-settings) · [Version changes](#switch-or-roll-back-a-version) · [Revocation](#preparation-and-revocation) · [Operations](#operations) · [Test convergence](#test-replica-convergence)
+
 The data plane runs checked WASM reactors locally using Wazero. Ordinary REST
-and MCP calls bypass this runtime. The external worker pilot is no longer a
-gateway execution option. The external binary and protocol have been removed.
+and MCP calls bypass this runtime. For the console workflow, start with
+[building and publishing a tool](Composite-REST.md). This page covers deployment and operation.
 
 For a local console, gateway, MCP fixture and two REST services, follow the
 [manual test and WASM guide](../deploy/manual/README.md).
@@ -53,9 +55,8 @@ Upload rejects legacy c0, unchecked packages and missing or incompatible reset
 exports. Existing checked c1 artifacts with the reset export need no rebuild.
 The CLI mock and gateway also exercise reset on a disposable instance.
 
-The pre-release schema now uses baseline 9. Preserve older development
-databases and install in a separate empty database. The migrator rejects
-incompatible baselines without modifying them. Review each version for safe
+Follow the [fresh database requirement](Deployment.md#v3-installation-boundary).
+Review each version for safe
 reuse before uploading it again.
 
 ## Pool settings

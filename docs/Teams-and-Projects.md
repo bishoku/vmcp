@@ -1,5 +1,7 @@
 # Teams, projects and upstream tool approval
 
+[Ownership](#ownership) · [Example](#example) · [Approvals](#tool-approvals) · [GitOps](#api-and-gitops) · [Bulk access](#bulk-tool-access-workflow)
+
 Teams represent externally managed IdP groups. vMCP has no local user/password or
 membership editor. Platform admins create teams with an exact OIDC issuer and
 exact group claim value, then assign projects and upstreams to one team each.
@@ -21,10 +23,13 @@ paths). Missing claims never create teams or grant default editor access.
 - Team-only users can create owned upstreams and virtual servers in their projects;
   they cannot create unmanaged resources. API checks enforce this independently of UI.
 
-Migration 33 assigns existing virtual servers to Default and leaves upstreams
-unmanaged. Existing endpoint URLs, keys and tool selections are retained. Global
-roles are not automatically granted to unmatched users. The built-in Default
+The built-in Default
 project cannot be assigned to a team.
+
+For [Composite REST](Composite-REST.md#when-an-operation-is-missing), distinguish
+the package visibility, the composite owner and the virtual server's project.
+A tenant-visible package does not expand a team's provider access. Binding a
+provider does not publish its underlying operation as a standalone tool.
 
 ## Example
 
@@ -43,7 +48,7 @@ keep their original lifetime; expired team claims no longer add scoped rights.
 An IdP must emit current claims on that fresh authentication. This is bounded
 claim freshness, not instant LDAP change notification or SCIM synchronization.
 Changing a team mapping is checked from PostgreSQL on subsequent API requests.
-Existing pre-upgrade sessions have no team claims and must sign in again for team access.
+Sign in again when a new mapping needs claims absent from the current session.
 Audit identifies people by issuer/subject; durable permissions belong to resources.
 
 ## Tool approvals

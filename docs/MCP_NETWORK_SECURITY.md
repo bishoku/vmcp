@@ -6,7 +6,10 @@ vMCP enforces operator-controlled ingress and outbound network boundaries. These
 
 All MCP POST, GET and DELETE routes validate supplied Origin and explicit MCP-Protocol-Version headers before authentication or body processing. `VMCP_ALLOWED_ORIGINS` is an exact comma-separated origin allowlist, for example `https://agent.example,https://console.example:8443`. Origins contain scheme and authority only; paths, credentials, `null`, malformed values and multiple Origin headers are rejected. Default ports and hostname case are normalized. An empty list denies all supplied browser Origins. Native clients may omit Origin. This is independent of CORS; no browser CORS permission is automatically added.
 
-Only `2025-06-18` explicit protocol headers are accepted. Duplicate, empty or unsupported supplied headers return HTTP 400; a missing header uses the known session's version. An initialize request may still propose an unsupported version in its JSON body and receive the supported version, as defined by negotiation.
+The default session contract accepts `2025-06-18`. Duplicate, empty and
+unsupported explicit version headers fail validation. With modern support
+enabled, follow the separate [2026-07-28 request rules](MCP_PROTOCOL_CONTRACT.md).
+The session and SSE requirements below apply to the default contract.
 
 POST requires application/json content type (optional UTF-8 charset) and Accept containing both application/json and text/event-stream with nonzero quality. GET requires text/event-stream. Media failures return 415 or 406. GET opens an authenticated, session-scoped SSE stream for notifications and replay; see [delivery and reconnect behavior](MCP_DELIVERY.md). Authentication and virtual-server/session ownership checks apply to GET. POST bodies retain the 4 MiB limit. DELETE retains authenticated session ownership checks. Sessions are bound to the authenticated credential and verified issuer/subject where applicable; see [Authorization consistency](AUTHORIZATION_CONSISTENCY.md).
 

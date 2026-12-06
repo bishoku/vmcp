@@ -1,21 +1,26 @@
 # Installation options
 
+[Moving from v2](#v3-installation-boundary) · [Local Docker](#local-docker-installation) · [Production checks](#minimum-production-checklist) · [Scaling](#scaling-out) · [Backups](#backups-and-portability)
+
+> **Installing v3?** Start with a separate empty database. Read the [cutover steps](#v3-installation-boundary) before running any installer.
+
 | Your goal | Recommended path |
 |---|---|
 | Explore the UI with sample servers | [Getting started](Getting-Started.md) |
 | Run core services with your own HTTP upstream | Local Docker installation below |
 | Try Kubernetes with bundled dependencies | [Kubernetes quickstart](HELM_QUICKSTART.md) |
+| Deploy with Argo CD | [Kustomize installation](Kustomize-Installation.md) |
 | Install a versioned packaged chart and images | [Release installation](Release-Installation.md) |
 | Integrate with OpenShift AI MCP Gateway | [OpenShift AI integration](OpenShift-AI-Integration.md) |
 | Operate a production environment | [Production deployment](PRODUCTION_DEPLOYMENT.md) |
 
 ## Local Docker installation
 
-Requires Git and Docker with Compose; the images build from source. From a clone:
+Use Docker with Compose in the checkout that matches these instructions.
+The images build from source. Restrict access to the published ports before
+starting the stack. The development credentials and encryption key are public. Run these commands from the repository root.
 
 ```sh
-git clone https://github.com/bishoku/vmcp.git
-cd vmcp
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml ps
 ```

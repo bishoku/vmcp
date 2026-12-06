@@ -67,25 +67,20 @@ Authorization is rechecked after body reading, after session resolution, and bef
 
 A call dispatched before a revocation, credential rotation or DELETE may finish within its existing deadline and return its result. Automatic retries must pass authorization again. There is no atomic transaction between the authorization check and an external tool's side effect, and cancellation cannot undo an upstream side effect. SSE reconnects and active streams use the same freshness/ownership contract and reauthenticate periodically; see [delivery](MCP_DELIVERY.md).
 
-## Upgrade and rollback
+## Changing deployments
 
-Use the [fresh installation procedure](Deployment.md#v3-installation-boundary).
-The historical upgrade notes below apply only to v2.
+Follow the [v3 installation boundary](Deployment.md#v3-installation-boundary).
+Drain old sessions and reconnect against the new deployment with newly
+provisioned credentials. Keep both evidence stores and their keys.
 
-### Historical v2 upgrade and rollback
-
-Migration `00017_session_ownership.sql` adds ownership and termination columns. Existing sessions receive `owner_mode='legacy'`: their original OAuth subject cannot be recovered safely, so current nodes reject them and clients must initialize new sessions. Upgrade tests preserve the old lifecycle fields; rollback drops the new fields and does not preserve tombstones or identity ownership enforcement.
-
-Drain all old data-plane binaries, apply migrations through the control plane, then replace all data-plane nodes before restoring traffic. Mixed versions cannot enforce this contract because old binaries ignore ownership and tombstones. Treat rollback as a coordinated maintenance operation: drain traffic, discard existing session rows, and reconnect clients before restoring traffic. Back up configuration and secrets before schema changes.
-
-## Regression coverage
+## Verification
 
 - `core/internal/snapshot/freshness_test.go`: unchanged confirmations, database failure, decryption/load failure, observed revision rollback, exact expiry, slow-query timing and recovery.
 - `core/internal/snapshot/syncer_test.go`: real PostgreSQL ciphertext corruption expires authorization and repair restores it.
 - `core/internal/virtual/dispatch_test.go` covers concurrent checks, invalidation during refresh, cancellation, expiry and JWT revocation.
 - `core/internal/virtual/consistency_test.go`: warm-cache store failures and termination, visible DELETE failure, all-method stale rejection, generation coverage, leased-client retirement and configuration change during upstream initialization without tool dispatch.
 - `core/internal/e2e/consistency_test.go`: independent nodes with warm caches, key revocation, grant changes, endpoint/header rotation, immediate cross-node termination, persisted OAuth ownership, subject/issuer isolation and replacement binding identity.
-- `core/internal/store/migrations_test.go`: upgrade and rollback from schemas 15 and 16, with explicit legacy ownership defaults.
+- `core/internal/store/migrations_test.go`: fresh installs and refusal of incompatible schemas.
 - `core/internal/oauthtoken/oauthtoken_test.go`: current sources remain shared; obsolete sources are removed and cannot repopulate the registry.
 
 The gateway also implements durable audit admission, bidirectional SSE and negotiated

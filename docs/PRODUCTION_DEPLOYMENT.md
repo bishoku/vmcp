@@ -90,10 +90,11 @@ standalone Linux binaries are retained separately as Actions artifacts. See
 [Release installation](Release-Installation.md). Publishing a release does not deploy it.
 Verify checksums and image references before installation. Review migration SQL and run the migration Job once
 before new planes. Preserve old recovery keys and follow
-[Security operations](SECURITY_OPERATIONS.md) for reader-first ciphertext upgrades. Down migrations
-can destroy newer feature data; restoring an old binary alone is not a safe
-rollback after schema/envelope changes. Test a database restore or explicitly
-reviewed backward-compatible downgrade in isolation first.
+[Security operations](SECURITY_OPERATIONS.md) for key rotation..
+
+For v2 cutover keep both environments and their matching keys. Follow the
+[fresh installation and return procedure](Deployment.md#v3-installation-boundary).
+Test backup restoration separately. Reverting a deployment cannot undo external actions.
 
 No production SLA or certification is declared. See [security reporting policy](../SECURITY.md) for the current
 security reporting/support policy and [Audit operations](AUDIT_OPERATIONS.md) for evidence owners,

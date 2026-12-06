@@ -1,5 +1,7 @@
 # Virtual servers
 
+[Naming](#naming) · [Composition](#ordering-and-the-ui) · [Missing tools](#orphans-and-disabled-upstreams) · [Example](#example) · [Guidance](#agent-guidance)
+
 A **virtual server** is an endpoint, `/mcp/v1/virtual/{slug}`, that exposes curated upstream tools, resources, URI templates and prompts. Agents
 connect to it like to any MCP server.
 
@@ -7,7 +9,7 @@ connect to it like to any MCP server.
 |---|---|
 | `slug`, `name`, `description` | Identification |
 | `enabled` | Disabled servers are not served |
-| `authRequired` | Default `true`: callers need an [agent key](Agent-Keys-and-Authentication.md) permitted for this server |
+| `authRequired` | Default `true`. Callers need a permitted [agent key](Agent-Keys-and-Authentication.md) or a valid token matching an authorized [OAuth binding](OAuth-for-Agents.md) |
 | `tools` | Ordered selections: `{upstream, tool, alias?, description?}` |
 | `catalog` | Resource/template/prompt selections: `{upstream, kind, name, alias?, description?}`; [routing rules](MCP_CATALOGS.md) |
 | `clientFeatures` | Opt-in sampling, roots and form elicitation permissions; [limits and host consent](MCP_CLIENT_FEATURES.md) |
@@ -33,6 +35,19 @@ can be described differently elsewhere, which helps agents choose between look-a
 - At most 20,000 Unicode characters (also applies to resource, template and prompt description overrides). Only the description is overridden; input schemas are passed through unchanged.
 
 ## Ordering and the UI
+
+In **Capability composition**, use the picker to add candidates. In **Exposed tools**,
+open a selection to change its alias, description or policy. Use the handle or
+keyboard to reorder. In saved details, inspect the published selection without
+entering edit mode.
+
+For a large catalog, start with the saved selection and narrow it by upstream
+or name. Check the exposed alias, description and policy before adding more
+tools. Save, then compare `tools/list` with the intended client identity.
+An editor's view can include tools the caller cannot use. Check
+[orphaned selections](#orphans-and-disabled-upstreams) and
+[publication readiness](composite-embedded.md#preparation-and-revocation)
+before removing a missing tool.
 
 The Virtual Servers page lists saved servers in a searchable table, with capability
 counts, authentication, rate limits and status. Select a server to open its
@@ -188,8 +203,8 @@ Serving local content uses the immutable snapshot and prepared catalog indexes;
 no content lookup is added to PostgreSQL on each read/render. Existing session
 authorization/revocation, rate limiting, approval, PII masking and audit admission
 and outcome handling remain on the request path. Disabling a virtual server or
-revoking its credentials also protects local capabilities. Guidance is included
-in migration `00027_guidance.sql`; apply migrations before starting the new binaries.
+revoking its credentials also protects local capabilities. For Composite REST, select the published plugin tool. Its provider operations
+can stay private. See [binding and readiness](Composite-REST.md).
 
 The editor groups agent guidance and access/protection settings into expandable
 sections while keeping server identity and capability selection directly

@@ -1,5 +1,7 @@
 # OpenShift AI and MCP Gateway integration
 
+[Compatibility](#compatibility-and-prerequisites) · [Topology](#topology-and-endpoints) · [Registration](#register-each-slug) · [Identity](#identity-options) · [Deployment](#openshift-deployment-boundary) · [Validation](#validation-and-troubleshooting) · [Operations](#operations-and-ownership)
+
 Expose vMCP virtual servers through one OpenShift MCP Gateway endpoint. Clients
 see and call tools according to their credentials; each vMCP slug is a separate
 MCP backend even when all slugs share one data-plane Service.
@@ -17,7 +19,7 @@ Preview external dependency with its own lifecycle. Check the support status of
 the selected Red Hat package. OpenShift AI's version does not identify the
 installed gateway CRD version. See the [3.5 release notes](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/release_notes/technology-preview-features_relnotes).
 
-**Check protocol compatibility first.** vMCP advertises **2025-06-18**. Current
+**Check protocol compatibility first.** This integration uses the default **2025-06-18** contract. Check the [revision matrix](MCP_PROTOCOL_CONTRACT.md) before opting into newer tool calls. Current
 upstream gateway documentation describes 2025-11-25 and 2026-07-28 flows; that does
 not establish acceptance of vMCP's June handshake. Verify the negotiated version
 on both client-to-gateway and gateway-to-vMCP hops. If June backends are rejected,

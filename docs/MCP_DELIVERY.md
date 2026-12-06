@@ -1,6 +1,6 @@
 # MCP delivery contract
 
-The data-plane supports the 2025-06-18 contract. Initialized tools/call requests
+This page covers 2025-06-18 sessions. For stateless calls see [protocol versions](MCP_PROTOCOL_CONTRACT.md). Initialized tools/call requests
 receive POST SSE; GET SSE carries tools/list_changed or resumes the original
 POST stream using Last-Event-ID. Other requests retain JSON responses. Clients
 must send the session and protocol headers on reconnect and client replies.
@@ -8,7 +8,7 @@ Implementation: core/internal/virtual/handler.go and streams.go.
 
 ## Ownership, recovery and cancellation
 
-Migration 19 stores operation fences, exclusive stream leases, encrypted replay
+PostgreSQL stores operation fences, exclusive stream leases, encrypted replay
 events and pending server requests. HTTP disconnect does not cancel a tool.
 A client can reconnect to another replica and reply there to an upstream ping.
 Client request IDs, physical upstream IDs, progress tokens and server-request
@@ -37,7 +37,7 @@ upstream side effect or guarantee that an upstream honors cancellation.
 
 Concurrency protection is local to each data-plane pod, with defaults of 1024
 total, 128 per virtual server and 16 per principal. Platform operators configure
-these in Settings → Security & audit → Runtime protection. No distributed capacity
+these in Settings → Runtime protection. No distributed capacity
 count or admission advisory lock is taken in PostgreSQL. HTTP requests, GET streams
 and detached tool workers share the local budget; disconnecting HTTP does not
 release a running worker's slot. Each operation allows 32 pending server requests and
@@ -81,5 +81,4 @@ physical side effect and incomplete durable audit admission.
 Regression coverage: core/internal/virtual/streams_test.go exercises two-node
 disconnect/replay/replies, mapped cancellation and session termination;
 core/internal/delivery/store_test.go checks fencing, encrypted replay, isolation,
-ownership, notification deduplication, queue pressure and expiry;
-core/internal/store/migrations_test.go checks upgrade/rollback preservation.
+ownership, notification deduplication, queue pressure and expiry.

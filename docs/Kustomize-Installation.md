@@ -1,5 +1,9 @@
 # Install vMCP with Kustomize or Argo CD
 
+[Prepare](#prepare-the-environment-repository) · [kubectl](#install-and-upgrade-with-kubectl) · [Argo CD](#install-and-upgrade-with-argo-cd) · [Composite capacity](#optional-composite-rest-capacity)
+
+Use a bundle and images from the same release. Before syncing v3, verify the database target against the [fresh installation boundary](Deployment.md#v3-installation-boundary). A sync wave cannot upgrade a v2 database to v3.
+
 Choose a [release](https://github.com/bishoku/vmcp/releases) that lists
 `vmcp-kustomize-<tag>.tar.gz`. Older releases may only offer Helm. The bundle
 contains ordinary Kubernetes resources rendered from that release's production

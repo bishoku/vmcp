@@ -1,7 +1,15 @@
 # Upstream TLS (self-signed certificates, private CAs, mTLS)
 
-Internal MCP servers often use certificates from a private CA or self-signed ones. Give the upstream a `tls` block
-instead of weakening verification:
+Choose where to establish trust before configuring an MCP or REST connection.
+
+| Need | Configure |
+|---|---|
+| Trust an organization CA across providers | [Install the CA on the planes](#corporate-roots-and-composite-rest) |
+| Restrict trust to a provider-specific bundle | Set `tls.caPem` on that upstream |
+| Verify a DNS name while connecting to an IP | Set `tls.serverName` to a name covered by the certificate |
+| Authenticate vMCP with a client certificate | Provide the matching certificate and key together |
+
+The example shows all fields. Omit those you do not use.
 
 ```json
 {

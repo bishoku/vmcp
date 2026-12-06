@@ -1,8 +1,10 @@
 # Connections and guided setup
 
+[Setup guide](#follow-the-setup-guide) · [Servers](#server-inventories) · [Credentials](#credential-and-identity-management) · [Browser verification](#deliberate-browser-verification) · [Audit](#audit-investigation-and-responsive-management) · [Settings](#settings-and-administrator-credentials)
+
 The **Connections** page visualizes saved access relationships:
 
-**Agent keys / JWT identity bindings / anonymous access → virtual MCP server → upstream MCP servers.**
+**Agent keys / JWT identity bindings / anonymous access → virtual MCP server → MCP, REST or Composite REST upstreams.**
 
 These are configuration relationships, not active clients or live traffic. A key
 marked active is an unexpired, unrevoked credential; it does not indicate a live
@@ -117,6 +119,9 @@ and Activity views. URLs follow `/virtual-servers/<slug>/<view>`, for example
 `/virtual-servers/team/connect`. The full-page editor is available with update permission from **Edit configuration** at
 `/virtual-servers/<slug>/edit` and marks saved version versus unsaved draft changes.
 Both upstream and virtual-server lists open dedicated read-only detail pages.
+Choose the workflow for your source. Native MCP uses discovery, REST uses the
+[operation editor](REST-Operations.md) and Composite REST uses
+[version selection and dependency bindings](Composite-REST.md).
 Creation and editing use the same section panels as saved details. A sticky Save /
 Cancel bar keeps draft state and actions visible while scrolling. Virtual-server
 tool selection supports an upstream filter and name/description search; catalog
@@ -298,15 +303,16 @@ and refresh an upstream after correcting URL/credentials or connectivity failure
 
 ## Settings and administrator credentials
 
-Settings shares the summary tiles and section panels used by server and identity
-management. Gateway information and authenticated OpenAPI downloads sit alongside
-searchable, scope/status-filtered token metadata. Selecting a token opens read-only
-inspection; creation, rotation, revocation and deletion remain admin-only. Secrets
+Open **Settings** and choose the area you want to change. Edit and save each
+section separately. Use **Runtime protection** for concurrent request limits
+and **Audit capture & masking** for evidence policy. Open **Control plane API**
+for the deployed contract. In administrator credentials, inspect a saved token
+before editing. Token creation, rotation, revocation and deletion remain admin-only. Secrets
 retain the one-time acknowledgement dialog. Expiry inputs use the displayed local
 timezone.
 
 Configuration as code separates the JSON source from the proposed change preview.
-Viewers can export and inspect stored JSON; editors and admins can import, preview
-and apply. Document or prune changes invalidate the preview. Applying uses the
+Access depends on the effective grants for each action and resource.
+Check the [GitOps coverage](REST-API.md#export-and-apply-gitops) before using an export to rebuild a deployment. Document or prune changes invalidate the preview. Applying uses the
 preview base revision, and pruning retains explicit deletion confirmation. Export
 excludes stored secrets and import preserves omitted credentials.

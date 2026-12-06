@@ -1,5 +1,7 @@
 # Optional Omni reranking and no-match calibration
 
+[Search](#search-flow) · [Variables](#environment-reference) · [API contract](#api-contract) · [Failures](#failure-and-no-match-behavior) · [Calibration](#calibration-and-evaluation) · [Diagnostics](#diagnostics)
+
 This feature is available from **v1.2.2**. Reranking is disabled unless `VMCP_OMNI_RERANK_URL` is configured. No model
 weights, Python runtime or external model service are bundled into Omni.
 
