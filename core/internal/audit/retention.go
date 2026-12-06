@@ -110,6 +110,21 @@ func sweep(ctx context.Context, pool *pgxpool.Pool, retention time.Duration, pay
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	// An empty sweep needs neither a transaction nor the legal-hold lock.
+	// A positive probe is only a hint. All deletion predicates run again
+	// under the original lock and snapshot, including concurrent holds.
+	if pos.until == nil {
+		var due bool
+		var err error
+		if payload {
+			err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM audit_payloads WHERE expires_at<now())`).Scan(&due)
+		} else {
+			err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM audit_events WHERE ts<now()-make_interval(secs=>$1))`, retention.Seconds()).Scan(&due)
+		}
+		if err != nil || !due {
+			return 0, false, err
+		}
+	}
 	var n int64
 	var more bool
 	var until time.Time

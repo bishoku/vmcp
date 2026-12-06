@@ -78,10 +78,13 @@ func Run(ctx context.Context, log *slog.Logger, factory func() (audit.Publisher,
 			return nil
 		case <-stats.C:
 			bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+			var counts []byte
+			var err error
 			if os.Getenv("VMCP_AUDIT_EXPORT_METRICS_ADDR") != "" {
-				metrics.collect(bounded, exporter)
+				counts, err = metrics.collect(bounded, exporter)
+			} else {
+				counts, err = exporter.Stats(bounded)
 			}
-			counts, err := exporter.Stats(bounded)
 			cancel()
 			if err == nil {
 				log.Info("audit delivery counts", "counts", string(counts))

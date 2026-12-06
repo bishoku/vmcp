@@ -437,11 +437,26 @@ type PendingStatus struct {
 	OldestIncompleteAgeSeconds float64 `json:"oldestIncompleteAgeSeconds"`
 }
 
+// Both branches count the exact same unmatched admissions in one snapshot.
+// Visibility statistics only choose the access path. Fresh journals favor
+// the parallel anti-join. On mostly all-visible pages the unique lifecycle
+// index can group pairs without reading the wide event rows. Fetch timestamps
+// only for unmatched admissions. Outcome-only relax rows never count.
+const mostlyVisible = `(SELECT relpages>0 AND relallvisible>=0.9*relpages FROM pg_catalog.pg_class WHERE oid='audit_events'::regclass)`
+const pendingSQL = `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM now()-min(ts)),0)::float8 FROM (
+ SELECT a.ts FROM audit_events a WHERE NOT ` + mostlyVisible + ` AND a.stage='admission'
+ AND NOT EXISTS(SELECT FROM audit_events o WHERE o.operation_id=a.operation_id AND o.stage='outcome')
+ UNION ALL
+ SELECT a.ts FROM (SELECT operation_id FROM audit_events WHERE stage IN ('admission','outcome')
+ GROUP BY operation_id HAVING count(*)=1 AND bool_or(stage='admission') ORDER BY operation_id) missing
+ CROSS JOIN LATERAL (SELECT ts FROM audit_events WHERE operation_id=missing.operation_id AND stage='admission' LIMIT 1) a
+ WHERE ` + mostlyVisible + `) pending`
+
 func Pending(ctx context.Context, pool *pgxpool.Pool) (PendingStatus, error) {
 	var status PendingStatus
 	ctx, cancel := context.WithTimeout(ctx, WriteTimeout)
 	defer cancel()
-	err := pool.QueryRow(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM now()-min(a.ts)),0)::float8 FROM audit_events a WHERE a.stage='admission' AND NOT EXISTS(SELECT 1 FROM audit_events o WHERE o.operation_id=a.operation_id AND o.stage='outcome')`).Scan(&status.Incomplete, &status.OldestIncompleteAgeSeconds)
+	err := pool.QueryRow(ctx, pendingSQL).Scan(&status.Incomplete, &status.OldestIncompleteAgeSeconds)
 	return status, err
 }
 

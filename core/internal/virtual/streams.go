@@ -346,12 +346,8 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 				checkCancel()
 				return
 			}
-			live, err := h.Sessions.Resolve(checkCtx, sess.id)
+			live, err := h.resolveLease(checkCtx, streamLease, sess.id, stream, owner)
 			if err != nil || live == nil || live.owner != sess.owner {
-				checkCancel()
-				return
-			}
-			if err := h.Delivery.Claim(checkCtx, sess.id, stream, owner); err != nil {
 				checkCancel()
 				return
 			}

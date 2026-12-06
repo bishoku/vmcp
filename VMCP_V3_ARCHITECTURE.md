@@ -503,7 +503,7 @@ bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
    değişikliğinin diğer poddaki açık SSE bağlantısına ulaştığı doğrulandı.
    [Bildirim sözleşmesi](docs/MCP_DELIVERY.md#discovery-and-shutdown) aynı
    değişiklik için birden fazla yenileme sinyali alınabileceğini açıklar.
-4. **Arka plan SQL maliyeti.** Katalog, SSE ve yerel hazırlık yolu güncellendi.
+4. **Arka plan SQL maliyeti.** Katalog, SSE, yerel hazırlık, audit, abonelik, sağlık ve discovery yolları güncellendi.
    Aşağıdaki ölçümler ve açık işler ayrı izleniyor.
 5. **Düşük öncelikli JWT zamanlaması.** Session bekleme süresinin iptal
    yayılımını uzatabildiği pencereyi kabul ediyoruz. Bu madde tek başına R6
@@ -517,9 +517,9 @@ bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
 |---|---|---|
 | 1 | Delivery, değişen liste veya yeni stream yoksa yayın için bağlantı almıyor. Süresi dolan kayıtlar tek SQL ifadesinde sınırlı gruplarla işleniyor. | Mutation geçmişi taraması kaldırıldı. Replay ve audit aynı transaction içinde yazılıyor. Yeni indeks veya migration yok. |
 | 2 | Aynı revizyonda yerel WASM hazırlığı değişince revizyon kontrolü korunuyor. Uygun planlardan görünüm bellekte yeniden kuruluyor. | Test fixture’ında tam yükleme 15 SELECT. Yerel değişimde yalnızca revizyon okuması gerekiyor. Yeni revizyonda tam yükleme ve iptal bariyeri korunuyor. Soğuk açılış ve toplu sürüm değişimi ayrıca ölçülecek. |
-| 3 | Eksik audit örnekleyicisi 30 saniyede bir geçmişte karşılığı olmayan admission arıyor. Bir saniyelik süre aşımı sonrası örnek kayboluyor. | Son başarılı ölçüm ve hata sayacı eklendi. Büyük günlükte anti-join maliyetini ölç. Kalıcı özet gerekirse yeni yazma ve kurtarma maliyetini karşılaştır. |
-| 4 | Retention, exporter claim/receipt ve istatistik sorguları aynı journal üzerinde çalışıyor. | Normal akış, kesinti sonrası birikim, legal hold ve çoklu replica ile tampon okuma, kilit bekleme, WAL ve temizleme hızını ölç. |
-| 5 | Session reaper, açık bağlantı ve abonelik kontrolleri, sağlık ve discovery işleri pod veya bağlantı sayısıyla artabilir. | Boşta ve trafik altında SQL/s, bağlantı havuzu beklemesi ve döngü başına sorgu sayısını ayır. Güvenlik tazeliğini bozmadan ortak okumaları birleştir. |
+| 3 | Eksik audit sayısı ve en eski kaydın yaşı tek sorguyla hesaplanır. | PostgreSQL görünürlük istatistiğine göre aynı kesin sonucu veren iki plandan biri çalışır. Maliyet yükselince ölçüm seyrekleşir. Tool çağrısında özet tablosu güncellenmez. |
+| 4 | Exporter yeni kayıtlar ve geç commit edilen kayıtlar için sınırlı aralıkları kontrol eder. Retention boş turda indeks üzerinden tek varlık kontrolü yapar. | Teslim makbuzu, lease, legal hold ve payload koruması sürer. Dolu retention turunun başında bir ek kontrol vardır. [İşletim ayrıntıları](docs/AUDIT_OPERATIONS.md). |
+| 5 | Açık akış ve aboneliklerde oturum ve lease kontrolü birleşti. Health sonuçları ve discovery işleri gruplandı. | Yetki kontrol sıklığı aynı. Oturum temizliği aynı kesim zamanıyla transaction başına 200 oturuma bölündü. |
 
 **Katalog yayın ölçümü.** Yerel PostgreSQL 17, tek yayıncı, tek bağlantı,
 önceden oluşturulmuş GET stream kayıtları ve aynı revizyonda bir tool listesi
@@ -547,15 +547,65 @@ okuma demek. Oturum, yetki ve lease kontrolleri devam ediyor. Diğer poddan
 gelen bildirimin görünmesi bir sonraki kontrole kalabilir. İşlem yanıtları
 ve devam ettirilen işlem akışları 250 ms aralığını korur.
 
-Kalan işleri değerlendirirken döngü sıklığı ile SQL sayısını ayrı tutalım.
-Abonelik dağıtıcısı boşta pod başına saniyede bir iş arar. Aktif aboneliklerin
-lease ve yetki kontrolleri buna eklenir. Sağlık kontrolü etkinse her turda
-pod başına kontrol edilen her uzak MCP upstream için bir upsert yapılır.
-REST ve composite bu taramaya girmez. Exporter saniyelik turda birikime göre
-500 adıma kadar ilerleyebilir ve dakikada bir istatistik okur. Bu yüzden
-sonraki ölçümde önce exporter birikimi ile eksik audit taramasını aynı günlük
-üzerinde çalıştırıp etkileşimi ölçelim. Ardından uzun ömürlü bağlantılarda
-oturum ve lease maliyetini ayrı sayalım.
+#### Audit ve bağlantı bakımının ölçümü
+
+Yerel PostgreSQL 17 üzerinde 100.000 tamamlanmış operasyon ve 200.000
+journal satırıyla alınan örnek EXPLAIN ANALYZE sonuçları aşağıda. Tampon
+erişimi aynı bloğun tekrar okunmasını da sayar. Süreler tek koşuya ait.
+
+| Sorgu | Önce | Sonra | Paylaşılan tampon isabeti |
+|---|---:|---:|---:|
+| Eksik audit, yeni yazılmış günlük | 19,99 ms | 20,48 ms | 10.418 → 10.366 |
+| Eksik audit, VACUUM sonrası | 14,97 ms | 16,90 ms | 5.904 → 1.411 |
+| Teslim edilmiş günlükte exporter kuyruk doldurma | 45,99 ms | 5,70 ms | 7.198 → 13.184 |
+
+Eksik audit sayımında süre kazancı gözlenmedi. Yeni yazılmış sayfalarda
+gruplama geçici dosyaya taştığı için eski anti-join korunuyor. PostgreSQL
+istatistiklerinde sayfaların en az %90’ı tüm işlemlere görünürse mevcut
+lifecycle indeksinde gruplama yapılıyor. Bu eşik bir maliyet tercihi.
+İstatistik eski olsa da iki yol aynı anlık görüntüden kesin sonuç verir.
+Her replica ölçümden sonra sorgu süresinin 30 katı kadar, en az 30 ve en
+fazla 120 saniye bekler. Beş saniyede bitmeyen örnek hata sayılır.
+Büyük günlükte maliyet hâlâ geçmişle artar. Kalıcı sayaç eklemedik.
+
+Exporter’ın boş turunda claim, fill ve tekrar claim yerine iki sorgu yeterli.
+Yeni fill daha çok kısa indeks erişimi yaptı, ancak geçmişin tamamını taramadı
+ve geçici dosya kullanmadı. İlerleme konumu süreç belleğindedir. Çok sık
+restart eski eksik makbuzların bulunmasını geciktirebilir. En eski teslim
+edilmemiş kaydın yaşını izle. Dakikalık istatistik bir defa hesaplanıp log ve
+metrik arasında paylaşılır. En eski kaydın kesin yaşı hâlâ pahalı olabilir.
+
+İki exporter aynı tüketici adına çalışırken retention ile 600 kaydı işledik.
+Onay bekleyen kayıtlar korundu. Teslimden sonra 599 kayıt silindi, kalan
+kayıt ancak legal hold kaldırılınca silindi. Eşit deneme zamanına sahip
+kayıtları UUID ile sıralamayı kaldırıp mevcut vade indeksini kullandık.
+604 claim için tampon isabeti 1.292.518’den 17.047’ye indi. Aynı yerel
+deneyde toplam süre 1,99 saniyeden 0,30 saniyeye indi. Son koşuda ölçüm
+aralığındaki üst düzey ifadeler yaklaşık 691 KB WAL üretti. Testte ağ
+hedefi yerine bellekte onay veren bir alıcı var. Uzak broker, disk baskısı,
+yüksek replica sayısı ve uzun kesinti sonrası toparlanma ayrıca ölçülmeli.
+
+Tekrar için pg_stat_statements etkin geçici PostgreSQL 17 üzerinde
+`VMCP_TEST_DATABASE_URL` tanımla ve core altında çalıştır.
+
+```sh
+VMCP_TEST_BACKGROUND_PLANS=1 go test -count=1 -v \
+  -run 'TestBackgroundSQLPlans|TestExportersAndRetentionShareJournal' ./internal/audit
+```
+
+| Bakım işi | Önce | Sonra |
+|---|---|---|
+| Boş GET akışında saniyelik temel SQL | Oturum, lease ve replay ayrı | Oturum ve lease birlikte, replay ayrı. 3 → 2 |
+| Aktif abonelik kontrolü | 2 sorgu/sn | 1 sorgu/sn |
+| Lease satırı yenileme | Yaklaşık 1 yazma/sn | Yaklaşık 1 yazma/5 sn. Kurulum sırasında saniyelik yenileme sürer |
+| Health sonuçları | Her uzak MCP upstream için bir yazma | En çok 64 sonuç tek ifadede. Kısmi grup 100 ms arayla veya tur sonunda yazılır |
+| Discovery | Boşta 2 claim/sn ve iş başına ayrı revizyon okuması | Boşta 1 claim/sn. En çok iki iş ve revizyon aynı ifadede |
+
+GET için sayı yalnızca standart PostgreSQL oturum deposu ve boş akış içindir.
+JWT, özel yetki kontrolleri, olay trafiği ve yeniden bağlanma ek maliyet
+getirebilir. Oturum ve lease sahipliği her saniye denetlenir. Süresi geçmiş
+lease yenilenmez. İşlem iptali ve çalışan tool heartbeat sıklığı değişmedi.
+Yeni migration, indeks veya tool çağrısı başına ek sorgu yok.
 
 Ölçüm için izole PostgreSQL üzerinde pg_stat_statements farklarını, sorgu
 planlarını ve mevcut OpenTelemetry sinyallerini kullan. İstemci çağrısı,

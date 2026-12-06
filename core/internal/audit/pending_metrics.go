@@ -27,10 +27,9 @@ func samplePendingMetrics(ctx context.Context, load func(context.Context) (Pendi
 }
 
 func (m *PendingMetrics) run(ctx context.Context, load func(context.Context) (PendingStatus, error)) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
 	for ctx.Err() == nil {
-		query, cancel := context.WithTimeout(ctx, time.Second)
+		started := time.Now()
+		query, cancel := context.WithTimeout(ctx, WriteTimeout)
 		sample, err := load(query)
 		cancel()
 		if err == nil {
@@ -42,10 +41,11 @@ func (m *PendingMetrics) run(ctx context.Context, load func(context.Context) (Pe
 			}
 			m.latest.Store(nil)
 		}
+		// Space expensive scans apart without caching a failed sample.
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(pendingDelay(time.Since(started))):
 		}
 	}
 }
@@ -72,4 +72,8 @@ func (a Counters) AppendTo(g map[string]float64) {
 	g["audit_payloads_omitted_total"] = float64(a.PayloadsOmitted)
 	g["audit_pending_bytes"] = float64(a.PendingBytes)
 	g["audit_relax_oldest_pending_seconds"] = float64(a.OldestPendingAgeSeconds)
+}
+
+func pendingDelay(cost time.Duration) time.Duration {
+	return min(2*time.Minute, max(30*time.Second, 30*cost))
 }

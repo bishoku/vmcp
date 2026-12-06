@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
@@ -29,6 +30,8 @@ type Publisher interface {
 // Exporter delivers at least once using fenced PostgreSQL receipts.
 // HTTP fields remain supported for existing callers; broker publishers use Publisher.
 type Exporter struct {
+	fillMu             sync.Mutex
+	scan               exportScan
 	Box                *secrets.Box
 	Publisher          Publisher
 	Pool               *pgxpool.Pool
@@ -91,14 +94,70 @@ func (e *Exporter) Register(ctx context.Context) error {
 	_, err := e.Pool.Exec(ctx, `INSERT INTO audit_export_state(consumer,include_payload) VALUES($1,COALESCE((SELECT (settings->'exportPayloads'->>$1)::boolean FROM audit_settings WHERE singleton),false)) ON CONFLICT(consumer) DO NOTHING`, e.Consumer)
 	return err
 }
-func (e *Exporter) Fill(ctx context.Context) error {
-	// Discover by absence, not a sequence high-water mark: transaction commits can
-	// arrive out of ID order. A late commit must never be permanently skipped.
-	_, err := e.Pool.Exec(ctx, `INSERT INTO audit_deliveries(consumer,event_id)
- SELECT $1,a.event_id FROM audit_events a WHERE a.tenant_id=(SELECT vmcp_tenant_id()) AND EXISTS(SELECT 1 FROM audit_export_state WHERE consumer=$1 AND active)
- AND NOT EXISTS(SELECT 1 FROM audit_deliveries d WHERE d.consumer=$1 AND d.event_id=a.event_id)
- ORDER BY a.id LIMIT 500 ON CONFLICT DO NOTHING`, e.Consumer)
-	return err
+
+// These positions only schedule work. Receipts remain authoritative. The
+// forward page starts near the tip after restart. A second, finite sweep
+// revisits older IDs even under continuous writes and out-of-order commits.
+type exportScan struct{ head, after, until int64 }
+
+// Probe receipt keys only inside bounded ID windows. LIMIT on the lateral
+// lookup prevents a hash anti-join over the consumer's entire delivery ledger.
+const missingReceipts = ` i LEFT JOIN LATERAL (
+ SELECT true AS found FROM audit_deliveries d WHERE d.consumer=$1 AND d.event_id=i.event_id LIMIT 1
+ ) receipt ON true WHERE receipt.found IS NULL ORDER BY i.id LIMIT 250`
+
+const fillSQL = `WITH bounds AS MATERIALIZED (
+ SELECT coalesce(max(id),0) AS tip FROM audit_events
+), frontier AS MATERIALIZED (
+ SELECT coalesce(nullif($2::bigint,0),tip) AS id FROM bounds
+), nearby AS MATERIALIZED (
+ (SELECT id,event_id FROM audit_events WHERE tenant_id=(SELECT vmcp_tenant_id())
+ AND id<=(SELECT id FROM frontier) ORDER BY id DESC LIMIT 250)
+ UNION ALL
+ (SELECT id,event_id FROM audit_events WHERE tenant_id=(SELECT vmcp_tenant_id())
+ AND id>(SELECT id FROM frontier) ORDER BY id LIMIT 250)
+), recent AS MATERIALIZED (
+ SELECT i.* FROM nearby` + missingReceipts + `
+), inspected AS MATERIALIZED (
+ SELECT id,event_id FROM audit_events WHERE tenant_id=(SELECT vmcp_tenant_id())
+ AND id>$3 AND id<=coalesce(nullif($4::bigint,0),(SELECT tip FROM bounds))
+ ORDER BY id LIMIT 4096
+), missing AS MATERIALIZED (
+ SELECT i.* FROM inspected` + missingReceipts + `
+), added AS (
+ INSERT INTO audit_deliveries(consumer,event_id)
+ SELECT $1,x.event_id FROM (SELECT event_id FROM recent UNION SELECT event_id FROM missing) x
+ WHERE EXISTS(SELECT FROM audit_export_state WHERE consumer=$1 AND active)
+ ON CONFLICT DO NOTHING RETURNING 1
+)
+SELECT CASE WHEN (SELECT count(*) FROM recent)=250 THEN (SELECT max(id) FROM recent)
+ ELSE coalesce((SELECT max(id) FROM nearby),$2) END,
+ CASE WHEN (SELECT count(*) FROM missing)=250 THEN (SELECT max(id) FROM missing)
+ WHEN (SELECT count(*) FROM inspected)=4096 THEN (SELECT max(id) FROM inspected) ELSE 0 END,
+ coalesce(nullif($4,0),tip),(SELECT count(*) FROM added) FROM bounds
+ WHERE EXISTS(SELECT FROM audit_export_state WHERE consumer=$1 AND active)`
+
+func (e *Exporter) Fill(ctx context.Context) error { _, err := e.fill(ctx); return err }
+
+func (e *Exporter) fill(ctx context.Context) (bool, error) {
+	e.fillMu.Lock()
+	defer e.fillMu.Unlock()
+	var next exportScan
+	var n int
+	err := e.Pool.QueryRow(ctx, fillSQL, e.Consumer, e.scan.head, e.scan.after, e.scan.until).Scan(&next.head, &next.after, &next.until, &n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		e.scan = exportScan{}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if next.after == 0 || next.after >= next.until {
+		next.after = 0
+		next.until = 0
+	}
+	e.scan = next
+	return n > 0, nil
 }
 
 type exportClaim struct {
@@ -120,12 +179,16 @@ const exportColumns = `id,ts,virtual_server,agent_key,client_ip,method,
   access_origin,step_detail`
 
 func (e *Exporter) claimOne(ctx context.Context, lease string) (*exportClaim, error) {
+	// Follow the existing (consumer,next_attempt) due index. UUID ordering
+	// forced work on the entire equal-time batch before locking one receipt.
+	// Check tenant eligibility per candidate and retain the lease fence.
 	claim := &exportClaim{}
 	err := e.Pool.QueryRow(ctx, `WITH candidate AS (
- SELECT d.consumer,d.event_id FROM audit_deliveries d JOIN audit_export_state s USING(consumer)
- JOIN audit_events eligible ON eligible.event_id=d.event_id AND eligible.tenant_id=(SELECT vmcp_tenant_id())
- WHERE d.consumer=$1 AND s.active AND d.next_attempt<=now() AND (d.state='pending' OR (d.state='leased' AND d.lease_until<now()))
- ORDER BY d.next_attempt,d.event_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED), claimed AS (
+ SELECT d.consumer,d.event_id FROM audit_deliveries d
+ WHERE d.consumer=$1 AND EXISTS(SELECT FROM audit_export_state WHERE consumer=$1 AND active)
+ AND (SELECT tenant_id FROM audit_events WHERE event_id=d.event_id)=(SELECT vmcp_tenant_id())
+ AND d.next_attempt<=now() AND (d.state='pending' OR (d.state='leased' AND d.lease_until<now()))
+ ORDER BY d.next_attempt LIMIT 1 FOR UPDATE OF d SKIP LOCKED), claimed AS (
  UPDATE audit_deliveries d SET state='leased',lease_token=$2,lease_until=now()+interval '30 seconds',attempts=attempts+1
  FROM candidate c WHERE d.consumer=c.consumer AND d.event_id=c.event_id RETURNING d.event_id,d.attempts,d.envelope)
  SELECT c.event_id::text,a.tenant_id,c.attempts,CASE WHEN a.step_detail IS NULL THEN to_jsonb(a)-'step_detail' ELSE to_jsonb(a) END,c.envelope,s.include_payload FROM claimed c JOIN (SELECT `+exportColumns+` FROM audit_events) a ON a.event_id=c.event_id JOIN audit_export_state s ON s.consumer=$1`, e.Consumer, lease).Scan(&claim.id, &claim.tenant, &claim.attempts, &claim.raw, &claim.saved, &claim.include)
@@ -139,7 +202,7 @@ func (e *Exporter) Step(ctx context.Context) (bool, error) {
 	lease := fmt.Sprintf("%x-%x-%x-%x-%x", token[:4], token[4:6], token[6:8], token[8:10], token[10:])
 	claim, err := e.claimOne(ctx, lease)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if fillErr := e.Fill(ctx); fillErr != nil {
+		if added, fillErr := e.fill(ctx); fillErr != nil || !added {
 			return false, fillErr
 		}
 		claim, err = e.claimOne(ctx, lease)

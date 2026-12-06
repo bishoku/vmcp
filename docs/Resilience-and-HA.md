@@ -51,7 +51,11 @@ and with a black-holed primary each new session may wait up to 10 seconds before
 
 ## Health checks
 
-Every `VMCP_HEALTH_INTERVAL` (default 30s) each node probes every enabled upstream and publishes the result.
+Every `VMCP_HEALTH_INTERVAL` (default 30s) each node probes enabled remote
+MCP upstreams with up to 16 concurrent probes. Local, REST and composite
+upstreams are excluded. Breaker feedback is immediate. Each node writes up
+to 64 results per statement and flushes partial groups every 100 ms or at
+the end of the round. Each upstream still has its own per-node health row.
 `GET /api/v1/upstreams` shows `health.state` (`healthy`, `degraded`, `unhealthy`, `unknown`) and per-node details
 (latency, breaker state, last error); the UI lists them in the upstream panel. Probes feed the breaker as well.
 

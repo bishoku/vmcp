@@ -188,7 +188,8 @@ func (h *Handler) runClaimedSubscription(parent context.Context, owner, sid, uri
 				return
 			case <-tick.C:
 				bounded, cancel := context.WithTimeout(ctx, time.Second)
-				tag, err := h.Delivery.Pool.Exec(bounded, `UPDATE mcp_resource_subscriptions SET lease_until=now()+interval '15 seconds' WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now() AND expires_at>now()`, sid, uri, owner)
+				// During the short handshake keep the original one-second renewal.
+				tag, err := h.Delivery.Pool.Exec(bounded, `UPDATE mcp_resource_subscriptions SET lease_until=now()+interval '15 seconds' WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now() AND expires_at>now() AND NOT failed`, sid, uri, owner)
 				cancel()
 				if err != nil || tag.RowsAffected() != 1 {
 					stop()
@@ -262,12 +263,12 @@ func (h *Handler) runClaimedSubscription(parent context.Context, owner, sid, uri
 		release(true)
 		return
 	}
-	if _, err := h.Delivery.Pool.Exec(ctx, `UPDATE mcp_resource_subscriptions SET ready=true WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now()`, sid, uri, owner); err != nil {
+	if tag, err := h.Delivery.Pool.Exec(ctx, `UPDATE mcp_resource_subscriptions SET ready=true WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now() AND expires_at>now() AND NOT failed`, sid, uri, owner); err != nil || tag.RowsAffected() != 1 {
 		release(false)
 		return
 	}
 	h.Delivery.NotifyLocal(sid)
-	// Handshake is complete; the main watch loop below now owns the 1s lease renewal.
+	// Handshake is complete; the watch loop now checks the lease every second.
 	stopHeartbeat()
 	outcome, reason = "ok", "active"
 	if h.Log != nil {
@@ -286,10 +287,13 @@ func (h *Handler) runClaimedSubscription(parent context.Context, owner, sid, uri
 			return
 		case <-tick.C:
 			bounded, cancel := context.WithTimeout(ctx, time.Second)
-			live, resolveErr := h.Sessions.Resolve(bounded, sid)
+			live, resolveErr := h.resolveLease(bounded, subscriptionLease, sid, uri, owner)
 			fresh, freshErr := h.Snap.AuthorizedSnapshot()
 			if resolveErr != nil || freshErr != nil {
 				outcome, reason = "error", "state_unavailable"
+				if errors.Is(resolveErr, errLeaseLost) {
+					reason = "lease_lost"
+				}
 				cancel()
 				release(false)
 				return
@@ -307,13 +311,7 @@ func (h *Handler) runClaimedSubscription(parent context.Context, owner, sid, uri
 				release(true)
 				return
 			}
-			tag, err := h.Delivery.Pool.Exec(bounded, `UPDATE mcp_resource_subscriptions SET lease_until=now()+interval '15 seconds' WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now() AND expires_at>now()`, sid, uri, owner)
 			cancel()
-			if err != nil || tag.RowsAffected() != 1 {
-				outcome, reason = "error", "lease_lost"
-				release(false)
-				return
-			}
 		}
 	}
 }

@@ -11,9 +11,15 @@ MCP calls; `streams_active` reports downstream SSE streams. Data-plane
 metrics include sessions, snapshot confirmation age/revision and last refresh
 latency, listener reconnects, aggregate breaker states, pool acquisition counts,
 cumulative wait time, audit failures/loss/queue and durable incomplete age.
-Each plane samples audit backlog on startup and every 30 seconds with a one-second query timeout. Prometheus scrapes and OTLP exports read the same snapshot. The two audit backlog gauges are absent until the first success and after a failed refresh. The separate HTTPS audit
-exporter logs delivery-state counts each minute; Prometheus export-lag/dead-letter
-metrics remain on the production roadmap. See [audit operations](AUDIT_OPERATIONS.md).
+Each plane samples the exact incomplete-operation count at startup. After
+each attempt it waits 30 times the query duration, bounded to 30–120 seconds.
+The query timeout is five seconds. Prometheus and OTLP read the same in-memory
+sample. A failed refresh removes both backlog gauges. Monitor the last successful
+sample timestamp and failure counter alongside backlog age.
+
+Exporters log receipt counts once a minute. Set `VMCP_AUDIT_EXPORT_METRICS_ADDR`
+on a private listener to expose receipt counts, oldest undelivered age and sample
+availability. See [audit operations](AUDIT_OPERATIONS.md).
 
 Import [the Grafana dashboard](../deploy/observability/dashboard.json) and load
 [Prometheus rules](../deploy/observability/alerts.yml). Change the stale-age alert

@@ -3,75 +3,101 @@ package controlplane
 import (
 	"context"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"sync"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
-	"github.com/bishoku/vmcp/core/internal/delivery"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // RunDiscovery reconciles queued list changes and polls enabled catalogs as a fallback.
 // Each control-plane instance has two workers; SQL leases prevent duplicate ownership.
 func (s *Server) RunDiscovery(ctx context.Context) {
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer lifecycle.Guard(ctx, "discovery worker")
-			defer wg.Done()
-			s.discoveryWorker(ctx)
-		}()
-	}
 	defer wg.Wait()
-	tick := time.NewTicker(30 * time.Second)
+	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	enqueue := time.NewTicker(30 * time.Second)
+	defer enqueue.Stop()
+	slots := make(chan struct{}, 2)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-enqueue.C:
 			bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 			_ = s.enqueueDiscovery(bounded)
 			cancel()
-		}
-	}
-}
-func (s *Server) discoveryWorker(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
 		case <-tick.C:
-			s.discoverOne(ctx)
+			for _, job := range s.claimDiscovery(ctx, cap(slots)-len(slots)) {
+				slots <- struct{}{}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-slots }()
+					defer lifecycle.Guard(ctx, "discovery worker")
+					s.runDiscovery(ctx, job)
+				}()
+			}
 		}
 	}
 }
-func (s *Server) discoverOne(parent context.Context) {
+
+type discoveryJob struct {
+	owner, id, slug string
+	requested       time.Time
+	revision        int64
+}
+
+// Claim only as many leases as can start immediately. Read the revision in
+// the same snapshot as the slug. The commit still checks the revision.
+func (s *Server) claimDiscovery(parent context.Context, limit int) []discoveryJob {
+	if limit <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	defer cancel()
+	rows, err := s.Store.Pool.Query(ctx, `WITH due AS (
+ SELECT upstream_id FROM mcp_discovery_requests
+ WHERE lease_until IS NULL OR lease_until<now()
+ ORDER BY requested_at,upstream_id LIMIT $1 FOR UPDATE SKIP LOCKED)
+ UPDATE mcp_discovery_requests q SET lease_owner=gen_random_uuid(),lease_until=now()+interval '90 seconds'
+ FROM due JOIN upstreams u ON u.id=due.upstream_id
+ WHERE q.upstream_id=due.upstream_id
+ RETURNING q.lease_owner::text,q.upstream_id::text,u.slug,q.requested_at,(SELECT revision FROM config_revision)`, limit)
+	if err != nil {
+		return nil
+	}
+	jobs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (discoveryJob, error) {
+		var j discoveryJob
+		err := r.Scan(&j.owner, &j.id, &j.slug, &j.requested, &j.revision)
+		return j, err
+	})
+	if err != nil {
+		return nil
+	}
+	return jobs
+}
+
+func (s *Server) discoverOne(ctx context.Context) {
+	for _, job := range s.claimDiscovery(ctx, 1) {
+		s.runDiscovery(ctx, job)
+	}
+}
+
+func (s *Server) runDiscovery(parent context.Context, job discoveryJob) {
 	ctx, cancel := context.WithTimeout(parent, 65*time.Second)
 	defer cancel()
-	owner := delivery.UUID()
-	var id, slug string
-	var requested time.Time
-	err := s.Store.Pool.QueryRow(ctx, `UPDATE mcp_discovery_requests q SET lease_owner=$1,lease_until=now()+interval '90 seconds' FROM upstreams u WHERE q.upstream_id=u.id AND q.upstream_id=(SELECT upstream_id FROM mcp_discovery_requests WHERE lease_until IS NULL OR lease_until<now() ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING q.upstream_id::text,u.slug,q.requested_at`, owner).Scan(&id, &slug, &requested)
-	if errors.Is(err, pgx.ErrNoRows) || err != nil {
-		return
-	}
+	owner, id, slug, requested, revision := job.owner, job.id, job.slug, job.requested, job.revision
 	ctx, span := otel.Tracer("vmcp/control").Start(ctx, "upstream catalog discovery")
 	defer span.End()
-	revision, err := store.Revision(ctx, s.Store.Pool)
-	if err != nil {
-		return
-	}
 	conn, connErr := s.Store.Reader().UpstreamConnInfo(ctx, slug)
-	if connErr == nil && (conn.Kind == "rest" || conn.Kind == "local") {
-		_, _ = s.Store.Pool.Exec(ctx, `DELETE FROM mcp_discovery_requests WHERE upstream_id=$1::uuid`, id)
+	if connErr == nil && (conn.Kind == "rest" || conn.Kind == "local" || conn.Kind == "composite_rest") {
+		_, _ = s.Store.Pool.Exec(ctx, `DELETE FROM mcp_discovery_requests WHERE upstream_id=$1::uuid AND lease_owner=$2`, id, owner)
 		return
 	}
 	// Routine network probes are operational work, not audit lifecycles.
@@ -82,7 +108,7 @@ func (s *Server) discoverOne(parent context.Context) {
 		s.Metrics.Background("discovery", outcome)
 	}()
 	var changes store.DiscoveryChanges
-	err = connErr
+	err := connErr
 	if err == nil {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 55*time.Second)
 		result, probeErr := probeAny(probeCtx, append([]string{conn.URL}, conn.FallbackURLs...), conn.Transport, conn.Headers, conn.TLS, conn.OAuth)
@@ -112,7 +138,10 @@ func (s *Server) discoverOne(parent context.Context) {
 		}
 	}
 	if err == nil {
-		_, _ = s.Store.Pool.Exec(completion, `DELETE FROM mcp_discovery_requests WHERE upstream_id=$1 AND lease_owner=$2 AND requested_at=$3`, id, owner, requested)
+		tag, deleteErr := s.Store.Pool.Exec(completion, `DELETE FROM mcp_discovery_requests WHERE upstream_id=$1 AND lease_owner=$2 AND requested_at=$3`, id, owner, requested)
+		if deleteErr == nil && tag.RowsAffected() == 1 {
+			return
+		}
 		// A notification arriving during discovery must get a fresh reconciliation.
 		_, _ = s.Store.Pool.Exec(completion, `UPDATE mcp_discovery_requests SET lease_owner=NULL,lease_until=NULL WHERE upstream_id=$1 AND lease_owner=$2`, id, owner)
 	} else {

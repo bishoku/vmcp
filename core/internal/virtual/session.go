@@ -358,6 +358,10 @@ func (m *Manager) Resolve(ctx context.Context, id string) (*Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rec, ok, err := m.Store.Load(ctx, id)
+	return m.resolveRecord(id, rec, ok, err)
+}
+
+func (m *Manager) resolveRecord(id string, rec Record, ok bool, err error) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}

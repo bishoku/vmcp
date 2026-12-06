@@ -35,6 +35,20 @@ protect events without a delivered receipt. Deactivating a consumer explicitly
 waives that protection and must be an approved evidence-operator action.
 Do not change a consumer's destination without managing its receipt history.
 
+When no receipt is due, the exporter checks two bounded ranges in one
+statement. It looks around the current delivery position for new and recently
+committed events. It also inspects up to 4,096 older journal entries per pass,
+with a fixed upper ID for each sweep. Each range contributes up to 250 missing
+receipts. A new sweep revisits lower IDs even while writes continue. The worker
+skips a second claim when it inserted nothing.
+
+Scan positions live in the exporter process. A restart begins near the newest
+events and restarts the historical sweep from the oldest retained ID. Frequent
+restarts or a large backlog can delay older deliveries. Keep workers running
+long enough to complete a sweep. Monitor oldest undelivered age, which includes
+events without receipts. Receipt counts alone omit those events. Consumers
+must tolerate out-of-order delivery, including ties on retry time.
+
 Claims expire after 30 seconds; fenced completions prevent stale workers from
 marking another worker's lease complete. Retry backoff grows from 2 seconds to
 one hour. After 20 failed attempts an event enters `dead`. A dead receipt can
@@ -69,6 +83,10 @@ For an existing restricted PostgreSQL 17 cleanup login, grant `MAINTAIN` on
 `audit_legal_holds` as in [the role script](../deploy/postgres/audit-roles.sql).
 The built-in worker uses the control-plane login. Verify its lock permission
 as well. The retention role does not need permission to edit holds.
+
+At the start of a sweep, an indexed expiry check lets an empty queue skip
+the cleanup transaction and hold lock. When candidates exist, cleanup rechecks
+eligibility under the lock. This costs one extra read per nonempty sweep.
 
 Pages have a five-second deadline. The worker waits 50 ms between busy pages.
 It revisits the oldest entries after each sweep, including previously skipped

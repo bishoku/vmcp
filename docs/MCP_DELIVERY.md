@@ -55,7 +55,12 @@ Payloads use the configured AES-GCM box; use the [keyring and rotation procedure
 when changing encryption keys. Event payloads do not appear in audit metadata.
 
 Reconnects reauthenticate; live streams check identity, snapshot freshness and
-authoritative session state each second. Session termination closes a healthy
+authoritative session state each second. With the shared PostgreSQL store,
+the same statement checks stream ownership and extends a live 15-second lease
+when at most 10 seconds remain. An expired lease requires a new claim.
+Operation cancellation polling and execution heartbeats retain their existing
+cadence. The session reaper deletes up to 200 idle or terminated sessions per
+commit and rechecks concurrent touches when acquiring the row lock. Session termination closes a healthy
 stream within about one second plus query scheduling. Key/policy revocation
 also depends on the existing snapshot freshness bound (30 seconds).
 Progress and client responses pass through PII masking; durable metadata audit
@@ -66,8 +71,11 @@ see [Client features](MCP_CLIENT_FEATURES.md).
 ## Discovery and shutdown
 
 Tool-list notifications seen on active physical POST/legacy SSE connections
-enqueue reconciliation. Two control-plane workers use shared SQL leases and
-audited discovery; enabled catalogs also refresh on a 30-second polling cycle.
+enqueue reconciliation. Each control-plane replica checks for work once a
+second when it has capacity. A single statement leases up to two jobs and
+reads their configuration revision. Publication rechecks the revision. A
+notification arriving during discovery remains queued for another pass.
+Enabled catalogs also refresh on a 30-second polling cycle.
 The gateway does not open idle upstream GET streams, so unsolicited physical
 changes while idle rely on polling. This latency must not be described as
 instant upstream push synchronization.

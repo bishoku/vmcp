@@ -80,8 +80,10 @@ Last-Event-ID and session ownership rules from the delivery contract apply. A hi
 before the client opens GET. PostgreSQL fencing rejects superseded workers.
 
 Limits are 32 subscriptions cluster-wide and 16 per session. Each replica runs
-32 bounded workers. Physical leases last 15 seconds and renew every second,
-including during handshake. Workers rotate after 65 seconds; interrupted streams
+up to 32 workers. Physical leases last 15 seconds. During the handshake the
+worker renews every second. Once active, it checks session and ownership in
+one PostgreSQL statement every second and extends the lease when at most
+10 seconds remain. Workers rotate after 65 seconds; interrupted streams
 are reconnected. A crashed replica is replaced after lease expiry; update hints
 may be missed during physical reconnect, so clients should refresh subscribed
 resources after reconnect. Hints are not an exactly-once change feed. Replay is
@@ -97,8 +99,9 @@ every client GET/reply still revalidates its current JWT. Arbitrary provider JWT
 early revocation is not supplied by catalog support.
 
 Catalog changes observed during active calls enqueue control-plane discovery;
-the existing 30-second catalog polling fallback covers idle upstreams. Revision
-changes generate deduplicated resource/prompt list notifications on GET streams.
+the existing 30-second catalog polling fallback covers idle upstreams. Changes to visible lists trigger
+[refresh hints](MCP_DELIVERY.md#discovery-and-shutdown) on GET streams.
+Replicas can send duplicate hints as their catalogs converge.
 Review [client permissions](MCP_CLIENT_FEATURES.md) and
 [privacy and identity controls](SECURITY_OPERATIONS.md) alongside catalog settings.
 Catalog support alone does not establish production readiness.
