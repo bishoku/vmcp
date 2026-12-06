@@ -304,6 +304,16 @@ func (s *Syncer) refresh(ctx context.Context) {
 		s.confirm(ctx, &state{readiness: generation, snapshot: cur.snapshot, confirmedAt: started, observedRevision: rev})
 		return
 	}
+	// Local readiness can only narrow or restore already authorized plans.
+	// Keep the authoritative revision read above, its start time and expiry fence.
+	if cur != nil && cur.snapshot.Revision == rev {
+		if next := cur.snapshot.WithReadiness(s.CompositeReady); next != nil {
+			if s.confirm(ctx, &state{readiness: generation, snapshot: next, confirmedAt: started, observedRevision: rev}) && s.OnChange != nil {
+				s.OnChange(next)
+			}
+			return
+		}
+	}
 	if cur != nil && rev < cur.snapshot.Revision {
 		fail(rev, errors.New("configuration revision moved backwards"))
 		return

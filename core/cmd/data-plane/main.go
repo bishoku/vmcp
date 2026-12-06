@@ -111,10 +111,12 @@ func run(sdk *telemetry.SDK) error {
 	sessions := virtual.NewManager()
 	defer sessions.Close()
 	sessions.Store = virtual.PGSessionStore{Pool: pool}
+	deliveryStore := &delivery.Store{Pool: pool, Box: box}
 	syncer := &snapshot.Syncer{Pool: pool, Box: box, Log: log, MaxAuthorizationAge: maxStale, ListenerURL: config.Env("VMCP_DB_LISTENER_URL", ""),
 		OnChange: func(snap *config.Snapshot) {
 			auditor.SetSettings(snap.Audit)
 			sessions.Reconcile(snap)
+			deliveryStore.ObserveCatalog(snap)
 			var configs []oauthtoken.Config
 			for _, up := range snap.Upstreams {
 				if up.OAuth != nil {
@@ -245,10 +247,10 @@ func run(sdk *telemetry.SDK) error {
 		}
 		log.Info("accepting access tokens from an identity provider", "issuer", issuer)
 	}
-	deliveryStore := &delivery.Store{Pool: pool, Box: box}
+
 	go func() {
 		defer lifecycle.Guard(ctx, "delivery maintenance")
-		deliveryStore.Run(ctx, func() int64 { return syncer.Status().Revision })
+		deliveryStore.Run(ctx)
 	}()
 	if config.Env("VMCP_APPROVAL_URL", "") != "" {
 		return fmt.Errorf("VMCP_APPROVAL_URL was removed; configure invocation-security policies")

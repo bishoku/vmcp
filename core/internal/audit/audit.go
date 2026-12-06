@@ -216,7 +216,7 @@ func (w *Writer) run(ctx context.Context) {
 	markedPermanent := false
 	write := w.write
 	if write == nil {
-		write = func(ctx context.Context, evs []Event) error { return insert(ctx, w.pool, evs) }
+		write = func(ctx context.Context, evs []Event) error { return InsertBatch(ctx, w.pool, evs) }
 	}
 	flush := func(fctx context.Context) error {
 		if len(batch) == 0 {
@@ -362,8 +362,9 @@ func nullable(s string) any {
 	return s
 }
 
-// The journal trigger enables synchronous commit. Keep the caller's revision
+// InsertBatch appends the batch in one statement. The journal trigger enables
+// synchronous commit. Keep the caller's revision
 // (including zero), as in the original per-event Insert path.
-func insert(ctx context.Context, q Sink, evs []Event) error {
+func InsertBatch(ctx context.Context, q Sink, evs []Event) error {
 	return appendJournal(ctx, q, evs, false)
 }

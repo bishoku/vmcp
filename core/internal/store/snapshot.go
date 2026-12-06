@@ -315,7 +315,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 		FROM virtual_server_tools vt
 		JOIN upstream_tools ut ON ut.upstream_id = vt.upstream_id AND ut.name = vt.tool_name
 		LEFT JOIN tool_grants g ON g.virtual_server_id=vt.virtual_server_id AND g.upstream_id=vt.upstream_id AND g.tool_name=vt.tool_name
-		ORDER BY vt.virtual_server_id, vt.position, vt.tool_name`)
+		ORDER BY vt.virtual_server_id, vt.position, vt.tool_name, vt.upstream_id`)
 	if err != nil {
 		return nil, fmt.Errorf("load virtual tools: %w", err)
 	}
@@ -364,7 +364,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 			key := composite.ToolKey{Parent: upID, Name: name}
 			snap.Publications.ByTool[key] = append(snap.Publications.ByTool[key], composite.PublicationKey{Server: vsID, Exposed: tool.Name})
 			if allowed {
-				reason = plans.publish(snap, vs, key, &tool, masking[vsID], grantVersion, prior, ready)
+				reason = plans.stage(snap, vs, key, &tool, masking[vsID], grantVersion, prior)
 				allowed = reason == ""
 			}
 		}
@@ -388,8 +388,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	}
 
 	for slug, vs := range snap.VirtualServers {
-		vs = ownership.filterCatalog(vs)
-		snap.VirtualServers[slug] = vs.WithToolIndex().WithGuidance(snap.Upstreams).WithPreparedMetadata()
+		snap.VirtualServers[slug] = ownership.filterCatalog(vs)
 	}
 	if err := loadAgentKeys(ctx, tx, snap, idToSlug); err != nil {
 		return nil, err
@@ -406,7 +405,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	if err != nil {
 		return nil, err
 	}
-	return snap, nil
+	return snap.PrepareCatalogs(ready), nil
 }
 
 func loadBindings(ctx context.Context, tx pgx.Tx, snap *config.Snapshot, vsSlugs map[string]string) error {

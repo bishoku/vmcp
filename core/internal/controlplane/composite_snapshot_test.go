@@ -70,7 +70,16 @@ func TestCompositeSnapshotPublication(t *testing.T) {
 		t.Fatalf("missing prepared plan, blocked %v invalid %v", server.Blocked, pending.Publications.Invalid)
 	}
 	ack := func(ticket composite.Ticket) bool { return ticket == p.Ticket }
+	reads := trace.reads.Load()
+	projected := pending.WithReadiness(ack)
+	withdrawn := projected.WithReadiness(nil)
+	if trace.reads.Load() != reads || len(projected.Publications.Active) != 1 || len(withdrawn.Publications.Active) != 0 || len(withdrawn.CompositeSources) != 0 || len(withdrawn.VirtualServers["vs"].Tools) != 0 || len(pending.VirtualServers["vs"].Tools) != 0 {
+		t.Fatal("local readiness mutated or retained a publication")
+	}
 	one := load(ack, 1)
+	if projected.VirtualServers["vs"].ListVersion("tool") != one.VirtualServers["vs"].ListVersion("tool") || withdrawn.VirtualServers["vs"].ListVersion("tool") != server.ListVersion("tool") {
+		t.Fatal("local readiness differs from full snapshot")
+	}
 	listed, err := one.VirtualServers["vs"].ListedTools(0, 1)
 	if err != nil || listed[0].Name != "customer" || len(listed[0].OutputSchema) == 0 {
 		t.Fatal("prepared discovery", err)

@@ -23,7 +23,8 @@ func (s *Store) ResourceUpdated(ctx context.Context, session, uri, owner string)
 		return err
 	}
 	var stream string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM mcp_streams WHERE session_id=$1 AND operation_id IS NULL AND NOT closed AND expires_at>now() FOR UPDATE`, session).Scan(&stream); err != nil {
+	var initial bool
+	if err := tx.QueryRow(ctx, `SELECT id::text,last_revision=0 FROM mcp_streams WHERE session_id=$1 AND operation_id IS NULL AND NOT closed AND expires_at>now() FOR UPDATE`, session).Scan(&stream, &initial); err != nil {
 		return err
 	}
 	var count int
@@ -49,6 +50,9 @@ func (s *Store) ResourceUpdated(ctx context.Context, session, uri, owner string)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if initial {
+		s.catalog.opened(stream)
 	}
 	s.NotifyLocal(session)
 	return nil

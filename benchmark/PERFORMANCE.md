@@ -75,7 +75,8 @@ changes; arguments/results continue to be masked per call. Exact catalog routing
 keeps the first configured match; compiled URI templates retain configuration
 order. Tool errors remain scoped to their page. Catalog metadata errors remain
 whole-kind errors before pagination. Empty lists, extension metadata, exposed
-names, capability flags and revision-bound cursors retain their original behavior.
+names and capability flags retain their original behavior. V3 also binds list
+cursors to the server and ordered visible metadata.
 Unprepared fixtures retain a fallback path for differential tests and benchmarks.
 
 ## Initial local results

@@ -1,25 +1,50 @@
 package virtual
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"net/http"
+	"time"
+
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/bishoku/vmcp/core/internal/upstream"
-	"net/http"
-	"strconv"
-	"strings"
-	"time"
 )
 
 func catalogRoute(vs config.VirtualServer, kind, exposed string, expand bool) (config.VirtualCatalogObject, string, bool) {
 	return vs.CatalogRoute(kind, exposed, expand)
 }
+
+const listPageSize = 200
+
+// Fixed-width cursors bind the offset to the revision and exact server/list.
+func listCursor(v config.VirtualServer, kind string, rev int64, end int) string {
+	digest := v.ListVersion(kind)
+	b := binary.BigEndian.AppendUint64(digest[:], uint64(rev))
+	return base64.RawURLEncoding.EncodeToString(binary.BigEndian.AppendUint64(b, uint64(end)))
+}
+func listOffset(cursor string, v config.VirtualServer, kind string, rev int64, size int) (int, bool) {
+	if cursor == "" {
+		return 0, true
+	}
+	if len(cursor) != 64 {
+		return 0, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || len(b) != 48 {
+		return 0, false
+	}
+	n := binary.BigEndian.Uint64(b[40:])
+	digest := v.ListVersion(kind)
+	return int(n), n > 0 && n < uint64(size) && n%listPageSize == 0 && binary.BigEndian.Uint64(b[32:]) == uint64(rev) && bytes.Equal(b[:32], digest[:])
+}
+
 func (h *Handler) listCatalog(w http.ResponseWriter, msg *mcp.Message, vs config.VirtualServer, revision int64, kind, field string) {
 	if (kind == "prompt" && vs.CatalogCapabilities().Prompts == nil) || (kind != "prompt" && vs.CatalogCapabilities().Resources == nil) {
 		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeMethodNotFound, "catalog capability unavailable"))
@@ -32,33 +57,20 @@ func (h *Handler) listCatalog(w http.ResponseWriter, msg *mcp.Message, vs config
 		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid pagination"))
 		return
 	}
-	offset := 0
-	if p.Cursor != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(p.Cursor)
-		parts := strings.Split(string(raw), ":")
-		if err != nil || len(parts) != 3 || parts[0] != kind || parts[1] != strconv.FormatInt(revision, 10) {
-			writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid or stale cursor"))
-			return
-		}
-		offset, err = strconv.Atoi(parts[2])
-		if err != nil || offset < 0 {
-			writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid cursor"))
-			return
-		}
-	}
 	objects, err := vs.ListedCatalog(kind)
 	if err != nil {
 		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "catalog metadata cannot be inspected"))
 		return
 	}
-	if offset > len(objects) {
-		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid cursor"))
+	offset, ok := listOffset(p.Cursor, vs, kind, revision, len(objects))
+	if !ok {
+		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid or stale cursor"))
 		return
 	}
-	end := min(offset+200, len(objects))
+	end := min(offset+listPageSize, len(objects))
 	result := map[string]any{field: objects[offset:end]}
 	if end < len(objects) {
-		result["nextCursor"] = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%s:%d:%d", kind, revision, end)))
+		result["nextCursor"] = listCursor(vs, kind, revision, end)
 	}
 	h.reply(w, msg.ID, result)
 }
@@ -68,25 +80,12 @@ func (h *Handler) listTools(w http.ResponseWriter, msg *mcp.Message, vs config.V
 		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid pagination"))
 		return
 	}
-	offset := 0
-	if p.Cursor != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(p.Cursor)
-		parts := strings.Split(string(raw), ":")
-		if err != nil || len(parts) != 3 || parts[0] != "tool" || parts[1] != strconv.FormatInt(revision, 10) {
-			writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid or stale cursor"))
-			return
-		}
-		offset, err = strconv.Atoi(parts[2])
-		if err != nil || offset < 0 {
-			writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid cursor"))
-			return
-		}
-	}
-	if offset > len(vs.Tools) {
-		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid cursor"))
+	offset, ok := listOffset(p.Cursor, vs, "tool", revision, len(vs.Tools))
+	if !ok {
+		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid or stale cursor"))
 		return
 	}
-	end := min(offset+200, len(vs.Tools))
+	end := min(offset+listPageSize, len(vs.Tools))
 	tools, err := vs.ListedTools(offset, end)
 	if err != nil {
 		writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInternalError, "tool metadata cannot be inspected"))
@@ -94,7 +93,7 @@ func (h *Handler) listTools(w http.ResponseWriter, msg *mcp.Message, vs config.V
 	}
 	res := mcp.ListToolsResult{Tools: tools}
 	if end < len(vs.Tools) {
-		res.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("tool:%d:%d", revision, end)))
+		res.NextCursor = listCursor(vs, "tool", revision, end)
 	}
 	h.reply(w, msg.ID, res)
 }

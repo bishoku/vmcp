@@ -198,7 +198,7 @@ func (p *candidate) bindingDigest() ([32]byte, error) {
 
 // Called only after ordinary virtual-server policy and owner approval checks.
 // The manifest supplies both schemas, even if a cached catalog entry is stale.
-func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k composite.ToolKey, tool *mcp.Tool, masking [32]byte, grantVersion int64, previous composite.Catalog, ready func(composite.Ticket) bool) string {
+func (plans candidates) stage(s *config.Snapshot, vs config.VirtualServer, k composite.ToolKey, tool *mcp.Tool, masking [32]byte, grantVersion int64, previous composite.Catalog) string {
 	c := &s.Publications
 	if reason := c.Invalid[k]; reason != "" {
 		return reason
@@ -214,12 +214,7 @@ func (plans candidates) publish(s *config.Snapshot, vs config.VirtualServer, k c
 	plan.Masking = masking
 	plan.GrantVersion = grantVersion
 	plan.Continue(previous)
-	if ready == nil || !ready(plan.Ticket) {
-		c.Pending[plan.PublicationKey] = plan
-		return "composite runtime not ready"
-	}
-	c.Active[plan.PublicationKey] = plan
-	s.CompositeSources[k.Parent] = composite.Source{OwnerTeam: s.Upstreams[k.Parent].AuditDomain.OwnerTeamID, Digest: plan.Digest, Revision: plan.ParentVersion}
+	c.Pending[plan.PublicationKey] = plan
 	*tool = mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: p.tool.InputSchema, OutputSchema: p.tool.OutputSchema}
 	return ""
 }

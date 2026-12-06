@@ -1,13 +1,14 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/toolschema"
 	"regexp"
 	"strings"
 
 	"github.com/bishoku/vmcp/core/internal/mcp"
+	"github.com/bishoku/vmcp/core/internal/toolschema"
 	"github.com/yosida95/uritemplate/v3"
 )
 
@@ -18,6 +19,7 @@ type compiledTemplate struct {
 	re     *regexp.Regexp
 }
 type preparedCatalog struct {
+	versions     map[string][32]byte
 	capabilities mcp.ServerCapabilities
 	index        map[catalogKey]int
 	templates    []compiledTemplate
@@ -57,6 +59,31 @@ func (v VirtualServer) WithPreparedMetadata() VirtualServer {
 		p.inputSchemas[t.Tool.Name] = toolschema.Compile(t.Tool.InputSchema)
 	}
 	p.capabilities = v.CatalogCapabilities()
+	// Hash the ordered, masked wire representation once, including failed slots.
+	// Encoding one entry at a time preserves page-local metadata errors.
+	p.versions = make(map[string][32]byte, 4)
+	for _, kind := range []string{"tool", "resource", "template", "prompt"} {
+		h := sha256.New()
+		enc := json.NewEncoder(h)
+		_ = enc.Encode([]string{v.AuditDomain.ResourceID, v.Slug, kind})
+		if kind == "tool" {
+			for i, t := range p.tools {
+				if p.toolErrors[i] != nil || enc.Encode(t) != nil {
+					h.Write([]byte("!\n"))
+				}
+			}
+		} else {
+			if p.errors[kind] != nil {
+				h.Write([]byte("!\n"))
+			}
+			for _, o := range p.lists[kind] {
+				if enc.Encode(o) != nil {
+					h.Write([]byte("!\n"))
+				}
+			}
+		}
+		p.versions[kind] = [32]byte(h.Sum(nil))
+	}
 	v.prepared = p
 	return v
 }
@@ -201,4 +228,13 @@ func (v VirtualServer) ValidateArguments(tool mcp.Tool, raw json.RawMessage) err
 		return v.prepared.inputSchemas[tool.Name].Validate(raw)
 	}
 	return toolschema.Compile(tool.InputSchema).Validate(raw)
+}
+
+// ListVersion identifies a server's visible list even when two replicas serve
+// different composite readiness at the same configuration revision.
+func (v VirtualServer) ListVersion(kind string) [32]byte {
+	if v.prepared == nil {
+		v = v.WithPreparedMetadata()
+	}
+	return v.prepared.versions[kind]
 }

@@ -147,7 +147,7 @@ func TestRelaxSingleStatementAndReplayIsolation(t *testing.T) {
 		events = append(events, r.event)
 	}
 	for i := 1; i <= 2; i++ {
-		if err := insert(t.Context(), q, events); err != nil || q.calls != i {
+		if err := InsertBatch(t.Context(), q, events); err != nil || q.calls != i {
 			t.Fatalf("flush %d: calls=%d err=%v", i, q.calls, err)
 		}
 	}

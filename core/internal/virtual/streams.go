@@ -282,8 +282,9 @@ func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 	}
 	var stream string
 	var seq int64
+	var operation bool
 	if event := r.Header.Get("Last-Event-ID"); event != "" {
-		stream, seq, err = h.Delivery.Resume(r.Context(), sess.id, event)
+		stream, seq, operation, err = h.Delivery.Resume(r.Context(), sess.id, event)
 	} else {
 		stream, err = h.Delivery.GetStream(r.Context(), sess.id)
 	}
@@ -291,9 +292,9 @@ func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown or expired replay cursor", 400)
 		return
 	}
-	h.serveStream(w, r, sess, stream, seq, false)
+	h.serveStream(w, r, sess, stream, seq, operation)
 }
-func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream string, seq int64, post bool) {
+func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream string, seq int64, operation bool) {
 	owner := delivery.UUID()
 	if err := h.Delivery.Claim(r.Context(), sess.id, stream, owner); err != nil {
 		http.Error(w, "stream already owned or unavailable", 409)
@@ -313,19 +314,19 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 		return
 	}
 	duration := 65 * time.Second
-	if post {
+	if r.Method == http.MethodPost {
 		duration = 75 * time.Second
 	}
 	timeout := time.NewTimer(duration)
 	defer timeout.Stop()
 	wake, unsubscribe := h.Delivery.Subscribe(sess.id)
 	defer unsubscribe()
-	tick := time.NewTicker(250 * time.Millisecond)
-	defer tick.Stop()
+	poll := time.NewTimer(time.Second)
+	defer poll.Stop()
 	// The caller just authenticated, resolved the session, and claimed the stream.
 	checked := time.Now()
 	for {
-		if time.Since(checked) > time.Second {
+		if time.Since(checked) >= time.Second {
 			// Reauthenticate reconnects and active streams. Never write auth errors into SSE.
 			checkCtx, checkCancel := context.WithTimeout(r.Context(), time.Second)
 			checkRequest := r.WithContext(checkCtx)
@@ -372,12 +373,22 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Sess
 				return
 			}
 		}
+		// Idle notification streams poll at the existing authorization deadline.
+		// Keep fast polling for operation replies, including resumed POST streams.
+		wait := time.Until(checked.Add(time.Second))
+		if operation {
+			wait = 250 * time.Millisecond
+		}
+		if len(events) == delivery.EventPageSize {
+			wait = 0
+		}
+		poll.Reset(wait)
 		select {
 		case <-r.Context().Done():
 			return
 		case <-timeout.C:
 			return
-		case <-tick.C:
+		case <-poll.C:
 		case <-wake:
 		}
 	}

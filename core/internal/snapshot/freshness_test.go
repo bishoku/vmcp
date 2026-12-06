@@ -215,3 +215,44 @@ func TestCompositeRenewalUsesExistingRevisionRead(t *testing.T) {
 		t.Fatal(reads, lost)
 	}
 }
+
+func TestLocalReadinessRequiresConfirmedRevision(t *testing.T) {
+	now := time.Now()
+	rev := int64(7)
+	var failure error
+	reads, loads, changes := 0, 0, 0
+	key := composite.PublicationKey{Exposed: "public"}
+	ticket := composite.Ticket{PublicationKey: key, ToolKey: composite.ToolKey{Parent: "up", Name: "private"}}
+	base := &config.Snapshot{Revision: rev, Upstreams: map[string]config.Upstream{"up": {Kind: "composite_rest"}},
+		VirtualServers: map[string]config.VirtualServer{"v": {Tools: []config.VirtualTool{{UpstreamID: "up", UpstreamName: "private"}}}},
+		Publications:   composite.Catalog{Pending: map[composite.PublicationKey]composite.Plan{key: {Ticket: ticket}}}}
+	base.VirtualServers["v"].Tools[0].Tool.Name = "public"
+	initial := base.PrepareCatalogs(nil)
+	s := &Syncer{Log: slog.Default(), now: func() time.Time { return now },
+		revision: func(context.Context) (int64, error) { reads++; return rev, failure },
+		load: func(context.Context) (*config.Snapshot, error) {
+			loads++
+			return nil, errors.New("new revision unavailable")
+		},
+		CompositeReady: func(got composite.Ticket) bool { return got == ticket },
+		OnChange:       func(*config.Snapshot) { changes++ }}
+	s.current.Store(&state{snapshot: initial, observedRevision: rev, confirmedAt: now})
+	s.CompositeReadinessChanged()
+	now = now.Add(time.Second)
+	failure = errors.New("offline")
+	s.refresh(t.Context())
+	if s.Snapshot() != initial || s.current.Load().confirmedAt.Equal(now) || changes != 0 {
+		t.Fatal("unconfirmed readiness published")
+	}
+	failure = nil
+	s.refresh(t.Context())
+	if reads != 2 || loads != 0 || changes != 1 || len(s.Snapshot().Publications.Active) != 1 || len(initial.Publications.Active) != 0 {
+		t.Fatal("expected one immutable local publication after confirmation")
+	}
+	rev++
+	s.CompositeReadinessChanged()
+	s.refresh(t.Context())
+	if loads != 1 || changes != 1 || s.CompositeSnapshot() != nil {
+		t.Fatal("local readiness crossed the revision fence")
+	}
+}

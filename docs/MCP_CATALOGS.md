@@ -43,7 +43,17 @@ to the exposed URI. Unselected names and direct physical URIs fail closed.
 
 Supported operations: resources/list, resources/templates/list, resources/read,
 resources/subscribe, resources/unsubscribe, prompts/list, prompts/get and
-completion/complete. Lists page at 200 objects with revision-bound cursors.
+completion/complete.
+
+Tool, resource, template and prompt lists return up to 200 entries per page.
+Pass the opaque `nextCursor` back unchanged. It identifies the virtual server,
+list kind, configuration revision and ordered visible metadata after masking.
+Replicas with the same view can continue each other's pages. A composite tool
+can become ready between pages even at the same revision. On a stale cursor
+(`-32602`), discard the partial result and restart without a cursor. Do the same
+after upgrading from the old cursor format. If a capability disappears, refresh
+discovery. See [change notifications](MCP_DELIVERY.md#discovery-and-shutdown).
+
 Prompt arguments must be strings with known names and required arguments present.
 Completion references route only through selected prompts/templates and upstreams
 that advertise completion. Resource/prompt capabilities are omitted when no

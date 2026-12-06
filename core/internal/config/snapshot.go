@@ -23,6 +23,7 @@ import (
 // Snapshot is the immutable, versioned configuration the data plane serves from.
 // The control plane produces it; the data plane swaps it in atomically.
 type Snapshot struct {
+	catalogBases       map[string]VirtualServer
 	RESTOwners         map[string]string
 	Publications       composite.Catalog
 	CompositeSources   map[string]composite.Source

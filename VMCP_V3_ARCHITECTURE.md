@@ -496,11 +496,15 @@ bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
    100 plugin ve 500 tool ile 250 TPS hedefi karşılandı. Lineer bellek tavanı
    pod RSS sınırı sağlamaz. Güvenilir plugin varsayımı sürüyor. Toplu sürüm
    değişiminde tepe bellek ölçümü hedef ortam için açık.
-3. **Katalog bütünlüğü.** Aynı revizyonda değişen hazır tool listesini
-   cursor ve bildirimlere yansıt. Bildirim kararının eksik veya gecikmiş
-   relax audit satırlarına bağımlılığını kaldır. İki pod ve açık SSE ile doğrula.
-4. **Arka plan SQL maliyeti.** Aşağıdaki envanteri ölç ve sonuçlara göre
-   düzelt. Katalog çalışmasıyla ortak sorguları birlikte ele al.
+3. **Katalog bütünlüğü.** Uygulandı. Cursor, revizyonla birlikte sunucuya,
+   liste türüne ve maskelenmiş sıralı içeriğin SHA-256 özetine bağlı.
+   Eski cursor ile kalan sayfaları birleştirmeden ilk sayfadan tekrar başla.
+   İki gerçek gateway poduyla revizyon 24 değişmeden toparlanan podun
+   değişikliğinin diğer poddaki açık SSE bağlantısına ulaştığı doğrulandı.
+   [Bildirim sözleşmesi](docs/MCP_DELIVERY.md#discovery-and-shutdown) aynı
+   değişiklik için birden fazla yenileme sinyali alınabileceğini açıklar.
+4. **Arka plan SQL maliyeti.** Katalog, SSE ve yerel hazırlık yolu güncellendi.
+   Aşağıdaki ölçümler ve açık işler ayrı izleniyor.
 5. **Düşük öncelikli JWT zamanlaması.** Session bekleme süresinin iptal
    yayılımını uzatabildiği pencereyi kabul ediyoruz. Bu madde tek başına R6
    engeli değil. Mutlak token süresi ve yetki iptal kontrolleri korunacak.
@@ -511,11 +515,47 @@ bütçesini yeniden doğrulayacağız. Arka plan işlerini ayrıca ölçeceğiz.
 
 | Sıra | Bugünkü erişim | Ölçüm ve karar |
 |---|---|---|
-| 1 | Delivery her saniye bildirim ve temizlik çalıştırıyor. Değişen revizyonda stream başına mutation geçmişini sorguluyor. | 0, 100 ve 1.000 açık stream ile planları ve zaman aşımını karşılaştır. Revizyon başına toplu hesapla. Geçici indeksin yazma maliyetini ölçmeden ekleme. |
-| 2 | Snapshot revizyon kontrolü varsayılan olarak en çok 5 saniye aralıklı. Yerel WASM hazırlığı aynı revizyonda tam yükleme tetikleyebiliyor. | Boşta, soğuk açılışta ve sürüm değişiminde pod başına tam yükleme ve artifact okuma say. Yerel yayın görünümünü ayırırken DB doğrulama saatini ve iptal bariyerini koru. |
+| 1 | Delivery, değişen liste veya yeni stream yoksa yayın için bağlantı almıyor. Süresi dolan kayıtlar tek SQL ifadesinde sınırlı gruplarla işleniyor. | Mutation geçmişi taraması kaldırıldı. Replay ve audit aynı transaction içinde yazılıyor. Yeni indeks veya migration yok. |
+| 2 | Aynı revizyonda yerel WASM hazırlığı değişince revizyon kontrolü korunuyor. Uygun planlardan görünüm bellekte yeniden kuruluyor. | Test fixture’ında tam yükleme 15 SELECT. Yerel değişimde yalnızca revizyon okuması gerekiyor. Yeni revizyonda tam yükleme ve iptal bariyeri korunuyor. Soğuk açılış ve toplu sürüm değişimi ayrıca ölçülecek. |
 | 3 | Eksik audit örnekleyicisi 30 saniyede bir geçmişte karşılığı olmayan admission arıyor. Bir saniyelik süre aşımı sonrası örnek kayboluyor. | Son başarılı ölçüm ve hata sayacı eklendi. Büyük günlükte anti-join maliyetini ölç. Kalıcı özet gerekirse yeni yazma ve kurtarma maliyetini karşılaştır. |
 | 4 | Retention, exporter claim/receipt ve istatistik sorguları aynı journal üzerinde çalışıyor. | Normal akış, kesinti sonrası birikim, legal hold ve çoklu replica ile tampon okuma, kilit bekleme, WAL ve temizleme hızını ölç. |
 | 5 | Session reaper, açık bağlantı ve abonelik kontrolleri, sağlık ve discovery işleri pod veya bağlantı sayısıyla artabilir. | Boşta ve trafik altında SQL/s, bağlantı havuzu beklemesi ve döngü başına sorgu sayısını ayır. Güvenlik tazeliğini bozmadan ortak okumaları birleştir. |
+
+**Katalog yayın ölçümü.** Yerel PostgreSQL 17, tek yayıncı, tek bağlantı,
+önceden oluşturulmuş GET stream kayıtları ve aynı revizyonda bir tool listesi
+değişimi. Her satır tek koşudur. HTTP bağlantısı, ağ gecikmesi, istemcinin
+yeniden listelemesi ve diğer bakım işleri ölçüm dışında. Son boş sayfa ve
+transaction komutları sayıya dahil.
+
+| Stream | Üst düzey SQL | Havuzdan alış | Süre | WAL bayt |
+|---:|---:|---:|---:|---:|
+| 0 | 3 | 1 | 0,73 ms | 0 |
+| 100 | 9 | 2 | 8,36 ms | 145.262 |
+| 1.000 | 63 | 11 | 67,08 ms | 1.515.627 |
+
+Tekrar ölçmek için geçici PostgreSQL üzerinde pg_stat_statements yükle,
+`VMCP_TEST_DATABASE_URL` tanımla ve core altında
+`VMCP_TEST_CATALOG_STATS=1 go test -count=1 -v -run TestCatalogPublicationBudget ./internal/delivery`
+çalıştır. Değişmeyen listede üç senaryoda da yayın SQL sayısı sıfır.
+Her pod kendi geçişini duyurabildiği için toplam yazma maliyeti pod sayısına
+ve aynı anda değişen liste türlerine bağlıdır. Yeniden başlatmada mevcut
+stream’ler için üç tür de yenilenir. Büyük kümelerde bu dalgayı ayrıca ölç.
+
+Boş GET bildirim stream’i için replay okuma sıklığı yaklaşık 4/s’den 1/s’ye
+indi. Bu, 1.000 bağlantıda teorik olarak saniyede yaklaşık 3.000 daha az
+okuma demek. Oturum, yetki ve lease kontrolleri devam ediyor. Diğer poddan
+gelen bildirimin görünmesi bir sonraki kontrole kalabilir. İşlem yanıtları
+ve devam ettirilen işlem akışları 250 ms aralığını korur.
+
+Kalan işleri değerlendirirken döngü sıklığı ile SQL sayısını ayrı tutalım.
+Abonelik dağıtıcısı boşta pod başına saniyede bir iş arar. Aktif aboneliklerin
+lease ve yetki kontrolleri buna eklenir. Sağlık kontrolü etkinse her turda
+pod başına kontrol edilen her uzak MCP upstream için bir upsert yapılır.
+REST ve composite bu taramaya girmez. Exporter saniyelik turda birikime göre
+500 adıma kadar ilerleyebilir ve dakikada bir istatistik okur. Bu yüzden
+sonraki ölçümde önce exporter birikimi ile eksik audit taramasını aynı günlük
+üzerinde çalıştırıp etkileşimi ölçelim. Ardından uzun ömürlü bağlantılarda
+oturum ve lease maliyetini ayrı sayalım.
 
 Ölçüm için izole PostgreSQL üzerinde pg_stat_statements farklarını, sorgu
 planlarını ve mevcut OpenTelemetry sinyallerini kullan. İstemci çağrısı,

@@ -168,7 +168,10 @@ alongside reserved bytes and active instances by version.
   Different REST bindings therefore often share code but use separate pools.
 - A disposable, budgeted instance must initialize and reset before the pool
   becomes eligible. Warm refill runs asynchronously. Readiness changes trigger
-  coalesced snapshot rebuilds. Unrelated edits preserve live handles. Revoking
+  a database revision check. At the same confirmed revision the gateway
+  rebuilds affected catalogs from eligible plans in memory, including guidance
+  that references tools. A newer revision requires a full load. Failed checks
+  cannot extend authorization freshness. Unrelated edits preserve live handles. Revoking
   a member cancels its group, including outstanding REST callbacks. Remaining
   siblings prepare clean memory. A retired handle cannot become valid again.
 - Calls use the current snapshot, an exclusive local instance and direct Go

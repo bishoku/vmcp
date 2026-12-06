@@ -9,7 +9,7 @@ import (
 )
 
 func loadVirtualCatalog(ctx context.Context, tx pgx.Tx, snap *config.Snapshot, slugs map[string]string) error {
-	rows, err := tx.Query(ctx, `SELECT vc.virtual_server_id::text,vc.upstream_id::text,u.slug,vc.kind,vc.name,vc.alias,vc.description,uc.definition,u.mcp_capabilities FROM virtual_catalog vc JOIN upstreams u ON u.id=vc.upstream_id JOIN upstream_catalog uc ON uc.upstream_id=vc.upstream_id AND uc.kind=vc.kind AND uc.name=vc.name ORDER BY vc.virtual_server_id,vc.position`)
+	rows, err := tx.Query(ctx, `SELECT vc.virtual_server_id::text,vc.upstream_id::text,u.slug,vc.kind,vc.name,vc.alias,vc.description,uc.definition,u.mcp_capabilities FROM virtual_catalog vc JOIN upstreams u ON u.id=vc.upstream_id JOIN upstream_catalog uc ON uc.upstream_id=vc.upstream_id AND uc.kind=vc.kind AND uc.name=vc.name ORDER BY vc.virtual_server_id,vc.position,vc.kind,vc.name,vc.upstream_id`)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,8 @@
 package controlplane_test
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -167,6 +169,10 @@ func TestCompositePods(t *testing.T) {
 		exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename='lag'")
 	}
 	reconnect := func() { exec("ALTER ROLE lag LOGIN") }
+	// Keep a legacy GET open on the healthy pod. Recovery of the disconnected
+	// pod changes its visible list without a configuration mutation.
+	changed := watchToolList(t)
+	changed()
 	for _, revoke := range []bool{false, true} {
 		call("fast", true)
 		call("slow", true)
@@ -228,7 +234,14 @@ func TestCompositePods(t *testing.T) {
 			configure(true)
 		}
 		wait("fast", ready)
-		wait("slow", ready)
+		recovered := wait("slow", ready)
+		if !revoke {
+			if recovered.Revision != before.Revision {
+				t.Fatal("expected unchanged revision")
+			}
+			changed()
+			t.Log("fast SSE observed slow recovery at unchanged revision", recovered.Revision)
+		}
 		call("fast", true)
 		call("slow", true)
 	}
@@ -396,4 +409,55 @@ func TestCompositePods(t *testing.T) {
 		t.Fatal("unexpected provider replay after replacement")
 	}
 	t.Log("surviving and replacement gateways served fresh calls without replay")
+}
+
+func watchToolList(t *testing.T) func() {
+	t.Helper()
+	const url = "http://fast:8080/mcp/v1/virtual/public"
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	t.Cleanup(cancel)
+	session := ""
+	send := func(method, body string) *http.Response {
+		req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", "2025-06-18")
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		if method == "GET" {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode/100 != 2 {
+			resp.Body.Close()
+			t.Fatal(method, resp.Status)
+		}
+		return resp
+	}
+	init := send("POST", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"watch","version":"1"}}}`)
+	session = init.Header.Get("Mcp-Session-Id")
+	init.Body.Close()
+	if session == "" {
+		t.Fatal("missing legacy session")
+	}
+	send("POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`).Body.Close()
+	stream := send("GET", "")
+	t.Cleanup(func() { stream.Body.Close() })
+	lines := bufio.NewScanner(stream.Body)
+	return func() {
+		t.Helper()
+		for lines.Scan() {
+			if strings.HasPrefix(lines.Text(), "data: ") && strings.Contains(lines.Text(), "notifications/tools/list_changed") {
+				return
+			}
+		}
+		t.Fatal("missing tools/list_changed", lines.Err())
+	}
 }
