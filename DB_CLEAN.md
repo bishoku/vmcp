@@ -35,7 +35,22 @@ ORDER BY 1, 2;
 
 Aşağıdaki blok yalnızca komut üretir. Extension üyelerini doğrudan seçmez. Tabloya bağlı indeksler, kısıtlar ve tetikleyiciler de silinir. Komutlar RESTRICT kullanır. Aynı şemadaki tablolar birlikte silinir, böylece aralarındaki yabancı anahtarlar engel oluşturmaz. Bağımlılık hatasında CASCADE ekleme.
 
-Koruma kontrolü başka kullanıcı şemasında tablo, görünüm veya sequence varsa işlemi durdurur. Böylece farklı şemadaki bölümler ve otomatik silinebilen ilişkili nesneler de korunur. Etkin DDL olay tetikleyicileri varsa işlem durur. Bakım sırasında eşzamanlı DDL çalıştırma. Kontrol başka şemaları yalnızca okur. Uygulama kodundaki dinamik referansları tespit edemez.
+Önceki sürüm ilgisiz view, sequence ve kalıtım kayıtlarını da engelliyordu. Önceki deneme hata verdiyse aynı temizlik konsolunda ROLLBACK çalıştır. Ardından aşağıdaki salt okunur tanı sorgularıyla olay tetikleyicilerini ve şemalar arası ilişkileri incele. Bunlar 2. bölümdeki tablo sorgusunda görünmez. Boş sonuç mümkündür.
+
+~~~sql
+SELECT evtname, evtevent, evtenabled, evttags, evtfoid::regprocedure
+FROM pg_catalog.pg_event_trigger WHERE evtenabled <> 'D';
+
+SELECT inhparent::regclass AS parent, inhrelid::regclass AS child
+FROM pg_catalog.pg_inherits;
+
+SELECT conname, conrelid::regclass AS source, confrelid::regclass AS target
+FROM pg_catalog.pg_constraint WHERE contype = 'f';
+~~~
+
+Etkin DDL olay tetikleyicileri özel kod çalıştırabildiği için temizlik durur. Yönetilen servislerde bunlar sağlayıcıya ait olabilir. Devre dışı bırakma. Etkisini DBA ile incele veya ayrı boş veritabanı kullan. Hedefle başka şema arasında kalıtım ya da yabancı anahtar varsa da durulur. İlgisiz view ve sequence engel değildir. Başka kullanıcı şemasında tablo varsa v3 zaten kurulamaz. Bakım sırasında eşzamanlı DDL çalıştırma. Dinamik uygulama referansları otomatik tespit edilemez.
+
+Aşağıdaki önizlemede hedefi seç.
 
 ~~~sql
 BEGIN;
@@ -45,19 +60,35 @@ SET LOCAL lock_timeout = '5s';
 SELECT set_config('vmcp.clean_target', 'public', true);
 DO $guard$
 DECLARE
+    sorun text;
     h text := current_setting('vmcp.clean_target');
 BEGIN
     IF h NOT IN ('public','vmcp') OR to_regnamespace(h) IS NULL THEN
         RAISE EXCEPTION 'Geçersiz hedef şema';
     END IF;
-    IF EXISTS (
-        SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname <> h AND n.nspname !~ '^pg_'
-          AND n.nspname <> 'information_schema'
-          AND c.relkind IN ('r','p','f','v','m','S')
-    ) OR EXISTS (SELECT FROM pg_event_trigger WHERE evtenabled <> 'D')
-      OR EXISTS (SELECT FROM pg_inherits) THEN
-        RAISE EXCEPTION 'Başka şemada nesne, etkin olay tetikleyicisi veya kalıtım/bölümleme var. ROLLBACK çalıştır ve ayrı boş veritabanı kullan.';
+    SELECT string_agg(format('%I (%s)', evtname, evtevent), ', ')
+      INTO sorun FROM pg_event_trigger
+      WHERE evtenabled <> 'D' AND evtevent <> 'login';
+    IF sorun IS NOT NULL THEN
+        RAISE EXCEPTION 'Etkin DDL olay tetikleyicisi: %', sorun;
+    END IF;
+    SELECT string_agg(format('%I.%I', n.nspname,c.relname), ', ')
+      INTO sorun FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname <> h AND n.nspname !~ '^pg_'
+        AND n.nspname <> 'information_schema' AND c.relkind IN ('r','p','f');
+    IF sorun IS NOT NULL THEN
+        RAISE EXCEPTION 'V3 kurulumunu engelleyen hedef dışı tablo: %', sorun;
+    END IF;
+    SELECT string_agg(format('%s (%s, %s)', k.tur,a.oid::regclass,b.oid::regclass), ', ')
+      INTO sorun
+      FROM (SELECT 'kalıtım' AS tur, inhparent AS x, inhrelid AS y FROM pg_inherits
+            UNION ALL
+            SELECT 'yabancı anahtar', conrelid, confrelid FROM pg_constraint WHERE contype='f') k
+      JOIN pg_class a ON a.oid=k.x JOIN pg_class b ON b.oid=k.y
+      WHERE a.relnamespace <> b.relnamespace
+        AND to_regnamespace(h)::oid IN (a.relnamespace,b.relnamespace);
+    IF sorun IS NOT NULL THEN
+        RAISE EXCEPTION 'Şemalar arası bağımlılık: %', sorun;
     END IF;
 END
 $guard$;
