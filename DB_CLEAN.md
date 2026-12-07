@@ -6,24 +6,16 @@ Bu rehber PostgreSQL üzerinde şemayı, sahibini ve şema izinlerini korur. V2 
 
 ## 1. Ortamı doğrula
 
-V2 servislerini ve otomatik migration görevlerini durdur. Her ortam için ayrı bir psql oturumu aç. Adımları aynı oturumda bölüm bölüm çalıştır. Nesneleri silmek için sahiplik veya eşdeğer yetki gerekir.
+V2 servislerini ve otomatik migration görevlerini durdur. Her ortam için IntelliJ Database Console içinde ayrı ve yeni bir PostgreSQL konsolu aç. Adımları aynı oturumda bölüm bölüm çalıştır. Nesneleri silmek için sahiplik veya eşdeğer yetki gerekir.
 
 ~~~sql
 SELECT current_database(), current_user, current_schema(), inet_server_addr();
 SHOW search_path;
 ~~~
 
-Birinci ortam için aşağıdaki satırı çalıştır.
+Yeni konsolda Tx:Auto kullan. Aşağıdaki BEGIN işlemi açık tutar. Aynı bağlantıda kal, blokları ayrı ayrı seçerek çalıştır ve her DO bloğunu kapanış etiketiyle birlikte tek ifade olarak gönder. Tüm dosyayı birlikte çalıştırma. Hata alırsan dur, bu temizlik oturumunda ROLLBACK çalıştır ve baştan başla. Açık başka çalışmaların olduğu bağlantıyı kullanma.
 
-~~~psql
-\set hedef public
-~~~
-
-İkinci ortam için bunun yerine şu satırı çalıştır.
-
-~~~psql
-\set hedef vmcp
-~~~
+Hedefi 3. bölümde set_config satırında seç. Birinci ortam için 'public', ikinci ortam için 'vmcp' yaz. IntelliJ şema seçicisi bu değeri değiştirmez.
 
 ## 2. Kurulumu engelleyen tabloları listele
 
@@ -45,13 +37,12 @@ Aşağıdaki blok yalnızca komut üretir. Extension üyelerini doğrudan seçme
 
 Koruma kontrolü başka kullanıcı şemasında tablo, görünüm veya sequence varsa işlemi durdurur. Böylece farklı şemadaki bölümler ve otomatik silinebilen ilişkili nesneler de korunur. Etkin DDL olay tetikleyicileri varsa işlem durur. Bakım sırasında eşzamanlı DDL çalıştırma. Kontrol başka şemaları yalnızca okur. Uygulama kodundaki dinamik referansları tespit edemez.
 
-~~~psql
-\set ON_ERROR_STOP on
+~~~sql
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '5s';
 
-SELECT set_config('vmcp.clean_target', :'hedef', true);
+SELECT set_config('vmcp.clean_target', 'public', true);
 DO $guard$
 DECLARE
     h text := current_setting('vmcp.clean_target');
@@ -91,7 +82,7 @@ WITH nesne(katalog,id,ns,ad,tur,ek,sira) AS (
 SELECT sira, format('DROP %s IF EXISTS %s RESTRICT', tur,
        string_agg(format('%I.%I%s',n.nspname,ad,ek), ', ')) AS komut
 FROM nesne x JOIN pg_namespace n ON n.oid = x.ns
-WHERE n.nspname = :'hedef' AND n.nspname IN ('public','vmcp')
+WHERE n.nspname = current_setting('vmcp.clean_target') AND n.nspname IN ('public','vmcp')
   AND NOT EXISTS (
     SELECT FROM pg_depend d WHERE d.classid = x.katalog
       AND d.objid = x.id AND d.deptype = 'e'
@@ -103,10 +94,19 @@ SELECT komut FROM pg_temp.temizleme ORDER BY sira, komut;
 
 ## 4. Komutları uygula ve doğrula
 
-Liste uygunsa aynı psql oturumunda aşağıdaki satırı çalıştır. Sonuna noktalı virgül ekleme.
+Önizlemede şema adını ve tüm komutları doğrula. Liste boşsa veya hedef yanlışsa ROLLBACK çalıştır. Liste uygunsa aynı konsolda aşağıdaki bloğun tamamını çalıştır. Geçici tablo bulunamadıysa bağlantı veya işlem kapanmış olabilir. Önizlemeden yeniden başla.
 
-~~~psql
-SELECT komut FROM pg_temp.temizleme ORDER BY sira, komut \gexec
+~~~sql
+DO $clean$
+DECLARE
+    r record;
+BEGIN
+    FOR r IN SELECT komut FROM pg_temp.temizleme ORDER BY sira, komut
+    LOOP
+        EXECUTE r.komut;
+    END LOOP;
+END
+$clean$;
 ~~~
 
 Silme bildirimlerini incele ve **2. bölümdeki sorguyu tekrar çalıştır**. Sıfır satır beklenir. Başka şemada veya extension içinde tablo kalırsa nedenini araştır. Betik özel bileşik tipler gibi tüm PostgreSQL nesnelerini kapsamaz. İsim çakışmalarını ayrıca incele.
