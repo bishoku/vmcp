@@ -20,7 +20,7 @@ import (
 
 func pluginRoute(r *http.Request) bool {
 	switch r.Pattern {
-	case "GET /api/v1/plugins/{id}/changes", "GET /api/v1/plugins", "GET /api/v1/plugins/{id}", "POST /api/v1/plugins", "PUT /api/v1/plugins/{id}":
+	case "GET /api/v1/plugins/{id}/changes", "GET /api/v1/plugins", "GET /api/v1/plugins/{id}", "POST /api/v1/plugins", "PUT /api/v1/plugins/{id}", "DELETE /api/v1/plugins/{id}":
 		return true
 	}
 	return false
@@ -233,6 +233,23 @@ func (s *Server) uploadPlugin(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Location", "/api/v1/plugins/"+v.ID)
 	setETag(w, v.Revision)
 	return writeJSON(w, 201, v)
+}
+
+func (s *Server) deletePlugin(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	if !audit.ValidID(id) {
+		return pluginError("invalid plugin ID")
+	}
+	rev, err := requiredAuthorizationMatch(r)
+	if err != nil {
+		return err
+	}
+	if err = s.Store.Do(r.Context(), func(tx *store.Tx) error { return tx.DeletePlugin(r.Context(), id, rev) }); err != nil {
+		return err
+	}
+	s.setRevision(w, r)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (s *Server) updatePlugin(w http.ResponseWriter, r *http.Request) error {

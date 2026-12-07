@@ -407,6 +407,63 @@ function Editor({
 
 const versionPath = (id: string) => '/plugins/versions/' + encodeURIComponent(id)
 
+function DeleteVersion({
+  version,
+  used,
+  deleted,
+  refresh,
+}: {
+  version: PluginVersion
+  used: boolean
+  deleted: () => void
+  refresh: () => void
+}) {
+  const confirm = useConfirm()
+  const { busy, run } = useOperation()
+  const [error, fail] = useState('')
+  async function remove() {
+    if (
+      used ||
+      busy ||
+      !(await confirm({
+        title: 'Delete ' + version.name + ' · ' + version.version + '?',
+        description:
+          'This permanently removes this version and its settings history. Audit events and packages shared with other versions are retained.',
+        confirmLabel: 'Permanently delete',
+        tone: 'danger',
+      }))
+    )
+      return
+    await run(async () => {
+      fail('')
+      try {
+        await api.deletePlugin(version.id, version.revision)
+      } catch (e) {
+        fail(problem(e))
+        refresh()
+        return
+      }
+      deleted()
+    })
+  }
+  return (
+    <section className="layout-stack">
+      {used && (
+        <p>
+          To delete this version, remove or change its upstream mappings, including disabled
+          upstreams.
+        </p>
+      )}
+      {error && <ErrorBox>{error}</ErrorBox>}
+      <div>
+        <Button variant="danger-outline" loading={busy} disabled={used} onClick={remove}>
+          Delete version
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 export default function Plugins() {
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
@@ -588,6 +645,21 @@ export default function Plugins() {
                 edit={versionPath(v.id) + '/edit' + search}
               />
               <History key={v.id} id={v.id} />
+              <DeleteVersion
+                key={'delete-' + v.id}
+                version={v}
+                used={inventory.uses.some((x) => x.pluginId === v.id)}
+                refresh={() => void load()}
+                deleted={() => {
+                  set({ ...inventory, items: inventory.items.filter((x) => x.id !== v.id) })
+                  notify({
+                    title: 'Plugin version deleted',
+                    description: v.name + ' · ' + v.version,
+                  })
+                  navigate(list, { replace: true })
+                  void load()
+                }}
+              />
             </>
           )
         ))}

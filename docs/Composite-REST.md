@@ -137,3 +137,14 @@ alone cannot confirm that a particular tool is available.
   version changes, pool retirement and rollback.
 - [Rate limits](Rate-Limits.md) explains how multiple steps consume provider
   capacity. [Observability](OBSERVABILITY.md#embedded-wasm-pools) covers scaling.
+
+## Remove an unused version
+
+As a platform administrator, open **Upstreams → Manage plugins → View version**.
+Check the mappings for the exact version and scope. Move or remove every upstream
+that references it, including disabled definitions. Choose **Delete version**
+and confirm. To keep the settings history for later use, disable the version instead.
+
+Deletion removes the registration and its settings history. The package is
+removed after its last registration is deleted. Existing audit events remain
+subject to normal retention.

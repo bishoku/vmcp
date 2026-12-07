@@ -53,6 +53,11 @@ If another ingress fronts the console, allow 17 MiB request bodies on
   `mode`, `acceptSharedState`, `pool.instances` and `pool.waiting` fields.
   They now fail validation. See [pool settings](composite-embedded.md#pool-settings)
   for the limits, inheritance and memory calculation.
+- `DELETE /plugins/{id}` requires the current ETag in `If-Match`. In the web console,
+  open **Manage plugins → View version → Delete version**. Any saved upstream
+  reference, including a disabled one, blocks deletion (409). Success (204)
+  permanently removes this version and its settings history. Audit events remain.
+  Package bytes are removed when the last version using them is deleted.
 - `GET /plugins/{id}/changes` returns up to 50 revisions, newest first. Pass the
   oldest revision as `?before=N` for earlier entries. The settings revision tracks
   desired configuration. Check each gateway for readiness after a change.
