@@ -129,6 +129,44 @@ func (t *Tx) CreatePlugin(ctx context.Context, v plugins.Version, raw []byte) (p
 	return t.recordPlugin(ctx, id, v.UploadedBy)
 }
 
+func (t *Tx) DeletePlugin(ctx context.Context, id string, revision int64) error {
+	// Lock the version against edits and new bindings, and serialize cleanup
+	// across versions sharing the same tenant artifact.
+	var current int64
+	var digest []byte
+	err := t.q.QueryRow(ctx, `SELECT p.revision,p.digest FROM plugin_versions p
+ JOIN plugin_artifacts a USING(tenant_id,digest)
+ WHERE p.tenant_id=`+tenantSQL+` AND p.id=$1 FOR UPDATE OF p,a`, id).Scan(&current, &digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apierror.NotFound("plugin", id)
+	}
+	if err != nil {
+		return err
+	}
+	if current != revision {
+		return apierror.PreconditionFailed()
+	}
+	if _, err = t.q.Exec(ctx, `DELETE FROM plugin_changes WHERE plugin_id=$1`, id); err != nil {
+		return err
+	}
+	// The restrictive binding FK covers disabled upstreams too. A conflict
+	// rolls back the history deletion in this transaction.
+	if _, err = t.q.Exec(ctx, `DELETE FROM plugin_versions WHERE id=$1 AND tenant_id=`+tenantSQL, id); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23503" {
+			return apierror.New(409, "plugin_in_use", "Plugin version is in use", "Remove or change all Composite REST bindings, including disabled upstreams, before deleting this version.")
+		}
+		return err
+	}
+	_, err = t.q.Exec(ctx, `DELETE FROM plugin_artifacts a WHERE tenant_id=`+tenantSQL+` AND digest=$1
+ AND NOT EXISTS (SELECT 1 FROM plugin_versions p WHERE p.tenant_id=a.tenant_id AND p.digest=a.digest)`, digest)
+	if err != nil {
+		return err
+	}
+	t.targets["plugin:"+id] = true
+	return nil
+}
+
 func (t *Tx) UpdatePlugin(ctx context.Context, id string, revision int64, c plugins.Configuration, actor plugins.Actor) (plugins.Version, error) {
 	v, err := t.Plugin(ctx, id)
 	if err != nil {

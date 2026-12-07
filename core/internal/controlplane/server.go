@@ -248,6 +248,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/v1/plugins/{id}", s.getPlugin)
 	api("GET /api/v1/plugins/{id}/changes", s.pluginChanges)
 	api("POST /api/v1/plugins", s.uploadPlugin)
+	api("DELETE /api/v1/plugins/{id}", s.deletePlugin)
 	api("PUT /api/v1/plugins/{id}", s.updatePlugin)
 	api("GET /api/v1/admission-settings", s.getAdmissionSettings)
 	api("PUT /api/v1/admission-settings", s.putAdmissionSettings)

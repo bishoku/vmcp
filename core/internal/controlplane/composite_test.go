@@ -138,6 +138,9 @@ func TestCompositeScope(t *testing.T) {
 	if code, _, _ := a.do("GET", composites+"/summary", nil, headers); code != 403 {
 		t.Fatal(code)
 	}
+	if code, _, out := a.do("DELETE", "/api/v1/plugins/"+v.ID, nil, map[string]string{"If-Match": `"1"`}); code != 409 {
+		t.Fatal(code, out)
+	}
 	cfg := v.Configuration
 	cfg.Enabled = false
 	if code, _, out := a.do("PUT", "/api/v1/plugins/"+v.ID, cfg, map[string]string{"If-Match": `"1"`}); code != 200 {

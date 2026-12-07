@@ -1259,6 +1259,8 @@ export const api = {
     data.append('package', file)
     return request<PluginVersion>('POST', '/plugins', data)
   },
+  deletePlugin: (id: string, revision: number) =>
+    request<void>('DELETE', '/plugins/' + encodeURIComponent(id), undefined, revision),
   updatePlugin: (id: string, revision: number, config: PluginConfiguration) =>
     request<PluginVersion>('PUT', '/plugins/' + encodeURIComponent(id), config, revision),
   pluginChanges: (id: string, before?: number, signal?: AbortSignal) =>

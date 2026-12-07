@@ -120,6 +120,9 @@ test('pool overrides distinguish explicit zero from inheritance and survive conf
     </MemoryRouter>,
   )
   fireEvent.click(await screen.findByText('View version'))
+  expect((screen.getByText('Delete version').closest('button') as HTMLButtonElement).disabled).toBe(
+    true,
+  )
   expect(screen.getByText(/sales \/ customer/)).toBeTruthy()
   expect(screen.queryByLabelText('Memory (MiB)')).toBeNull()
   fireEvent.click(screen.getByText('Edit settings'))
@@ -309,4 +312,21 @@ test('activation failure keeps saved mappings and retries only activation', asyn
   fireEvent.click(submit)
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(2))
   expect(save).toHaveBeenCalledTimes(1)
+})
+
+test('deleting an unused version requires confirmation and its revision', async () => {
+  vi.mocked(api.plugins).mockResolvedValue({ items: [plugin], defaults: plugin.settings, uses: [] })
+  const remove = vi.spyOn(api, 'deletePlugin').mockResolvedValue(undefined)
+  render(
+    <MemoryRouter>
+      <Plugins />
+    </MemoryRouter>,
+  )
+  fireEvent.click(await screen.findByText('View version'))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  fireEvent.click(screen.getByText('Delete version'))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Delete version'))
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(plugin.id, plugin.revision))
 })

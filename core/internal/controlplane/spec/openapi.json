@@ -1324,6 +1324,46 @@
           }
         }
       },
+      "delete": {
+        "operationId": "deletePlugin",
+        "summary": "Permanently delete an unused plugin version and its settings history as a platform administrator",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted. Shared packages and audit events are retained."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Unknown plugin version"
+          },
+          "409": {
+            "description": "A Composite REST upstream still references this version"
+          },
+          "412": {
+            "description": "Stale revision"
+          },
+          "422": {
+            "description": "Invalid ID"
+          },
+          "428": {
+            "description": "Explicit If-Match required"
+          }
+        }
+      },
       "put": {
         "operationId": "updatePlugin",
         "summary": "Replace scope, enabled state and desired execution settings",

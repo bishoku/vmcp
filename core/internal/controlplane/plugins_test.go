@@ -140,7 +140,7 @@ func TestPluginLifecycle(t *testing.T) {
 	upload(t, a, token, teamUpload, append(raw, ' '), 409)
 	shared := upload(t, a, token, tenantUpload, raw, 201)
 	path := "/api/v1/plugins/" + v.ID
-	for _, tc := range []struct{ method, path string }{{"GET", "/api/v1/plugins"}, {"GET", path}, {"GET", path + "/changes"}, {"PUT", path}} {
+	for _, tc := range []struct{ method, path string }{{"GET", "/api/v1/plugins"}, {"GET", path}, {"GET", path + "/changes"}, {"PUT", path}, {"DELETE", path}} {
 		status, _, _ := a.do(tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + reader})
 		if status != 403 {
 			t.Fatalf("reader %s %d", tc.path, status)
@@ -238,6 +238,21 @@ func TestPluginLifecycle(t *testing.T) {
 	var blobs, history, mutations int
 	if err := a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM plugin_artifacts),(SELECT count(*) FROM plugin_changes WHERE plugin_id=$1),(SELECT count(*) FROM audit_events WHERE stage='mutation' AND target=$2)`, v.ID, "plugin:"+v.ID).Scan(&blobs, &history, &mutations); err != nil || blobs != 1 || history != 3 || mutations != 3 {
 		t.Fatal(blobs, history, mutations, err)
+	}
+	for _, tc := range []struct {
+		id, rev     string
+		want, count int
+	}{{v.ID, "1", 412, 1}, {v.ID, "3", 204, 1}, {shared.ID, "1", 204, 0}} {
+		if code, _, out := a.do("DELETE", "/api/v1/plugins/"+tc.id, nil, map[string]string{"If-Match": `"` + tc.rev + `"`}); code != tc.want {
+			t.Fatalf("delete %d %+v", code, out)
+		}
+		if err := a.pool.QueryRow(ctx, "SELECT count(*) FROM plugin_artifacts").Scan(&blobs); err != nil || blobs != tc.count {
+			t.Fatal(blobs, err)
+		}
+	}
+	a.want("GET", path, nil, 404)
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE stage='mutation' AND target=$1`, "plugin:"+v.ID).Scan(&mutations); err != nil || mutations != 4 {
+		t.Fatal(mutations, err)
 	}
 }
 
