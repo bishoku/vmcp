@@ -2,7 +2,7 @@
 
 Bu rehber PostgreSQL üzerinde şemayı, sahibini ve şema izinlerini korur. V2 verileri taşınmaz. Silinen nesnelere özel izinler kaybolur.
 
-**Yedek yoksa COMMIT sonrasında geri dönüş yoktur.** Yalnızca içeriği silinebilen vMCP ortamlarında uygula. CASCADE başka şemalardaki bağımlı nesneleri de silebilir. Paylaşılan veritabanında ayrı bir boş veritabanı kullan.
+**Yedek yoksa COMMIT sonrasında geri dönüş yoktur.** Yalnızca içeriği silinebilen vMCP ortamlarında uygula. Eski sürümdeki CASCADE komutlarını kullanma. Paylaşılan veritabanında ayrı bir boş veritabanı kullan.
 
 ## 1. Ortamı doğrula
 
@@ -41,12 +41,35 @@ ORDER BY 1, 2;
 
 ## 3. Silme komutlarını önizle
 
-Aşağıdaki blok yalnızca komut üretir. Extension üyelerini doğrudan seçmez. Tabloya bağlı indeksler, kısıtlar ve tetikleyiciler de silinir. Önizleme CASCADE ile dolaylı silinecek nesneleri göstermez.
+Aşağıdaki blok yalnızca komut üretir. Extension üyelerini doğrudan seçmez. Tabloya bağlı indeksler, kısıtlar ve tetikleyiciler de silinir. Komutlar RESTRICT kullanır. Aynı şemadaki tablolar birlikte silinir, böylece aralarındaki yabancı anahtarlar engel oluşturmaz. Bağımlılık hatasında CASCADE ekleme.
 
-~~~sql
+Koruma kontrolü başka kullanıcı şemasında tablo, görünüm veya sequence varsa işlemi durdurur. Böylece farklı şemadaki bölümler ve otomatik silinebilen ilişkili nesneler de korunur. Etkin DDL olay tetikleyicileri varsa işlem durur. Bakım sırasında eşzamanlı DDL çalıştırma. Kontrol başka şemaları yalnızca okur. Uygulama kodundaki dinamik referansları tespit edemez.
+
+~~~psql
+\set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '5s';
+
+SELECT set_config('vmcp.clean_target', :'hedef', true);
+DO $guard$
+DECLARE
+    h text := current_setting('vmcp.clean_target');
+BEGIN
+    IF h NOT IN ('public','vmcp') OR to_regnamespace(h) IS NULL THEN
+        RAISE EXCEPTION 'Geçersiz hedef şema';
+    END IF;
+    IF EXISTS (
+        SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname <> h AND n.nspname !~ '^pg_'
+          AND n.nspname <> 'information_schema'
+          AND c.relkind IN ('r','p','f','v','m','S')
+    ) OR EXISTS (SELECT FROM pg_event_trigger WHERE evtenabled <> 'D')
+      OR EXISTS (SELECT FROM pg_inherits) THEN
+        RAISE EXCEPTION 'Başka şemada nesne, etkin olay tetikleyicisi veya kalıtım/bölümleme var. ROLLBACK çalıştır ve ayrı boş veritabanı kullan.';
+    END IF;
+END
+$guard$;
 
 CREATE TEMP TABLE temizleme ON COMMIT DROP AS
 WITH nesne(katalog,id,ns,ad,tur,ek,sira) AS (
@@ -55,24 +78,25 @@ WITH nesne(katalog,id,ns,ad,tur,ek,sira) AS (
              WHEN 'm' THEN 'MATERIALIZED VIEW'
              WHEN 'f' THEN 'FOREIGN TABLE'
              WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
-           '', CASE WHEN relkind = 'S' THEN 3 ELSE 2 END
+           '', CASE WHEN relkind = 'S' THEN 3 WHEN relkind IN ('v','m') THEN 0 ELSE 2 END
     FROM pg_class WHERE relkind IN ('v','m','f','S','r','p')
     UNION ALL
     SELECT 'pg_proc'::regclass, oid, pronamespace, proname, 'ROUTINE',
-           '(' || pg_get_function_identity_arguments(oid) || ')', 1
+           '(' || pg_get_function_identity_arguments(oid) || ')', 5
     FROM pg_proc WHERE prokind IN ('f','p','w')
     UNION ALL
-    SELECT 'pg_type'::regclass, oid, typnamespace, typname, 'TYPE', '', 4
+    SELECT 'pg_type'::regclass, oid, typnamespace, typname, 'TYPE', '', 6
     FROM pg_type WHERE typtype IN ('e','d')
 )
-SELECT sira, format('DROP %s IF EXISTS %I.%I%s CASCADE',
-                    tur,n.nspname,ad,ek) AS komut
+SELECT sira, format('DROP %s IF EXISTS %s RESTRICT', tur,
+       string_agg(format('%I.%I%s',n.nspname,ad,ek), ', ')) AS komut
 FROM nesne x JOIN pg_namespace n ON n.oid = x.ns
 WHERE n.nspname = :'hedef' AND n.nspname IN ('public','vmcp')
   AND NOT EXISTS (
     SELECT FROM pg_depend d WHERE d.classid = x.katalog
       AND d.objid = x.id AND d.deptype = 'e'
-  );
+  )
+GROUP BY sira, tur;
 
 SELECT komut FROM pg_temp.temizleme ORDER BY sira, komut;
 ~~~
@@ -103,15 +127,7 @@ COMMIT;
 
 Migration ve uygulama bağlantılarında 1. bölümdeki SQL sorgularını tekrarla. current_schema() hedef şemayı göstermeli. Kurulum rolünün burada USAGE ve CREATE yetkileri olmalı.
 
-Gerekirse aşağıdaki örneklerden yalnızca ortamına uygun olanı uygula. Rol ve veritabanı adlarını değiştir. Ayar yeni bağlantılarda geçerlidir. VMCP_DATABASE_URL seçenekleri bu ayarı geçersiz kılabilir.
-
-~~~sql
--- Birinci ortam
-ALTER ROLE vmcp IN DATABASE vmcp SET search_path TO public;
-
--- İkinci ortam
-ALTER ROLE vmcp IN DATABASE vmcp SET search_path TO vmcp, public;
-~~~
+Gerekirse yalnızca v3 bağlantısının search_path ayarını hedef şemaya (public veya vmcp) sabitle. Paylaşılan rol veya veritabanı varsayılanlarını değiştirme. Başka kullanıcı şemalarında tablo kalması v3 kurulumunu engeller. Bu durumda diğer şemaları koruyarak ayrı boş veritabanı kullan.
 
 Yeniden bağlanıp current_schema() değerini doğrula. V3 kurulumunu normal [migrator](core/migrations/v3/migrate.go) üzerinden çalıştır. V2 servislerini kapalı tut. Kurulumdan sonra hedef şemayı ve major = 3 değerini doğrula.
 
