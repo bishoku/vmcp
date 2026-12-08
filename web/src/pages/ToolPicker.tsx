@@ -1,4 +1,4 @@
-import { Checkbox } from '../SelectionControls'
+import { Checkbox, Switch } from '../SelectionControls'
 import { useEffect, useId, useState } from 'react'
 import { Wrench } from 'lucide-react'
 import type { Tool, ToolCatalogEntry, ToolSelection, Upstream } from '../api'
@@ -18,7 +18,7 @@ export default function ToolPicker({
   disabled,
   loading,
   onScope,
-  onAdd,
+  onAdd: add,
 }: {
   upstreams: Upstream[]
   catalog: Record<string, Tool[]>
@@ -27,8 +27,10 @@ export default function ToolPicker({
   disabled: boolean
   loading: boolean
   onScope?: (scope: string) => void
-  onAdd: (tools: ToolSelection[]) => void
+  onAdd: (tools: ToolSelection[], prefix: boolean) => void
 }) {
+  const [prefix, setPrefix] = useState(false)
+  const onAdd = (tools: ToolSelection[]) => add(tools, prefix)
   const uid = useId()
   const [tab, setTab] = useState<'available' | 'shared'>('available')
   const [scope, setScope] = useState(''),
@@ -171,6 +173,16 @@ export default function ToolPicker({
               ))}
             </Select>
           </label>
+          <Switch
+            label="Add upstream prefix to new tools"
+            checked={prefix}
+            disabled={disabled}
+            onChange={(e) => setPrefix(e.target.checked)}
+          />
+          <p className="text-xs text-ink-muted">
+            Matching names get a prefix automatically. Saved names and manual aliases stay
+            unchanged.
+          </p>
           <Checkbox
             variant="plain"
             label="Hide selected tools"

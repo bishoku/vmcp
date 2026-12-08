@@ -8,6 +8,7 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
     {
       ...upstream,
       name: 'Documentation MCP',
+      ownerTeam: 'platform',
       description: 'Search documentation and retrieve team knowledge.',
       toolCount: 18,
     },
@@ -47,6 +48,14 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
     ...Array.from({ length: 22 }, (_, i) => ({
       ...upstream,
       slug: `service-${i}`,
+      ...(i === 0
+        ? {
+            kind: 'composite_rest',
+            transport: 'none',
+            ownerTeam: 'integrations',
+            updatedAt: '2026-01-01T00:00:00Z',
+          }
+        : {}),
       name: `Service ${i}`,
     })),
   ]
@@ -54,6 +63,7 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
     {
       ...server,
       name: 'Engineering workspace',
+      project: 'engineering',
       description: 'Curated tools and documentation for engineering agents.',
     },
     {
@@ -129,6 +139,10 @@ test('server inventories share cards filters and responsive navigation', async (
     path: test.info().outputPath('upstreams-cards.png'),
     animations: 'disabled',
   })
+  await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('platform')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByText('Team · platform', { exact: true })).toBeVisible()
+  await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByRole('article')).toHaveCount(2)
   await page.getByLabel('Upstream transport').selectOption('sse')
@@ -157,6 +171,10 @@ test('server inventories share cards filters and responsive navigation', async (
     path: test.info().outputPath('virtual-servers-cards.png'),
     animations: 'disabled',
   })
+  await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('engineering')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByText('Project · engineering', { exact: true })).toBeVisible()
+  await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('')
   await page.getByLabel('Virtual server authentication').selectOption('anonymous')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(

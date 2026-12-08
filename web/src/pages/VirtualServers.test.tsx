@@ -279,3 +279,63 @@ test('a filtered edit and a cross-page move preserve the entire selection and it
   expect((body.tools as VirtualServer['tools'])[1]).toMatchObject({ tool: 'tool_0' })
   expect(body.policy).toEqual({ default: 'allow', tools: { renamed: 'deny' } })
 })
+test('filters cards by project', async () => {
+  vi.mocked(api.listVirtualServers).mockResolvedValue([
+    { ...server, project: 'billing' },
+    { ...server, slug: 'other', name: 'Other', project: 'ops' },
+  ])
+  render(
+    <MemoryRouter>
+      <VirtualServers />
+    </MemoryRouter>,
+  )
+  await screen.findByText('Project · billing')
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'ops' } })
+  expect(screen.queryByText('Project · billing')).toBeNull()
+  expect(screen.getByText('Project · ops')).toBeTruthy()
+})
+test('shortens new names, protects saved aliases and optionally prefixes additions', async () => {
+  vi.mocked(api.listTools).mockResolvedValue([
+    { name: 'first' },
+    { name: 'lookup' },
+    { name: 'extra' },
+  ])
+  await open()
+  fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value: 'alpha' } })
+  for (const name of ['first', 'lookup', 'extra']) {
+    if (name === 'extra') fireEvent.click(screen.getByLabelText('Add upstream prefix to new tools'))
+    fireEvent.click(await screen.findByRole('button', { name }))
+  }
+  const [, body] = await save()
+  expect((body.tools as VirtualServer['tools']).map((t) => t.alias)).toEqual([
+    'first',
+    'second',
+    undefined,
+    'lookup',
+    undefined,
+  ])
+})
+test('prefixes both new matches until a manual alias resolves the collision', async () => {
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { slug: 'alpha', name: 'Alpha' },
+    { slug: 'beta', name: 'Beta' },
+  ] as Upstream[])
+  vi.mocked(api.listTools).mockResolvedValue([{ name: 'lookup' }])
+  await open()
+  for (const value of ['alpha', 'beta']) {
+    fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value } })
+    fireEvent.click(await screen.findByRole('button', { name: 'lookup' }))
+  }
+  const row = (slug: string) => screen.getByLabelText('Configure ' + slug + '/lookup')
+  expect(row('alpha').textContent).toContain('alpha__lookup')
+  expect(row('beta').textContent).toContain('beta__lookup')
+  fireEvent.click(row('beta'))
+  fireEvent.change(screen.getByLabelText('Alias for beta/lookup'), { target: { value: 'custom' } })
+  const [, body] = await save()
+  expect((body.tools as VirtualServer['tools']).map((t) => t.alias)).toEqual([
+    'first',
+    'second',
+    'lookup',
+    'custom',
+  ])
+})

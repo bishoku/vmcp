@@ -70,3 +70,12 @@ export function DetailRow({ label, children }: { label: string; children: ReactN
     </div>
   )
 }
+
+export function CardFact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 text-xs">
+      <dt className="text-ink-muted">{label}</dt>
+      <dd className="mt-0.5 break-words font-medium">{children}</dd>
+    </div>
+  )
+}

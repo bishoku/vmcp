@@ -247,9 +247,11 @@ for (const width of [1280, 390]) {
       'Find a customer record',
     )
     await dialog.getByRole('button', { name: 'Agent view' }).click()
-    await expect(dialog.getByRole('region', { name: 'Agent description' })).toContainText(
-      'alpha__lookup',
-    )
+    await expect(
+      dialog
+        .getByRole('region', { name: 'Agent description' })
+        .getByText('lookup', { exact: true }),
+    ).toBeVisible()
     expect(writes).toHaveLength(0)
     await expect(dialog.getByRole('button', { name: 'Apply to draft' })).toBeInViewport()
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -281,7 +283,9 @@ for (const width of [1280, 390]) {
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page).toHaveURL(/virtual-servers\/description-workspace\/overview$/)
     expect(writes).toHaveLength(1)
-    expect(writes[0].body.tools).toEqual([{ upstream: 'alpha', tool: 'lookup', description: text }])
+    expect(writes[0].body.tools).toEqual([
+      { upstream: 'alpha', tool: 'lookup', alias: 'lookup', description: text },
+    ])
     expect(writes[0].body.catalog).toEqual([
       {
         upstream: 'alpha',

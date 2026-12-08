@@ -91,6 +91,7 @@ const slugify = (s: string) =>
     .slice(0, 63)
 
 interface Draft {
+  shortNames?: string[]
   project: string
   guidance: Guidance
   version?: number
@@ -174,6 +175,38 @@ const fromServer = (v: VirtualServer): Draft => ({
     ...(description && { description }),
   })),
 })
+
+// Only new, automatically named selections may change while editing.
+function resolveNames(d: Draft): Draft {
+  const automatic = new Set(d.shortNames)
+  const taken = new Set<string>()
+  const counts = new Map<string, number>()
+  for (const t of d.tools) {
+    if (automatic.has(key(t))) counts.set(t.tool, (counts.get(t.tool) ?? 0) + 1)
+    else taken.add(t.alias || t.upstream + '__' + t.tool)
+  }
+  // A generated prefix can itself collide with another short name.
+  const pending = new Map(d.tools.filter((t) => automatic.has(key(t))).map((t) => [t.tool, t]))
+  const queue = d.tools.filter(
+    (t) => automatic.has(key(t)) && (taken.has(t.tool) || counts.get(t.tool)! > 1),
+  )
+  for (const t of queue) {
+    if (!automatic.delete(key(t))) continue
+    const other = pending.get(t.upstream + '__' + t.tool)
+    if (other) queue.push(other)
+  }
+  const managed = new Set(d.shortNames)
+  return {
+    ...d,
+    tools: d.tools.map((t) => {
+      if (!managed.has(key(t))) return t
+      const next = { ...t }
+      if (automatic.has(key(t))) next.alias = t.tool
+      else delete next.alias
+      return next
+    }),
+  }
+}
 
 const MODES: [PolicyMode, string][] = [
   ['allow', 'Allow'],
@@ -367,7 +400,7 @@ export default function VirtualServerEditor({
   const setMode = (name: string, m: PolicyMode) =>
     draft &&
     setDraft({ ...draft, policy: { ...draft.policy, tools: { ...draft.policy.tools, [name]: m } } })
-  const addTools = (tools: ToolSelection[]) =>
+  const addTools = (tools: ToolSelection[], prefix: boolean) =>
     setDraft((previous) => {
       if (!previous) return previous
       const existing = new Set(previous.tools.map(key))
@@ -377,30 +410,40 @@ export default function VirtualServerEditor({
         existing.add(id)
         return true
       })
-      return { ...previous, tools: [...previous.tools, ...additions] }
+      return resolveNames({
+        ...previous,
+        shortNames: [...(previous.shortNames ?? []), ...(prefix ? [] : additions.map(key))],
+        tools: [...previous.tools, ...additions],
+      })
     })
   const patchTool = (k: string, p: Partial<ToolSelection>) =>
     draft &&
-    setDraft({
-      ...draft,
-      tools: draft.tools.map((t) => {
-        if (key(t) !== k) return t
-        const next = { ...t, ...p }
-        if (!next.alias) delete next.alias
-        if (!next.description) delete next.description
-        return next
+    setDraft(
+      resolveNames({
+        ...draft,
+        shortNames: 'alias' in p ? draft.shortNames?.filter((id) => id !== k) : draft.shortNames,
+        tools: draft.tools.map((t) => {
+          if (key(t) !== k) return t
+          const next = { ...t, ...p }
+          if (!next.alias) delete next.alias
+          if (!next.description) delete next.description
+          return next
+        }),
       }),
-    })
+    )
   const removeTool = (k: string) =>
     draft &&
-    setDraft({
-      ...draft,
-      tools: draft.tools.filter((t) => key(t) !== k),
-      policy: {
-        ...draft.policy,
-        tools: Object.fromEntries(Object.entries(draft.policy.tools).filter(([id]) => id !== k)),
-      },
-    })
+    setDraft(
+      resolveNames({
+        ...draft,
+        shortNames: draft.shortNames?.filter((id) => id !== k),
+        tools: draft.tools.filter((t) => key(t) !== k),
+        policy: {
+          ...draft.policy,
+          tools: Object.fromEntries(Object.entries(draft.policy.tools).filter(([id]) => id !== k)),
+        },
+      }),
+    )
 
   const [saved, setSaved] = useState('')
   const save = async () => {
@@ -809,10 +852,10 @@ export default function VirtualServerEditor({
                       selected={draft.tools}
                       disabled={!canEdit || busy}
                       loading={loading || catalogLoading}
-                      onAdd={(tools) => {
+                      onAdd={(tools, prefix) => {
                         clearFilters()
                         setToolPage(Math.floor(draft.tools.length / pageSize))
-                        addTools(tools)
+                        addTools(tools, prefix)
                       }}
                     />
 
@@ -1424,7 +1467,7 @@ function Row({
             name={`tools.${index}.alias`}
             label="Exposed alias"
             error={dup ? 'Choose a unique exposed name. Another tool uses this name.' : undefined}
-            hint="Optional. Leave empty to use the default upstream tool name."
+            hint="Leave empty to use the upstream slug followed by __ and the tool name."
           >
             <input
               className={`${input} mt-2`}

@@ -109,7 +109,9 @@ export function ServerListResults({
         )}
       </div>
       {matched > 0 ? (
-        <div className="grid items-stretch gap-4 md:grid-cols-2 2xl:grid-cols-3">{children}</div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] items-stretch gap-3">
+          {children}
+        </div>
       ) : (
         <div className="surface-card">
           {loading ? (
