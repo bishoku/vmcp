@@ -189,6 +189,13 @@ func TestProjectionMatchesSharedBrowserFixtures(t *testing.T) {
 			if !reflect.DeepEqual(normalized, fixture.ExpectedSchema) {
 				t.Fatalf("browser schema differs: %s", raw)
 			}
+			advertised, err := compileSchema(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := advertised.Validate(fixture.Expected); err != nil {
+				t.Fatalf("advertised output rejects projected value: %v", err)
+			}
 			var wg sync.WaitGroup
 			for i := 0; i < 32; i++ {
 				wg.Add(1)
@@ -207,5 +214,19 @@ func TestProjectionMatchesSharedBrowserFixtures(t *testing.T) {
 				t.Fatal("projection mutated input or schema")
 			}
 		})
+	}
+}
+
+func TestVariantProjectionLimitsAndUnknownPaths(t *testing.T) {
+	branch := map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{}}}
+	parts := make([]any, 129)
+	for i := range parts {
+		parts[i] = branch
+	}
+	if _, _, err := prepareProjection(map[string]any{"oneOf": parts}, nil, [][]string{{"id"}}); err == nil {
+		t.Fatal("unbounded variant expansion")
+	}
+	if _, _, err := prepareProjection(map[string]any{"oneOf": parts[:2]}, nil, [][]string{{"id"}, {"missing"}}); err == nil {
+		t.Fatal("removed path accepted")
 	}
 }

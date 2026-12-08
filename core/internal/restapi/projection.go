@@ -8,6 +8,8 @@ import (
 // Field paths contain literal property names. Arrays are traversed implicitly,
 // preserving every element; no wildcard or dotted-name parsing is involved.
 type projectionNode struct {
+	variants []variantPlan
+	items    *projectionNode
 	whole    bool
 	children map[string]*projectionNode
 }
@@ -54,8 +56,13 @@ func prepareProjection(schema any, fields []string, paths [][]string) (*projecti
 		}
 		current.whole = true
 	}
-	projected, err := projectSchema(schema, root, 0)
-	return root, projected, err
+	plan := &projectionNode{}
+	builder := projectionBuilder{used: map[*projectionNode]bool{}, remaining: 128}
+	projected, err := builder.project(schema, root, plan, 0)
+	if err == nil && len(builder.used) != len(paths) {
+		return nil, nil, errors.New("response field paths must reference declared schema properties")
+	}
+	return plan, projected, err
 }
 
 func containerType(schema map[string]any) string {
@@ -79,8 +86,10 @@ func containerType(schema map[string]any) string {
 	return ""
 }
 
-func projectSchema(value any, selection *projectionNode, depth int) (any, error) {
+func (b *projectionBuilder) project(value any, selection, plan *projectionNode, depth int) (any, error) {
 	if selection.whole {
+		plan.whole = true
+		b.used[selection] = true
 		return value, nil
 	}
 	if depth > 64 {
@@ -90,7 +99,14 @@ func projectSchema(value any, selection *projectionNode, depth int) (any, error)
 	if !ok {
 		return nil, errors.New("response field path must traverse declared object properties or homogeneous array items")
 	}
-	source, err := fieldShape(source, 0)
+	branches, err := alternatives(source, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(branches) > 0 {
+		return b.variants(plan, selection, branches, depth)
+	}
+	source, err = fieldShape(source, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +127,8 @@ func projectSchema(value any, selection *projectionNode, depth int) (any, error)
 		if !exists {
 			return nil, errors.New("response array selection requires a declared items schema")
 		}
-		projected, err := projectSchema(items, selection, depth+1)
+		plan.items = &projectionNode{}
+		projected, err := b.project(items, selection, plan.items, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -126,13 +143,15 @@ func projectSchema(value any, selection *projectionNode, depth int) (any, error)
 		return output, nil
 	case "object":
 		properties, _ := source["properties"].(map[string]any)
+		plan.children = map[string]*projectionNode{}
 		selected := map[string]any{}
 		for name, node := range selection.children {
 			child, exists := properties[name]
 			if !exists {
-				return nil, errors.New("response field paths must reference declared schema properties")
+				continue
 			}
-			projected, err := projectSchema(child, node, depth+1)
+			plan.children[name] = &projectionNode{}
+			projected, err := b.project(child, node, plan.children[name], depth+1)
 			if err != nil {
 				return nil, fmt.Errorf("response property %q: %w", name, err)
 			}
@@ -141,7 +160,7 @@ func projectSchema(value any, selection *projectionNode, depth int) (any, error)
 		required := []string{}
 		if names, ok := source["required"].([]any); ok {
 			for _, name := range names {
-				if text, ok := name.(string); ok && selection.children[text] != nil {
+				if text, ok := name.(string); ok && plan.children[text] != nil {
 					required = append(required, text)
 				}
 			}
@@ -162,11 +181,23 @@ func (selection *projectionNode) apply(value any, depth int) (any, error) {
 	if depth > 64 {
 		return nil, errors.New("response projection nesting exceeded")
 	}
+	if len(selection.variants) > 0 {
+		// Use the first matching branch consistently for overlapping anyOf.
+		for _, v := range selection.variants {
+			if v.validator.Validate(value) == nil {
+				return v.plan.apply(value, depth+1)
+			}
+		}
+		return nil, errors.New("no matching response variant")
+	}
 	switch source := value.(type) {
 	case []any:
 		output := make([]any, len(source))
 		for i, element := range source {
-			projected, err := selection.apply(element, depth+1)
+			if selection.items == nil {
+				return nil, errors.New("unexpected response array")
+			}
+			projected, err := selection.items.apply(element, depth+1)
 			if err != nil {
 				return nil, err
 			}

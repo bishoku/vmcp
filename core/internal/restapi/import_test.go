@@ -259,3 +259,59 @@ components:
 		t.Fatal(empty)
 	}
 }
+
+func TestDiscriminatedResponseImport(t *testing.T) {
+	const document = `openapi: 3.0.3
+paths:
+  /records:
+    get:
+      operationId: records
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                discriminator:
+                  propertyName: kind
+                  mapping: {a: Alpha, b: '#/components/schemas/Beta'}
+                oneOf:
+                  - {$ref: '#/components/schemas/Alpha'}
+                  - {$ref: '#/components/schemas/Beta'}
+components:
+  schemas:
+    Alpha: {type: object, required: [kind], properties: {kind: {type: string, enum: [a]}, left: {type: string}}}
+    Beta: {type: object, required: [kind], properties: {kind: {type: string, enum: [b]}, right: {type: string}}}
+`
+	result, err := Import(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := result.Operations[0]
+	if candidate.Operation == nil {
+		t.Fatal(candidate.Errors)
+	}
+	op := *candidate.Operation
+	if !strings.Contains(string(op.ResponseSchema), "Alpha") || !strings.Contains(string(op.ResponseSchema), "propertyName") {
+		t.Fatal(string(op.ResponseSchema))
+	}
+	op.Enabled = true
+	op.ResponseFieldPaths = [][]string{{"left"}, {"right"}}
+	cfg := baseConfig()
+	cfg.Operations = []Operation{op}
+	compiled, err := Compile("https://example.com", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := compiled.Operations[op.Name]
+	got := handler.decodeResponse(200, []byte(`{"kind":"a","left":"ok","right":"private"}`))
+	if string(raw(got.Value)) != `{"left":"ok"}` {
+		t.Fatal(got)
+	}
+	if !handler.decodeResponse(200, []byte(`{"kind":"unknown"}`)).IsError() {
+		t.Fatal("invalid variant accepted")
+	}
+	rejected, err := Import(strings.Replace(document, "a: Alpha", "a: 'https://example.org/external'", 1))
+	if err != nil || rejected.Operations[0].Operation != nil {
+		t.Fatal("external discriminator mapping accepted", err)
+	}
+}

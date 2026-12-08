@@ -36,10 +36,30 @@ export const isPrefix = (parent: FieldPath, child: FieldPath) =>
   parent.length <= child.length && parent.every((part, i) => part === child[i])
 export const effectivePaths = (fields: string[] = [], paths: FieldPath[] = []) =>
   paths.length ? paths : fields.map((field) => [field])
-function project(value: unknown, node: Tree, depth = 0): unknown {
-  if (node.whole) return value
+function project(
+  value: unknown,
+  node: Tree,
+  state: { used: Set<Tree>; remaining: number },
+  depth = 0,
+): unknown {
+  if (node.whole) {
+    state.used.add(node)
+    return value
+  }
   if (depth > 64) throw Error('Response projection nesting exceeds 64 levels.')
-  const source = fieldShape(value)
+  const union = alternatives(value)
+  if (union.length) {
+    state.remaining -= union.length
+    if (state.remaining < 0) throw Error('Response projection exceeds 128 variant branches.')
+    const unique = new Map<string, unknown>()
+    for (const { shape } of union) {
+      const output = isNull(shape) ? shape : project(shape, node, state, depth + 1)
+      unique.set(canonical(output), output)
+    }
+    const outputs = [...unique.values()]
+    return outputs.length === 1 ? outputs[0] : { anyOf: outputs }
+  }
+  const source = simpleShape(value)
   if (typeof source[diagnostic] === 'string') throw Error(source[diagnostic])
   const keyword = complex.find((key) => Object.hasOwn(source, key))
   if (keyword)
@@ -52,7 +72,7 @@ function project(value: unknown, node: Tree, depth = 0): unknown {
   if (containerType(source) === 'array') {
     if (!Object.hasOwn(source, 'items'))
       throw Error('Response array selection requires a declared items schema.')
-    result.items = project(source.items, node, depth + 1)
+    result.items = project(source.items, node, state, depth + 1)
     for (const key of ['minItems', 'maxItems'])
       if (Object.hasOwn(source, key)) result[key] = source[key]
     return result
@@ -60,16 +80,13 @@ function project(value: unknown, node: Tree, depth = 0): unknown {
   if (containerType(source) !== 'object')
     throw Error('Response field paths must traverse object or array schemas (optionally nullable).')
   const properties = projectionObject(source.properties)
-  const selected = [...node.children].map(([name, child]) => {
-    if (!Object.hasOwn(properties, name))
-      throw Error(
-        'Some selected fields are no longer declared in the response schema. Remove them from the selection or restore the fields.',
-      )
-    return [name, project(properties[name], child, depth + 1)]
-  })
+  const selected = [...node.children]
+    .filter(([name]) => Object.hasOwn(properties, name))
+    .map(([name, child]) => [name, project(properties[name], child, state, depth + 1)])
   result.properties = Object.fromEntries(selected)
   result.required = (Array.isArray(source.required) ? source.required : []).filter(
-    (name) => typeof name === 'string' && node.children.has(name),
+    (name) =>
+      typeof name === 'string' && node.children.has(name) && Object.hasOwn(properties, name),
   )
   result.additionalProperties = false
   return result
@@ -105,7 +122,13 @@ export function responseProjection(
         throw Error('Response field paths must be unique and must not overlap.')
       current.whole = true
     }
-    return { schema: project(schema, root), error: '' }
+    const state = { used: new Set<Tree>(), remaining: 128 }
+    const output = project(schema, root, state)
+    if (state.used.size !== effectivePaths(fields, paths).length)
+      throw Error(
+        'Some selected fields are no longer declared in the response schema. Remove them from the selection or restore the fields.',
+      )
+    return { schema: output, error: '' }
   } catch (error) {
     return { schema: {}, error: (error as Error).message }
   }
@@ -200,7 +223,7 @@ export function canonical(value: unknown): string {
 
 // Mirror fieldShape in Go. Never rewrite stored schemas or whole selected children.
 export const diagnostic = Symbol('projection diagnostic')
-export function fieldShape(
+function simpleShape(
   value: unknown,
   depth = 0,
 ): Record<string, unknown> & { [diagnostic]?: string } {
@@ -211,12 +234,12 @@ export function fieldShape(
     const first = canonical(variants[0])
     if (!variants.length || variants.some((v) => canonical(v) !== first))
       return { [diagnostic]: 'Different anyOf variants cannot be traversed.' }
-    const branch = { ...fieldShape(variants[0], depth + 1) }
+    const branch = { ...simpleShape(variants[0], depth + 1) }
     if (variants.length < source.anyOf.length && containerType(branch))
       branch.type = [containerType(branch), 'null']
     const rest = { ...source }
     delete rest.anyOf
-    return fieldShape({ allOf: [rest, branch] }, depth + 1)
+    return simpleShape({ allOf: [rest, branch] }, depth + 1)
   }
   if (!Array.isArray(source.allOf)) return source
   const base = { ...source }
@@ -233,7 +256,7 @@ export function fieldShape(
     if (part === true) continue
     if (!part || typeof part !== 'object' || Array.isArray(part))
       return { [diagnostic]: 'Unsupported allOf branch.' }
-    const m = fieldShape(part, depth + 1)
+    const m = simpleShape(part, depth + 1)
     if (typeof m[diagnostic] === 'string') return m
     if (m.type !== undefined) {
       const t = containerType(m)
@@ -291,4 +314,181 @@ export function declaredPaths(
       if (result.length > 256) break
     }
   return result
+}
+
+const isNull = (v: unknown) => canonical(v) === '{"type":"null"}'
+type Alternative = { match: unknown; shape: unknown; label: string; kind: string; tag?: string }
+// Match Go alternatives(). Sibling constraints contribute fields in every branch.
+function alternatives(value: unknown, depth = 0): Alternative[] {
+  if (depth > 64) return []
+  const s = projectionObject(value)
+  for (const kind of ['oneOf', 'anyOf']) {
+    const parts = s[kind]
+    if (!Array.isArray(parts)) continue
+    const rest = { ...s }
+    delete rest[kind]
+    const variants = parts.filter((v) => !isNull(v))
+    if (
+      kind === 'anyOf' &&
+      variants.length &&
+      variants.every((v) => canonical(v) === canonical(variants[0])) &&
+      !alternatives(variants[0], depth + 1).length &&
+      !alternatives(rest, depth + 1).length
+    )
+      return []
+    const tag = projectionObject(s.discriminator).propertyName
+    if (parts.length > 128) throw Error('Response projection exceeds 128 variant branches.')
+    return parts.map((part, i) => ({
+      match: part,
+      kind,
+      tag: typeof tag === 'string' ? tag : undefined,
+      label: String(projectionObject(part).title || 'Variant ' + (i + 1)),
+      shape: Object.keys(rest).length && !isNull(part) ? { allOf: [rest, part] } : part,
+    }))
+  }
+  if (Array.isArray(s.allOf)) {
+    const parts = s.allOf
+    for (const [i, part] of parts.entries()) {
+      const branches = alternatives(part, depth + 1)
+      if (branches.length)
+        return branches.map((b) => ({
+          ...b,
+          shape: isNull(b.shape)
+            ? b.shape
+            : { ...s, allOf: parts.map((p, j) => (i === j ? b.shape : p)) },
+        }))
+    }
+  }
+  return []
+}
+export const variantInfo = Symbol('response variants')
+type Shape = ReturnType<typeof simpleShape> & {
+  [variantInfo]?: { kind: string; tag?: string; labels: string[]; owners: Map<string, number[]> }
+}
+export function fieldShape(value: unknown, depth = 0, budget = { remaining: 128 }): Shape {
+  if (depth > 64) return { [diagnostic]: 'Composition nesting exceeds 64 levels.' }
+  let branches: Alternative[]
+  try {
+    branches = alternatives(value)
+  } catch (e) {
+    return { [diagnostic]: String(e) }
+  }
+  if (!branches.length) return simpleShape(value)
+  budget.remaining -= branches.length
+  if (budget.remaining < 0)
+    return { [diagnostic]: 'Response projection exceeds 128 variant branches.' }
+  const variants = branches.filter((b) => !isNull(b.shape))
+  const owners = new Map<string, number[]>(),
+    children = new Map<string, unknown[]>()
+  const required = new Set<string>()
+  for (const [i, b] of variants.entries()) {
+    let shape = fieldShape(b.shape, depth + 1, budget)
+    let level = depth + 1
+    while (containerType(shape) === 'array' && !complex.some((k) => Object.hasOwn(shape, k)))
+      shape = fieldShape(shape.items, ++level, budget)
+    if (containerType(shape) !== 'object' || complex.some((k) => Object.hasOwn(shape, k)))
+      return {
+        [diagnostic]:
+          shape[diagnostic] ||
+          'Different ' + b.kind + ' variants must all expose objects or arrays of objects.',
+      }
+    const names = new Set<string>(Array.isArray(shape.required) ? shape.required : [])
+    if (!i) for (const n of names) required.add(n)
+    else for (const n of required) if (!names.has(n)) required.delete(n)
+    for (const [name, child] of Object.entries(projectionObject(shape.properties))) {
+      owners.set(name, [...(owners.get(name) ?? []), i])
+      children.set(name, [...(children.get(name) ?? []), child])
+    }
+  }
+  const properties = Object.fromEntries(
+    [...children].map(([name, values]) => [
+      name,
+      values.every((v) => canonical(v) === canonical(values[0])) ? values[0] : { anyOf: values },
+    ]),
+  )
+  return {
+    type: 'object',
+    properties,
+    required: [...required],
+    [variantInfo]: {
+      kind: branches[0].kind,
+      tag: branches[0].tag,
+      labels: variants.map((v) => v.label),
+      owners,
+    },
+  }
+}
+export function variantDetails(value: unknown) {
+  let shape = fieldShape(value)
+  for (let i = 0; i < 64 && containerType(shape) === 'array'; i++) shape = fieldShape(shape.items)
+  return shape[variantInfo]
+}
+
+// Ask the same validator used at runtime to resolve sample variants. The
+// caller explicitly requests this check before transmitting example data.
+export async function variantExample(
+  schema: unknown,
+  sample: unknown,
+  paths: FieldPath[],
+  matches: (schema: unknown, value: unknown) => Promise<boolean>,
+) {
+  if (!(await matches(schema, sample))) throw Error('Example does not match the response schema.')
+  let remaining = 128
+  async function visit(s: unknown, v: unknown, p: FieldPath[], depth: number): Promise<unknown> {
+    if (v === null || p.some((path) => !path.length)) return v
+    if (depth > 64) throw Error('Example nesting exceeds 64 levels.')
+    const branches = alternatives(s)
+    if (branches.length) {
+      for (const b of branches) {
+        if (--remaining < 0)
+          throw Error('Use a smaller example. Preview supports 128 variant checks.')
+        if (await matches(b.match, v)) return visit(b.shape, v, p, depth + 1)
+      }
+      throw Error('No matching example variant.')
+    }
+    const shape = simpleShape(s)
+    if (Array.isArray(v)) {
+      const items: unknown[] = []
+      for (const item of v) items.push(await visit(shape.items, item, p, depth + 1))
+      return items
+    }
+    const properties = projectionObject(shape.properties),
+      out: Record<string, unknown> = Object.create(null)
+    for (const [key, child] of Object.entries(projectionObject(v))) {
+      const sub = p.filter((path) => path[0] === key)
+      if (sub.length && Object.hasOwn(properties, key))
+        out[key] = await visit(
+          properties[key],
+          child,
+          sub.map((path) => path.slice(1)),
+          depth + 1,
+        )
+    }
+    return out
+  }
+  return visit(schema, sample, paths, 0)
+}
+
+// A shared scalar can have different literal values across object variants.
+// Show its types without reporting a traversal error for a leaf.
+export function scalarLabel(value: unknown): string {
+  const s = projectionObject(value)
+  const parts = Array.isArray(s.anyOf) ? s.anyOf : Array.isArray(s.oneOf) ? s.oneOf : [value]
+  const types = new Set<string>()
+  for (const part of parts) {
+    const m = projectionObject(part)
+    const candidates =
+      m.type !== undefined
+        ? [m.type].flat()
+        : Object.hasOwn(m, 'const')
+          ? [m.const === null ? 'null' : typeof m.const]
+          : []
+    if (!candidates.length) return ''
+    for (const t of candidates) {
+      if (typeof t !== 'string' || !['string', 'number', 'integer', 'boolean', 'null'].includes(t))
+        return ''
+      types.add(t)
+    }
+  }
+  return [...types].join(' or ')
 }

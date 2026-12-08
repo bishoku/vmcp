@@ -11,6 +11,7 @@ const fixtures = JSON.parse(
 )
 for (const fixture of [
   ...fixtures.slice(0, 2),
+  fixtures.find((f: { name: string }) => f.name === 'variant-list'),
   fixtures.find((f: { name: string }) => f.name === 'intersection'),
 ])
   for (const width of [390, 1440])
@@ -80,7 +81,15 @@ for (const fixture of [
       await page.goto('/upstreams/nested-rest')
       const { operation, schema } = await open()
       await schema.getByRole('button', { name: 'Selected fields only', exact: true }).click()
-      if (fixture.name === 'intersection') {
+      if (fixture.name === 'variant-list') {
+        await schema.getByRole('button', { name: 'Clear selection' }).click()
+        const filter = schema.getByRole('combobox', { name: 'Show variants for response' })
+        await filter.selectOption('0')
+        await schema.getByLabel('Return field [].left', { exact: true }).check()
+        await expect(schema.getByLabel('Return field [].right', { exact: true })).toHaveCount(0)
+        await filter.selectOption('1')
+        await schema.getByLabel('Return field [].right', { exact: true }).check()
+      } else if (fixture.name === 'intersection') {
         await schema.getByRole('button', { name: 'Clear selection' }).click()
         await expect(schema.getByRole('button', { name: 'Apply schema' })).toBeDisabled()
         await schema.getByLabel('Return field id', { exact: true }).check()
@@ -114,7 +123,15 @@ for (const fixture of [
       expect(body.rest.operations[0].responseFieldPaths).toEqual(fixture.paths)
       await page.reload()
       const reopened = await open()
-      if (fixture.name === 'intersection') {
+      if (fixture.name === 'variant-list') {
+        for (const name of ['left', 'right'])
+          await expect(
+            reopened.schema.getByLabel('Return field [].' + name, { exact: true }),
+          ).toBeChecked()
+        await expect(
+          reopened.schema.getByLabel('Return field [].kind', { exact: true }),
+        ).not.toBeChecked()
+      } else if (fixture.name === 'intersection') {
         await expect(reopened.schema.getByLabel('Return field id', { exact: true })).toBeChecked()
         await expect(
           reopened.schema.getByLabel('Return field secret', { exact: true }),

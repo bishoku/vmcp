@@ -1,5 +1,7 @@
 import {
+  scalarLabel,
   diagnostic,
+  variantDetails,
   fieldInfo,
   fieldShape,
   objectProperties,
@@ -27,9 +29,11 @@ export function returnedSummary(op: RESTOperation) {
   if (op.responseFormat === 'text') return 'Full text response'
   const info = fieldInfo(op.responseSchema),
     n = effectivePaths(op.responseFields, op.responseFieldPaths).length
+  const variants = variantDetails(op.responseSchema)
   const partial = Object.values(objectProperties(op.responseSchema) ?? {}).some((v) => {
     const s = fieldShape(v)
     return (
+      !scalarLabel(v) &&
       !!fieldInfo(v).reason &&
       !!(s.oneOf || s[diagnostic] || s.type === 'object' || s.type === 'array')
     )
@@ -39,7 +43,9 @@ export function returnedSummary(op: RESTOperation) {
     ' · ' +
     (info.reason
       ? 'Selection unavailable. ' + info.reason
-      : containerType(fieldShape(op.responseSchema)) +
+      : (variants
+          ? variants.kind + ' · ' + variants.labels.length + ' variants'
+          : containerType(fieldShape(op.responseSchema))) +
         ' · ' +
         info.count +
         ' root fields · ' +

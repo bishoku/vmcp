@@ -1,9 +1,14 @@
-import { diagnostic } from './response-projection'
+import Select from '../Select'
+import { api } from '../api'
 import { SearchField } from '../SearchControls'
 import { useState } from 'react'
 import { btn, primary } from '../styles'
 import { Checkbox } from '../SelectionControls'
 import {
+  diagnostic,
+  scalarLabel,
+  variantDetails,
+  variantExample,
   matchesField,
   fieldInfo,
   fieldShape,
@@ -214,7 +219,16 @@ export default function ResponseFieldSelector({
       {example?.trim() && !empty && !error && (
         <details>
           <summary>Preview filtered example</summary>
-          <pre className="overflow-auto">{previewExample(example, fields)}</pre>
+          {fields.length && /"(oneOf|anyOf)":/.test(JSON.stringify(schema) ?? '') ? (
+            <VariantPreview
+              key={JSON.stringify([schema, example, fields])}
+              schema={schema}
+              example={example}
+              fields={fields}
+            />
+          ) : (
+            <pre className="overflow-auto">{previewExample(example, fields)}</pre>
+          )}
         </details>
       )}
       {error && (
@@ -248,19 +262,79 @@ function SelectionRows({
   selected: boolean
   expanded: boolean
 }) {
+  const [variant, setVariant] = useState('all')
+  const variants = variantDetails(value)
   const properties = objectProperties(value)
   if (!properties || depth > 32) return null
+  const whole = full || fields.some((p) => isPrefix(p, prefix))
+  const selectedNames = new Set(
+    fields.filter((p) => isPrefix(prefix, p)).map((p) => p[prefix.length]),
+  )
+  const uncovered = whole
+    ? []
+    : (variants?.labels.filter(
+        (_, i) => ![...selectedNames].some((name) => variants.owners.get(name)?.includes(i)),
+      ) ?? [])
   const required = new Set(fieldInfo(value).required)
   const matches = Object.entries(properties).filter(
     ([name, child]) =>
+      (!variants || variant === 'all' || variants.owners.get(name)?.includes(Number(variant))) &&
       (!selected ||
         fields.some((p) => isPrefix(p, [...prefix, name]) || isPrefix([...prefix, name], p))) &&
       matchesField(child, displayPath(schema, [...prefix, name]), query),
   )
-  if (!depth && !matches.length) return <p role="status">No matching response fields.</p>
+  if (!variants && !depth && !matches.length)
+    return <p role="status">No matching response fields.</p>
   return (
     <div>
+      {variants && (
+        <div className="surface-inset p-3 space-y-2 text-xs">
+          <strong>{variants.kind} · Shared selection</strong>
+          <p>
+            Filtering this list keeps all selections. In selected mode, each path applies wherever
+            its matching variant declares it. Selecting a whole branch includes undeclared children.
+          </p>
+          {uncovered.length > 0 && (
+            <p role="status" className="break-words font-medium">
+              No selected fields in {uncovered.join(', ')}. Matching objects will be empty.
+            </p>
+          )}
+          {variants.kind === 'anyOf' && (
+            <p>
+              If several variants match, the first in schema order determines the returned fields.
+            </p>
+          )}
+          {variants.tag && (
+            <p>
+              Discriminator · {variants.tag}. Matching uses schema validation.{' '}
+              {!whole &&
+                !selectedNames.has(variants.tag) &&
+                'This field is excluded. Select it if the agent needs to distinguish variants.'}
+            </p>
+          )}
+          <Select
+            aria-label={'Show variants for ' + (displayPath(schema, prefix) || 'response')}
+            value={variant}
+            onChange={(e) => setVariant(e.target.value)}
+          >
+            <option value="all">All variants</option>
+            {variants.labels.map((label, i) => (
+              <option key={i} value={String(i)}>
+                {i + 1}. {label}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
+      {!matches.length && <p role="status">No matching response fields.</p>}
       {matches.map(([name, child]) => {
+        const owners = variants?.owners.get(name)
+        const membership =
+          variants && owners
+            ? owners.length === variants.labels.length
+              ? 'All variants'
+              : owners.map((i) => variants.labels[i]).join(', ')
+            : ''
         const path = [...prefix, name],
           label = displayPath(schema, path)
         const checked = full || fields.some((p) => isPrefix(p, path))
@@ -271,8 +345,10 @@ function SelectionRows({
         const blocked = (checked && !next.length) || limit
         const children = objectProperties(child)
         const shape = fieldShape(child)
+        const scalar = scalarLabel(child)
         const detail = fieldInfo(child)
         const opaque =
+          !scalar &&
           detail.reason &&
           (shape.oneOf ||
             shape[diagnostic] ||
@@ -290,7 +366,7 @@ function SelectionRows({
                   checked={checked}
                   indeterminate={partial}
                   disabled={blocked}
-                  description={`${label} · ${String(shape.type ?? 'schema') + (required.has(name) ? ' · required' : '') + (checked && children ? ' · entire branch' : '') + (opaque ? ' · whole only · ' + detail.reason : '')}${partial ? ' · partial selection' : ''}`}
+                  description={`${label}${membership ? ' · ' + membership : ''} · ${(scalar || String(shape.type ?? 'schema')) + (required.has(name) ? ' · required' : '') + (checked && children ? ' · entire branch' : '') + (opaque ? ' · whole only · ' + detail.reason : '')}${partial ? ' · partial selection' : ''}`}
                   onChange={(e) => onChange(togglePath(schema, fields, path, e.target.checked))}
                 />
               </div>
@@ -383,4 +459,51 @@ function previewExample(raw: string, paths: FieldPath[]) {
   } catch {
     return 'Check the example JSON and selected paths.'
   }
+}
+
+function VariantPreview({
+  schema,
+  example,
+  fields,
+}: {
+  schema: unknown
+  example: string
+  fields: FieldPath[]
+}) {
+  const [result, setResult] = useState(''),
+    [busy, setBusy] = useState(false)
+  async function preview() {
+    setBusy(true)
+    setResult('')
+    try {
+      const value = await variantExample(
+        schema,
+        JSON.parse(example),
+        fields,
+        async (schema, sample) => {
+          const { issues } = await api.validateRESTSchemas([{ schema, sample }])
+          if (issues.length !== 1) throw Error('Incomplete validation response.')
+          return !issues[0].length
+        },
+      )
+      setResult(JSON.stringify(value, null, 2))
+    } catch (e) {
+      setResult(e instanceof Error ? e.message : 'Unable to check example.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <p>
+        Send the example to the control plane to match variants. This does not call the upstream.
+      </p>
+      <button type="button" className={btn} disabled={busy} onClick={() => void preview()}>
+        {busy ? 'Checking…' : 'Check and preview variants'}
+      </button>
+      <pre role="status" className="overflow-auto">
+        {result}
+      </pre>
+    </div>
+  )
 }

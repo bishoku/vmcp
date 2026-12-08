@@ -35,8 +35,18 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 	out := map[string]any{}
 	for key, value := range source {
 		switch key {
-		case "$id", "$dynamicRef", "$recursiveRef", "discriminator":
-			return nil, errors.New("schema identifiers, dynamic references and discriminators require manual configuration")
+		case "discriminator":
+			d := obj(value)
+			if direction != "output" || text(d["propertyName"]) == "" || (source["oneOf"] == nil && source["anyOf"] == nil) {
+				return nil, errors.New("discriminator requires a named response property and explicit oneOf or anyOf variants")
+			}
+			if err := checkMapping(source, d); err != nil {
+				return nil, err
+			}
+			// OpenAPI discriminators are hints. Keep the field name for display only.
+			out["discriminator"] = map[string]any{"propertyName": d["propertyName"]}
+		case "$id", "$dynamicRef", "$recursiveRef":
+			return nil, errors.New("schema identifiers and dynamic references require manual configuration")
 		case "$schema":
 			if text(value) != "https://json-schema.org/draft/2020-12/schema" && text(value) != "https://spec.openapis.org/oas/3.1/dialect/base" {
 				return nil, errors.New("unsupported schema dialect")
@@ -88,6 +98,12 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 				schema, err := i.schema(v, direction, seen, depth+1)
 				if err != nil {
 					return nil, err
+				}
+				if direction == "output" && (key == "oneOf" || key == "anyOf") {
+					ref := text(obj(v)["$ref"])
+					if m := obj(schema); m != nil && text(m["title"]) == "" && strings.HasPrefix(ref, "#/components/schemas/") {
+						m["title"] = strings.TrimPrefix(ref, "#/components/schemas/")
+					}
 				}
 				converted = append(converted, schema)
 			}
@@ -149,4 +165,36 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 		return nil, errors.New("expanded schema size limit exceeded")
 	}
 	return out, nil
+}
+
+// Accept only mappings to explicit local alternatives. No external lookup or
+// implicit subtype expansion is performed.
+func checkMapping(source, d map[string]any) error {
+	if _, ok := d["mapping"]; !ok {
+		return nil
+	}
+	mapping := obj(d["mapping"])
+	if mapping == nil {
+		return errors.New("discriminator mapping must be an object")
+	}
+	refs := map[string]bool{}
+	for _, key := range []string{"oneOf", "anyOf"} {
+		parts, _ := source[key].([]any)
+		for _, p := range parts {
+			ref := text(obj(p)["$ref"])
+			if strings.HasPrefix(ref, "#/") {
+				refs[ref] = true
+			}
+		}
+	}
+	for _, target := range mapping {
+		ref := text(target)
+		if !strings.Contains(ref, "/") {
+			ref = "#/components/schemas/" + ref
+		}
+		if !refs[ref] {
+			return errors.New("discriminator mapping must target an explicit local response variant")
+		}
+	}
+	return nil
 }

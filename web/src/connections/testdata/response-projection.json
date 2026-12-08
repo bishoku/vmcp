@@ -358,5 +358,411 @@
     },
     "body": null,
     "expected": null
+  },
+  {
+    "name": "variant-list",
+    "schema": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "a"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "left": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "title": "Individual"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "b"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "right": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "title": "Company"
+          }
+        ]
+      }
+    },
+    "paths": [["left"], ["right"]],
+    "expectedSchema": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "title": "Individual"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "right": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "title": "Company"
+          }
+        ]
+      }
+    },
+    "body": [
+      {
+        "kind": "a",
+        "id": 1,
+        "left": "yes",
+        "right": "undeclared"
+      },
+      {
+        "kind": "b",
+        "id": 2,
+        "right": "yes",
+        "left": "undeclared"
+      }
+    ],
+    "expected": [
+      {
+        "left": "yes"
+      },
+      {
+        "right": "yes"
+      }
+    ]
+  },
+  {
+    "name": "collapsed-exclusive",
+    "schema": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "a"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "left": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "b"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "right": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"]
+        }
+      ]
+    },
+    "paths": [["id"]],
+    "expectedSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "body": {
+      "kind": "a",
+      "id": 1,
+      "left": "yes",
+      "right": "undeclared"
+    },
+    "expected": {
+      "id": 1
+    }
+  },
+  {
+    "name": "overlapping-first",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "type": "string"
+            }
+          },
+          "required": []
+        },
+        {
+          "type": "object",
+          "properties": {
+            "right": {
+              "type": "string"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "paths": [["left"], ["right"]],
+    "expectedSchema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "right": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "body": {
+      "kind": "a",
+      "id": 1,
+      "left": "yes",
+      "right": "undeclared"
+    },
+    "expected": {
+      "left": "yes"
+    }
+  },
+  {
+    "name": "mixed-containers",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "a"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "left": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"],
+          "title": "Individual"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "b"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "right": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "title": "Company"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paths": [["left"]],
+    "expectedSchema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "title": "Individual"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false,
+            "title": "Company"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "body": [
+      {
+        "kind": "b",
+        "id": 2,
+        "right": "yes",
+        "left": "undeclared"
+      }
+    ],
+    "expected": [{}]
+  },
+  {
+    "name": "nested-intersection",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "common": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "a"
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "left": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id"],
+                  "title": "Individual"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "b"
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "right": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id"],
+                  "title": "Company"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": []
+    },
+    "paths": [
+      ["data", "common"],
+      ["data", "right"]
+    ],
+    "expectedSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "common": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "title": "Individual"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "common": {
+                  "type": "string"
+                },
+                "right": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "title": "Company"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "body": {
+      "data": {
+        "kind": "b",
+        "id": 2,
+        "right": "yes",
+        "left": "undeclared",
+        "common": "ok"
+      }
+    },
+    "expected": {
+      "data": {
+        "common": "ok",
+        "right": "yes"
+      }
+    }
   }
 ]

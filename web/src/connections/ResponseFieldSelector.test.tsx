@@ -1,6 +1,7 @@
+import { api } from '../api'
 import { useState } from 'react'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { render } from '../test-utils'
 import { responseSelectionError } from './rest-tool-preview'
 import ResponseFieldSelector from './ResponseFieldSelector'
@@ -163,4 +164,43 @@ test('incompatible intersections and distinct variants explain unavailable selec
     'disabled',
     true,
   )
+})
+
+test('variant warnings and explicit preview use the first matching declared fields', async () => {
+  const schema = {
+    discriminator: { propertyName: 'kind' },
+    anyOf: [
+      {
+        title: 'First',
+        type: 'object',
+        properties: { kind: { const: 'a' }, left: { type: 'string' } },
+      },
+      {
+        title: 'Second',
+        type: 'object',
+        properties: { kind: { const: 'b' }, right: { type: 'string' } },
+      },
+    ],
+  }
+  const validate = vi.spyOn(api, 'validateRESTSchemas').mockResolvedValue({ issues: [[]] })
+  try {
+    render(
+      <ResponseFieldSelector
+        schema={schema}
+        fields={[['left']]}
+        onChange={() => {}}
+        example='{"kind":"a","left":"visible","right":"hidden"}'
+      />,
+    )
+    expect(screen.getByText(/No selected fields in Second/)).toBeTruthy()
+    expect(screen.getByText(/This field is excluded/)).toBeTruthy()
+    expect(screen.queryByText(/Different anyOf/)).toBeNull()
+    expect(validate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Check and preview variants'))
+    const preview = await screen.findByText(/"visible"/)
+    expect(preview.textContent).not.toContain('hidden')
+    expect(validate).toHaveBeenCalledTimes(2)
+  } finally {
+    validate.mockRestore()
+  }
 })

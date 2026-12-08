@@ -47,3 +47,27 @@ test('root arrays and nested arrays display their implicit item traversal', () =
   expect(displayPath(fixtures[1].schema, ['id'])).toBe('[][].id')
   expect(displayPath(fixtures[0].schema, ['order', 'items', 'sku'])).toBe('order.items[].sku')
 })
+
+test('variant previews match each array item and omit undeclared names', async () => {
+  const { variantExample, variantDetails } = await import('./response-projection')
+  const fixture = fixtures.find((f) => f.name === 'variant-list')!
+  expect(variantDetails(fixture.schema)?.labels).toEqual(['Individual', 'Company'])
+  expect(
+    await variantExample(fixture.schema, fixture.body, fixture.paths, async (schema, value) => {
+      if (schema === fixture.schema) return true
+      return (
+        (schema as { properties: { kind: { const: string } } }).properties.kind.const ===
+        (value as { kind: string }).kind
+      )
+    }),
+  ).toEqual(fixture.expected)
+})
+test('a missing path across all alternatives fails instead of silently dropping the filter', () => {
+  const fixture = fixtures.find((f) => f.name === 'variant-list')!
+  expect(responseProjection(fixture.schema, [], [['missing']]).error).toContain(
+    'no longer declared',
+  )
+  expect(
+    responseProjection({ oneOf: Array(129).fill({ type: 'object' }) }, [], [['id']]).error,
+  ).toContain('128')
+})

@@ -462,6 +462,7 @@ export default function SchemaEditor({
               const legacy =
                 !objectSchema(schema).allOf &&
                 !objectSchema(schema).anyOf &&
+                !objectSchema(schema).oneOf &&
                 objectSchema(schema).type === 'object' &&
                 fields.every((path) => path.length === 1)
               onFieldsChange(
