@@ -1,4 +1,4 @@
-import { encodeOperations, readOperations } from './RESTDefinitionTransfer'
+import { encodeOperations, readOperations } from './rest-definition-file'
 import { api, type RESTConfig } from '../api'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { schemaCheckFixture } from '../../test-fixtures/schema-checks'
