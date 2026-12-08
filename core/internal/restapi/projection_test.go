@@ -135,7 +135,7 @@ func TestNestedResponseProjectionPreservesShapeAndSchema(t *testing.T) {
 }
 
 func TestProjectionRejectsInvalidAndAmbiguousPaths(t *testing.T) {
-	schema := json.RawMessage(`{"type":"object","properties":{"order":{"type":"object","properties":{"id":{"type":"integer"}}},"ambiguous":{"anyOf":[{"type":"object","properties":{"id":{"type":"integer"}}},{"type":"null"}]}}}`)
+	schema := json.RawMessage(`{"type":"object","properties":{"order":{"type":"object","properties":{"id":{"type":"integer"}}},"ambiguous":{"anyOf":[{"type":"object","properties":{"id":{"type":"integer"}}},{"type":"string"}]}}}`)
 	for _, paths := range [][][]string{{{}}, {{"missing"}}, {{"order", "id", "bad"}}, {{"order"}, {"order", "id"}}, {{"order", "id"}, {"order", "id"}}, {{"ambiguous", "id"}}} {
 		cfg := baseConfig()
 		cfg.Operations[0].ResponseSchema = schema
@@ -189,6 +189,13 @@ func TestProjectionMatchesSharedBrowserFixtures(t *testing.T) {
 			if !reflect.DeepEqual(normalized, fixture.ExpectedSchema) {
 				t.Fatalf("browser schema differs: %s", raw)
 			}
+			advertised, err := compileSchema(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := advertised.Validate(fixture.Expected); err != nil {
+				t.Fatalf("advertised output rejects projected value: %v", err)
+			}
 			var wg sync.WaitGroup
 			for i := 0; i < 32; i++ {
 				wg.Add(1)
@@ -207,5 +214,19 @@ func TestProjectionMatchesSharedBrowserFixtures(t *testing.T) {
 				t.Fatal("projection mutated input or schema")
 			}
 		})
+	}
+}
+
+func TestVariantProjectionLimitsAndUnknownPaths(t *testing.T) {
+	branch := map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{}}}
+	parts := make([]any, 129)
+	for i := range parts {
+		parts[i] = branch
+	}
+	if _, _, err := prepareProjection(map[string]any{"oneOf": parts}, nil, [][]string{{"id"}}); err == nil {
+		t.Fatal("unbounded variant expansion")
+	}
+	if _, _, err := prepareProjection(map[string]any{"oneOf": parts[:2]}, nil, [][]string{{"id"}, {"missing"}}); err == nil {
+		t.Fatal("removed path accepted")
 	}
 }

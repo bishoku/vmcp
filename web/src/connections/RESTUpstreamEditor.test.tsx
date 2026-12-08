@@ -1,3 +1,4 @@
+import { encodeOperations, readOperations } from './rest-definition-file'
 import { api, type RESTConfig } from '../api'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { schemaCheckFixture } from '../../test-fixtures/schema-checks'
@@ -325,6 +326,7 @@ test('operation files update matches, add new tools and retain local credentials
       ...config.operations[0],
       name: 'list_orders',
       path: '/orders/all',
+      responseSchema: { allOf: [{ type: 'object', properties: { id: { type: 'integer' } } }] },
       responseFieldPaths: [['id']],
     },
   ]
@@ -507,4 +509,41 @@ test('parameter filters keep edits visible and adding clears filters', () => {
   expect(filter).toHaveProperty('value', 'all')
   expect(editor.getByLabelText('Parameter 1 name')).toHaveProperty('value', 'limit')
   expect(document.activeElement).toBe(editor.getByLabelText('Parameter 2 name'))
+})
+
+test('portable imports reject missing response paths before applying', async () => {
+  render(<Draft />)
+  const operations = [
+    {
+      ...config.operations[0],
+      responseFieldPaths: [['missing']],
+      responseSchema: { type: 'object', properties: { id: {} } },
+    },
+  ]
+  fireEvent.change(screen.getByLabelText('Import operations file'), {
+    target: {
+      files: [
+        {
+          size: 512,
+          text: async () => JSON.stringify({ format: 'vmcp.rest-operations.v1', operations }),
+        },
+      ],
+    },
+  })
+  expect(await screen.findByRole('button', { name: 'Apply to upstream draft' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  expect(screen.getByText(/no longer declared/)).toBeTruthy()
+})
+
+test('portable v1 preserves composed schemas and literal paths across export and reimport', () => {
+  const responseSchema = { allOf: [{ type: 'object', properties: { 'a.b': { type: 'integer' } } }] }
+  const encoded = encodeOperations([
+    { ...config.operations[0], responseSchema, responseFieldPaths: [['a.b']] },
+  ])
+  const restored = readOperations(encoded)
+  expect(restored[0].responseSchema).toEqual(responseSchema)
+  expect(restored[0].responseFieldPaths).toEqual([['a.b']])
+  expect(encodeOperations(restored)).toBe(encoded)
 })

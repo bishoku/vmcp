@@ -14,7 +14,7 @@ import { inferSchema, mergeExample, objectSchema } from './schema-editor'
 import RESTDefinitionTransfer from './RESTDefinitionTransfer'
 import RESTImportDialog from './RESTImportDialog'
 import RESTOperationDetails from './RESTOperationDetails'
-import { formatLabel, inputCounts } from './rest-operation-summary'
+import { formatLabel, inputCounts, returnedSummary } from './rest-operation-summary'
 import RESTOperationEditor from './RESTOperationEditor'
 import QuickMockOperation from './QuickMockOperation'
 import MockUpstreamStatus from './MockUpstreamStatus'
@@ -496,6 +496,7 @@ export default function RESTUpstreamEditor({
                   )}
                   <span>{op.readOnly ? 'Read-only' : 'Not marked read-only'}</span>
                   <span>{inputCounts(op)}</span>
+                  <span>{returnedSummary(op)}</span>
                   <span>
                     {formatLabel(op)}
                     {op.bodySchema !== undefined ? ' · JSON body' : ''}

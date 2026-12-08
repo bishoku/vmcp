@@ -1,6 +1,7 @@
+import { api } from '../api'
 import { useState } from 'react'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { render } from '../test-utils'
 import { responseSelectionError } from './rest-tool-preview'
 import ResponseFieldSelector from './ResponseFieldSelector'
@@ -127,4 +128,79 @@ test('search finds nested array paths and Only previews just the chosen branch',
     id: { type: 'integer' },
   })
   expect(screen.getByLabelText('Return field orders[].id')).toHaveProperty('disabled', true)
+})
+
+test('composed fields are visible before filtering and the example excludes hidden data', () => {
+  const composed = { allOf: [schema, { properties: { extra: { type: 'string' } } }] }
+  function Editor() {
+    const [fields, set] = useState<string[][]>([])
+    return (
+      <ResponseFieldSelector
+        schema={composed}
+        fields={fields}
+        onChange={set}
+        example='{"id":1,"secret":"private"}'
+      />
+    )
+  }
+  render(<Editor />)
+  expect(screen.getByLabelText('Return field extra')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Return only id' }))
+  expect(screen.getByText('Preview filtered example').parentElement?.textContent).not.toContain(
+    'private',
+  )
+  expect(screen.getByText('Preview filtered example').parentElement?.textContent).toContain('"id"')
+})
+test('incompatible intersections and distinct variants explain unavailable selection', () => {
+  const { rerender } = render(
+    <ResponseFieldSelector schema={{ allOf: [schema, { type: 'array' }] }} onChange={() => {}} />,
+  )
+  expect(screen.getByText(/Incompatible allOf/)).toBeTruthy()
+  rerender(
+    <ResponseFieldSelector schema={{ anyOf: [schema, { type: 'string' }] }} onChange={() => {}} />,
+  )
+  expect(screen.getByText(/Different anyOf/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Selected fields only' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+})
+
+test('variant warnings and explicit preview use the first matching declared fields', async () => {
+  const schema = {
+    discriminator: { propertyName: 'kind' },
+    anyOf: [
+      {
+        title: 'First',
+        type: 'object',
+        properties: { kind: { const: 'a' }, left: { type: 'string' } },
+      },
+      {
+        title: 'Second',
+        type: 'object',
+        properties: { kind: { const: 'b' }, right: { type: 'string' } },
+      },
+    ],
+  }
+  const validate = vi.spyOn(api, 'validateRESTSchemas').mockResolvedValue({ issues: [[]] })
+  try {
+    render(
+      <ResponseFieldSelector
+        schema={schema}
+        fields={[['left']]}
+        onChange={() => {}}
+        example='{"kind":"a","left":"visible","right":"hidden"}'
+      />,
+    )
+    expect(screen.getByText(/No selected fields in Second/)).toBeTruthy()
+    expect(screen.getByText(/This field is excluded/)).toBeTruthy()
+    expect(screen.queryByText(/Different anyOf/)).toBeNull()
+    expect(validate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Check and preview variants'))
+    const preview = await screen.findByText(/"visible"/)
+    expect(preview.textContent).not.toContain('hidden')
+    expect(validate).toHaveBeenCalledTimes(2)
+  } finally {
+    validate.mockRestore()
+  }
 })

@@ -266,7 +266,15 @@ responses alone require manual configuration. Multiple success schemas become an
 `anyOf`. Optional request bodies receive an explicit warning because this REST
 adapter sends a JSON body on every call. OpenAPI 3.0 nullable types and boolean
 exclusive bounds are converted to inline JSON Schema; advanced reference siblings,
-schema identifiers and discriminators require manual review.
+schema identifiers and implicit discriminator subtypes require manual review.
+
+For response `oneOf` and `anyOf`, OpenAPI `discriminator.propertyName` is
+displayed as a hint. Mappings must target explicitly listed local alternatives.
+The importer expands references, uses component names as fallback titles and
+keeps the discriminator property name. Mapping targets are not used for routing.
+Define distinguishing constraints (for example, a required tag with a distinct
+single-value enum per branch). A discriminator alone cannot make overlapping
+`oneOf` branches valid. Request discriminators still require manual review.
 
 The source limit is 5 MiB, with at most 1,000 source operations and an 8 MiB preview.
 REST configurations can contain up to 12 MiB. When using an external ingress or gateway, allow the JSON-wrapped import request through to the web proxy (32 MiB transport budget). Nesting and reference expansion are bounded. Multiple YAML documents, aliases,
@@ -420,7 +428,7 @@ behavior of exposing the parameter. Refresh clients’
 
 ### Select the fields returned to agents
 
-Use **Fields returned to the agent** in the response schema modal's **Fields**
+Use **Fields returned to the agent** in the response schema modal's **Returned fields**
 view. **Full response** keeps the original response, including undeclared fields.
 **Selected fields only** starts with declared root properties. Expand a branch to
 select individual children, including properties inside arrays. Search by field
@@ -432,8 +440,51 @@ For example, selecting `order.id`, `order.items[].productId` and
 `order.items[].quantity` removes other fields while preserving the `order` object,
 array order and number of items. Root arrays and nested arrays work the same way.
 Optional missing fields remain absent; null values and empty arrays are preserved.
-Complex schemas using composition such as `oneOf` can be selected as a whole
-branch; their children cannot be selected individually.
+
+
+OpenAPI imports, portable operations and manually entered JSON use the same
+selection rules. Existing definitions work without reimporting. Compatible
+`allOf` branches contribute named properties and required flags, including inside
+arrays. At least one branch must establish the container type. A bare
+`properties` map does not guarantee an object. Review **Schema JSON** before
+adding a type, as this changes which upstream responses pass validation.
+
+**One selection across variants.** For `oneOf` and `anyOf`, use the variant
+list to filter the visible fields. Changing the view keeps your selections.
+A shared path applies wherever declared, including each matching array item.
+Selecting a whole object still includes everything inside it. A branch with
+no selected properties returns an empty object. Include a common ID or tag
+when the agent needs to identify the result.
+
+For example, select `name` from Individual and `companyName` from Company.
+An Individual returns only `name`, even if the payload includes an undeclared
+`companyName`. The original schema must match exactly one branch for `oneOf`.
+For overlapping `anyOf`, **the first matching branch in schema order wins**.
+Place more specific variants first. OpenAPI success responses are combined
+in status order and matched by schema, independently of the HTTP status.
+Filtering can remove distinguishing fields, so the advertised output uses
+`anyOf` for distinct projected shapes and collapses identical outputs.
+
+Object and array alternatives can coexist. Plain null responses (including
+HTTP 204) remain null. Mixed scalar branches, conditional schemas and dynamic
+keys can limit traversal. Projection expands at most 128 variant branches.
+When a branch cannot be expanded, select its parent only if returning everything
+inside that parent is appropriate. The original schema remains intact. Selection
+does not repair contradictory source constraints.
+
+Use **Select declared leaves** to narrow expanded objects to named fields.
+Branches without selectable children pass through whole, including future keys.
+**Clear selection** leaves an incomplete draft until you select a path or choose
+**Full response**. Paste an example in the example tab to preview filtered JSON
+locally for simple selections. For variant selections, **Check and preview
+variants** sends the example to the control plane for schema matching, with a
+limit of 128 branch checks. Use synthetic data. No upstream call is made.
+Check the schema and example before saving.
+
+Review field availability during OpenAPI import. Portable v1 files retain the
+original schema and selection paths. Review before and incoming definitions
+when updating an existing operation, especially if filtering is removed.
+Fix invalid paths in the source before applying the import.
 
 The MCP preview and advertised output schema reflect the selection, including
 required flags. The same projection applies to structured and text tool output.

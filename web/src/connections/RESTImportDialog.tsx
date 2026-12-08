@@ -1,3 +1,4 @@
+import { returnedSummary } from './rest-operation-summary'
 import { restToolPreview } from './rest-tool-preview'
 import { importResolution } from './import-diagnostics'
 import Select from '../Select'
@@ -347,7 +348,10 @@ export default function RESTImportDialog({
                         Already configured. Edit the existing operation to change it.
                       </p>
                     )}
-                    {candidate.repairDraft &&
+                    {candidate.operation && (
+                      <p className="text-xs">{returnedSummary(candidate.operation)}</p>
+                    )}
+                    {(candidate.repairDraft || (candidate.operation && !candidate.errors.length)) &&
                       !candidate.already &&
                       (repair?.id === candidate.id ? (
                         <div className="layout-stack">
@@ -401,11 +405,13 @@ export default function RESTImportDialog({
                             setRepairInvalid(false)
                             setRepair({
                               id: candidate.id,
-                              op: structuredClone(candidate.repairDraft!),
+                              op: structuredClone(candidate.repairDraft ?? candidate.operation!),
                             })
                           }}
                         >
-                          Repair operation
+                          {candidate.repairDraft
+                            ? 'Repair operation'
+                            : 'Review operation and returned fields'}
                         </button>
                       ))}
                     {candidate.errors.map((reason, i) => (

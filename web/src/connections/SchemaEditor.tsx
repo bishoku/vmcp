@@ -125,7 +125,16 @@ function Node({
   if (complex || depth > 20)
     return (
       <p className="text-xs text-ink-muted">
-        Complex schema preserved. Use the advanced JSON editor to change this section.
+        Complex schema preserved. Use the advanced JSON editor to change this section.{' '}
+        {Array.isArray(s.allOf) &&
+          s.allOf.map((part, i) => (
+            <span className="block break-all" key={i}>
+              allOf[{i}] ·{' '}
+              {Object.keys(
+                objectProperties(part) ?? objectSchema(objectSchema(part).properties),
+              ).join(', ') || 'See JSON constraints'}
+            </span>
+          ))}
       </p>
     )
   return (
@@ -451,7 +460,11 @@ export default function SchemaEditor({
           onApply={(schema, fields) => {
             if (fields && onFieldsChange) {
               const legacy =
-                objectSchema(schema).type === 'object' && fields.every((path) => path.length === 1)
+                !objectSchema(schema).allOf &&
+                !objectSchema(schema).anyOf &&
+                !objectSchema(schema).oneOf &&
+                objectSchema(schema).type === 'object' &&
+                fields.every((path) => path.length === 1)
               onFieldsChange(
                 legacy ? fields.map((path) => path[0]) : [],
                 schema,
@@ -495,7 +508,8 @@ function SchemaWorkspace({
     [errors, setErrors] = useState<string[]>([]),
     [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false)
-  useUnsaved({ draft, fields, raw, example })
+  const [empty, setEmpty] = useState(false)
+  useUnsaved({ draft, fields, raw, example, empty })
   const tree = useRef<HTMLFieldSetElement>(null)
   const pending = () => tree.current?.querySelector<HTMLInputElement>('[data-pending-field]')
   const finishField = () => {
@@ -522,6 +536,7 @@ function SchemaWorkspace({
   const close = async () => {
     if (busy) return
     const dirty =
+      empty ||
       pending() ||
       example ||
       rawError ||
@@ -601,7 +616,7 @@ function SchemaWorkspace({
     }
   }
   const apply = async () => {
-    if (!ready()) return
+    if (empty || !ready()) return
     setBusy(true)
     setErrors([])
     try {
@@ -652,7 +667,7 @@ function SchemaWorkspace({
             </button>
             <button
               className={primary}
-              disabled={busy || !!rawError || !!schemaLimitError(draft)}
+              disabled={empty || busy || !!rawError || !!schemaLimitError(draft)}
               onClick={() => void apply()}
             >
               {busy ? 'Checking…' : 'Apply schema'}
@@ -823,8 +838,15 @@ function SchemaWorkspace({
           <fieldset disabled={!!rawError || busy} className="min-w-0">
             <ResponseFieldSelector
               schema={draft}
+              empty={empty}
+              example={example}
+              onClear={() => {
+                setFields([])
+                setEmpty(true)
+              }}
               fields={fields}
               onChange={(next) => {
+                setEmpty(false)
                 setFields(next)
                 setErrors([])
                 setStatus('')
@@ -881,6 +903,7 @@ function SchemaWorkspace({
                     })
                   ) {
                     update(undefined)
+                    setEmpty(false)
                     setFields([])
                   }
                 })()
