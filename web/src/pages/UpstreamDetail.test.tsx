@@ -216,27 +216,28 @@ test('discovery filtering and partial reloads retain successful snapshots withou
 })
 
 test('saving a name change preserves stored secrets by omitting write-only replacements', async () => {
-  vi.mocked(api.listUpstreams).mockResolvedValue([
-    {
-      ...upstream,
-      headerNames: ['Authorization'],
-      tls: { ...upstream.tls, hasClientKey: true },
-      auth: {
-        type: 'oauth_client_credentials',
-        hasClientSecret: true,
-        clientId: 'test-client',
-        tokenUrl: 'https://idp.example/token',
-      },
+  vi.mocked(api.getUpstream).mockResolvedValue({
+    ...upstream,
+    headerNames: ['Authorization'],
+    tls: { ...upstream.tls, hasClientKey: true },
+    auth: {
+      type: 'oauth_client_credentials',
+      hasClientSecret: true,
+      clientId: 'test-client',
+      tokenUrl: 'https://idp.example/token',
     },
-  ])
+  })
   open()
   await screen.findByLabelText('Name')
   fireEvent.click(screen.getByRole('button', { name: 'Edit upstream' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  const save = screen.getByRole('button', { name: 'Save' })
+  await waitFor(() => expect(save).toHaveProperty('disabled', false))
+  fireEvent.click(save)
   await waitFor(() => expect(api.patchUpstream).toHaveBeenCalled())
   const [, payload, version] = vi.mocked(api.patchUpstream).mock.calls[0]
   expect(version).toBe(2)
+  expect(payload.name).toBe('Updated')
   expect(payload.headers).toBeUndefined()
   expect(payload.tls?.clientKeyPem).toBeUndefined()
   expect(payload.auth).toBeUndefined()
