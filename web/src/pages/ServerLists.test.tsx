@@ -148,6 +148,28 @@ test('composite drafts have no discovery or connection controls', async () => {
     </MemoryRouter>,
   )
   await screen.findByRole('link', { name: 'View ' + upstream.name })
+  const mappings = vi.spyOn(api, 'getCompositeDraft').mockResolvedValue({
+    version: 1,
+    sha256: '',
+    needsReview: true,
+    pluginName: 'Orders',
+    definition: {
+      slug: 'alpha',
+      name: 'Alpha',
+      pluginId: 'orders',
+      tools: [
+        {
+          name: 'lookup',
+          bindings: [{ dependency: 'source', upstream: 'warehouse', operation: 'get' }],
+        },
+      ],
+    },
+  })
+  expect(screen.getByText('Catalog tools')).toBeTruthy()
+  expect(mappings).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Show mappings' }))
+  expect(await screen.findByText('warehouse')).toBeTruthy()
+  expect(screen.getByText('Mappings need review')).toBeTruthy()
   expect(screen.queryByText('Connection endpoint')).toBeNull()
   expect(screen.queryByRole('button', { name: /Refresh capabilities for/ })).toBeNull()
   fireEvent.change(screen.getByLabelText('Upstream transport'), {

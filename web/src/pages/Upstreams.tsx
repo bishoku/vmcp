@@ -26,11 +26,11 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react'
-import { api, ApiError, type Upstream } from '../api'
+import { api, ApiError, type CompositeDraft, type Upstream } from '../api'
 
 import { btn, primary } from '../styles'
 
-import { DetailRow, SummaryTile } from '../connections/ServerPanels'
+import { CardFact, SummaryTile } from '../connections/ServerPanels'
 import {
   ServerListFilters,
   ServerListResults,
@@ -53,9 +53,67 @@ function discoveryOf(u: Upstream) {
   return u.lastRefreshError ? 'failed' : u.lastRefreshAt ? 'ready' : 'pending'
 }
 
+function CompositeSummary({ u }: { u: Upstream }) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<CompositeDraft>()
+  const { load, loading, readError } = useSources(() => [
+    source('Composite mappings', (signal) => api.getCompositeDraft(u.slug, signal), setDraft),
+  ])
+  const tools = draft?.definition.tools ?? []
+  const sources = [...new Set(tools.flatMap((t) => t.bindings.map((b) => b.upstream)))].sort()
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <CardFact label="Type">Composite REST</CardFact>
+        <CardFact label="Catalog tools">{u.toolCount}</CardFact>
+        <CardFact label="Publication">
+          {u.enabled ? 'Configured for publication' : 'Unpublished draft'}
+        </CardFact>
+        {u.updatedAt && (
+          <CardFact label="Last updated">
+            <time dateTime={u.updatedAt} title={new Date(u.updatedAt).toLocaleString()}>
+              {ago(u.updatedAt)}
+            </time>
+          </CardFact>
+        )}
+      </dl>
+      <button
+        className="mt-2 py-1 text-xs font-medium text-accent-700 hover:underline"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) void load()
+          setOpen(!open)
+        }}
+      >
+        {open ? 'Hide mappings' : 'Show mappings'}
+      </button>
+      {open &&
+        (readError ? (
+          <p role="alert" className="text-xs text-red-700">
+            {readError}
+          </p>
+        ) : loading || !draft ? (
+          <p role="status" className="text-xs">
+            Loading mappings…
+          </p>
+        ) : (
+          <dl className="space-y-2">
+            <CardFact label="Plugin">
+              {draft.pluginName || draft.definition.pluginId} {draft.pluginVersion}
+            </CardFact>
+            <CardFact label="Mapped tools">
+              {tools.map((t) => t.name).join(', ') || 'None'}
+            </CardFact>
+            <CardFact label="Source upstreams">{sources.join(', ') || 'None'}</CardFact>
+            {draft.needsReview && <CardFact label="Review">Mappings need review</CardFact>}
+          </dl>
+        ))}
+    </>
+  )
+}
+
 function DiscoveryStatus({ u }: { u: Upstream }) {
-  if (u.kind === 'composite_rest')
-    return <span>{u.enabled ? 'Configured for publication' : 'Unpublished draft'}</span>
+  if (u.kind === 'composite_rest') return null
   if (u.kind === 'local') return <span>Local tools</span>
   if (u.kind === 'rest')
     return (
@@ -430,9 +488,9 @@ export default function Upstreams() {
             aria-label={u.name}
             className="min-w-0 flex flex-col overflow-hidden surface-card surface-interactive"
           >
-            <div className="flex items-start gap-3 panel-body">
-              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
-                <Server aria-hidden="true" className="icon-feature" />
+            <div className="flex items-start gap-2.5 px-4 pt-4 pb-2">
+              <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
+                <Server aria-hidden="true" className="icon-control" />
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="panel-title break-words">
@@ -452,24 +510,25 @@ export default function Upstreams() {
               </div>
               <Pill status={u.enabled ? 'enabled' : 'disabled'} />
             </div>
-            <div className="flex-1 panel-inset pb-5">
-              <p className="line-clamp-2 min-h-10 text-xs leading-relaxed text-ink-muted">
-                {u.description || 'Upstream service supplying capabilities to virtual servers.'}
-              </p>
+            <div className="flex-1 px-4 pb-3">
+              {u.description && (
+                <p className="mb-2 line-clamp-2 break-words text-xs text-ink-muted">
+                  {u.description}
+                </p>
+              )}
               {u.kind === 'composite_rest' ? (
-                <DetailRow label="Type">Composite REST</DetailRow>
+                <CompositeSummary key={u.version} u={u} />
               ) : u.kind === 'local' ? (
-                <DetailRow label="Defined tools">{u.toolCount}</DetailRow>
+                <dl>
+                  <CardFact label="Defined tools">{u.toolCount}</CardFact>
+                </dl>
               ) : (
                 <>
-                  <div className="mt-4 surface-inset p-3">
-                    <p className="text-xs font-medium">Connection endpoint</p>
-                    <p className="mt-1 break-all font-mono text-xs leading-relaxed text-ink-muted">
-                      {u.url}
-                    </p>
-                  </div>
-                  <dl className="mt-2 divide-y divide-line">
-                    <DetailRow label="Transport">
+                  <p className="truncate font-mono text-xs text-ink-muted" title={u.url}>
+                    {u.url}
+                  </p>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+                    <CardFact label="Transport">
                       {u.rest?.mock
                         ? 'Mock / WireMock'
                         : u.kind === 'rest'
@@ -477,19 +536,19 @@ export default function Upstreams() {
                           : u.transport === 'sse'
                             ? 'SSE'
                             : 'Streamable HTTP'}
-                    </DetailRow>
-                    <DetailRow label="Discovered tools">{u.toolCount}</DetailRow>
-                    <DetailRow label="Last discovery refresh">
+                    </CardFact>
+                    <CardFact label="Discovered tools">{u.toolCount}</CardFact>
+                    <CardFact label="Last refresh">
                       <span
                         tabIndex={u.lastRefreshAt ? 0 : undefined}
                         data-tooltip={u.lastRefreshAt ?? undefined}
                       >
                         {ago(u.lastRefreshAt)}
                       </span>
-                    </DetailRow>
-                    <DetailRow label="Recorded health">
+                    </CardFact>
+                    <CardFact label="Recorded health">
                       <Pill status={u.health?.state ?? 'unknown'} />
-                    </DetailRow>
+                    </CardFact>
                   </dl>
                 </>
               )}
@@ -514,8 +573,8 @@ export default function Upstreams() {
                 </p>
               )}
             </div>
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line panel-footer">
-              <span className="text-xs text-ink-muted">Saved version {u.version}</span>
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+              <span className="text-xs text-ink-muted">Version {u.version}</span>
               <div className="flex items-center gap-2">
                 <Link
                   className={btn}

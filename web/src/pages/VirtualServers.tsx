@@ -24,7 +24,7 @@ import { serverPath, capabilityCounts } from '../connections/model'
 import { ErrorBox, Pill } from '../ui'
 import { btn, primary } from '../styles'
 
-import { DetailRow, SummaryTile } from '../connections/ServerPanels'
+import { CardFact, SummaryTile } from '../connections/ServerPanels'
 import {
   ServerListFilters,
   ServerListResults,
@@ -269,9 +269,9 @@ export default function VirtualServers() {
             aria-label={server.name}
             className="min-w-0 flex flex-col overflow-hidden surface-card surface-interactive"
           >
-            <div className="flex items-start gap-3 panel-body">
-              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
-                <Layers aria-hidden="true" className="icon-feature" />
+            <div className="flex items-start gap-2.5 px-4 pt-4 pb-2">
+              <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
+                <Layers aria-hidden="true" className="icon-control" />
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="panel-title break-words">
@@ -290,47 +290,41 @@ export default function VirtualServers() {
               </div>
               <Pill status={server.enabled ? 'enabled' : 'disabled'} />
             </div>
-            <div className="flex-1 panel-inset pb-5">
-              <p className="line-clamp-2 min-h-10 text-xs leading-relaxed text-ink-muted">
-                {server.description ||
-                  'Virtual MCP endpoint with explicitly selected upstream capabilities.'}
-              </p>
-              <div className="mt-4 surface-inset p-3">
-                <p className="text-xs font-medium">Selected capabilities</p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  {capabilityCounts(server)}
+            <div className="flex-1 px-4 pb-3">
+              {server.description && (
+                <p className="mb-2 line-clamp-2 break-words text-xs text-ink-muted">
+                  {server.description}
                 </p>
-              </div>
-              <dl className="mt-2 divide-y divide-line">
-                <DetailRow label="Omni MCP">
+              )}
+              <p className="text-xs font-medium leading-5">{capabilityCounts(server)}</p>
+              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+                <CardFact label="Omni MCP">
                   {server.omniEnabled ? 'Published' : 'Not published'}
-                </DetailRow>
-                <DetailRow label="Authentication">
+                </CardFact>
+                <CardFact label="Authentication">
                   {server.authRequired ? 'Required' : 'Anonymous'}
-                </DetailRow>
-                <DetailRow label="Upstream references">
+                </CardFact>
+                <CardFact label="Upstreams">
                   {
                     new Set([...server.tools, ...(server.catalog ?? [])].map((c) => c.upstream))
                       .size
                   }
-                </DetailRow>
-                <DetailRow label="Rate limit">
+                </CardFact>
+                <CardFact label="Rate limit">
                   {server.rateLimitPerMinute == null
                     ? 'Unlimited'
                     : `${server.rateLimitPerMinute}/min`}
-                </DetailRow>
+                </CardFact>
               </dl>
-              <div className="mt-2 flex items-start gap-2 surface-inset p-3 text-xs text-ink-muted">
-                <ShieldCheck aria-hidden="true" className="icon-control shrink-0" />
-                <span>
-                  {server.authRequired
-                    ? 'Access depends on configured grants and policy.'
-                    : 'Anonymous access bypasses credential authentication.'}
-                </span>
-              </div>
+              {!server.authRequired && (
+                <p className="mt-3 flex items-center gap-2 text-xs text-ink-muted">
+                  <ShieldCheck aria-hidden="true" className="icon-inline shrink-0" />
+                  Anonymous access bypasses credentials.
+                </p>
+              )}
             </div>
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line panel-footer">
-              <span className="text-xs text-ink-muted">Saved version {server.version}</span>
+            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+              <span className="text-xs text-ink-muted">Version {server.version}</span>
               <div className="flex items-center gap-2">
                 <Link
                   className={btn}

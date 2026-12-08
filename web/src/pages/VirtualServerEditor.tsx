@@ -400,8 +400,7 @@ export default function VirtualServerEditor({
   const setMode = (name: string, m: PolicyMode) =>
     draft &&
     setDraft({ ...draft, policy: { ...draft.policy, tools: { ...draft.policy.tools, [name]: m } } })
-  const [prefix, setPrefix] = useState(false)
-  const addTools = (tools: ToolSelection[]) =>
+  const addTools = (tools: ToolSelection[], prefix: boolean) =>
     setDraft((previous) => {
       if (!previous) return previous
       const existing = new Set(previous.tools.map(key))
@@ -845,16 +844,6 @@ export default function VirtualServerEditor({
                         {catalogError}
                       </ErrorBox>
                     )}
-                    <Switch
-                      label="Add upstream prefix to new tools"
-                      checked={prefix}
-                      disabled={!canEdit || busy}
-                      onChange={(e) => setPrefix(e.target.checked)}
-                    />
-                    <p className="text-xs text-ink-muted">
-                      Matching names get a prefix automatically. Saved names and manual aliases stay
-                      unchanged.
-                    </p>
                     <ToolPicker
                       onScope={setScope}
                       upstreams={upstreams}
@@ -863,10 +852,10 @@ export default function VirtualServerEditor({
                       selected={draft.tools}
                       disabled={!canEdit || busy}
                       loading={loading || catalogLoading}
-                      onAdd={(tools) => {
+                      onAdd={(tools, prefix) => {
                         clearFilters()
                         setToolPage(Math.floor(draft.tools.length / pageSize))
-                        addTools(tools)
+                        addTools(tools, prefix)
                       }}
                     />
 

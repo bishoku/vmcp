@@ -327,6 +327,7 @@ export type Upstream = UpstreamBase &
     | { kind: 'composite_rest'; transport: 'none' }
   )
 interface UpstreamBase {
+  updatedAt?: string
   ownerTeam?: string
   requestHeaderMappings?: RequestHeaderMapping[]
   callerContext?: CallerContextConfig
