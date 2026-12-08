@@ -40,6 +40,10 @@ export default function VirtualServers() {
   const edit = access.can('create')
   const { busy, run } = useOperation()
   const [servers, setServers] = useState<VirtualServer[]>([])
+  const [owner, setOwner] = useState('')
+  const owners = Array.from(
+    new Set(servers.map((item) => item.project || '').filter(Boolean)),
+  ).sort()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [auth, setAuth] = useState('')
@@ -58,10 +62,11 @@ export default function VirtualServers() {
           `${server.name} ${server.slug} ${server.description}`
             .toLowerCase()
             .includes(query.trim().toLowerCase()) &&
+          (!owner || server.project === owner) &&
           (!status || (server.enabled ? 'enabled' : 'disabled') === status) &&
           (!auth || (server.authRequired ? 'required' : 'anonymous') === auth),
       ),
-    [servers, query, status, auth],
+    [servers, query, owner, status, auth],
   )
   const sorting = useTableSort(shown, {
     Name: (v) => v.name,
@@ -81,6 +86,7 @@ export default function VirtualServers() {
   )
 
   const reset = () => {
+    setOwner('')
     setQuery('')
     setStatus('')
     setAuth('')
@@ -175,6 +181,10 @@ export default function VirtualServers() {
           setPage(0)
         }}
         activeFilters={[
+          filterItem('Project', owner, () => {
+            setOwner('')
+            setPage(0)
+          }),
           filterItem('Status', status, () => {
             setStatus('')
             setPage(0)
@@ -190,6 +200,21 @@ export default function VirtualServers() {
         ]}
         onReset={reset}
       >
+        <ServerListSelect
+          label="Project"
+          value={owner}
+          onChange={(value) => {
+            setOwner(value)
+            setPage(0)
+          }}
+        >
+          <option value="">All projects</option>
+          {owners.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </ServerListSelect>
         <ServerListSelect
           label="Virtual server status"
           value={status}
@@ -257,6 +282,11 @@ export default function VirtualServers() {
                 <p className="meta-copy mt-1 break-all font-mono text-xs text-ink-muted">
                   {server.slug}
                 </p>
+                {server.project && (
+                  <p className="mt-1 break-all text-xs text-ink-muted">
+                    Project · {server.project}
+                  </p>
+                )}
               </div>
               <Pill status={server.enabled ? 'enabled' : 'disabled'} />
             </div>

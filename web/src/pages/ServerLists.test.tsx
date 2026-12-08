@@ -155,3 +155,18 @@ test('composite drafts have no discovery or connection controls', async () => {
   })
   expect(screen.getByRole('link', { name: 'View ' + upstream.name })).toBeTruthy()
 })
+test('filters upstream cards by owning team', async () => {
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { ...upstream, ownerTeam: 'billing' },
+    { ...upstream, slug: 'other', name: 'Other', ownerTeam: 'ops' },
+  ])
+  render(
+    <MemoryRouter>
+      <Upstreams />
+    </MemoryRouter>,
+  )
+  await screen.findByText('Team · billing')
+  fireEvent.change(screen.getByLabelText('Team'), { target: { value: 'ops' } })
+  expect(screen.queryByText('Team · billing')).toBeNull()
+  expect(screen.getByText('Team · ops')).toBeTruthy()
+})

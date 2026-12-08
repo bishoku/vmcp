@@ -96,6 +96,10 @@ export default function Upstreams() {
   const canEdit = access.can('create')
   const pluginAccess = useConfigurationChecks([{ method: 'GET', path: '/plugins' }])
   const [items, setItems] = useState<Upstream[]>([])
+  const [owner, setOwner] = useState('')
+  const owners = Array.from(
+    new Set(items.map((item) => item.ownerTeam || '').filter(Boolean)),
+  ).sort()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [transport, setTransport] = useState('')
@@ -121,6 +125,7 @@ export default function Upstreams() {
           ` ${u.slug} ${u.name} ${u.url} ${u.description}`
             .toLowerCase()
             .includes(query.trim().toLowerCase()) &&
+          (!owner || u.ownerTeam === owner) &&
           (!status || (u.enabled ? 'enabled' : 'disabled') === status) &&
           (!transport ||
             (u.kind === 'local' || u.kind === 'composite_rest'
@@ -132,7 +137,7 @@ export default function Upstreams() {
                   : u.transport) === transport) &&
           (!discovery || discoveryOf(u) === discovery),
       ),
-    [items, query, status, transport, discovery],
+    [items, query, owner, status, transport, discovery],
   )
 
   const sorting = useTableSort(shown, {
@@ -154,6 +159,7 @@ export default function Upstreams() {
   )
 
   const reset = () => {
+    setOwner('')
     setQuery('')
     setStatus('')
     setTransport('')
@@ -303,6 +309,10 @@ export default function Upstreams() {
           setPage(0)
         }}
         activeFilters={[
+          filterItem('Team', owner, () => {
+            setOwner('')
+            setPage(0)
+          }),
           filterItem('Status', status, () => {
             setStatus('')
             setPage(0)
@@ -332,6 +342,21 @@ export default function Upstreams() {
         ]}
         onReset={reset}
       >
+        <ServerListSelect
+          label="Team"
+          value={owner}
+          onChange={(value) => {
+            setOwner(value)
+            setPage(0)
+          }}
+        >
+          <option value="">All teams</option>
+          {owners.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </ServerListSelect>
         <ServerListSelect
           label="Upstream status"
           value={status}
@@ -421,6 +446,9 @@ export default function Upstreams() {
                 <p className="meta-copy mt-1 break-all font-mono text-xs text-ink-muted">
                   {u.slug}
                 </p>
+                {u.ownerTeam && (
+                  <p className="mt-1 break-all text-xs text-ink-muted">Team · {u.ownerTeam}</p>
+                )}
               </div>
               <Pill status={u.enabled ? 'enabled' : 'disabled'} />
             </div>
