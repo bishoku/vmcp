@@ -63,7 +63,7 @@ function CompositeSummary({ u }: { u: Upstream }) {
   const sources = [...new Set(tools.flatMap((t) => t.bindings.map((b) => b.upstream)))].sort()
   return (
     <>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+      <dl className="surface-inset grid grid-cols-2 gap-x-3 gap-y-2 p-2.5">
         <CardFact label="Type">Composite REST</CardFact>
         <CardFact label="Catalog tools">{u.toolCount}</CardFact>
         <CardFact label="Publication">
@@ -490,7 +490,7 @@ export default function Upstreams() {
           >
             <div className="flex items-start gap-2.5 px-4 pt-4 pb-2">
               <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
-                <Server aria-hidden="true" className="icon-control" />
+                <Server aria-hidden="true" className="icon-feature" />
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="panel-title break-words">
@@ -527,7 +527,7 @@ export default function Upstreams() {
                   <p className="truncate font-mono text-xs text-ink-muted" title={u.url}>
                     {u.url}
                   </p>
-                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+                  <dl className="mt-3 surface-inset grid grid-cols-2 gap-x-3 gap-y-2 p-2.5">
                     <CardFact label="Transport">
                       {u.rest?.mock
                         ? 'Mock / WireMock'

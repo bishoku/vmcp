@@ -271,7 +271,7 @@ export default function VirtualServers() {
           >
             <div className="flex items-start gap-2.5 px-4 pt-4 pb-2">
               <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
-                <Layers aria-hidden="true" className="icon-control" />
+                <Layers aria-hidden="true" className="icon-feature" />
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="panel-title break-words">
@@ -297,7 +297,7 @@ export default function VirtualServers() {
                 </p>
               )}
               <p className="text-xs font-medium leading-5">{capabilityCounts(server)}</p>
-              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+              <dl className="mt-3 surface-inset grid grid-cols-2 gap-x-3 gap-y-2 p-2.5">
                 <CardFact label="Omni MCP">
                   {server.omniEnabled ? 'Published' : 'Not published'}
                 </CardFact>
