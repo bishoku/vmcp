@@ -135,7 +135,7 @@ func TestNestedResponseProjectionPreservesShapeAndSchema(t *testing.T) {
 }
 
 func TestProjectionRejectsInvalidAndAmbiguousPaths(t *testing.T) {
-	schema := json.RawMessage(`{"type":"object","properties":{"order":{"type":"object","properties":{"id":{"type":"integer"}}},"ambiguous":{"anyOf":[{"type":"object","properties":{"id":{"type":"integer"}}},{"type":"null"}]}}}`)
+	schema := json.RawMessage(`{"type":"object","properties":{"order":{"type":"object","properties":{"id":{"type":"integer"}}},"ambiguous":{"anyOf":[{"type":"object","properties":{"id":{"type":"integer"}}},{"type":"string"}]}}}`)
 	for _, paths := range [][][]string{{{}}, {{"missing"}}, {{"order", "id", "bad"}}, {{"order"}, {"order", "id"}}, {{"order", "id"}, {"order", "id"}}, {{"ambiguous", "id"}}} {
 		cfg := baseConfig()
 		cfg.Operations[0].ResponseSchema = schema

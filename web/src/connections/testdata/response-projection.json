@@ -201,5 +201,162 @@
     "expected": {
       "record": null
     }
+  },
+  {
+    "name": "intersection",
+    "schema": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "required": ["id"]
+        },
+        {
+          "properties": {
+            "secret": {}
+          }
+        }
+      ]
+    },
+    "paths": [["id"]],
+    "expectedSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "body": {
+      "id": 1,
+      "secret": "x"
+    },
+    "expected": {
+      "id": 1
+    }
+  },
+  {
+    "name": "nullable duplicate arrays",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                },
+                "required": ["id"]
+              },
+              {
+                "properties": {
+                  "secret": {}
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                },
+                "required": ["id"]
+              },
+              {
+                "properties": {
+                  "secret": {}
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paths": [["id"]],
+    "expectedSchema": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    "body": [
+      {
+        "id": 2,
+        "secret": 1
+      }
+    ],
+    "expected": [
+      {
+        "id": 2
+      }
+    ]
+  },
+  {
+    "name": "no content",
+    "schema": {
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                }
+              },
+              "required": ["id"]
+            },
+            {
+              "properties": {
+                "secret": {}
+              }
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paths": [["id"]],
+    "expectedSchema": {
+      "type": ["object", "null"],
+      "properties": {
+        "id": {
+          "type": "integer"
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "body": null,
+    "expected": null
   }
 ]

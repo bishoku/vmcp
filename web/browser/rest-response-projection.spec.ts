@@ -9,7 +9,10 @@ const fixtures = JSON.parse(
     'utf8',
   ),
 )
-for (const fixture of fixtures.slice(0, 2))
+for (const fixture of [
+  ...fixtures.slice(0, 2),
+  fixtures.find((f: { name: string }) => f.name === 'intersection'),
+])
   for (const width of [390, 1440])
     test(`${fixture.name} selection persists at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -77,7 +80,11 @@ for (const fixture of fixtures.slice(0, 2))
       await page.goto('/upstreams/nested-rest')
       const { operation, schema } = await open()
       await schema.getByRole('button', { name: 'Selected fields only', exact: true }).click()
-      if (fixture.name === 'root-matrix') {
+      if (fixture.name === 'intersection') {
+        await schema.getByRole('button', { name: 'Clear selection' }).click()
+        await expect(schema.getByRole('button', { name: 'Apply schema' })).toBeDisabled()
+        await schema.getByLabel('Return field id', { exact: true }).check()
+      } else if (fixture.name === 'root-matrix') {
         await schema.getByLabel('Return field [][].hidden', { exact: true }).uncheck()
         await expect(schema.getByLabel('Return field [][].id', { exact: true })).toBeDisabled()
       } else {
@@ -107,7 +114,12 @@ for (const fixture of fixtures.slice(0, 2))
       expect(body.rest.operations[0].responseFieldPaths).toEqual(fixture.paths)
       await page.reload()
       const reopened = await open()
-      if (fixture.name === 'root-matrix') {
+      if (fixture.name === 'intersection') {
+        await expect(reopened.schema.getByLabel('Return field id', { exact: true })).toBeChecked()
+        await expect(
+          reopened.schema.getByLabel('Return field secret', { exact: true }),
+        ).not.toBeChecked()
+      } else if (fixture.name === 'root-matrix') {
         await expect(
           reopened.schema.getByLabel('Return field [][].id', { exact: true }),
         ).toBeChecked()

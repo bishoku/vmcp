@@ -420,7 +420,7 @@ behavior of exposing the parameter. Refresh clients’
 
 ### Select the fields returned to agents
 
-Use **Fields returned to the agent** in the response schema modal's **Fields**
+Use **Fields returned to the agent** in the response schema modal's **Returned fields**
 view. **Full response** keeps the original response, including undeclared fields.
 **Selected fields only** starts with declared root properties. Expand a branch to
 select individual children, including properties inside arrays. Search by field
@@ -434,6 +434,31 @@ array order and number of items. Root arrays and nested arrays work the same way
 Optional missing fields remain absent; null values and empty arrays are preserved.
 Complex schemas using composition such as `oneOf` can be selected as a whole
 branch; their children cannot be selected individually.
+
+OpenAPI imports, portable operations and manually entered JSON use the same
+selection rules. Existing definitions work without reimporting. Compatible
+`allOf` branches contribute named properties and required flags, including inside
+arrays. At least one branch must establish the container type. A bare
+`properties` map does not guarantee an object. Review **Schema JSON** before
+adding a type, as this changes which upstream responses pass validation.
+
+Multiple successful OpenAPI statuses produce `anyOf`. Repeated identical schemas
+and an optional plain null alternative (such as HTTP 204) support selection.
+Different variants, conditional branches and dynamic keys can limit selection.
+When a branch cannot be expanded, select its parent only if returning everything
+inside that parent is appropriate. The original schema remains intact. Selection
+does not repair contradictory source constraints.
+
+Use **Select declared leaves** to narrow expanded objects to named fields.
+Branches without selectable children pass through whole, including future keys.
+**Clear selection** leaves an incomplete draft until you select a path or choose
+**Full response**. Paste an example in the example tab to preview filtered JSON
+locally. Check the schema and example before saving.
+
+Review field availability during OpenAPI import. Portable v1 files retain the
+original schema and selection paths. Review before and incoming definitions
+when updating an existing operation, especially if filtering is removed.
+Fix invalid paths in the source before applying the import.
 
 The MCP preview and advertised output schema reflect the selection, including
 required flags. The same projection applies to structured and text tool output.

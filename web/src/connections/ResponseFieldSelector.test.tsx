@@ -128,3 +128,39 @@ test('search finds nested array paths and Only previews just the chosen branch',
   })
   expect(screen.getByLabelText('Return field orders[].id')).toHaveProperty('disabled', true)
 })
+
+test('composed fields are visible before filtering and the example excludes hidden data', () => {
+  const composed = { allOf: [schema, { properties: { extra: { type: 'string' } } }] }
+  function Editor() {
+    const [fields, set] = useState<string[][]>([])
+    return (
+      <ResponseFieldSelector
+        schema={composed}
+        fields={fields}
+        onChange={set}
+        example='{"id":1,"secret":"private"}'
+      />
+    )
+  }
+  render(<Editor />)
+  expect(screen.getByLabelText('Return field extra')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Return only id' }))
+  expect(screen.getByText('Preview filtered example').parentElement?.textContent).not.toContain(
+    'private',
+  )
+  expect(screen.getByText('Preview filtered example').parentElement?.textContent).toContain('"id"')
+})
+test('incompatible intersections and distinct variants explain unavailable selection', () => {
+  const { rerender } = render(
+    <ResponseFieldSelector schema={{ allOf: [schema, { type: 'array' }] }} onChange={() => {}} />,
+  )
+  expect(screen.getByText(/Incompatible allOf/)).toBeTruthy()
+  rerender(
+    <ResponseFieldSelector schema={{ anyOf: [schema, { type: 'string' }] }} onChange={() => {}} />,
+  )
+  expect(screen.getByText(/Different anyOf/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Selected fields only' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+})

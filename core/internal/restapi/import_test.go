@@ -210,3 +210,52 @@ func TestImportBlockedResponseShowsPropertyLocation(t *testing.T) {
 		t.Fatal(detail)
 	}
 }
+
+func TestImportedCompositionFiltersAfterValidation(t *testing.T) {
+	result, err := Import(`openapi: 3.0.3
+paths:
+  /customers:
+    get:
+      operationId: customers
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Base'}
+                  - {properties: {private: {type: string}}, required: [private]}
+        '204': {description: Empty}
+components:
+  schemas:
+    Base: {type: object, properties: {id: {type: integer}}, required: [id]}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := result.Operations[0]
+	if candidate.Operation == nil {
+		t.Fatal(candidate.Errors)
+	}
+	op := *candidate.Operation
+	op.Enabled = true
+	op.ResponseFieldPaths = [][]string{{"id"}}
+	cfg := baseConfig()
+	cfg.Operations = []Operation{op}
+	prepared, err := Compile("https://example.com", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := prepared.Operations[op.Name]
+	got := handler.decodeResponse(200, []byte(`{"id":1,"private":"hidden","future":true}`))
+	data, _ := json.Marshal(got.Value)
+	if got.IsError() || string(data) != `{"id":1}` {
+		t.Fatal(got)
+	}
+	if !handler.decodeResponse(200, []byte(`{"id":1}`)).IsError() {
+		t.Fatal("lost original required constraint")
+	}
+	if empty := handler.decodeResponse(204, nil); empty.IsError() || empty.Value != nil {
+		t.Fatal(empty)
+	}
+}

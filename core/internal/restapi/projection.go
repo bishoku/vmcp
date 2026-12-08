@@ -90,6 +90,10 @@ func projectSchema(value any, selection *projectionNode, depth int) (any, error)
 	if !ok {
 		return nil, errors.New("response field path must traverse declared object properties or homogeneous array items")
 	}
+	source, err := fieldShape(source, 0)
+	if err != nil {
+		return nil, err
+	}
 	for _, key := range []string{"allOf", "anyOf", "oneOf", "not", "if", "then", "else", "prefixItems", "dependentSchemas", "dependencies"} {
 		if _, exists := source[key]; exists {
 			return nil, fmt.Errorf("cannot select inside a schema containing %s; select the whole field instead", key)
