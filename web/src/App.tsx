@@ -1,4 +1,4 @@
-import History, { RecentChanges } from './pages/History'
+import History from './pages/History'
 import { ConfigurationRoute } from './ConfigurationRoute'
 import KeyboardNavigation from './KeyboardNavigation'
 import TooltipProvider from './TooltipProvider'
@@ -219,10 +219,7 @@ function Application() {
                     path="/upstreams/:slug"
                     element={
                       <ConfigurationRoute>
-                        <>
-                          <UpstreamDetail key="detail" />
-                          {me.role === 'admin' && <RecentChanges type="upstream" />}
-                        </>
+                        <UpstreamDetail key="detail" showHistory={me.role === 'admin'} />
                       </ConfigurationRoute>
                     }
                   />
@@ -246,10 +243,7 @@ function Application() {
                     path="/virtual-servers/:slug/:view?"
                     element={
                       <ConfigurationRoute>
-                        <>
-                          <VirtualServerDetail />
-                          {me.role === 'admin' && <RecentChanges type="virtual-server" />}
-                        </>
+                        <VirtualServerDetail showHistory={me.role === 'admin'} />
                       </ConfigurationRoute>
                     }
                   />

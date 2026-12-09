@@ -217,6 +217,11 @@ test('administrators can follow a recent change to its field differences and aud
       }),
     ),
   )
+  await expect(page.getByRole('heading', { name: 'Recent changes' })).toHaveCount(0)
+  await page
+    .getByRole('navigation', { name: 'Virtual server views' })
+    .getByRole('link', { name: 'Changes', exact: true })
+    .click()
   await page.getByRole('link', { name: /Bootstrap/ }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Previous title')
@@ -225,4 +230,11 @@ test('administrators can follow a recent change to its field differences and aud
     'href',
     '/audit?detailOperation=op',
   )
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByText('Updated', { exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.surface-card')).toHaveCount(2)
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

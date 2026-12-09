@@ -1,3 +1,4 @@
+import { RecentChanges } from './History'
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type CompositeDraft, type CompositeOptions, type Team, type Upstream } from '../api'
@@ -530,7 +531,13 @@ export function CompositeEditor({
   )
 }
 
-export function CompositeDetails({ upstream }: { upstream: Upstream }) {
+export function CompositeDetails({
+  upstream,
+  showHistory = false,
+}: {
+  upstream: Upstream
+  showHistory?: boolean
+}) {
   const navigate = useNavigate()
   const { notify } = useNotifications()
   const [draft, set] = useState<CompositeDraft>(),
@@ -780,6 +787,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
           </ConfigurationGroup>
         </>
       )}
+      {showHistory && <RecentChanges type="upstream" />}
     </div>
   )
 }

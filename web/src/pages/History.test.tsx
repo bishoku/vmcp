@@ -42,7 +42,7 @@ test('recent changes link to the scoped history and individual details', async (
       </Routes>
     </MemoryRouter>,
   )
-  expect((await screen.findByText(/Bootstrap/)).getAttribute('href')).toBe(
+  expect((await screen.findByRole('link', { name: /Bootstrap/ })).getAttribute('href')).toBe(
     '/changes?type=upstream&slug=demo&detail=13',
   )
   expect(read.mock.calls[0][0]).toBe('?type=upstream&slug=demo&limit=5')

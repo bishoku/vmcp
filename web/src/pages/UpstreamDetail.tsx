@@ -1,3 +1,4 @@
+import { RecentChanges } from './History'
 import { EmptyState, LoadingState } from '../Feedback'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -11,13 +12,34 @@ import RESTQuotaPanel from './RESTQuotaPanel'
 import UpstreamDetailForm from './UpstreamDetailForm'
 import { UpstreamEditProvider } from './UpstreamEdit'
 
-export default function UpstreamDetail({ create = false }: { create?: boolean }) {
+export default function UpstreamDetail({
+  create = false,
+  showHistory = false,
+}: {
+  create?: boolean
+  showHistory?: boolean
+}) {
   const { slug = '' } = useParams()
   const [params] = useSearchParams()
   if (create && params.get('kind') === 'composite_rest') return <CompositeEditor />
-  return <UpstreamPage key={create ? 'create:' : slug} slug={slug} create={create} />
+  return (
+    <UpstreamPage
+      key={create ? 'create:' : slug}
+      slug={slug}
+      create={create}
+      showHistory={showHistory}
+    />
+  )
 }
-function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
+function UpstreamPage({
+  slug,
+  create,
+  showHistory,
+}: {
+  slug: string
+  create: boolean
+  showHistory: boolean
+}) {
   const navigate = useNavigate()
   const [items, setItems] = useState<Upstream[]>([])
   const [replacement, setReplacement] = useState<Upstream | null>(null)
@@ -84,7 +106,8 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
       </div>
     )
 
-  if (upstream?.kind === 'composite_rest') return <CompositeDetails upstream={upstream} />
+  if (upstream?.kind === 'composite_rest')
+    return <CompositeDetails upstream={upstream} showHistory={showHistory} />
   const form = (
     <>
       {readError && (
@@ -117,6 +140,7 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
           {form}
         </UpstreamSecurity>
         {upstream?.kind === 'rest' && <RESTQuotaPanel key={revision} slug={slug} />}
+        {showHistory && <RecentChanges type="upstream" />}
       </div>
     </UpstreamEditProvider>
   )
