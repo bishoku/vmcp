@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: vMCP Control Plane API
-  version: 3.0.2
+  version: 3.1.0
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -3420,6 +3420,55 @@ paths:
         "422":
           description: Invalid input, unknown permission, unsupported sample or issuer
             outside the configured provider
+  /api/v1/access/changes:
+    get:
+      operationId: listManagementChanges
+      summary: List permanent management changes (platform admin)
+      description: Newest first. Use RFC3339 from (inclusive) and until (exclusive). Pass through from the first response on subsequent pages. Limit defaults to 50 and cannot exceed 50. Actor matches the returned actorKey, exact OIDC subject or token prefix.
+      parameters:
+        - {in: query, name: actor, schema: {type: string}}
+        - {in: query, name: type, schema: {type: string}}
+        - {in: query, name: resource, schema: {type: string}}
+        - {in: query, name: slug, schema: {type: string}}
+        - {in: query, name: action, schema: {type: string}}
+        - {in: query, name: operation, schema: {type: string}}
+        - {in: query, name: from, schema: {type: string}}
+        - {in: query, name: until, schema: {type: string}}
+        - {in: query, name: offset, schema: {type: integer}}
+        - {in: query, name: limit, schema: {type: integer}}
+        - {in: query, name: through, schema: {type: string}}
+      responses:
+        "200":
+          description: Filtered total and page of summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: {type: integer}
+                  through: {type: string}
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/ManagementChange"}
+        "400": {description: Invalid filters}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {description: Platform admin required}
+  /api/v1/access/changes/{id}:
+    get:
+      operationId: getManagementChange
+      summary: Read a management change and its safe field differences (platform admin)
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Change with field differences
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ManagementChange"}
+        "400": {description: Invalid identifier}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {description: Platform admin required}
+        "404": {description: Unknown change}
   /api/v1/access/status:
     get:
       operationId: getAuthorizationStatus
@@ -3607,6 +3656,20 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    ManagementChange:
+      type: object
+      properties:
+        id: {type: string}
+        changedAt: {type: string, format: date-time}
+        actorKey: {type: string}
+        actor: {type: object}
+        resourceType: {type: string}
+        resourceId: {type: string}
+        resourceName: {type: string}
+        action: {type: string}
+        operationId: {type: string, format: uuid}
+        auditOperationId: {type: string, format: uuid}
+        changes: {type: object, description: Detail only. Each field contains old and/or new values or a redacted flag.}
     PermissionSummary:
       type: object
       required: [authorizationRevision, permissions, readable]

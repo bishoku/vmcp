@@ -1,3 +1,4 @@
+import History, { RecentChanges } from './pages/History'
 import { ConfigurationRoute } from './ConfigurationRoute'
 import KeyboardNavigation from './KeyboardNavigation'
 import TooltipProvider from './TooltipProvider'
@@ -218,7 +219,10 @@ function Application() {
                     path="/upstreams/:slug"
                     element={
                       <ConfigurationRoute>
-                        <UpstreamDetail key="detail" />
+                        <>
+                          <UpstreamDetail key="detail" />
+                          {me.role === 'admin' && <RecentChanges type="upstream" />}
+                        </>
                       </ConfigurationRoute>
                     }
                   />
@@ -242,7 +246,10 @@ function Application() {
                     path="/virtual-servers/:slug/:view?"
                     element={
                       <ConfigurationRoute>
-                        <VirtualServerDetail />
+                        <>
+                          <VirtualServerDetail />
+                          {me.role === 'admin' && <RecentChanges type="virtual-server" />}
+                        </>
                       </ConfigurationRoute>
                     }
                   />
@@ -261,6 +268,12 @@ function Application() {
                       <ConfigurationRoute>
                         <ManagementRoute page={VirtualServers} detailBase="/virtual-servers" />
                       </ConfigurationRoute>
+                    }
+                  />
+                  <Route
+                    path="/changes"
+                    element={
+                      me.role === 'admin' ? <History /> : <p>Administrator access required.</p>
                     }
                   />
                   <Route

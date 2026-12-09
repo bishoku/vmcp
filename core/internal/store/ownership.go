@@ -145,6 +145,7 @@ func (t *Tx) PutTeam(ctx context.Context, v Team) error {
 	if len(SlugErrors("/slug", v.Slug)) > 0 || strings.TrimSpace(v.Name) == "" || strings.TrimSpace(v.Issuer) == "" || strings.TrimSpace(v.Group) == "" {
 		return apierror.Validation([]apierror.FieldError{vf("/team", "slug, name, issuer and group are required")})
 	}
+	t.watch(ctx, "team", v.Slug)
 	t.auditTarget("team", v.Slug)
 	var version int64
 	err := t.q.QueryRow(ctx, `SELECT version FROM teams WHERE slug=$1`, v.Slug).Scan(&version)
@@ -207,6 +208,7 @@ func (t *Tx) PutProject(ctx context.Context, v Project) error {
 			return err
 		}
 	}
+	t.watch(ctx, "project", v.Slug)
 	t.auditTarget("project", v.Slug)
 	_, err = t.q.Exec(ctx, `INSERT INTO projects(slug,name,owner_team_id) VALUES($1,$2,$3::uuid) ON CONFLICT(slug) DO UPDATE SET name=$2,owner_team_id=$3::uuid,version=projects.version+1`, v.Slug, v.Name, teamID)
 	return mapWriteErr(err, "project", v.Slug)

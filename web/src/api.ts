@@ -857,6 +857,12 @@ async function request<T>(
     (res.status === 403 || (res.ok && method !== 'GET' && method !== 'HEAD'))
   )
     session = newSession()
+  if (
+    res.ok &&
+    method !== 'GET' &&
+    /^\/(upstreams|virtual-servers|composite-upstreams)(\/|$)/.test(path)
+  )
+    window.dispatchEvent(new Event('vmcp:server-saved'))
   if (res.status === 204) return undefined as T
   if (res.ok && responseType === 'blob') return (await res.blob()) as T
   const data = await res.json().catch(() => ({}))
@@ -1056,6 +1062,8 @@ export interface RegexPreview {
   count: number
 }
 export const api = {
+  history: <T>(path: string, signal: AbortSignal) =>
+    request<T>('GET', '/access/changes' + path, undefined, undefined, signal),
   previewLocalTool: (tool: LocalTool, args?: Record<string, unknown>) =>
     request<{ text: string }>('POST', '/local-tool-preview', { tool, arguments: args }),
   previewRegex: (

@@ -13,10 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/audit"
-	"github.com/bishoku/vmcp/core/internal/oidc"
+
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
@@ -358,7 +357,7 @@ func (s *Server) revokeJWT(w http.ResponseWriter, r *http.Request) error {
 		}
 		expiresAt = body.ExpiresAt.UTC()
 	}
-	if err := (agentauth.PostgresRevocations{Pool: s.Store.Pool}).Revoke(r.Context(), hash, expiresAt); err != nil {
+	if err := s.Store.DoRevocation(r.Context(), func(tx *store.Tx) error { return tx.RevokeManagementJWT(r.Context(), hash, expiresAt) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -387,7 +386,7 @@ func (s *Server) revokeSessions(w http.ResponseWriter, r *http.Request) error {
 	if len(issuer) > 2048 {
 		return apierror.Validation([]apierror.FieldError{{Field: "issuer", Message: "issuer exceeds limit"}})
 	}
-	if err := (oidc.PostgresSessions{Pool: s.Store.Pool}).RevokeIssuerSubject(r.Context(), issuer, sub); err != nil {
+	if err := s.Store.DoRevocation(r.Context(), func(tx *store.Tx) error { return tx.RevokeManagementSessions(r.Context(), issuer, sub) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

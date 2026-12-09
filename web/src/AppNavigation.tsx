@@ -48,6 +48,7 @@ const groups = [
     label: 'Administration',
     items: [
       { to: '/audit', label: 'Audit Log', icon: FileText },
+      { to: '/changes', label: 'Change History', icon: FileText },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
   },
@@ -86,6 +87,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
   ]
   const access = useConfigurationChecks(paths.map((path) => ({ method: 'GET', path })))
   const permitted = (to: string) => {
+    if (to === '/changes') return role === 'admin'
     const allowed = (path: string) => access.allowed[paths.indexOf(path)] === true
     if (to === '/audit' || to === '/access') return true
     if (['/connections', '/setup', '/virtual-servers'].includes(to))

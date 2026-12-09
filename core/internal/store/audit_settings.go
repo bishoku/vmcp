@@ -30,6 +30,7 @@ func loadAuditSettings(ctx context.Context, q dbtx) (audit.Settings, error) {
 var ErrAuditSettingsConflict = errors.New("audit settings revision conflict")
 
 func (t *Tx) SaveAuditSettings(ctx context.Context, s audit.Settings, version int64) error {
+	t.watch(ctx, "audit-settings", "global")
 	if err := s.Validate(); err != nil {
 		return err
 	}

@@ -148,3 +148,59 @@ func TestRejectEarlierDevelopmentBaselines(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeManagementHistory(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	baseline, err := migrations.FS.ReadFile("00001_v3.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(baseline)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrations.Apply(ctx, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM management_changes").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected empty history, count=%d err=%v", count, err)
+	}
+}
+
+func TestManagementHistoryPages(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	if err := migrations.Apply(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	s := store.Store{Pool: pool}
+	const insert = `INSERT INTO management_changes(actor_key,actor,resource_type,resource_id,resource_name,action,operation_id,changes)
+ SELECT $1,'{}','upstream','a','a','update',gen_random_uuid(),'{"enabled":{"old":false,"new":true}}' FROM generate_series(1,$2::int)`
+	seed := func(actor string, n int) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, insert, actor, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("a", 51)
+	seed("b", 1)
+	f := store.ManagementFilter{ActorKey: "a"}
+	p, err := s.ManagementHistory(ctx, f)
+	if err != nil || p.Total != 51 || len(p.Items) != 50 || p.Items[0].Changes != nil {
+		t.Fatalf("first page count=%d err=%v", p.Total, err)
+	}
+	seed("a", 1)
+	f.Through = p.Through
+	f.Offset = 50
+	last, err := s.ManagementHistory(ctx, f)
+	if err != nil || last.Total != 51 || len(last.Items) != 1 || last.Items[0].ID >= p.Items[49].ID {
+		t.Fatalf("last page %+v err=%v", last, err)
+	}
+	detail, err := s.ManagementDetail(ctx, last.Items[0].ID)
+	if err != nil || len(detail.Changes) == 0 {
+		t.Fatalf("detail err=%v", err)
+	}
+}

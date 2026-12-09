@@ -129,6 +129,7 @@ func (t *Tx) ListAdminTokens(ctx context.Context, after string, limit int) ([]Ad
 
 // CreateAdminToken creates a token and returns its secret (shown once).
 func (t *Tx) CreateAdminToken(ctx context.Context, slug string, in AdminTokenInput) (*AdminToken, string, error) {
+	t.watch(ctx, "admin-token", slug)
 	t.auditTarget("admin-token", slug)
 	if in.Scope == "" {
 		in.Scope = ScopeRead
@@ -152,6 +153,7 @@ func (t *Tx) CreateAdminToken(ctx context.Context, slug string, in AdminTokenInp
 
 // PatchAdminToken applies a merge patch.
 func (t *Tx) PatchAdminToken(ctx context.Context, slug string, p AdminTokenPatch, ifMatch *int64) (*AdminToken, error) {
+	t.watch(ctx, "admin-token", slug)
 	t.auditTarget("admin-token", slug)
 	cur, err := scanAdmin(t.q.QueryRow(ctx, adminSelect+` AND slug = $1 FOR UPDATE`, slug))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -190,6 +192,7 @@ func (t *Tx) PatchAdminToken(ctx context.Context, slug string, p AdminTokenPatch
 
 // RotateAdminToken issues a new secret and clears any revocation.
 func (t *Tx) RotateAdminToken(ctx context.Context, slug string, matches ...*int64) (*AdminToken, string, error) {
+	t.watch(ctx, "admin-token", slug)
 	t.auditTarget("admin-token", slug)
 	if len(matches) > 0 && matches[0] != nil {
 		if err := t.lockAdminVersion(ctx, slug, matches[0]); err != nil {
@@ -215,6 +218,7 @@ func (t *Tx) RotateAdminToken(ctx context.Context, slug string, matches ...*int6
 
 // RevokeAdminToken disables a token (idempotent).
 func (t *Tx) RevokeAdminToken(ctx context.Context, slug string, matches ...*int64) (*AdminToken, error) {
+	t.watch(ctx, "admin-token", slug)
 	t.auditTarget("admin-token", slug)
 	if len(matches) > 0 && matches[0] != nil {
 		if err := t.lockAdminVersion(ctx, slug, matches[0]); err != nil {
@@ -236,6 +240,7 @@ func (t *Tx) RevokeAdminToken(ctx context.Context, slug string, matches ...*int6
 
 // DeleteAdminToken removes a token.
 func (t *Tx) DeleteAdminToken(ctx context.Context, slug string, ifMatch *int64) error {
+	t.watch(ctx, "admin-token", slug)
 	t.auditTarget("admin-token", slug)
 	if err := t.lockAdminVersion(ctx, slug, ifMatch); err != nil {
 		return err

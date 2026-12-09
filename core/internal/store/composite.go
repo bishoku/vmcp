@@ -211,6 +211,7 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 // SaveComposite runs inside Store.Do. The upstream write advances the same
 // configuration revision as all other sources. A failed pin rolls it back.
 func (t *Tx) SaveComposite(ctx context.Context, d CompositeDefinition, match *int64) (CompositeDraft, error) {
+	t.watch(ctx, "upstream", d.Slug)
 	var zero CompositeDraft
 	if !ValidSlug(d.Slug) || strings.TrimSpace(d.Name) == "" || len(d.Name) > 120 || len(d.Description) > 1000 || !audit.ValidID(d.PluginID) || len(d.Tools) == 0 {
 		return zero, invalidPlugin("provide a valid slug, name (1-120 characters), description (up to 1000), pluginId and at least one tool")

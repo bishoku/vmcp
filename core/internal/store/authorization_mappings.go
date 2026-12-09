@@ -75,6 +75,7 @@ func (t *Tx) AuthorizationMapping(ctx context.Context, id string) (authz.Mapping
 	return m, err
 }
 func (t *Tx) SaveAuthorizationMapping(ctx context.Context, id string, in MappingInput, expected *int64, trustedIssuer string) (authz.Mapping, error) {
+	t.watch(ctx, "identity-mapping", id)
 	var out authz.Mapping
 	if err := t.lockAuthorization(ctx); err != nil {
 		return out, err
@@ -114,10 +115,12 @@ func (t *Tx) SaveAuthorizationMapping(ctx context.Context, id string, in Mapping
 	if err != nil {
 		return out, err
 	}
+	t.created("identity-mapping", id)
 	t.auditTarget("identity-mapping", id)
 	return t.AuthorizationMapping(ctx, id)
 }
 func (t *Tx) DeleteAuthorizationMapping(ctx context.Context, id string, expected int64) error {
+	t.watch(ctx, "identity-mapping", id)
 	if err := t.lockAuthorization(ctx); err != nil {
 		return err
 	}

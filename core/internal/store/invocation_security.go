@@ -44,6 +44,7 @@ func (t *Tx) InvocationSecurity(ctx context.Context) (invocation.Settings, error
 	return loadInvocationSecurity(ctx, t.q, t.box)
 }
 func (t *Tx) SaveInvocationSecurity(ctx context.Context, s invocation.Settings) error {
+	t.watch(ctx, "invocation-security", "global")
 	old, err := t.InvocationSecurity(ctx)
 	if err != nil {
 		return err
@@ -182,6 +183,7 @@ func (t *Tx) SharedInvocationServices(ctx context.Context) (SharedInvocationServ
 }
 
 func (t *Tx) SaveSharedInvocationServices(ctx context.Context, revision int64, services map[string]invocation.Service) error {
+	t.watch(ctx, "invocation-security", "global")
 	settings, err := t.InvocationSecurity(ctx)
 	if err != nil {
 		return err

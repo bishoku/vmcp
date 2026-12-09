@@ -183,6 +183,7 @@ func (t *Tx) assignmentScope(ctx context.Context, s authz.Scope, old *authz.Assi
 }
 
 func (t *Tx) SaveAuthorizationAssignment(ctx context.Context, id string, in AssignmentInput, expected *int64, trustedIssuer string) (authz.Assignment, error) {
+	t.watch(ctx, "role-assignment", id)
 	var out authz.Assignment
 	if err := t.lockAuthorization(ctx); err != nil {
 		return out, err
@@ -250,10 +251,12 @@ func (t *Tx) SaveAuthorizationAssignment(ctx context.Context, id string, in Assi
 	if err != nil {
 		return out, err
 	}
+	t.created("role-assignment", id)
 	t.auditTarget("role-assignment", id)
 	return t.AuthorizationAssignment(ctx, id)
 }
 func (t *Tx) DeleteAuthorizationAssignment(ctx context.Context, id string, expected int64) error {
+	t.watch(ctx, "role-assignment", id)
 	if err := t.lockAuthorization(ctx); err != nil {
 		return err
 	}

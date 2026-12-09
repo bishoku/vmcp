@@ -3,7 +3,11 @@ import { answerConfirmation } from './confirmation'
 import { expect, test, type Page } from '@playwright/test'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 
-async function login(page: Page, path = '/virtual-servers/demo/overview') {
+async function login(
+  page: Page,
+  path = '/virtual-servers/demo/overview',
+  beforeOpen?: () => Promise<void>,
+) {
   let logouts = 0
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/auth/logout', (r) => {
@@ -47,6 +51,7 @@ async function login(page: Page, path = '/virtual-servers/demo/overview') {
       },
     })
   })
+  await beforeOpen?.()
   await page.goto(path)
   await page.getByLabel('Admin token').fill('test-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
@@ -62,7 +67,11 @@ test('desktop sidebar groups links and retains active section on deep routes and
   await expect(
     navigation.getByRole('link', { name: 'Virtual Servers', exact: true }),
   ).toHaveAttribute('aria-current', 'page')
-  await expect(navigation.getByRole('link')).toHaveCount(11)
+  await expect(navigation.getByRole('link')).toHaveCount(12)
+  await expect(navigation.getByRole('link', { name: 'Change History' })).toHaveAttribute(
+    'href',
+    '/changes',
+  )
   await expect(
     navigation.getByRole('link', { name: 'Access management', exact: true }),
   ).toHaveAttribute('href', '/access')
@@ -102,7 +111,11 @@ test('mobile drawer supports keyboard closing focus restoration route changes an
     'aria-current',
     'page',
   )
-  await expect(drawer.getByRole('link')).toHaveCount(11)
+  await expect(drawer.getByRole('link')).toHaveCount(12)
+  await expect(drawer.getByRole('link', { name: 'Change History' })).toHaveAttribute(
+    'href',
+    '/changes',
+  )
   await expect(
     drawer.getByRole('link', { name: 'Access management', exact: true }),
   ).toHaveAttribute('href', '/access')
@@ -172,4 +185,44 @@ test('mobile navigation and sign out respect rejected draft discard confirmation
   await acceptNavigation
   await expect(page).toHaveURL(/settings$/)
   await expect(drawer).toHaveCount(0)
+})
+
+test('administrators can follow a recent change to its field differences and audit link', async ({
+  page,
+}) => {
+  const change = {
+    id: '7',
+    actorKey: 'bootstrap-token:bootstrap',
+    actor: { name: 'Bootstrap' },
+    changedAt: '2026-12-09T12:00:00Z',
+    resourceType: 'virtual-server',
+    resourceName: 'demo',
+    resourceId: 'server-id',
+    action: 'update',
+    operationId: 'op',
+    auditOperationId: 'op',
+  }
+  await login(page, undefined, () =>
+    page.route('**/api/v1/access/changes**', (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith('/7')
+          ? {
+              ...change,
+              changes: {
+                name: { old: 'Previous title', new: 'Current title' },
+                credential: { redacted: true },
+              },
+            }
+          : { items: [change], total: 1, through: '7' },
+      }),
+    ),
+  )
+  await page.getByRole('link', { name: /Bootstrap/ }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Previous title')
+  await expect(dialog).toContainText('Current title')
+  await expect(dialog.getByRole('link', { name: 'View audit record' })).toHaveAttribute(
+    'href',
+    '/audit?detailOperation=op',
+  )
 })

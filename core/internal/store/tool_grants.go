@@ -67,6 +67,7 @@ func (t *Tx) putToolGrant(ctx context.Context, g ToolGrant, changed *bool) error
 	if err != nil {
 		return err
 	}
+	t.watch(ctx, "tool-grant", vsID+"/"+upID+"/"+g.Tool)
 	if g.Status == "pending" {
 		if err = t.checkOwner(ctx, vsOwner); err != nil {
 			return err

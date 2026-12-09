@@ -110,6 +110,7 @@ func (s *Server) localAuditSettings(w http.ResponseWriter, r *http.Request) erro
 		if err := settings.Validate(); err != nil {
 			return apierror.New(422, "invalid_audit_settings", "Invalid local rules", err.Error())
 		}
+		tx.WatchLocalAudit(r.Context(), kind, slug)
 		if err := tx.SaveAuditSettings(r.Context(), settings, body.Revision); err != nil {
 			return err
 		}

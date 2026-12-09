@@ -150,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE /api/v1/identity-mappings/{id}", s.authorizationMappings)
 	api("POST /api/v1/access/evaluate", s.evaluateAuthorization)
 	api("GET /api/v1/access/status", s.authorizationStatus)
+	api("GET /api/v1/access/changes", s.managementHistory)
+	api("GET /api/v1/access/changes/{id}", s.managementHistory)
 	api("GET /api/v1/role-assignments", s.authorizationAssignments)
 	api("POST /api/v1/role-assignments", s.authorizationAssignments)
 	api("GET /api/v1/role-assignments/{id}", s.authorizationAssignments)
@@ -320,6 +322,13 @@ func (s *Server) wrap(h handlerFunc) http.Handler {
 			accessRole = "admin"
 		}
 		r = r.WithContext(store.WithAccess(r.Context(), store.Access{Role: accessRole, Issuer: p.Issuer, Groups: p.Groups, Actor: p.ID, Write: r.Method != "GET" && r.Method != "HEAD"}))
+		if r.Method != "GET" && r.Method != "HEAD" {
+			a := store.ManagementActor{Type: p.Via, ID: p.ID, Name: p.Name, Issuer: p.Issuer, Subject: p.Subject}
+			if p.Via == "admin-token" {
+				a.Prefix = store.ManagementTokenPrefix(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			}
+			r = r.WithContext(store.WithManagementActor(r.Context(), a, r.Pattern))
+		}
 		selected := h
 		if configurationActive && (r.Method == "GET" || r.Method == "HEAD" || permissionInspection(r.Pattern)) {
 			selected = func(w http.ResponseWriter, r *http.Request) error {
