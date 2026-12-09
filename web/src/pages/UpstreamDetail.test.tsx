@@ -72,9 +72,12 @@ test('opens a full read-only page and saving returns to read-only with the lates
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Edit upstream' }))
-  fireEvent.change(name, { target: { value: 'Updated' } })
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } })
   vi.mocked(api.getUpstream).mockResolvedValue({ ...upstream, version: 3, name: 'Updated' })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  // The shared save bar stays disabled until the security and audit editors are ready.
+  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
   await waitFor(() =>
     expect(api.patchUpstream).toHaveBeenCalledWith(
       'alpha',
