@@ -421,3 +421,39 @@ test('shared operation links reopen authorized details and JSON contains only vi
   await expect(page.getByRole('dialog', { name: 'Audit details' })).toBeVisible()
   await expect(page.getByRole('dialog')).toContainText('lookup')
 })
+
+test('page jump aligns with navigation on desktop and stays together on mobile', async ({
+  page,
+}) => {
+  await login(page)
+  await page.route('**/api/v1/audit-events?*', (route) =>
+    route.fulfill({ json: { items: [base], total: 1322 } }),
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const nav = page.getByRole('navigation', { name: 'Audit pagination' })
+  const field = nav.getByLabel('Go to page')
+  const go = nav.getByRole('button', { name: 'Go', exact: true })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(nav).toContainText('Page 1 of 27')
+  await field.fill('15')
+  const read = page.waitForResponse((r) => new URL(r.url()).searchParams.get('page') === '15')
+  await go.click()
+  await read
+  await expect(nav).toContainText('Page 15 of 27')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const controls = [field, go, nav.getByText('Go to page', { exact: true })]
+    if (width === 1440) controls.push(nav.getByRole('button', { name: 'Next' }), nav.locator('p'))
+    const centers = await Promise.all(
+      controls.map((el) =>
+        el.evaluate((node) => {
+          const r = node.getBoundingClientRect()
+          return r.top + r.height / 2
+        }),
+      ),
+    )
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
+    expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await nav.screenshot({ path: test.info().outputPath('pagination-' + width + '.png') })
+  }
+})

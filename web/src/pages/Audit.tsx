@@ -13,7 +13,6 @@ import AuditFilters from '../connections/AuditFilters'
 import AuditDetails from '../connections/AuditDetails'
 import { auditOperationSummary, groupAuditOperations } from '../connections/audit-operations'
 import { paramsFor, recent, restore, type View } from '../connections/audit-search'
-import { btn, input } from '../styles'
 import { fmt } from '../format'
 import { ErrorBox, Pill } from '../ui'
 
@@ -403,41 +402,15 @@ export default function Audit({
           </div>
         )}
         {result && (
-          <div className="border-t border-line p-2">
-            <Pagination
-              page={result.page - 1}
-              pageSize={size}
-              total={result.total}
-              onPage={go}
-              label="Audit pagination"
-            />
-            {result.total > size && (
-              <form
-                className="mt-2 flex items-center justify-end gap-2 text-xs"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  go(Number(new FormData(e.currentTarget).get('page')) - 1)
-                }}
-              >
-                <label>
-                  Go to page{' '}
-                  <input
-                    key={result.page}
-                    className={input + ' w-24'}
-                    name="page"
-                    type="number"
-                    min={1}
-                    max={Math.ceil(result.total / size)}
-                    required
-                    defaultValue={result.page}
-                  />
-                </label>
-                <button className={btn} disabled={loading}>
-                  Go
-                </button>
-              </form>
-            )}
-          </div>
+          <Pagination
+            page={result.page - 1}
+            pageSize={size}
+            total={result.total}
+            onPage={go}
+            label="Audit pagination"
+            allowJump
+            busy={loading}
+          />
         )}
       </section>
       {result?.view === 'operations' && (
