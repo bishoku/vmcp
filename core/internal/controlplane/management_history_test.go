@@ -88,3 +88,37 @@ func TestManagementDirectTargets(t *testing.T) {
 		t.Fatalf("unexpected revocations %v", p)
 	}
 }
+
+func TestManagementCreateRoleAndDirectWrites(t *testing.T) {
+	a := setup(t)
+	check := func(kind, action string) {
+		t.Helper()
+		_, page := a.expect(200, "GET", "/api/v1/access/changes?type="+kind+"&action="+action, nil)
+		if page["total"] != float64(1) {
+			t.Fatalf("expected one %s %s change, got %v", kind, action, page["total"])
+		}
+	}
+	a.expect(201, "POST", "/api/v1/roles", map[string]any{"slug": "reviewer", "name": "Reviewer", "permissions": []string{"audit.events.read"}})
+	check("role", "create")
+	a.expect(201, "POST", "/api/v1/upstreams", a.upstream())
+	u := a.upstream()
+	u["name"] = "New name"
+	a.expect(200, "PUT", "/api/v1/upstreams/fx", u)
+	check("upstream", "update")
+	a.expect(200, "POST", "/api/v1/upstreams/fx/refresh-tools", nil)
+	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "vs", "name": "VS", "tools": []map[string]string{{"upstream": "fx", "tool": "echo"}}})
+	a.expect(200, "POST", "/api/v1/tool-grants", map[string]any{"virtualServer": "vs", "upstream": "fx", "tool": "echo", "status": "approved"})
+	check("tool-grant", "create")
+	b := map[string]any{"slug": "billing", "conditions": []map[string]string{{"claim": "azp", "op": "equals", "value": "billing-bot"}}, "virtualServers": []string{"vs"}}
+	a.expect(201, "POST", "/api/v1/identity-bindings", b)
+	b["description"] = "Updated binding"
+	a.expect(200, "PUT", "/api/v1/identity-bindings/billing", b)
+	check("identity-binding", "update")
+	a.expect(204, "DELETE", "/api/v1/identity-bindings/billing", nil)
+	a.expect(204, "DELETE", "/api/v1/virtual-servers/vs", nil)
+	check("virtual-server", "delete")
+	const shared = "/api/v1/invocation-security/shared-services"
+	_, current := a.expect(200, "GET", shared, nil)
+	a.expect(200, "PUT", shared, map[string]any{"revision": current["revision"], "services": map[string]any{"shared": map[string]string{"url": "https://shared.example/check", "approvalOrigin": "https://shared.example", "token": "private-service-token"}}})
+	check("invocation-security", "update")
+}

@@ -50,7 +50,6 @@ func (t *Tx) lockAuthorization(ctx context.Context) error {
 	return t.q.QueryRow(ctx, `SELECT revision FROM authorization_state WHERE singleton FOR UPDATE`).Scan(&rev)
 }
 func (t *Tx) SaveAuthorizationRole(ctx context.Context, slug string, in RoleInput, expected *int64) (authz.Role, error) {
-	t.watch(ctx, "role", slug)
 	var out authz.Role
 	if err := t.lockAuthorization(ctx); err != nil {
 		return out, err
@@ -125,6 +124,7 @@ func (t *Tx) SaveAuthorizationRole(ctx context.Context, slug string, in RoleInpu
 			return out, apierror.InUse("pin resource assignment epochs before adding audit permissions")
 		}
 	}
+	t.watch(ctx, "role", slug)
 	if creating {
 		err := t.q.QueryRow(ctx, `INSERT INTO authorization_roles(slug,name,description) VALUES($1,$2,$3) RETURNING id::text`, slug, in.Name, in.Description).Scan(&out.ID)
 		if err != nil {
