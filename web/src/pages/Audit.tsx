@@ -4,11 +4,12 @@ import { auditDateErrors, parseLocalDateTime } from '../date-time'
 import { RadioGroup } from '../SelectionControls'
 import { DataTable, Pagination } from '../DataTable'
 import { useTableSort } from '../table-sorting'
-import { LoadingState } from '../Feedback'
+import { btn } from '../styles'
+import { EmptyState, LoadingState } from '../Feedback'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { visibleAuditEvent } from '../connections/audit-visibility'
 import { api, ApiError, type AuditEvent, type AuditQuery, type AuditConversation } from '../api'
-import { ArrowUpRight, FileClock } from 'lucide-react'
+import { ArrowUpRight, FileClock, MessagesSquare } from 'lucide-react'
 import AuditFilters from '../connections/AuditFilters'
 import AuditDetails from '../connections/AuditDetails'
 import { auditOperationSummary, groupAuditOperations } from '../connections/audit-operations'
@@ -197,6 +198,10 @@ export default function Audit({
   const link = paramsFor(filters)
   if (!link.size) link.set('range', 'all')
   if (view !== 'operations') link.set('view', view)
+  function switchView(mode: View) {
+    setView(mode)
+    if (result) void load(result.filters, mode)
+  }
   const go = (index: number) => {
     if (result && !loading) void load(result.filters, result.view, index + 1)
   }
@@ -262,11 +267,7 @@ export default function Audit({
             label="Audit view"
             disabled={loading}
             value={view}
-            onChange={(v) => {
-              const mode = v as View
-              setView(mode)
-              if (result) void load(result.filters, mode)
-            }}
+            onChange={(v) => switchView(v as View)}
             options={[
               { value: 'conversation', label: 'Conversations' },
               { value: 'operations', label: 'Operations' },
@@ -283,7 +284,23 @@ export default function Audit({
         {!result && !loading && (
           <p className="p-4 text-sm text-ink-muted">Select Search to load audit records.</p>
         )}
-        {result?.view === 'conversation' ? (
+        {result?.view === 'conversation' && !result.conversations.length ? (
+          !loading && (
+            <div role="status">
+              <EmptyState
+                compact
+                icon={MessagesSquare}
+                title="No conversations found"
+                description="Only calls with a conversation ID appear here. Try a wider time range or view individual calls in Operations using the same filters."
+                actions={
+                  <button className={btn} onClick={() => switchView('operations')}>
+                    View operations
+                  </button>
+                }
+              />
+            </div>
+          )
+        ) : result?.view === 'conversation' ? (
           <AuditConversations
             items={result.conversations}
             identityFilters={identityFilters}
@@ -401,7 +418,7 @@ export default function Audit({
             ) : null}
           </div>
         )}
-        {result && (
+        {result && result.total > 0 && (
           <Pagination
             page={result.page - 1}
             pageSize={size}

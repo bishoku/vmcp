@@ -34,11 +34,6 @@ export default function AuditConversations({
           </p>
         </section>
       ))}
-      {!items.length && (
-        <p>
-          No matching conversation metadata. Calls without IDs are still available in Operations.
-        </p>
-      )}
     </div>
   )
 }

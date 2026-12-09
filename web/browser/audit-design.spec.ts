@@ -457,3 +457,24 @@ test('page jump aligns with navigation on desktop and stays together on mobile',
     await nav.screenshot({ path: test.info().outputPath('pagination-' + width + '.png') })
   }
 })
+
+test('empty conversations explain the view and keep the search when opening operations', async ({
+  page,
+}) => {
+  await login(page)
+  await page.route('**/api/v1/audit-events?*', (r) => r.fulfill({ json: { items: [], total: 0 } }))
+  await page.getByRole('radio', { name: 'Conversations', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No conversations found' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toHaveCount(0)
+  await page
+    .getByRole('region', { name: 'Stored activity' })
+    .screenshot({ path: test.info().outputPath('empty-conversations.png') })
+  const read = page.waitForRequest(
+    (r) => new URL(r.url()).searchParams.get('groupBy') === 'operation',
+  )
+  await page.getByRole('button', { name: 'View operations' }).click()
+  const params = new URL((await read).url()).searchParams
+  expect(params.get('virtualServer')).toBe('demo')
+  expect(params.get('subject')).toBe('team')
+  await expect(page.getByRole('radio', { name: 'Operations', exact: true })).toBeChecked()
+})
