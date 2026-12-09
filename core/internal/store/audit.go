@@ -58,6 +58,9 @@ type AuditEvent struct {
 
 // AuditFilter narrows ListAudit. Zero values mean "any".
 type AuditFilter struct {
+	Upstream, TraceID, EventID, Method                              string
+	Offset                                                          int64
+	ids                                                             []int64
 	ConversationID, RootConversationID, TurnID, ConversationGroupID string
 	VirtualServer, AgentKey, Subject, Tool, Status                  string
 	Stage, OperationID, RequestID, ActorID                          string
@@ -82,6 +85,9 @@ func (t *Tx) ListAudit(ctx context.Context, f AuditFilter, limit int) ([]AuditEv
 	}
 	args = append(args, limit+1)
 	q += " ORDER BY id DESC LIMIT $" + strconv.Itoa(len(args))
+	if f.Offset > 0 {
+		q += " OFFSET " + args.bind(f.Offset)
+	}
 	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
@@ -199,6 +205,14 @@ func auditWhere(ctx context.Context, f AuditFilter, grouped bool) ([]string, que
 			add(column+" = ?", value)
 		}
 	}
+	for column, value := range map[string]string{"upstream": f.Upstream, "trace_id": f.TraceID, "event_id": f.EventID, "method": f.Method} {
+		if value != "" {
+			add(column+" = ?", value)
+		}
+	}
+	if f.ids != nil {
+		add("id = ANY(?::bigint[])", f.ids)
+	}
 	if f.VirtualServer != "" {
 		add("virtual_server = ?", f.VirtualServer)
 	}
@@ -272,6 +286,9 @@ func (t *Tx) ListAuditConversations(ctx context.Context, f AuditFilter, limit in
 		cursor = " WHERE candidate.id < " + args.bind(f.BeforeID)
 	}
 	pageSize := args.bind(limit + 1)
+	if f.Offset > 0 {
+		pageSize += " OFFSET " + args.bind(f.Offset)
+	}
 	visible := `WITH visible AS NOT MATERIALIZED (
  SELECT id,event_id,tenant_id,access_class,conversation_group_id,root_conversation_id,
         conversation_id,actor_id,ts,operation_id,parent_operation_id,stage,status

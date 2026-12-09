@@ -83,6 +83,14 @@ func TestAuditReadLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("rows=%d index_bytes=%d", n, size)
+	t.Run("numbered_operations", func(t *testing.T) {
+		start := time.Now()
+		items, total, err := (&Tx{q: pool}).AuditOperationPage(ctx, AuditFilter{Offset: int64(n/4 - 50)}, 50)
+		if err != nil || total != int64(n/4) || len(items) != 200 || items[0].ID != 200 {
+			t.Fatalf("last page: total=%d events=%d err=%v", total, len(items), err)
+		}
+		t.Logf("last page and exact count over %d events: %s", n, time.Since(start))
+	})
 	for _, tc := range []struct {
 		name    string
 		f       AuditFilter

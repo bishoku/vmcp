@@ -49,6 +49,24 @@ func TestAuditActivityFilterKeepsLinkedAttemptsAndPagination(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		query       string
+		total, size int
+	}{
+		{"groupBy=operation&activity=virtual&page=1", 1, 2},
+		{"groupBy=operation&activity=virtual&page=2", 1, 0},
+		{"traceId=same-trace&method=tools%2Fcall&page=2", 8, 1},
+		{"groupBy=operation&traceId=same-trace&page=1", 6, 1},
+		{"upstream=missing&page=1", 0, 0},
+	} {
+		_, out := a.expect(200, "GET", "/api/v1/audit-events?limit=1&"+tc.query, nil)
+		if fmt.Sprint(out["total"]) != fmt.Sprint(tc.total) || len(out["items"].([]any)) != tc.size || out["nextCursor"] != nil {
+			t.Fatalf("%s: %v", tc.query, out)
+		}
+	}
+	for _, q := range []string{"page=0", "page=1&cursor=1", "groupBy=operation", "eventId=invalid"} {
+		a.expect(422, "GET", "/api/v1/audit-events?"+q, nil)
+	}
 	_, first := a.expect(200, "GET", "/api/v1/audit-events?activity=virtual&limit=1", nil)
 	_, second := a.expect(200, "GET", fmt.Sprint("/api/v1/audit-events?activity=virtual&limit=1&cursor=", first["nextCursor"]), nil)
 	if first["items"].([]any)[0].(map[string]any)["tool"] != "virtual-child" || second["items"].([]any)[0].(map[string]any)["tool"] != "virtual-root" || second["nextCursor"] != nil {

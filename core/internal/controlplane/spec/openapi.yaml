@@ -2320,7 +2320,13 @@ paths:
         includes direction-specific payload capabilities. Responses use no-store.
 
       parameters:
-        - { name: groupBy, in: query, description: Return server-aggregated conversation summaries. Groups exclude events without correlation; pagination uses the last group ID cursor. Active groups may move as new events arrive., schema: { type: string, enum: [ conversation ] } }
+        - { name: groupBy, in: query, description: Conversation summaries exclude uncorrelated events. Operation grouping requires page and returns all matching events for each selected operation., schema: { type: string, enum: [ conversation, operation ] } }
+        - { name: page, in: query, description: One-based page of authorized results with an exact total. Mutually exclusive with cursor., schema: { type: integer, minimum: 1, maximum: 2147483647 } }
+        - { name: capabilitiesOnly, in: query, description: Return permissions without reading events., schema: { type: boolean } }
+        - { name: upstream, in: query, schema: { type: string } }
+        - { name: method, in: query, schema: { type: string } }
+        - { name: traceId, in: query, schema: { type: string } }
+        - { name: eventId, in: query, schema: { type: string, format: uuid } }
         - { name: conversationId, in: query, schema: { type: string, maxLength: 256 } }
         - { name: rootConversationId, in: query, schema: { type: string, maxLength: 256 } }
         - { name: turnId, in: query, schema: { type: string, maxLength: 256 } }
@@ -2360,6 +2366,7 @@ paths:
                   items:
                     type: array
                     items: { oneOf: [ { $ref: "#/components/schemas/AuditEvent" }, { $ref: "#/components/schemas/AuditConversation" } ] }
+                  total: { type: integer, format: int64, description: Matching rows in the requested view for numbered pages. }
                   capabilities:
                     type: object
                     properties:
