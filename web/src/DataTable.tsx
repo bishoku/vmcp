@@ -265,22 +265,26 @@ export function Pagination({
   total,
   onPage,
   label = 'Results pagination',
+  allowJump = false,
+  busy = false,
 }: {
   page: number
   pageSize: number
   total: number
   onPage: (page: number) => void
   label?: string
+  allowJump?: boolean
+  busy?: boolean
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const current = Math.max(0, Math.min(page, pages - 1))
-  const visible = Array.from({ length: pages }, (_, i) => i).filter(
-    (i) => i === 0 || i === pages - 1 || Math.abs(i - current) <= 1,
+  const visible = [...new Set([0, current - 1, current, current + 1, pages - 1])].filter(
+    (i) => i >= 0 && i < pages,
   )
   return (
     <nav
       aria-label={label}
-      className="flex flex-wrap items-center justify-between gap-3 surface-card px-4 py-3 sm:px-5"
+      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${allowJump ? 'border-t border-line' : 'surface-card sm:px-5'}`}
     >
       <p className="text-xs text-ink-muted">
         <span className="font-medium tabular-nums text-ink">
@@ -291,7 +295,7 @@ export function Pagination({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           className={`${btn} min-h-9 text-xs`}
-          disabled={current === 0}
+          disabled={busy || current === 0}
           onClick={() => onPage(current - 1)}
         >
           <ChevronLeft aria-hidden="true" className="icon-inline" />
@@ -307,6 +311,7 @@ export function Pagination({
             <button
               type="button"
               aria-label={`Page ${value + 1}`}
+              disabled={busy}
               aria-current={value === current ? 'page' : undefined}
               className={`${btn} size-9 p-0 text-xs aria-[current=page]:border-accent-100 aria-[current=page]:bg-accent-50 aria-[current=page]:text-accent-700`}
               onClick={() => onPage(value)}
@@ -317,13 +322,41 @@ export function Pagination({
         ))}
         <button
           className={`${btn} min-h-9 text-xs`}
-          disabled={current + 1 >= pages}
+          disabled={busy || current + 1 >= pages}
           onClick={() => onPage(current + 1)}
         >
           Next
           <ChevronRight aria-hidden="true" className="icon-inline" />
         </button>
       </div>
+      {allowJump && pages > 1 && (
+        <form
+          className="flex items-center gap-2 text-xs"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!busy) onPage(Number(new FormData(e.currentTarget).get('page')) - 1)
+          }}
+        >
+          <label className="flex items-center gap-2 whitespace-nowrap">
+            Go to page
+            <span className="w-20 shrink-0">
+              <input
+                key={current}
+                className={input + ' tabular-nums'}
+                name="page"
+                type="number"
+                min={1}
+                max={pages}
+                required
+                defaultValue={current + 1}
+              />
+            </span>
+          </label>
+          <button className={btn} disabled={busy}>
+            Go
+          </button>
+        </form>
+      )}
     </nav>
   )
 }

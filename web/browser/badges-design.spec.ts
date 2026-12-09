@@ -175,6 +175,7 @@ test('capability discovery is informational and missing audit outcomes stay warn
     'warning',
   )
   await page.goto('/audit')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(page.locator('[data-state="outcome not loaded"]')).toHaveAttribute(
     'data-tone',
     'warning',

@@ -69,13 +69,15 @@ for (const width of [390, 1440])
                       },
                     ]
                   : [],
-            nextCursor: activity === 'virtual' && !url.searchParams.has('cursor') ? '3' : null,
+            total: activity === 'virtual' ? 51 : 1,
           },
         })
       }
       return r.fulfill({ json: { items: [] } })
     })
     await page.goto('/audit?activity=virtual')
+    await page.getByRole('button', { name: 'Show filters', exact: true }).click()
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByLabel('Activity', { exact: true })).toHaveValue('virtual')
     await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(1)
     expect(queries.at(-1)?.get('activity')).toBe('virtual')
@@ -86,9 +88,10 @@ for (const width of [390, 1440])
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toContain('activity=virtual')
-    await page.getByRole('button', { name: 'Load more', exact: true }).click()
-    await expect.poll(() => queries.at(-1)?.get('cursor')).toBe('3')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect.poll(() => queries.at(-1)?.get('page')).toBe('2')
     await page.getByLabel('Activity', { exact: true }).selectOption('system')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(1)
     await expect.poll(() => queries.at(-1)?.get('activity')).toBe('system')
     expect(queries.at(-1)?.has('cursor')).toBe(false)
@@ -99,6 +102,7 @@ for (const width of [390, 1440])
     })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.getByRole('button', { name: 'Remove Activity filter', exact: true }).click()
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByLabel('Activity', { exact: true })).toHaveValue('')
     await expect.poll(() => queries.at(-1)?.has('activity')).toBe(false)
   })

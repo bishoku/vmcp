@@ -108,6 +108,7 @@ for (const width of [390, 1440])
       })
     })
     await page.goto('/audit')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     const details = page.getByRole('button', { name: 'Details', exact: true })
     await expect(details).toHaveCount(1)
     await expect(page.getByText('4 records', { exact: true })).toBeVisible()
@@ -123,6 +124,7 @@ for (const width of [390, 1440])
     await expect(drawer.locator('pre')).toHaveCount(4)
     await expect(drawer.getByText('Parent operation ID', { exact: true })).toHaveCount(2)
     await drawer.getByRole('link', { name: 'Open operation' }).click()
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(details).toHaveCount(1)
     await page.getByRole('radio', { name: 'Raw events', exact: true }).click()
     await expect(details).toHaveCount(4)
@@ -148,7 +150,7 @@ async function login(page: Page) {
         return route.fulfill({
           json: { capabilities: { canFilterIdentities: true }, items: [outcome, base] },
         })
-      if (url.searchParams.get('cursor'))
+      if (url.searchParams.get('page') === '2')
         return route.fulfill({
           json: { capabilities: { canFilterIdentities: true }, items: [pending, mutation] },
         })
@@ -156,7 +158,7 @@ async function login(page: Page) {
         json: {
           capabilities: { canFilterIdentities: true },
           items: [outcome, base, pending],
-          nextCursor: 'older',
+          total: 52,
         },
       })
     }
@@ -165,6 +167,8 @@ async function login(page: Page) {
   await page.goto('/audit?virtualServer=demo&subject=team')
   await page.getByLabel('Admin token').fill('test-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Show filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(2)
 }
 
@@ -217,20 +221,22 @@ test('audit filters list and drawer share responsive panels and operation links 
   })
   await drawer.getByRole('link', { name: 'Open operation', exact: true }).click()
   await expect(page).toHaveURL(/audit\?operationId=operation-123$/)
+  await page.getByRole('button', { name: 'Show filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(page.getByLabel('Operation ID', { exact: true })).toHaveValue('operation-123')
   await expect(page.getByLabel('Admin token')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('pagination deduplicates records and raw mode preserves all stages', async ({ page }) => {
+test('pagination replaces records and raw mode preserves all stages', async ({ page }) => {
   await login(page)
-  await page.getByRole('button', { name: 'Load more', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(3)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(2)
   await page.getByRole('radio', { name: 'Raw events', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(4)
-  await page.getByRole('radio', { name: 'Operations', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(3)
+  await page.getByRole('radio', { name: 'Operations', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(2)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('heading', { name: 'Stored activity', exact: true }).scrollIntoViewIfNeeded()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -352,6 +358,7 @@ for (const role of ['admin', 'viewer'])
     })
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/audit')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.getByRole('button', { name: 'Details', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Audit details' })
     const frame = dialog.locator('.audit-modal-frame')
@@ -388,3 +395,86 @@ for (const role of ['admin', 'viewer'])
     await expect(dialog).not.toBeVisible()
     await expect(page.getByRole('button', { name: 'Details', exact: true })).toBeFocused()
   })
+
+test('shared operation links reopen authorized details and JSON contains only visible metadata', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await login(page)
+  await page.getByRole('button', { name: 'Details', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Copy audit JSON' }).click()
+  await expect
+    .poll(
+      async () =>
+        JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))[0].operationId,
+    )
+    .toBe('operation-123')
+  await page.getByRole('button', { name: 'Copy audit detail link' }).click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('detailOperation=operation-123')
+  const link = await page.evaluate(() => navigator.clipboard.readText())
+  await page.goto(link)
+  await page.getByLabel('Admin token').fill('test-token')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Audit details' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toContainText('lookup')
+})
+
+test('page jump aligns with navigation on desktop and stays together on mobile', async ({
+  page,
+}) => {
+  await login(page)
+  await page.route('**/api/v1/audit-events?*', (route) =>
+    route.fulfill({ json: { items: [base], total: 1322 } }),
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const nav = page.getByRole('navigation', { name: 'Audit pagination' })
+  const field = nav.getByLabel('Go to page')
+  const go = nav.getByRole('button', { name: 'Go', exact: true })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(nav).toContainText('Page 1 of 27')
+  await field.fill('15')
+  const read = page.waitForResponse((r) => new URL(r.url()).searchParams.get('page') === '15')
+  await go.click()
+  await read
+  await expect(nav).toContainText('Page 15 of 27')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const controls = [field, go, nav.getByText('Go to page', { exact: true })]
+    if (width === 1440) controls.push(nav.getByRole('button', { name: 'Next' }), nav.locator('p'))
+    const centers = await Promise.all(
+      controls.map((el) =>
+        el.evaluate((node) => {
+          const r = node.getBoundingClientRect()
+          return r.top + r.height / 2
+        }),
+      ),
+    )
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
+    expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await nav.screenshot({ path: test.info().outputPath('pagination-' + width + '.png') })
+  }
+})
+
+test('empty conversations explain the view and keep the search when opening operations', async ({
+  page,
+}) => {
+  await login(page)
+  await page.route('**/api/v1/audit-events?*', (r) => r.fulfill({ json: { items: [], total: 0 } }))
+  await page.getByRole('radio', { name: 'Conversations', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No conversations found' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toHaveCount(0)
+  await page
+    .getByRole('region', { name: 'Stored activity' })
+    .screenshot({ path: test.info().outputPath('empty-conversations.png') })
+  const read = page.waitForRequest(
+    (r) => new URL(r.url()).searchParams.get('groupBy') === 'operation',
+  )
+  await page.getByRole('button', { name: 'View operations' }).click()
+  const params = new URL((await read).url()).searchParams
+  expect(params.get('virtualServer')).toBe('demo')
+  expect(params.get('subject')).toBe('team')
+  await expect(page.getByRole('radio', { name: 'Operations', exact: true })).toBeChecked()
+})

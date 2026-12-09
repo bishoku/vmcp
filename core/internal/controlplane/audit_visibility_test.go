@@ -49,6 +49,13 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 	payloadGrant(t, a, id, []string{"audit.events.read", "audit.payloads.request.read"}, "team", teamA, nil)
 
 	hdr := map[string]string{"Authorization": "Bearer " + tok}
+	for query, want := range map[string]float64{"page=1": 2, "page=1&groupBy=operation": 2, "page=1&groupBy=conversation": 1, "page=1&eventId=" + hidden: 0, "page=1&eventId=" + resp: 1} {
+		code, _, result := a.do("GET", "/api/v1/audit-events?"+query, nil, hdr)
+		data, _ := json.Marshal(result)
+		if code != 200 || result["total"] != want || strings.Contains(string(data), hidden) || strings.Contains(string(data), "private-") {
+			t.Fatalf("numbered visibility %s: %s", query, data)
+		}
+	}
 	code, h, page := a.do("GET", "/api/v1/audit-events?limit=1", nil, hdr)
 	if code != 200 || h.Get("Cache-Control") != "no-store" {
 		t.Fatal(code, page, h)

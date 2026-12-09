@@ -238,7 +238,15 @@ export function SecretModal({
   )
 }
 
-export function CopyButton({ value, label = 'Copy' }: { value: string | null; label?: string }) {
+export function CopyButton({
+  value,
+  label = 'Copy',
+  text = 'Copy',
+}: {
+  value: string | null
+  label?: string
+  text?: string
+}) {
   const { notify, available } = useNotifications()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(
@@ -287,7 +295,7 @@ export function CopyButton({ value, label = 'Copy' }: { value: string | null; la
         ) : (
           <Copy aria-hidden="true" className="icon-control" />
         )}
-        {copied === value && value ? 'Copied' : 'Copy'}
+        {copied === value && value ? 'Copied' : text}
       </Button>
       <span role={available ? undefined : 'status'} className="sr-only">
         {!available && copied === value && value ? `${label} succeeded` : ''}

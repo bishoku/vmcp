@@ -18,6 +18,9 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 	}
 	caps := map[string]bool{"canFilterIdentities": identityFilters}
 	q := r.URL.Query()
+	if q.Get("capabilitiesOnly") == "true" {
+		return writeJSON(w, 200, map[string]any{"items": []any{}, "capabilities": caps, "authorizationRevision": visibility.Policy.Revision})
+	}
 	var errs []apierror.FieldError
 	limit := defaultLimit
 	if v := q.Get("limit"); v != "" {
@@ -29,6 +32,19 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	f := store.AuditFilter{Activity: q.Get("activity"), VirtualServer: q.Get("virtualServer"), AgentKey: q.Get("agentKey"), Subject: q.Get("subject"), Tool: q.Get("tool"), Status: q.Get("status")}
+	f.Upstream = q.Get("upstream")
+	f.TraceID = q.Get("traceId")
+	f.Method = q.Get("method")
+	f.EventID = q.Get("eventId")
+	numbered := q.Has("page")
+	if numbered {
+		page, err := strconv.ParseInt(q.Get("page"), 10, 32)
+		if err != nil || page < 1 || q.Has("cursor") {
+			errs = append(errs, apierror.FieldError{Field: "page", Code: apierror.CodeValidationFailed, Message: "use a positive page without a cursor"})
+		} else {
+			f.Offset = (page - 1) * int64(limit)
+		}
+	}
 	if f.Activity != "" && f.Activity != "virtual" && f.Activity != "control" && f.Activity != "system" && f.Activity != "upstream" && f.Activity != "omni" {
 		errs = append(errs, apierror.FieldError{Field: "activity", Code: apierror.CodeValidationFailed, Message: "must be one of: virtual, control, system, upstream, omni"})
 	}
@@ -44,8 +60,8 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 			errs = append(errs, apierror.FieldError{Field: name, Code: apierror.CodeValidationFailed, Message: "maximum 256 bytes"})
 		}
 	}
-	if q.Get("groupBy") != "" && q.Get("groupBy") != "conversation" {
-		errs = append(errs, apierror.FieldError{Field: "groupBy", Code: apierror.CodeValidationFailed, Message: "must be conversation"})
+	if q.Get("groupBy") != "" && q.Get("groupBy") != "conversation" && !(numbered && q.Get("groupBy") == "operation") {
+		errs = append(errs, apierror.FieldError{Field: "groupBy", Code: apierror.CodeValidationFailed, Message: "use conversation or operation with numbered pages"})
 	}
 	f.Stage = q.Get("stage")
 	f.OperationID = q.Get("operationId")
@@ -61,7 +77,7 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 			errs = append(errs, apierror.FieldError{Field: "incomplete", Code: apierror.CodeValidationFailed, Message: "must be boolean"})
 		}
 	}
-	for field, id := range map[string]string{"operationId": f.OperationID, "requestId": f.RequestID} {
+	for field, id := range map[string]string{"eventId": f.EventID, "operationId": f.OperationID, "requestId": f.RequestID} {
 		if id != "" && !audit.ValidID(id) {
 			errs = append(errs, apierror.FieldError{Field: field, Code: apierror.CodeValidationFailed, Message: "must be UUID"})
 		}
@@ -86,30 +102,61 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 	if len(errs) > 0 {
 		return apierror.Validation(errs)
 	}
-	if q.Get("groupBy") == "conversation" {
-		items, more, err := s.Store.Reader().ListAuditConversations(r.Context(), f, limit)
+	ctx := r.Context()
+	group := q.Get("groupBy")
+	response := map[string]any{"capabilities": caps, "authorizationRevision": visibility.Policy.Revision, "nextCursor": nil}
+	read := func(reader *store.Tx) error {
+		if numbered && group != "operation" {
+			total, err := reader.CountAudit(ctx, f, group == "conversation")
+			if err != nil {
+				return err
+			}
+			response["total"] = total
+		}
+		if group == "conversation" {
+			items, more, err := reader.ListAuditConversations(ctx, f, limit)
+			if err != nil {
+				return err
+			}
+			if more && !numbered {
+				response["nextCursor"] = strconv.FormatInt(items[len(items)-1].LastID, 10)
+			}
+			response["items"] = items
+			return nil
+		}
+		var items []store.AuditEvent
+		if group == "operation" {
+			page, total, err := reader.AuditOperationPage(ctx, f, limit)
+			if err != nil {
+				return err
+			}
+			items = page
+			response["total"] = total
+		} else {
+			page, more, err := reader.ListAudit(ctx, f, limit)
+			if err != nil {
+				return err
+			}
+			items = page
+			if more && !numbered {
+				response["nextCursor"] = strconv.FormatInt(items[len(items)-1].ID, 10)
+			}
+		}
+		wire, err := auditWireEvents(items, visibility, principal)
 		if err != nil {
 			return err
 		}
-		var next *string
-		if more {
-			v := strconv.FormatInt(items[len(items)-1].LastID, 10)
-			next = &v
-		}
-		return writeJSON(w, 200, map[string]any{"items": items, "nextCursor": next, "capabilities": caps, "authorizationRevision": visibility.Policy.Revision})
+		response["items"] = wire
+		return nil
 	}
-	items, more, err := s.Store.Reader().ListAudit(r.Context(), f, limit)
+	// Keep totals and rows consistent even while the journal is being written.
+	if numbered {
+		err = s.Store.View(ctx, read)
+	} else {
+		err = read(s.Store.Reader())
+	}
 	if err != nil {
 		return err
 	}
-	var next *string
-	if more {
-		c := strconv.FormatInt(items[len(items)-1].ID, 10)
-		next = &c
-	}
-	wire, err := auditWireEvents(items, visibility, principal)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]any{"items": wire, "nextCursor": next, "capabilities": caps, "authorizationRevision": visibility.Policy.Revision})
+	return writeJSON(w, http.StatusOK, response)
 }

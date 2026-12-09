@@ -263,7 +263,10 @@ function Application() {
                       </ConfigurationRoute>
                     }
                   />
-                  <Route path="/audit" element={<AuditRoute />} />
+                  <Route
+                    path="/audit"
+                    element={<AuditRoute owner={JSON.stringify([me.issuer, me.id, me.name])} />}
+                  />
                   <Route
                     path="/agent-keys"
                     element={
@@ -316,35 +319,7 @@ export default function App() {
   )
 }
 
-function AuditRoute() {
+function AuditRoute({ owner }: { owner: string }) {
   const [params] = useSearchParams()
-  const server = params.get('virtualServer') ?? undefined
-  const allowed = new Set([
-    'conversationId',
-    'rootConversationId',
-    'turnId',
-    'conversationGroupId',
-    'activity',
-    'virtualServer',
-    'operationId',
-    'requestId',
-    'actorId',
-    'stage',
-    'agentKey',
-    'subject',
-    'tool',
-    'status',
-    'from',
-    'to',
-    'incomplete',
-  ])
-  const initialQuery = Object.fromEntries([...params].filter(([key]) => allowed.has(key)))
-  return (
-    <Audit
-      initialQuery={initialQuery}
-      key={params.toString()}
-      initialServer={server}
-      initialOperation={params.get('operationId') ?? undefined}
-    />
-  )
+  return <Audit owner={owner} params={params} key={params.toString()} />
 }

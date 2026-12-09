@@ -2,6 +2,26 @@
 
 [Investigate](#investigate-one-call) · [Guarantees](#choose-the-guarantee) · [System events](#background-work-and-meaningful-system-changes) · [Capture and masking](#payload-capture-and-masking) · [Visibility](#audit-list-and-detail-visibility)
 
+## Search stored activity
+
+Open **Show filters** to edit the criteria, then select **Search**. Opening the
+list or editing a filter leaves the journal untouched. The collapsed panel shows
+the pending filters. Changing pages or views uses the last submitted criteria.
+The browser remembers the last successful search separately for each signed-in
+identity. Filter values can include identifiers. Clear the filters and submit
+another search to replace them on a shared computer.
+
+The default **Last 30 minutes** window advances on Search. Editing either date
+fixes the range in local time. The start is inclusive and the end is exclusive.
+Filter links carry the selected timestamps. A detail link opens the dialog
+directly after authorization. The recipient sees only records they can read.
+**Copy JSON** copies visible metadata without separately fetched payload bodies.
+
+Pages contain up to 50 rows. The total counts matching conversations, linked
+operations or individual events according to the selected view. Sorting applies
+within the page. New records or retention can change results between requests.
+Narrow the time range on large journals to reduce the work of exact counting.
+
 ## Investigate one call
 
 1. Find the request in **Operations** by time, virtual server and exposed name.
@@ -56,23 +76,21 @@ and metrics, not audit events.
 Upstream calls only selects events recorded with upstream scope; system-scoped
 upstream traffic stays under System activity.
 
-The API accepts `activity=virtual|control|system|upstream`. Filtering happens in
-PostgreSQL before cursor pagination and applies equally to Operations and Raw
+The API accepts `activity=virtual|control|system|upstream|omni`. Filtering happens in
+PostgreSQL before pagination and applies equally to Operations and Raw
 events. Other filters still intersect it. Filter links preserve the selection.
 The call's `virtualServer`, shared trace/request IDs or method name alone do not
 establish its origin. Legacy/unclassified records remain visible under All
 activity; an upstream record whose parent has been removed cannot be attributed
 to a virtual/control operation by this filter.
 
-`GET /api/v1/audit-events` supports filters and cursor pagination. Use `incomplete=true` for admissions without outcomes; this includes currently running calls. The Audit UI exposes this filter. `GET /api/v1/audit-status` reports durability counters and the persisted incomplete backlog.
+`GET /api/v1/audit-events` supports cursor pagination or one-based `page` with `limit` and an exact `total`. Use `groupBy=operation` with numbered pages or `groupBy=conversation` with either mode. Exact filters include `upstream`, `method`, `eventId` and `traceId`. Use `incomplete=true` for admissions without outcomes; this includes currently running calls. The Audit UI exposes this filter. `GET /api/v1/audit-status` reports durability counters and the persisted incomplete backlog.
 
 The **Operations** view groups a tool call and its explicitly linked upstream
 operations using `parentOperationId`. The parent tool outcome supplies the row's
 status and duration; upstream attempts keep their own operation IDs and remain
 individually inspectable in Details and **Raw events**. Shared request/trace IDs
-alone never merge operations. Grouping applies to loaded records: filters or
-pagination can omit the parent/outcome. A child outcome does not prove that the
-parent completed; load more records or open the parent operation to investigate.
+alone never merge operations. Matching events are grouped before pagination. Filters and permissions can still exclude the parent or outcome. Open the parent operation to investigate.
 
 `VMCP_AUDIT_RETENTION_DAYS` defaults to 90; `0` keeps everything. Incomplete operations are preserved until reconciliation; completed operation pairs are retained through the outcome cutoff. Explicit `best_effort` data-plane mode can lose queued events on overflow, prolonged shutdown failure or crash and does not provide complete coverage.
 

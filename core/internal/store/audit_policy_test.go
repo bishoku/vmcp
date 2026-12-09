@@ -155,6 +155,14 @@ func TestAuditConversationHeadsRespectVisibilityAndCursor(t *testing.T) {
 	if err != nil || more || len(page) != 1 || page[0].LastID != b || page[0].Records != 1 || page[0].ActorID != "actor" {
 		t.Fatalf("second: %+v %v %v", page, more, err)
 	}
+	total, err := reader.CountAudit(scoped, AuditFilter{Status: "ok"}, true)
+	if err != nil || total != 2 {
+		t.Fatalf("conversation count %d: %v", total, err)
+	}
+	numbered, _, err := reader.ListAuditConversations(scoped, AuditFilter{Status: "ok", Offset: 1}, 1)
+	if err != nil || len(numbered) != 1 || numbered[0].LastID != b {
+		t.Fatalf("numbered page %+v: %v", numbered, err)
+	}
 	exact := AuditFilter{ConversationGroupID: "a", Status: "ok"}
 	page, more, err = reader.ListAuditConversations(scoped, exact, 1)
 	if err != nil || more || len(page) != 1 || page[0].LastID != a || page[0].Records != 2 || page[0].ActorID != "" {
@@ -170,6 +178,15 @@ func TestAuditConversationHeadsRespectVisibilityAndCursor(t *testing.T) {
 	page, more, err = reader.ListAuditConversations(WithAuditPolicy(ctx, policy, who), AuditFilter{}, 2)
 	if err != nil || more || len(page) != 2 || page[0].LastID != a || page[1].LastID != b || page[0].Records != 1 || page[1].ActorID != "actor" {
 		t.Fatalf("scoped: %+v %v %v", page, more, err)
+	}
+	visible := WithAuditPolicy(ctx, policy, who)
+	count, err := reader.CountAudit(visible, AuditFilter{}, false)
+	if err != nil || count != 3 {
+		t.Fatalf("authorized count %d: %v", count, err)
+	}
+	records, _, err := reader.ListAudit(visible, AuditFilter{Offset: 1}, 1)
+	if err != nil || len(records) != 1 || records[0].ID != a {
+		t.Fatalf("authorized offset %+v: %v", records, err)
 	}
 	// A fresh policy without the identity grant must redact old events too.
 	policy.Assignments[1].Enabled = false
@@ -215,6 +232,15 @@ func TestAuditOperationIndexPreservesLifecycleAndRepeatedFacts(t *testing.T) {
 	}
 	if _, err = pool.Exec(ctx, insert, "mutation", child, root); err != nil {
 		t.Fatal(err)
+	}
+	reader := (&Store{Pool: pool}).Reader()
+	grouped, total, err := reader.AuditOperationPage(ctx, AuditFilter{Method: "test"}, 1)
+	if err != nil || total != 1 || len(grouped) != 7 {
+		t.Fatalf("operation page %d events, total %d: %v", len(grouped), total, err)
+	}
+	grouped, total, err = reader.AuditOperationPage(ctx, AuditFilter{Offset: 1}, 1)
+	if err != nil || total != 1 || len(grouped) != 0 {
+		t.Fatalf("empty page %d events, total %d: %v", len(grouped), total, err)
 	}
 	rows, more, err := (&Store{Pool: pool}).Reader().ListAudit(ctx, AuditFilter{OperationID: root}, 10)
 	if err != nil || more || len(rows) != 7 || rows[0].OperationID == nil || *rows[0].OperationID != child {

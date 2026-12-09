@@ -6,30 +6,11 @@ import { Checkbox } from '../SelectionControls'
 import Select from '../Select'
 import { useState } from 'react'
 import { CopyButton } from '../ui'
-import { input, btn } from '../styles'
+import { input, btn, primary } from '../styles'
 import { ChevronDown, ChevronUp, Filter, SlidersHorizontal } from 'lucide-react'
 import type { AuditQuery } from '../api'
-import { ServerPanel } from './ServerPanels'
+import { labels } from './audit-search'
 
-const labels: Partial<Record<keyof AuditQuery, string>> = {
-  conversationId: 'Conversation ID',
-  rootConversationId: 'Root conversation ID',
-  turnId: 'Turn ID',
-  conversationGroupId: 'Conversation group ID',
-  activity: 'Activity',
-  virtualServer: 'Virtual server',
-  agentKey: 'Agent key / oauth:binding',
-  subject: 'Subject',
-  tool: 'Tool',
-  status: 'Status',
-  from: 'From',
-  to: 'To',
-  operationId: 'Operation ID',
-  actorId: 'Actor ID',
-  requestId: 'Request ID',
-  stage: 'Stage',
-  incomplete: 'Incomplete operations only',
-}
 const activities: Record<string, string> = {
   omni: 'Omni MCP',
   virtual: 'Virtual MCP calls',
@@ -44,8 +25,18 @@ export default function AuditFilters({
   reset,
   link,
   zone,
+  search,
+  busy,
+  permissions,
+  recent,
+  rolling,
   canFilterIdentities = false,
 }: {
+  search: () => void
+  busy: boolean
+  permissions: () => void
+  recent: () => void
+  rolling: boolean
   canFilterIdentities?: boolean
   filters: AuditQuery
   set: (key: keyof AuditQuery, value: string) => void
@@ -54,9 +45,12 @@ export default function AuditFilters({
   link: string
   zone: string
 }) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const [advanced, setAdvanced] = useState(
     !!(
+      filters.method ||
+      filters.traceId ||
+      filters.eventId ||
       filters.conversationId ||
       filters.rootConversationId ||
       filters.turnId ||
@@ -72,7 +66,7 @@ export default function AuditFilters({
     <label key={key} className="block min-w-0 text-xs font-medium">
       {labels[key]}
       <input
-        className={`${input} mt-2 font-normal`}
+        className={`${input} mt-1 font-normal`}
         aria-label={labels[key]}
         placeholder={labels[key]}
         value={filters[key] ?? ''}
@@ -81,16 +75,18 @@ export default function AuditFilters({
     </label>
   )
   return (
-    <ServerPanel
-      title="Filter events"
-      description="Narrow stored activity by server, identity, result or time"
-      icon={Filter}
-      actions={
+    <section aria-label="Filter events" className="surface-card p-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <Filter className="icon-inline" aria-hidden="true" />
+        <h2 className="text-sm font-semibold">Filter events</h2>
         <button
           className="inline-flex items-center gap-1 text-xs font-medium text-accent-700"
           aria-expanded={expanded}
           aria-controls="audit-filter-controls"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            if (!expanded) permissions()
+            setExpanded((v) => !v)
+          }}
         >
           {expanded ? (
             <>
@@ -104,46 +100,44 @@ export default function AuditFilters({
             </>
           )}
         </button>
-      }
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span>Times: {zone} · Filters apply after a short delay.</span>
-          <CopyButton label="Copy audit filter link" value={link} />
+        <div className="ml-auto flex flex-wrap gap-2 items-center">
+          <CopyButton label="Copy audit filter link" text="Copy filter link" value={link} />
+          <button
+            className={primary}
+            disabled={busy || !!Object.keys(auditDateErrors(filters)).length}
+            onClick={search}
+          >
+            Search
+          </button>
         </div>
-      }
-    >
-      <div className="layout-stack panel-body">
+      </div>
+      <div className="space-y-2">
         {expanded && (
-          <div id="audit-filter-controls" className="layout-stack">
-            <label className="block min-w-0 text-xs font-medium">
-              Activity
-              <Select
-                aria-label="Activity"
-                className={`${input} mt-2 font-normal`}
-                value={filters.activity ?? ''}
-                onChange={(e) => set('activity', e.target.value)}
-              >
-                <option value="">All activity</option>
-                {Object.entries(activities).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <p className="text-xs text-ink-muted">
-              Virtual MCP calls include their linked upstream attempts. Control plane API and system
-              activity can be viewed separately.
-            </p>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div id="audit-filter-controls" className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="block min-w-0 text-xs font-medium">
+                Activity
+                <Select
+                  aria-label="Activity"
+                  className={`${input} mt-1 font-normal`}
+                  value={filters.activity ?? ''}
+                  onChange={(e) => set('activity', e.target.value)}
+                >
+                  <option value="">All activity</option>
+                  {Object.entries(activities).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
               {textField('virtualServer')}
-              {canFilterIdentities && textField('agentKey')}
               {textField('tool')}
               <label className="block text-xs font-medium">
                 Status
                 <Select
                   aria-label="Status"
-                  className={`${input} mt-2 font-normal`}
+                  className={`${input} mt-1 font-normal`}
                   value={filters.status ?? ''}
                   onChange={(e) => set('status', e.target.value)}
                 >
@@ -155,9 +149,8 @@ export default function AuditFilters({
                   ))}
                 </Select>
               </label>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {canFilterIdentities && textField('subject')}
+              {textField('upstream')}
+              {canFilterIdentities && textField('agentKey')}
               {(['from', 'to'] as const).map((key) => (
                 <DateTimeField
                   key={key}
@@ -166,12 +159,15 @@ export default function AuditFilters({
                   value={localDateTime(filters[key])}
                   onChange={(value) => when(key, value)}
                   emptyLabel="Clear date"
-                  hint={`Local time: ${zone}. Empty means no ${key === 'from' ? 'start' : 'end'} limit.`}
+                  hint={key === 'from' ? zone : 'End time is exclusive'}
                   error={auditDateErrors(filters)[key]}
                 />
               ))}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2">
+              <button className={btn} onClick={recent}>
+                Last 30 minutes
+              </button>
               <Checkbox
                 variant="plain"
                 label="Incomplete operations only"
@@ -191,20 +187,24 @@ export default function AuditFilters({
             {advanced && (
               <div
                 id="audit-correlation-filters"
-                className="grid gap-4 surface-inset p-4 sm:grid-cols-2"
+                className="grid gap-2 surface-inset p-3 sm:grid-cols-2 xl:grid-cols-4"
               >
                 {textField('conversationId')}
                 {textField('rootConversationId')}
                 {textField('turnId')}
                 {textField('conversationGroupId')}
                 {textField('operationId')}
+                {canFilterIdentities && textField('subject')}
                 {canFilterIdentities && textField('actorId')}
                 {textField('requestId')}
+                {textField('method')}
+                {textField('traceId')}
+                {textField('eventId')}
                 <label className="block text-xs font-medium">
                   Stage
                   <Select
                     aria-label="Stage"
-                    className={`${input} mt-2 font-normal`}
+                    className={`${input} mt-1 font-normal`}
                     value={filters.stage ?? ''}
                     onChange={(e) => set('stage', e.target.value)}
                   >
@@ -220,8 +220,13 @@ export default function AuditFilters({
             )}
           </div>
         )}
+        {rolling && (
+          <p className="text-xs text-ink-muted">
+            Last 30 minutes · Updated when you search · {zone}
+          </p>
+        )}
         <ActiveFilters
-          className="border-t border-line pt-4"
+          className="text-xs"
           label="Active audit filters"
           resetLabel="Clear all filters"
           items={active.map(([key, value]) => ({
@@ -240,6 +245,6 @@ export default function AuditFilters({
           onReset={reset}
         />
       </div>
-    </ServerPanel>
+    </section>
   )
 }

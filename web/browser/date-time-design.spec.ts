@@ -112,14 +112,17 @@ test('audit rejects reversed ranges before querying and clearing a bound recover
 }) => {
   const { queries, writes } = await setup(page)
   await page.goto('/audit')
+  await page.getByRole('button', { name: 'Show filters', exact: true }).click()
   await expect.poll(() => queries.length).toBe(1)
+  await page.getByRole('button', { name: 'Clear all filters' }).click()
   await page.getByLabel('From', { exact: true }).fill('2027-02-04T14:45')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect.poll(() => queries.length).toBe(2)
   expect(queries.at(-1)!.searchParams.get('from')).toBe('2027-02-04T11:45:00.000Z')
   await page.getByLabel('To', { exact: true }).fill('2027-02-03T14:45')
   await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('aria-invalid', 'true')
   await expect(page.getByText('End time must be on or after the start time.')).toBeVisible()
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeDisabled()
   expect(queries).toHaveLength(2)
   await page.screenshot({
     path: test.info().outputPath('date-time-audit-error.png'),
@@ -131,6 +134,7 @@ test('audit rejects reversed ranges before querying and clearing a bound recover
     .getByRole('button', { name: 'Clear date', exact: true })
     .click()
   await expect(page.getByLabel('To', { exact: true })).toHaveValue('')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect.poll(() => queries.length).toBe(3)
   expect(queries.at(-1)!.searchParams.has('to')).toBe(false)
   expect(writes).toHaveLength(0)

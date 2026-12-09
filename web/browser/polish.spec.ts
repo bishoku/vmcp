@@ -18,6 +18,8 @@ for (const width of [375, 768, 1440])
             })),
     )
     await page.goto('/audit?operationId=example')
+    await page.getByRole('button', { name: 'Show filters', exact: true }).click()
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page).toHaveTitle(/vMCP/)
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
     await expect(page.getByLabel('Operation ID', { exact: true })).toHaveValue('example')
@@ -131,6 +133,9 @@ test('audit operation details are keyboard accessible and preserve both raw stag
           })),
   )
   await page.goto('/audit?virtualServer=demo&subject=team&from=2026-10-11T00%3A00%3A00Z')
+  await page.getByRole('button', { name: 'Show filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('button', { name: 'Correlation filters' }).click()
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('team')
   const details = page.getByRole('button', { name: 'Details', exact: true })
   await expect(details).toHaveCount(1)
