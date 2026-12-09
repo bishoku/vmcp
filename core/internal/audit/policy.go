@@ -23,16 +23,17 @@ type OmniCapture struct {
 }
 
 type Settings struct {
-	Omni            OmniCapture        `json:"omni"`
-	ExportPayloads  map[string]bool    `json:"exportPayloads"`
-	Mode            string             `json:"mode"`
-	RetentionDays   int                `json:"retentionDays"`
-	MaxPayloadBytes int                `json:"maxPayloadBytes"`
-	Scopes          map[string]Capture `json:"scopes"`
-	Rules           []Rule             `json:"rules"`
-	VirtualServers  map[string][]Rule  `json:"virtualServers"`
-	Upstreams       map[string][]Rule  `json:"upstreams"`
-	Revision        int64              `json:"revision"`
+	Local           map[string]LocalCapture `json:"-"`
+	Omni            OmniCapture             `json:"omni"`
+	ExportPayloads  map[string]bool         `json:"exportPayloads"`
+	Mode            string                  `json:"mode"`
+	RetentionDays   int                     `json:"retentionDays"`
+	MaxPayloadBytes int                     `json:"maxPayloadBytes"`
+	Scopes          map[string]Capture      `json:"scopes"`
+	Rules           []Rule                  `json:"rules"`
+	VirtualServers  map[string][]Rule       `json:"virtualServers"`
+	Upstreams       map[string][]Rule       `json:"upstreams"`
+	Revision        int64                   `json:"revision"`
 }
 type Capture struct {
 	Request  bool `json:"request"`

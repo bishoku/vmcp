@@ -81,7 +81,13 @@ func (r *Runtime) preparePinned(e Event) (Event, error) {
 	if err != nil {
 		return e, err
 	}
-	if e.Direction == "" {
+	c := e.capture(e.Scope)
+	if e.Direction == "" || (e.Direction == "request" && !c.Request) || (e.Direction == "response" && !c.Response) {
+		e.PayloadOriginalBytes = 0
+		e.RawPayloadBytes = 0
+		e.PayloadStoredBytes = 0
+		e.PayloadRedactions = 0
+		e.PayloadExpiresAt = time.Time{}
 		e.RawPayload = nil
 		e.PayloadState = "disabled"
 		e.Ciphertext = nil

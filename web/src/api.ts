@@ -1002,7 +1002,11 @@ export interface OmniHit {
   project: string
   score: number
 }
+export type Directions = { request: boolean; response: boolean }
 export interface LocalAuditSettings {
+  capture?: { server: Directions; tools?: Record<string, Directions> }
+  global?: Directions
+  toolNames?: string[]
   revision: number
   rules: AuditRule[]
 }
@@ -1098,11 +1102,21 @@ export const api = {
   localAuditSettings: (path: string, signal?: AbortSignal) =>
     request<LocalAuditSettings>('GET', path, undefined, undefined, signal),
   saveLocalAuditSettings: (path: string, body: LocalAuditSettings) =>
-    request<LocalAuditSettings>('PUT', path, body),
+    request<LocalAuditSettings>('PUT', path, {
+      revision: body.revision,
+      rules: body.rules,
+      capture: body.capture,
+    }),
   previewLocalAudit: (
     path: string,
     body: LocalAuditSettings & { direction: string; payload: unknown },
-  ) => request<AuditPreview>('POST', path + '/preview', body),
+  ) =>
+    request<AuditPreview>('POST', path + '/preview', {
+      revision: body.revision,
+      rules: body.rules,
+      direction: body.direction,
+      payload: body.payload,
+    }),
   inspectPermissions: async (checks: ConfigurationCheck[], signal?: AbortSignal) => {
     const revision = configurationIdentityRevision
     const exact = async (items: ConfigurationCheck[]) => {
@@ -1252,7 +1266,12 @@ export const api = {
   listTools: async (slug: string, signal?: AbortSignal) =>
     listAll<Tool>(`/upstreams/${encodeURIComponent(slug)}/tools`, signal),
   refreshTools: (slug: string) =>
-    request<RefreshResult>('POST', `/upstreams/${encodeURIComponent(slug)}/refresh-tools`),
+    request<RefreshResult>('POST', `/upstreams/${encodeURIComponent(slug)}/refresh-tools`).then(
+      (result) => {
+        window.dispatchEvent(new CustomEvent('vmcp:tools-refreshed', { detail: slug }))
+        return result
+      },
+    ),
   testConnection: (input: {
     url: string
     transport: string

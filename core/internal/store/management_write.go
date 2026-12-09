@@ -83,6 +83,15 @@ func historyDiff(a, b map[string]any) map[string]any {
 	for k := range fields {
 		old, had := a[k]
 		next, has := b[k]
+		// Sparse tool preferences omit disabled directions.
+		if strings.HasPrefix(k, "capture.") {
+			if !had {
+				old, had = false, true
+			}
+			if !has {
+				next, has = false, true
+			}
+		}
 		if had == has && reflect.DeepEqual(old, next) {
 			continue
 		}
@@ -285,6 +294,15 @@ func (t *Tx) historyState(ctx context.Context, k historyTarget) (historyState, e
 			rules = settings.VirtualServers[k.key]
 		}
 		s.values = map[string]any{"!auditRules": rules}
+		c := settings.Local[s.id]
+		if k.kind == "virtual-server" {
+			s.values["capture.request"] = c.Server.Request
+			s.values["capture.response"] = c.Server.Response
+		}
+		for n, v := range c.Tools {
+			s.values["capture."+n+".request"] = v.Request
+			s.values["capture."+n+".response"] = v.Response
+		}
 	}
 	if strings.Contains(t.history.request.Route, "/{slug}/invocation-security") {
 		settings, err := t.InvocationSecurity(ctx)

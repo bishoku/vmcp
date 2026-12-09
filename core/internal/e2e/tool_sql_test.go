@@ -113,6 +113,7 @@ func testToolCallSQLBudget(t *testing.T, limited bool) {
 			for _, scope := range []string{"virtual", "upstream"} {
 				snap.Audit.Scopes[scope] = audit.Capture{Request: profile.capture, Response: profile.capture}
 			}
+			optInCapture(snap)
 			queries := &performanceQueries{}
 			poolConfig := e.pool.Config()
 			poolConfig.ConnConfig.Tracer = queries
@@ -217,5 +218,28 @@ func testToolCallSQLBudget(t *testing.T, limited bool) {
 				}
 			}
 		})
+	}
+}
+
+func optInCapture(s *config.Snapshot) {
+	for _, v := range s.VirtualServers {
+		s.Audit.Local[v.AuditDomain.ResourceID] = audit.LocalCapture{Server: s.Audit.Scopes["virtual"]}
+		for _, tool := range v.Tools {
+			c := s.Audit.Local[tool.UpstreamID]
+			if c.Tools == nil {
+				c.Tools = map[string]audit.Capture{}
+			}
+			c.Tools[tool.UpstreamName] = s.Audit.Scopes["upstream"]
+			s.Audit.Local[tool.UpstreamID] = c
+		}
+	}
+	for id, u := range s.Upstreams {
+		if u.REST != nil {
+			c := audit.LocalCapture{Tools: map[string]audit.Capture{}}
+			for name := range u.REST.Operations {
+				c.Tools[name] = s.Audit.Scopes["upstream"]
+			}
+			s.Audit.Local[id] = c
+		}
 	}
 }

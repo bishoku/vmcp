@@ -12,8 +12,11 @@ import (
 )
 
 type localAuditDocument struct {
-	Revision int64        `json:"revision"`
-	Rules    []audit.Rule `json:"rules"`
+	Capture   *audit.LocalCapture `json:"capture,omitempty"`
+	Global    *audit.Capture      `json:"global,omitempty"`
+	ToolNames []string            `json:"toolNames,omitempty"`
+	Revision  int64               `json:"revision"`
+	Rules     []audit.Rule        `json:"rules"`
 }
 
 func localAuditRules(settings audit.Settings, kind, slug string) []audit.Rule {
@@ -45,12 +48,20 @@ func (s *Server) localAuditSettings(w http.ResponseWriter, r *http.Request) erro
 		scope = "virtual"
 	}
 	slug := r.PathValue("slug")
+	document := func(s audit.Settings, id string, names []string) localAuditDocument {
+		c, g := s.Local[id], s.Scopes[scope]
+		return localAuditDocument{&c, &g, names, s.Revision, localAuditRules(s, kind, slug)}
+	}
 	if r.Method == "GET" {
 		settings, err := s.Store.Reader().AuditSettings(r.Context())
 		if err != nil {
 			return err
 		}
-		return writeJSON(w, 200, localAuditDocument{settings.Revision, localAuditRules(settings, kind, slug)})
+		id, names, err := s.Store.Reader().LocalTarget(r.Context(), kind, slug)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, 200, document(settings, id, names))
 	}
 	if r.Method == "POST" {
 		var body struct {
@@ -110,11 +121,36 @@ func (s *Server) localAuditSettings(w http.ResponseWriter, r *http.Request) erro
 		if err := settings.Validate(); err != nil {
 			return apierror.New(422, "invalid_audit_settings", "Invalid local rules", err.Error())
 		}
-		tx.WatchLocalAudit(r.Context(), kind, slug)
-		if err := tx.SaveAuditSettings(r.Context(), settings, body.Revision); err != nil {
+		id, names, err := tx.LocalTarget(r.Context(), kind, slug)
+		if err != nil {
 			return err
 		}
-		saved = localAuditDocument{body.Revision + 1, localAuditRules(settings, kind, slug)}
+		if c := body.Capture; c != nil {
+			invalid := apierror.New(422, "invalid_audit_settings", "Invalid capture selection", "Select available tools on this upstream or server-wide directions on a virtual server")
+			if scope == "virtual" && len(c.Tools) > 0 || scope == "upstream" && c.Server != (audit.Capture{}) {
+				return invalid
+			}
+			known := map[string]bool{}
+			for _, n := range names {
+				known[n] = true
+			}
+			for n, v := range c.Tools {
+				old := settings.Local[id].Tools[n]
+				if !known[n] && v.Limit(old) != v {
+					return invalid
+				}
+				if v == (audit.Capture{}) {
+					delete(c.Tools, n)
+				}
+			}
+			settings.Local[id] = *c
+		}
+		tx.WatchLocalAudit(r.Context(), kind, slug)
+		if err := tx.SaveLocalSettings(r.Context(), settings, body.Revision); err != nil {
+			return err
+		}
+		saved = document(settings, id, names)
+		saved.Revision++
 		return nil
 	})
 	if err != nil {

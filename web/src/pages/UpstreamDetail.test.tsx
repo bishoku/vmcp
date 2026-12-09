@@ -255,7 +255,9 @@ async function editSecurityAndAudit() {
   fireEvent.change(screen.getByLabelText('Automatic retry'), { target: { value: 'once' } })
   fireEvent.click(screen.getByRole('button', { name: 'Stage policy' }))
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   fireEvent.click(await screen.findByRole('button', { name: 'Add masking rule' }))
   fireEvent.change(screen.getByLabelText('Audit rule 1 name'), { target: { value: 'customer' } })
@@ -297,7 +299,9 @@ test('security and audit are read-only until Edit, and share one Save with upstr
     screen.getByText('Invocation security', { selector: 'summary span.font-semibold' }),
   )
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   await screen.findByText(/No local masking rules/)
   expect(screen.queryByRole('button', { name: 'Configure default' })).toBeNull()
@@ -308,7 +312,9 @@ test('security and audit are read-only until Edit, and share one Save with upstr
     screen.getByText('Invocation security', { selector: 'summary span.font-semibold' }),
   )
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   await editSecurityAndAudit()
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } })

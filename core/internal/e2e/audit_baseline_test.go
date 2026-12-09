@@ -135,6 +135,7 @@ func measureAudit(t *testing.T, p auditProfile, seconds int) {
 	for _, scope := range []string{"virtual", "upstream"} {
 		snap.Audit.Scopes[scope] = audit.Capture{Request: p.Capture, Response: p.Capture}
 	}
+	optInCapture(snap)
 	if err := snap.Audit.Validate(); err != nil {
 		t.Fatal(err)
 	}

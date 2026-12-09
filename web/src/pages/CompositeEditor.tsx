@@ -697,7 +697,7 @@ export function CompositeDetails({
           </ConfigurationGroup>
           <ConfigurationGroup
             title="Tools and dependencies"
-            description="REST operations used by each selected plugin tool"
+            description="REST operations used by each selected plugin tool. Configure audit payload capture on the upstream that provides each REST operation."
             defaultOpen
           >
             {definition.tools.map((t) => (

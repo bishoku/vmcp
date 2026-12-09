@@ -150,7 +150,8 @@ expires. An already sent operation is never replayed automatically. Review real 
 recovery access before publishing or updating the deployment.
 
 For resource-local audit rule management, resource pages use their own audit-settings endpoint.
-audit.settings.read controls reading local rules; audit.redaction.local.update controls saving;
+audit.settings.read allows reading local rules, tool names and capture preferences.
+audit.redaction.local.update allows saving rules and selecting capture within global limits.
 audit.redaction.preview plus settings.read controls synthetic preview. Global settings remain tenant scoped.
 
 There is no activation switch for authorization. Historical audit provenance remains separately protected.

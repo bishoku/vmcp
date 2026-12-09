@@ -310,15 +310,15 @@ paths:
     get:
       tags: [ Audit ]
       operationId: getUpstreamLocalAuditSettings
-      summary: Get only this resource's local masking rules
+      summary: Get this resource's capture preferences and masking rules
       description: |
         Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live
         resource. These resource checks always apply.
-        Never returns global settings or another resource's rules. PUT preserves all other settings
+        Only the relevant global direction limits are returned. PUT preserves all other settings
         and uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.
       responses:
         "200":
-          description: Local rules and common policy revision; no-store.
+          description: Local preferences, rules and common policy revision; no-store.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LocalAuditSettings' }
@@ -328,11 +328,11 @@ paths:
     put:
       tags: [ Audit ]
       operationId: saveUpstreamLocalAuditSettings
-      summary: Save only this resource's local masking rules
+      summary: Save this resource's capture preferences and masking rules
       description: |
         Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live
         resource. These resource checks always apply.
-        Never returns global settings or another resource's rules. PUT preserves all other settings
+        Only the relevant global direction limits are returned. PUT preserves all other settings
         and uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.
       requestBody:
         required: true
@@ -341,7 +341,7 @@ paths:
             schema: { $ref: '#/components/schemas/LocalAuditSettings' }
       responses:
         "200":
-          description: Local rules and common policy revision; no-store.
+          description: Local preferences, rules and common policy revision; no-store.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LocalAuditSettings' }
@@ -395,15 +395,15 @@ paths:
     get:
       tags: [ Audit ]
       operationId: getVirtualServerLocalAuditSettings
-      summary: Get only this resource's local masking rules
+      summary: Get this resource's capture preferences and masking rules
       description: |
         Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live
         resource. These resource checks always apply.
-        Never returns global settings or another resource's rules. PUT preserves all other settings
+        Only the relevant global direction limits are returned. PUT preserves all other settings
         and uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.
       responses:
         "200":
-          description: Local rules and common policy revision; no-store.
+          description: Local preferences, rules and common policy revision; no-store.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LocalAuditSettings' }
@@ -413,11 +413,11 @@ paths:
     put:
       tags: [ Audit ]
       operationId: saveVirtualServerLocalAuditSettings
-      summary: Save only this resource's local masking rules
+      summary: Save this resource's capture preferences and masking rules
       description: |
         Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live
         resource. These resource checks always apply.
-        Never returns global settings or another resource's rules. PUT preserves all other settings
+        Only the relevant global direction limits are returned. PUT preserves all other settings
         and uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.
       requestBody:
         required: true
@@ -426,7 +426,7 @@ paths:
             schema: { $ref: '#/components/schemas/LocalAuditSettings' }
       responses:
         "200":
-          description: Local rules and common policy revision; no-store.
+          description: Local preferences, rules and common policy revision; no-store.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LocalAuditSettings' }
@@ -4443,11 +4443,33 @@ components:
         consumerTeam: { type: string, readOnly: true }
         upstreamOwnerTeam: { type: string, readOnly: true }
         version: { type: integer, default: 0 }
+    LocalDirections:
+      type: object
+      additionalProperties: false
+      properties:
+        request: { type: boolean, default: false }
+        response: { type: boolean, default: false }
     LocalAuditSettings:
       type: object
       additionalProperties: false
       required: [ revision, rules ]
       properties:
+        global:
+          allOf: [{ $ref: '#/components/schemas/LocalDirections' }]
+          readOnly: true
+        toolNames:
+          type: array
+          readOnly: true
+          items: { type: string }
+        capture:
+          description: Local opt-ins limited by global settings. Omit to preserve existing preferences.
+          type: object
+          additionalProperties: false
+          properties:
+            server: { $ref: '#/components/schemas/LocalDirections' }
+            tools:
+              type: object
+              additionalProperties: { $ref: '#/components/schemas/LocalDirections' }
         revision: { type: integer }
         rules:
           type: array

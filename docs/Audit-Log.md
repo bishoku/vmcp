@@ -376,10 +376,23 @@ transient network errors may retain previously authorized rows with a warning.
 There is no live permission-push channel: changes become visible at the next read;
 already-delivered data cannot be recalled. Audit fetches and responses use no-store.
 
-### Resource-local masking management
+### Resource-local capture and masking
+After upgrading, existing and new virtual servers and upstream tools default
+to metadata only. To resume body capture, allow the direction in Settings
+and enable Request or Response under **Audit payload capture and masking**
+on each virtual server or upstream tool that needs it. Users with local audit
+update permission can manage these selections within the global limits.
+
+Virtual server choices cover all its tools. Upstream choices follow the native
+tool name across discovery refreshes and apply independently across callers.
+The same content may appear on both sides. Disabling one side does not
+suppress the other. Global switches suspend local choices without clearing
+them. Existing records keep their original retention and access rules.
+
+For composite calls configure the underlying REST operations. A temporarily missing tool keeps its preferences and resumes them if the same name returns.
 
 Resource pages use GET/PUT /api/v1/upstreams/{slug}/audit-settings or
-/api/v1/virtual-servers/{slug}/audit-settings. They return only rules and the common revision.
+/api/v1/virtual-servers/{slug}/audit-settings. They return local preferences, masking rules, the relevant global direction limits, available tool names and the shared revision.
 Read requires audit.settings.read; save requires audit.redaction.local.update on that live resource.
 Other resources and global settings cannot be included in a local write. A stale revision returns 409.
 Global and mandatory masking remain active even when local rules are cleared.

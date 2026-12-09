@@ -9,6 +9,8 @@ for (const family of ['upstreams', 'virtual-servers'])
       const slug = family === 'upstreams' ? 'alpha' : 'demo',
         localPath = `/${family}/${slug}/audit-settings`
       const calls: { method: string; path: string; body: any }[] = []
+      const off = { request: false, response: false }
+      let capture: unknown = { server: off }
       let rules = [{ name: 'local', pattern: 'LOCAL-[0-9]+' }],
         revision = 5
       await page.route('**/auth/config', (route) => route.fulfill({ json: { oidc: true } }))
@@ -41,10 +43,19 @@ for (const family of ['upstreams', 'virtual-servers'])
         calls.push({ method, path, body })
         if (path === localPath) {
           if (method === 'PUT') {
+            capture = body.capture
             rules = body.rules
             revision++
           }
-          return route.fulfill({ json: { rules, revision } })
+          return route.fulfill({
+            json: {
+              rules,
+              revision,
+              capture,
+              global: { request: true, response: false },
+              toolNames: ['lookup', 'search'],
+            },
+          })
         }
         if (path === localPath + '/preview')
           return route.fulfill({
@@ -69,7 +80,10 @@ for (const family of ['upstreams', 'virtual-servers'])
       )
       if (family === 'upstreams') {
         await page.setViewportSize({ width: 390, height: 844 })
-        await page.locator('summary').filter({ hasText: 'Audit payload masking' }).click()
+        await page
+          .locator('summary')
+          .filter({ hasText: 'Audit payload capture and masking' })
+          .click()
         await expect(page.getByText('LOCAL-[0-9]+', { exact: true })).toBeVisible()
         await expect(
           page.getByRole('button', { name: 'Add masking rule', exact: true }),
@@ -83,7 +97,13 @@ for (const family of ['upstreams', 'virtual-servers'])
           await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()
         }
       }
+      const toggle = page.getByLabel(
+        family === 'upstreams' ? 'lookup request' : 'All tools on this virtual server request',
+        { exact: true },
+      )
+      await expect(toggle).not.toBeChecked()
       if (!writable) {
+        await expect(toggle).toBeDisabled()
         if (family === 'upstreams') {
           await expect(
             page.getByRole('button', { name: 'Edit upstream', exact: true }),
@@ -102,10 +122,12 @@ for (const family of ['upstreams', 'virtual-servers'])
         )
         return
       }
+      await toggle.click()
+      await expect(toggle).toBeChecked()
       await page.getByLabel('Audit rule 1 regex', { exact: true }).fill('LOCAL-[A-Z]+')
       if (family === 'upstreams') {
         await page
-          .getByRole('region', { name: 'Audit payload masking', exact: true })
+          .getByRole('region', { name: 'Audit payload capture and masking', exact: true })
           .scrollIntoViewIfNeeded()
         await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeInViewport()
         await page.screenshot({ path: test.info().outputPath('upstream-audit-draft-mobile.png') })
@@ -119,6 +141,10 @@ for (const family of ['upstreams', 'virtual-servers'])
       await expect.poll(() => calls.filter((call) => call.method === 'PUT').length).toBe(1)
       expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({
         revision: 5,
+        capture:
+          family === 'upstreams'
+            ? { server: off, tools: { lookup: { ...off, request: true } } }
+            : { server: { ...off, request: true } },
         rules: [{ name: 'local', pattern: 'LOCAL-[A-Z]+' }],
       })
       if (family === 'upstreams')

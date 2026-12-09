@@ -554,11 +554,11 @@
           "Audit"
         ],
         "operationId": "getUpstreamLocalAuditSettings",
-        "summary": "Get only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Get this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -583,8 +583,8 @@
           "Audit"
         ],
         "operationId": "saveUpstreamLocalAuditSettings",
-        "summary": "Save only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Save this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -597,7 +597,7 @@
         },
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -709,11 +709,11 @@
           "Audit"
         ],
         "operationId": "getVirtualServerLocalAuditSettings",
-        "summary": "Get only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Get this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -738,8 +738,8 @@
           "Audit"
         ],
         "operationId": "saveVirtualServerLocalAuditSettings",
-        "summary": "Save only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Save this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -752,7 +752,7 @@
         },
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8092,6 +8092,20 @@
           }
         }
       },
+      "LocalDirections": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "type": "boolean",
+            "default": false
+          },
+          "response": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
       "LocalAuditSettings": {
         "type": "object",
         "additionalProperties": false,
@@ -8100,6 +8114,37 @@
           "rules"
         ],
         "properties": {
+          "global": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalDirections"
+              }
+            ],
+            "readOnly": true
+          },
+          "toolNames": {
+            "type": "array",
+            "readOnly": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "capture": {
+            "description": "Local opt-ins limited by global settings. Omit to preserve existing preferences.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "server": {
+                "$ref": "#/components/schemas/LocalDirections"
+              },
+              "tools": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LocalDirections"
+                }
+              }
+            }
+          },
           "revision": {
             "type": "integer"
           },
