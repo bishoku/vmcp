@@ -87,6 +87,7 @@ test('saved views deep-link without losing draft protection and activity filters
   await page.getByRole('link', { name: 'Activity', exact: true }).click()
   await expect(page.getByText(/No stored events in this window/)).toBeVisible()
   await page.getByRole('link', { name: 'Open audit log', exact: true }).click()
+  await page.getByRole('button', { name: 'Show filters' }).click()
   await expect(page.getByPlaceholder('Virtual server', { exact: true })).toHaveValue('demo')
 })
 test('viewer explicitly verifies MCP discovery with a gateway key and no capability execution', async ({

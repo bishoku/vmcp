@@ -40,25 +40,16 @@ for (const width of [390, 1440])
       return r.fulfill({ json: { items: [] } })
     })
     await page.goto('/audit?activity=omni')
-    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    await page.getByRole('radio', { name: 'Conversations', exact: true }).click()
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'root-chat', exact: true })).toBeVisible()
     await expect(
       page.getByText('150 root operations · 0 errors/denials · 3 conversations · 600 records', {
         exact: true,
       }),
     ).toBeVisible()
-    const filters = page.getByRole('region', { name: 'Conversation filters' })
-    await expect(filters.getByLabel('Conversation ID', { exact: true })).toBeVisible()
-    await expect(filters).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-    const header = page
-      .locator('header')
-      .filter({ has: page.getByRole('heading', { name: 'Audit conversations' }) })
-    for (const name of ['Back to operations', 'Refresh']) {
-      await expect(header.getByRole('button', { name, exact: true })).toHaveCSS(
-        'height',
-        width < 640 ? '44px' : '40px',
-      )
-    }
+    await expect(page.getByRole('button', { name: 'Show filters' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
     expect(queries.at(-1)?.get('activity')).toBe('omni')
     expect(queries.at(-1)?.get('groupBy')).toBe('conversation')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

@@ -146,6 +146,7 @@ test('audit view radios change with arrows and the incomplete checkbox remains a
 }) => {
   const writes = await setup(page)
   await page.goto('/audit')
+  await page.getByRole('button', { name: 'Show filters', exact: true }).click()
   const operations = page.getByRole('radio', { name: 'Operations', exact: true })
   await operations.focus()
   await page.keyboard.press('ArrowRight')

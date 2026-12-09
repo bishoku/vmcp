@@ -66,6 +66,30 @@ function AuthorizedAuditDetails({
     <Modal title="Audit details" size="audit" onClose={close}>
       <div className="layout-stack">
         <section aria-label="Operation summary" className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <CopyButton
+              label="Copy audit JSON"
+              text="Copy JSON"
+              value={JSON.stringify(events.length === 1 ? events[0] : events, null, 2)}
+            />
+            {(event.eventId || operationId) && (
+              <CopyButton
+                label="Copy audit detail link"
+                text="Copy detail link"
+                value={
+                  new URL(
+                    '/audit?' +
+                      new URLSearchParams(
+                        events.length === 1 && event.eventId
+                          ? { detailEvent: event.eventId }
+                          : { detailOperation: operationId! },
+                      ),
+                    window.location.origin,
+                  ).href
+                }
+              />
+            )}
+          </div>
           <h3 className="text-lg font-semibold break-all">
             {event.tool || event.action || event.method || 'Audit operation'}
           </h3>

@@ -128,7 +128,7 @@ test('card pagination shares numbered controls and sorting resets to the first p
   expect(writes).toEqual([])
 })
 
-test('audit sorting preserves operation groups and cursor loads without inventing a total', async ({
+test('audit sorting preserves operation groups and numbered pages replace rows', async ({
   page,
 }) => {
   let reads = 0
@@ -150,21 +150,28 @@ test('audit sorting preserves operation groups and cursor loads without inventin
     if (path.endsWith('/me')) return route.fulfill({ json: { name: 'Tester', role: 'viewer' } })
     if (path.endsWith('/audit-events')) {
       reads++
-      const more = new URL(route.request().url()).searchParams.has('cursor')
+      const more = new URL(route.request().url()).searchParams.get('page') === '2'
       return route.fulfill({
         json: more
           ? {
               items: [
                 {
                   ...base,
+                  id: 4,
+                  operationId: 'op-c',
+                  stage: 'admission',
+                  status: 'started',
+                },
+                {
+                  ...base,
                   id: 3,
-                  operationId: 'op-b',
+                  operationId: 'op-c',
                   stage: 'outcome',
                   status: 'ok',
                   durationMs: 30,
                 },
               ],
-              nextCursor: null,
+              total: 51,
             }
           : {
               items: [
@@ -185,14 +192,15 @@ test('audit sorting preserves operation groups and cursor loads without inventin
                   durationMs: 0,
                 },
               ],
-              nextCursor: 'older',
+              total: 51,
             },
       })
     }
     return route.fulfill({ json: { items: [] } })
   })
   await page.goto('/audit')
-  const table = page.getByRole('table', { name: 'Loaded audit operations' })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const table = page.getByRole('table', { name: 'Audit operations' })
   await expect(table.getByRole('row')).toHaveCount(3)
   await table
     .getByRole('columnheader', { name: 'Duration', exact: true })
@@ -204,8 +212,8 @@ test('audit sorting preserves operation groups and cursor loads without inventin
     .click()
   await expect(table.getByRole('row').nth(2)).toContainText('outcome not loaded')
   expect(reads).toBe(1)
-  await page.getByRole('button', { name: 'Load more', exact: true }).click()
-  await expect(table.getByRole('row')).toHaveCount(3)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(table.getByRole('row')).toHaveCount(2)
   await expect(table.getByRole('row').nth(1)).toContainText('30 ms')
   await expect(table.getByRole('row').nth(1)).toContainText('2 records')
   await expect(page.getByRole('button', { name: 'Load more', exact: true })).toHaveCount(0)

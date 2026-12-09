@@ -582,6 +582,13 @@ export interface AuditEvent {
   redactions?: number
 }
 export interface AuditQuery {
+  upstream?: string
+  traceId?: string
+  method?: string
+  eventId?: string
+  page?: string
+  limit?: string
+  groupBy?: string
   conversationId?: string
   rootConversationId?: string
   turnId?: string
@@ -1390,6 +1397,14 @@ export const api = {
     ),
   deleteAdminToken: (slug: string, version?: number) =>
     request<void>('DELETE', `/admin-tokens/${encodeURIComponent(slug)}`, undefined, version),
+  auditPermissions: (signal?: AbortSignal) =>
+    request<{ capabilities?: AuditListCapabilities }>(
+      'GET',
+      '/audit-events?capabilitiesOnly=true',
+      undefined,
+      undefined,
+      signal,
+    ),
   listAuditConversations: (q: AuditQuery, signal?: AbortSignal) => {
     const p = new URLSearchParams(
       Object.entries(q).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1]),
@@ -1398,6 +1413,7 @@ export const api = {
     return request<{
       items: AuditConversation[]
       nextCursor?: string | null
+      total?: number
       capabilities?: AuditListCapabilities
       authorizationRevision?: number
     }>('GET', `/audit-events?${p}`, undefined, undefined, signal)
@@ -1408,6 +1424,7 @@ export const api = {
     return request<{
       items: AuditEvent[]
       nextCursor?: string | null
+      total?: number
       capabilities?: AuditListCapabilities
       authorizationRevision?: number
     }>('GET', `/audit-events?${p}`, undefined, undefined, signal)

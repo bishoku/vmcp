@@ -274,8 +274,8 @@ export function Pagination({
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const current = Math.max(0, Math.min(page, pages - 1))
-  const visible = Array.from({ length: pages }, (_, i) => i).filter(
-    (i) => i === 0 || i === pages - 1 || Math.abs(i - current) <= 1,
+  const visible = [...new Set([0, current - 1, current, current + 1, pages - 1])].filter(
+    (i) => i >= 0 && i < pages,
   )
   return (
     <nav

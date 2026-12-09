@@ -176,24 +176,23 @@ test('Escape and reset clear modal search without dismissing the modal or changi
   expect(writes).toHaveLength(0)
 })
 
-test('audit chips remove only their filter and counts explicitly refer to loaded records', async ({
+test('audit chips remove only their filter and counts refer to matching operations', async ({
   page,
 }) => {
   const { writes, queries } = await setup(page)
   await page.goto('/audit?virtualServer=workspace-0&actorId=agent-1')
-  await expect(page.getByRole('status', { name: 'records result count' })).toHaveText(
-    '2 loaded records',
-  )
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('of 1')
   const chips = page.getByRole('group', { name: 'Active audit filters', exact: true })
   await chips.getByRole('button', { name: 'Remove Virtual server filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect.poll(() => queries.at(-1)?.searchParams.has('virtualServer')).toBe(false)
   expect(queries.at(-1)!.searchParams.get('actorId')).toBe('agent-1')
   await page.getByRole('button', { name: 'Clear all filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect.poll(() => queries.at(-1)?.searchParams.has('actorId')).toBe(false)
   await expect(chips).toHaveCount(0)
-  await expect(page.getByRole('status', { name: 'records result count' })).toHaveText(
-    '2 loaded records',
-  )
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('of 1')
   expect(writes).toHaveLength(0)
 })
 
