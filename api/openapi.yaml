@@ -218,7 +218,11 @@ paths:
                     items: { $ref: "#/components/schemas/ToolGrant" }
     post:
       operationId: saveToolGrant
-      summary: Create or update a tool grant; version required for existing records
+      summary: Create or update a tool grant with the current version
+      description: |
+        The first same-team request is automatically approved. A renewed request
+        after rejection or revocation remains pending until explicitly approved.
+        Withdraw existing approvals with revoke. Bulk writes follow the same rules.
       requestBody:
         required: true
         content:
@@ -226,7 +230,7 @@ paths:
             schema: { $ref: "#/components/schemas/ToolGrant" }
       responses:
         "200": { description: Saved }
-        "403": { description: Outside caller ownership scope }
+        "403": { description: Permission denied or invalid grant transition }
         "412": { description: Stale version }
   /tool-grants/bulk:
     post:
@@ -4933,7 +4937,7 @@ components:
             Further URLs of the same upstream, tried in order when `url` does not answer. Tool
             discovery, connection tests of stored upstreams and agent sessions all fall through them.
         transport: { $ref: "#/components/schemas/Transport" }
-        enabled: { type: boolean, default: true }
+        enabled: { type: boolean, description: "On POST defaults to true only with activation permission at the destination. Otherwise omit or send false to create a disabled upstream. Full replacement defaults to true." }
         headers: { $ref: "#/components/schemas/Headers" }
         tls: { $ref: "#/components/schemas/UpstreamTLSInput" }
         auth: { $ref: "#/components/schemas/UpstreamAuthInput" }
@@ -5424,7 +5428,7 @@ components:
           $ref: "#/components/schemas/Guidance"
         name: { type: string, minLength: 1, maxLength: 120 }
         description: { type: string, maxLength: 1000, default: "" }
-        enabled: { type: boolean, default: true }
+        enabled: { type: boolean, description: "On POST defaults to true only with publication permission at the destination. Otherwise omit or send false to create a disabled virtual server. Full replacement defaults to true." }
         authRequired:
           type: boolean
           default: true

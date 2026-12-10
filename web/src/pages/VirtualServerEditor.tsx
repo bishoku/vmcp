@@ -765,7 +765,14 @@ export default function VirtualServerEditor({
                           className="self-start"
                           label="Enabled"
                           field="enabled"
-                          checked={draft.enabled}
+                          checked={
+                            (!draft.isNew || access.can('publication.update')) && draft.enabled
+                          }
+                          description={
+                            draft.isNew && !access.can('publication.update')
+                              ? 'This server will be created disabled. Publishing requires additional permission.'
+                              : undefined
+                          }
                           onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
                         />
                         <Switch

@@ -452,7 +452,7 @@ export default function UpstreamDetailForm({
             title={upstream?.name ?? 'New upstream'}
             description={upstream?.description || 'An upstream service for your virtual endpoints.'}
             version={upstream?.version}
-            enabled={enabled}
+            enabled={!!(upstream || access.can('activation.update')) && enabled}
             editing={editing}
             canEdit={!!canEdit}
             onEdit={() => setEditing(true)}
@@ -746,7 +746,12 @@ export default function UpstreamDetailForm({
                     <Switch
                       label="Enabled"
                       field="enabled"
-                      checked={enabled}
+                      checked={!!(upstream || access.can('activation.update')) && enabled}
+                      description={
+                        !upstream && !access.can('activation.update')
+                          ? 'This upstream will be created disabled. Activation requires additional permission.'
+                          : undefined
+                      }
                       onChange={(e) => setEnabled(e.target.checked)}
                     />
                   </fieldset>

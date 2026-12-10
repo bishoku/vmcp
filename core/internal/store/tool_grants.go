@@ -72,7 +72,7 @@ func (t *Tx) putToolGrant(ctx context.Context, g ToolGrant, changed *bool) error
 		if err = t.checkOwner(ctx, vsOwner); err != nil {
 			return err
 		}
-		if upOwner == "" || upOwner == vsOwner {
+		if upOwner == "" {
 			g.Status = "approved"
 		}
 	} else {
@@ -93,8 +93,16 @@ func (t *Tx) putToolGrant(ctx context.Context, g ToolGrant, changed *bool) error
 		if g.Status == "pending" && status == "approved" {
 			return apierror.Forbidden("approved grants must be revoked by their upstream owner")
 		}
+		if g.Status == "rejected" && status == "approved" {
+			return apierror.Forbidden("revoke an approved grant before rejecting a new request")
+		}
 	} else if g.Version != 0 {
 		return apierror.PreconditionFailed()
+	}
+	// Only the first same-team request is automatic. A renewed request
+	// must remain pending across retries until the provider approves it.
+	if g.Status == "pending" && upOwner == vsOwner && status == "" {
+		g.Status = "approved"
 	}
 	if err == nil && status == g.Status && reason == g.Reason {
 		return nil

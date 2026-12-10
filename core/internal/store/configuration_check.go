@@ -436,6 +436,11 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 		fields = map[string]string{"slug": "", "name": "", "description": "", "guidance": "", "tools": "", "catalog": "", "project": "", "enabled": "publication.update", "omnienabled": "publication.update", "authrequired": "policy.update", "pii": "policy.update", "policy": "policy.update", "ratelimitperminute": "policy.update", "clientfeatures": "client_features.update"}
 	}
 	for k := range body {
+		// Creating a disabled draft is safe without activation permission.
+		// The write path also limits the default when enabled is omitted.
+		if op.Verb == "create" && k == "enabled" && body[k] == false {
+			continue
+		}
 		permission, ok := fields[k]
 		if !ok {
 			return apierror.Forbidden("unclassified configuration field: " + k)

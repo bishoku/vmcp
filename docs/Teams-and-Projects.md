@@ -61,7 +61,9 @@ tool, not a human approval on each invocation. It does not enforce backend row-l
 access to customer data.
 
 Unmanaged upstreams do not require grants. Same-team tools are implicitly allowed
-unless explicitly rejected/revoked; a same-team request creates an approved record.
+when no grant exists. The first same-team request is automatically approved.
+After rejection or revocation, a renewed request stays pending across retries.
+Only an explicit approval restores publication. Use revoke to withdraw an approval.
 A managed upstream still requires approval when consumed from Default. A decision
 for one virtual server grants nothing to other servers, even in the same project.
 

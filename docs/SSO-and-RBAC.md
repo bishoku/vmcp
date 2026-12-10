@@ -139,6 +139,10 @@ does not apply to actual operations, role management or policy simulation.
 
 Existing upstream/virtual-server and credential edits send only changed fields. Creating a resource omits optional
 fields the user cannot set and relies on server defaults; virtual-server creation uses POST rather than replacement.
+On POST, users without activation or publication permission at the destination can
+create a disabled upstream or virtual server. Omitting enabled creates a disabled
+resource for these users. Explicit true is denied. Authorized creators keep the
+enabled default. Full replacements still require all protected field permissions.
 Destination selection needs visibility of the relevant teams/projects/virtual servers as well as the applicable create
 or access permission. Changing ownership or widening a credential still checks every original and proposed domain.
 Export/apply, audit settings, token actions, tool-grant decisions and REST/mock actions retain their separate checks.

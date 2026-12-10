@@ -348,7 +348,8 @@
       },
       "post": {
         "operationId": "saveToolGrant",
-        "summary": "Create or update a tool grant; version required for existing records",
+        "summary": "Create or update a tool grant with the current version",
+        "description": "The first same-team request is automatically approved. A renewed request\nafter rejection or revocation remains pending until explicitly approved.\nWithdraw existing approvals with revoke. Bulk writes follow the same rules.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -364,7 +365,7 @@
             "description": "Saved"
           },
           "403": {
-            "description": "Outside caller ownership scope"
+            "description": "Permission denied or invalid grant transition"
           },
           "412": {
             "description": "Stale version"
@@ -9157,7 +9158,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "description": "On POST defaults to true only with activation permission at the destination. Otherwise omit or send false to create a disabled upstream. Full replacement defaults to true."
           },
           "headers": {
             "$ref": "#/components/schemas/Headers"
@@ -10019,7 +10020,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "description": "On POST defaults to true only with publication permission at the destination. Otherwise omit or send false to create a disabled virtual server. Full replacement defaults to true."
           },
           "authRequired": {
             "type": "boolean",

@@ -206,14 +206,14 @@ export default function AccessRequest({
               </p>
             </div>
           )}
-          {existing && (
+          {existing && selected?.ownerTeam && (
             <p role="status" className="supporting-copy text-ink-muted">
               Existing request: {existing.status}.{' '}
               {existing.status === 'approved'
                 ? 'This server already has an approved grant.'
                 : existing.status === 'pending'
                   ? 'Wait for the upstream owner to review it.'
-                  : 'You can submit a new request.'}
+                  : 'A new request requires upstream approval, even within the same team.'}
             </p>
           )}
           <FormField
@@ -230,7 +230,8 @@ export default function AccessRequest({
             />
           </FormField>
           <p className="supporting-copy text-ink-muted">
-            Unmanaged upstreams need no approval. Same-team requests are approved automatically.
+            Unmanaged upstreams need no approval. Only the first request within a team is approved
+            automatically.
           </p>
         </form>
       </FormScope>

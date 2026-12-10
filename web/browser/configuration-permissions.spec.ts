@@ -266,6 +266,9 @@ test('scoped create selects an allowed owner and omits forbidden default fields'
   const f = await routes(page, 'create')
   await page.goto('/upstreams/new')
   await page.getByRole('combobox', { name: 'Owner team', exact: true }).selectOption('payments')
+  const enabled = page.getByRole('switch', { name: 'Enabled', exact: true })
+  await expect(enabled).toBeDisabled()
+  await expect(enabled).not.toBeChecked()
   await page.getByLabel('Name', { exact: true }).fill('Payments')
   await page.getByLabel('Slug', { exact: true }).fill('payments')
   await page.getByLabel('URL', { exact: true }).fill('https://payments.example/mcp')
@@ -340,6 +343,14 @@ test('an admin label cannot bypass unavailable capability decisions', async ({ p
   expect(f.dataCalls).toEqual([])
 })
 
+test('virtual server creation without publication starts disabled', async ({ page }) => {
+  await routes(page, 'vseditor')
+  await page.goto('/virtual-servers/new')
+  const enabled = page.getByRole('switch', { name: 'Enabled', exact: true })
+  await expect(enabled).toBeDisabled()
+  await expect(enabled).not.toBeChecked()
+  await expect(page.getByText(/This server will be created disabled/)).toBeVisible()
+})
 test('virtual server template edits without downloading upstream configuration', async ({
   page,
 }) => {

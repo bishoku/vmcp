@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
+	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -80,16 +81,28 @@ func platformOnly(ctx context.Context) error {
 	}
 	return nil
 }
-func (t *Tx) checkProject(ctx context.Context, slug string) error {
+func (t *Tx) checkedProject(ctx context.Context, slug string) (authz.Resource, error) {
 	var owner string
-	err := t.q.QueryRow(ctx, `SELECT COALESCE(t.slug,'') FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE p.slug=$1`, slug).Scan(&owner)
+	var target authz.Resource
+	err := t.q.QueryRow(ctx, `SELECT COALESCE(t.slug,''),p.id::text,COALESCE(p.owner_team_id::text,'') FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE p.slug=$1`, slug).Scan(&owner, &target.Project, &target.OwnerTeam)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return apierror.NotFound("project", slug)
+		return target, apierror.NotFound("project", slug)
 	}
 	if err != nil {
-		return err
+		return target, err
 	}
-	return t.checkOwner(ctx, owner)
+	return target, t.checkOwner(ctx, owner)
+}
+
+// Explicit activation is checked at admission. Limit the implicit enabled
+// default against the actual destination while holding the revision lock.
+func allowInitialActivation(ctx context.Context, target authz.Resource, permission string) bool {
+	c, ok := configurationFrom(ctx)
+	if !ok {
+		return true
+	}
+	target.Tenant = c.Policy.Tenant
+	return c.require(permission, target) == nil
 }
 func (t *Tx) CheckTeamLogin(ctx context.Context, issuer string, groups []string) (bool, error) {
 	var ok bool
@@ -287,7 +300,7 @@ func (t *Tx) saveVirtualServer(ctx context.Context, slug string, in VirtualServe
 		project = "default"
 	}
 	if exists {
-		if err := t.checkProject(ctx, oldProject); err != nil {
+		if _, err := t.checkedProject(ctx, oldProject); err != nil {
 			return nil, "", err
 		}
 		if project != oldProject {
@@ -297,8 +310,13 @@ func (t *Tx) saveVirtualServer(ctx context.Context, slug string, in VirtualServe
 		}
 	}
 	if !exists || project != oldProject {
-		if err := t.checkProject(ctx, project); err != nil {
+		target, err := t.checkedProject(ctx, project)
+		if err != nil {
 			return nil, "", err
+		}
+		if !exists && in.Enabled {
+			target.Kind = "virtual_server"
+			in.Enabled = allowInitialActivation(ctx, target, "virtual_servers.publication.update")
 		}
 	}
 	// Non-tool features have no cross-team approval workflow in this release.
@@ -374,14 +392,18 @@ func (t *Tx) PutUpstream(ctx context.Context, slug string, in UpstreamInput, mat
 	if err = t.checkOwner(ctx, owner); err != nil {
 		return nil, "", err
 	}
+	target := authz.Resource{Kind: "upstream"}
 	if owner != "" {
-		var found bool
-		if err = t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE slug=$1)`, owner).Scan(&found); err != nil {
-			return nil, "", err
-		}
-		if !found {
+		err = t.q.QueryRow(ctx, `SELECT id::text FROM teams WHERE slug=$1`, owner).Scan(&target.OwnerTeam)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", apierror.NotFound("team", owner)
 		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if !exists && in.Enabled {
+		in.Enabled = allowInitialActivation(ctx, target, "upstreams.activation.update")
 	}
 	v, out, err := t.putUpstream(ctxInternal(ctx), slug, in, match, create)
 	if err != nil {

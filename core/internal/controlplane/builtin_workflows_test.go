@@ -3,6 +3,8 @@ package controlplane_test
 import (
 	"context"
 	"testing"
+
+	"github.com/bishoku/vmcp/core/internal/store"
 )
 
 func assignBuiltin(t *testing.T, a *api, token, slug, kind string, id any) {
@@ -95,4 +97,129 @@ func TestBuiltinAutomationResourceDeploymentAndBoundaries(t *testing.T) {
 			t.Fatal("deployment gained unrelated data", path, code)
 		}
 	}
+}
+
+func TestScopedCreationActivation(t *testing.T) {
+	for _, family := range []string{"upstreams", "virtual-servers"} {
+		t.Run(family, func(t *testing.T) {
+			a, team, _ := controlAuditFixture(t)
+			token, id := payloadReader(t, a)
+			headers := map[string]string{"Authorization": "Bearer " + token}
+			body := map[string]any{"name": "Draft"}
+			if family == "upstreams" {
+				configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.connection.update"}, "team", team, nil)
+				body["ownerTeam"] = "before"
+				body["url"] = a.fixture.URL
+			} else {
+				assignBuiltin(t, a, id, "virtual-server-editor", "team", team)
+				body["project"] = "product"
+				body["tools"] = []any{}
+			}
+			path := "/api/v1/" + family
+			for _, tc := range []struct {
+				slug  string
+				value any
+				code  int
+			}{{"omitted", nil, 201}, {"disabled", false, 201}, {"active", true, 403}} {
+				body["slug"] = tc.slug
+				if tc.value != nil {
+					body["enabled"] = tc.value
+				}
+				code, _, out := a.do("POST", path, body, headers)
+				if code != tc.code || code == 201 && out["enabled"] != false {
+					t.Errorf("%s got %d enabled=%v", tc.slug, code, out["enabled"])
+				}
+			}
+			delete(body, "enabled")
+			if family == "virtual-servers" {
+				var project string
+				if err := a.pool.QueryRow(context.Background(), "SELECT id::text FROM projects WHERE slug='product'").Scan(&project); err != nil {
+					t.Fatal(err)
+				}
+				configurationGrant(t, a, id, []string{"virtual_servers.publication.update"}, "project", project, nil)
+				body["slug"] = "project-enabled"
+				if code, _, out := a.do("POST", path, body, headers); code != 201 || out["enabled"] != true {
+					t.Fatal("project activation", code, out)
+				}
+				a.expect(200, "POST", "/api/v1/projects", map[string]any{"slug": "sibling", "name": "Sibling", "ownerTeam": "before"})
+				body["project"] = "sibling"
+				body["slug"] = "sibling-disabled"
+				if code, _, out := a.do("POST", path, body, headers); code != 201 || out["enabled"] != false {
+					t.Fatal("activation outside project", code, out)
+				}
+			}
+			body["slug"] = "authorized"
+			_, out := a.expect(201, "POST", path, body)
+			if out["enabled"] != true {
+				t.Fatal("authorized default changed")
+			}
+		})
+	}
+}
+
+func TestSameTeamRequestCannotRestoreDeniedGrant(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	token, id := payloadReader(t, a)
+	configurationGrant(t, a, id, []string{"tool_grants.request"}, "team", team, nil)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	a.expect(200, "POST", "/api/v1/upstreams/crm/refresh-tools", nil)
+	_, local := a.expect(200, "GET", "/api/v1/upstreams/crm/audit-settings", nil)
+	name := local["toolNames"].([]any)[0].(string)
+	serverPath := "/api/v1/virtual-servers/chat"
+	h, _ := a.expect(200, "GET", serverPath, nil)
+	if code, _, out := a.do("PATCH", serverPath, map[string]any{"tools": []any{map[string]any{"upstream": "crm", "tool": name}}}, map[string]string{"If-Match": h.Get("ETag")}); code != 200 {
+		t.Fatal(code, out)
+	}
+	path := "/api/v1/tool-grants"
+	g := map[string]any{"virtualServer": "chat", "upstream": "crm", "tool": name, "reason": "test"}
+	version := 0
+	check := func(want string) {
+		t.Helper()
+		var status string
+		if err := a.pool.QueryRow(context.Background(), "SELECT status,version FROM tool_grants WHERE tool_name=$1", name).Scan(&status, &version); err != nil || status != want {
+			t.Fatalf("want %s got %s, %v", want, status, err)
+		}
+		_, server := a.expect(200, "GET", serverPath, nil)
+		if actual := server["tools"].([]any)[0].(map[string]any)["approvalStatus"]; actual != want {
+			t.Fatalf("detail status %v, want %s", actual, want)
+		}
+		snap, err := store.LoadSnapshot(context.Background(), a.pool, a.control.Store.Box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if visible := len(snap.VirtualServers["chat"].Tools) > 0; visible != (want == "approved") {
+			t.Fatalf("published=%t for %s", visible, want)
+		}
+	}
+	write := func(status string, caller map[string]string) {
+		t.Helper()
+		g["status"] = status
+		g["version"] = version
+		if code, _, out := a.do("POST", path, g, caller); code != 200 {
+			t.Fatal(code, out)
+		}
+	}
+	write("pending", headers)
+	check("approved")
+	g["version"] = version
+	g["status"] = "rejected"
+	if code, _, _ := a.do("POST", path, g, nil); code != 403 {
+		t.Fatalf("reject replaced revoke: %d", code)
+	}
+	write("revoked", nil)
+	check("revoked")
+	write("pending", headers)
+	check("pending")
+	write("rejected", nil)
+	check("rejected")
+	g["status"] = "pending"
+	g["version"] = version
+	if code, _, out := a.do("POST", path+"/bulk", map[string]any{"items": []any{g}}, headers); code != 200 {
+		t.Fatal(code, out)
+	}
+	check("pending")
+	write("pending", headers)
+	check("pending")
+	write("approved", nil)
+	check("approved")
 }
