@@ -86,10 +86,6 @@ export default function UpstreamDetailForm({
       'update',
       'connection.update',
       'activation.update',
-      'credentials.update',
-      'tls.update',
-      'identity_forwarding.update',
-      'rest.manage',
       'catalog.read',
       'catalog.refresh',
       'test',
@@ -101,26 +97,29 @@ export default function UpstreamDetailForm({
     ? access.can('update') || session?.writable
     : creationAccess.can('create')
   const editable = canEdit && editing
-  const fieldAllowed = (field: string) =>
-    (!upstream && field === 'ownerTeam') ||
-    (field.startsWith('tls.client')
-      ? access.can('tls.update') && access.can('credentials.update')
-      : field.startsWith('tls.')
-        ? access.can('tls.update')
-        : field.startsWith('auth.') || ['headers', 'headerValue'].includes(field)
-          ? access.can('credentials.update')
-          : access.can(
-              (
-                {
-                  ownerTeam: 'ownership.transfer',
-                  url: 'connection.update',
-                  fallbackUrls: 'connection.update',
-                  transport: 'connection.update',
-                  kind: 'connection.update',
-                  enabled: 'activation.update',
-                } as Record<string, string>
-              )[field] ?? (upstream ? 'update' : 'create'),
-            ))
+  const fieldAllowed = (field: string) => {
+    if (field === 'ownerTeam') return !upstream || access.can('ownership.transfer')
+    if (field === 'enabled') return access.can('activation.update')
+    const root = field.split('.')[0]
+    if (
+      [
+        'tls',
+        'auth',
+        'headers',
+        'headerValue',
+        'url',
+        'fallbackUrls',
+        'transport',
+        'kind',
+        'local',
+        'rest',
+        'callerContext',
+        'requestHeaderMappings',
+      ].includes(root)
+    )
+      return access.can('connection.update')
+    return access.can(upstream ? 'update' : 'create')
+  }
 
   const [slug, setSlug] = useState(upstream?.slug ?? '')
   const [kind, setKind] = useState<'mcp' | 'rest' | 'local'>(upstream?.kind ?? 'mcp')
@@ -332,7 +331,7 @@ export default function UpstreamDetailForm({
                         fallbackUrls: kind === 'rest' ? [] : fallbackUrls(),
                         transport,
                         enabled,
-                        tls: !access.can('credentials.update') ? { caPem, serverName } : tlsInput(),
+                        tls: tlsInput(),
                         ...(kind === 'rest' ? { kind, rest } : { kind, auth: authInput() }),
                         ...(Object.keys(headers).length && { headers }),
                       },
@@ -385,7 +384,7 @@ export default function UpstreamDetailForm({
                   transport,
                   enabled,
                   headers: replaced,
-                  tls: !access.can('credentials.update') ? { caPem, serverName } : tlsInput(),
+                  tls: tlsInput(),
                   ...(kind === 'rest' ? { kind, rest } : { kind, auth: authInput() }),
                 }
           saved = await api.createUpstream(
@@ -394,12 +393,12 @@ export default function UpstreamDetailForm({
               body,
               {
                 enabled: 'activation.update',
-                headers: 'credentials.update',
-                tls: 'tls.update',
-                auth: 'credentials.update',
-                requestHeaderMappings: 'identity_forwarding.update',
-                callerContext: 'identity_forwarding.update',
-                rest: 'rest.manage',
+                headers: 'connection.update',
+                tls: 'connection.update',
+                auth: 'connection.update',
+                requestHeaderMappings: 'connection.update',
+                callerContext: 'connection.update',
+                rest: 'connection.update',
               },
               access.can,
             ),
@@ -429,7 +428,7 @@ export default function UpstreamDetailForm({
           url,
           transport,
           headers: replaced,
-          tls: !access.can('credentials.update') ? { caPem, serverName } : tlsInput(),
+          tls: tlsInput(),
           auth: authInput(),
         })
         setTest(result)
@@ -924,12 +923,7 @@ export default function UpstreamDetailForm({
                     <RESTConnectionSettings
                       value={rest}
                       onChange={
-                        editable &&
-                        !busy &&
-                        access.can('rest.manage') &&
-                        access.can('credentials.update')
-                          ? setRest
-                          : undefined
+                        editable && !busy && access.can('connection.update') ? setRest : undefined
                       }
                     />
                   )}
@@ -946,7 +940,7 @@ export default function UpstreamDetailForm({
                       icon={ShieldCheck}
                     >
                       <fieldset
-                        disabled={!editable || busy || !access.can('tls.update')}
+                        disabled={!editable || busy || !access.can('connection.update')}
                         className="min-w-0 border-0 panel-body m-0"
                       >
                         <>
@@ -1061,7 +1055,7 @@ export default function UpstreamDetailForm({
                         icon={Fingerprint}
                       >
                         <fieldset
-                          disabled={!editable || busy || !access.can('credentials.update')}
+                          disabled={!editable || busy || !access.can('connection.update')}
                           className="min-w-0 border-0 panel-body m-0"
                         >
                           <details
@@ -1172,7 +1166,7 @@ export default function UpstreamDetailForm({
                   >
                     {editing ? (
                       <fieldset
-                        disabled={!editable || busy || !access.can('credentials.update')}
+                        disabled={!editable || busy || !access.can('connection.update')}
                         className="min-w-0 border-0 panel-body m-0"
                       >
                         <div>
@@ -1278,7 +1272,7 @@ export default function UpstreamDetailForm({
               >
                 <fieldset
                   id="upstream-call-context"
-                  disabled={!editable || busy || !access.can('identity_forwarding.update')}
+                  disabled={!editable || busy || !access.can('connection.update')}
                   className="m-0 min-w-0 border-0 p-0"
                 >
                   <RequestHeaderMappings
@@ -1334,9 +1328,7 @@ export default function UpstreamDetailForm({
                 }
                 value={rest}
                 onChange={
-                  editable && !busy && access.can('rest.manage') && access.can('credentials.update')
-                    ? setRest
-                    : undefined
+                  editable && !busy && access.can('connection.update') ? setRest : undefined
                 }
                 upstream={upstream}
                 onInvalidChange={setRestBlocked}

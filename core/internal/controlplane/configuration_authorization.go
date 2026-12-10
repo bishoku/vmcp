@@ -81,7 +81,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					}
 					op.Action = "read"
 					if method == "PUT" {
-						op.Action = "rest.manage"
+						op.Action = "connection.update"
 					}
 				case "plugin-options":
 					if len(parts) != 3 || method != "GET" {
@@ -96,9 +96,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					op.Action = "test"
 				case "rest":
 					switch r.PathValue("action") {
-					case "preview":
-						op.Action = "rest.preview"
-					case "test":
+					case "preview", "test":
 						op.Action = "rest.execute"
 					default:
 						return op, false

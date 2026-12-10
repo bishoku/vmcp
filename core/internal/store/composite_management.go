@@ -123,7 +123,7 @@ func (t *Tx) reviewContracts(ctx context.Context, owner string, selection map[st
 			return nil, nil
 		}
 	}
-	args := queryArgs{owner, names, selection != nil || ConfigurationAllowsTenant(ctx, "upstreams.rest.manage")}
+	args := queryArgs{owner, names, selection != nil || ConfigurationAllowsTenant(ctx, "upstreams.connection.update")}
 	read := args.configurationPermissionSQL(c.Policy, c.Who, "upstreams.read", "upstream", "u")
 	catalog := args.configurationPermissionSQL(c.Policy, c.Who, "upstreams.catalog.read", "upstream", "u")
 	rows, err := t.q.Query(ctx, `SELECT u.id::text,u.version,u.slug,u.url,u.encrypted_rest_config,u.encrypted_headers FROM upstreams u

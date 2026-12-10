@@ -223,3 +223,44 @@ func TestSameTeamRequestCannotRestoreDeniedGrant(t *testing.T) {
 	write("approved", nil)
 	check("approved")
 }
+
+func TestUpstreamConnectionBoundary(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	token, id := payloadReader(t, a)
+	assignBuiltin(t, a, id, "upstream-maintainer", "team", team)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	path := "/api/v1/upstreams/crm"
+	h, _ := a.expect(200, "GET", path, nil)
+	headers["If-Match"] = h.Get("ETag")
+	for _, field := range []string{"url", "fallbackUrls", "transport", "headers", "auth", "tls", "callerContext", "requestHeaderMappings", "rest"} {
+		if code, _, _ := a.do("PATCH", path, map[string]any{field: nil}, headers); code != 403 {
+			t.Fatalf("maintainer could submit %s: %d", field, code)
+		}
+	}
+	if code, _, _ := a.do("PATCH", path, map[string]any{"url": "https://other.invalid/mcp"}, headers); code != 403 {
+		t.Fatal("destination change", code)
+	}
+	check := func(want bool) {
+		t.Helper()
+		var checks []any
+		for _, field := range []string{"url", "headers", "auth", "tls", "callerContext", "requestHeaderMappings", "rest"} {
+			checks = append(checks, map[string]any{"method": "PATCH", "path": "/upstreams/crm", "body": map[string]any{field: map[string]any{}}})
+		}
+		checks = append(checks, map[string]any{"method": "PUT", "path": "/upstreams/crm/rest-quota"}, map[string]any{"method": "POST", "path": "/upstreams/crm/rest/preview"}, map[string]any{"method": "POST", "path": "/upstreams/crm/rest/test"})
+		code, _, out := a.do("POST", "/api/v1/configuration-access", map[string]any{"checks": checks}, headers)
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		for i, v := range out["allowed"].([]any) {
+			if v != (want && i < len(checks)-2) {
+				t.Fatalf("unexpected decision %d: %v", i, out)
+			}
+		}
+	}
+	check(false)
+	configurationGrant(t, a, id, []string{"upstreams.connection.update"}, "team", team, nil)
+	check(true)
+	if code, _, out := a.do("PATCH", path, map[string]any{"headers": map[string]string{"Authorization": "Bearer synthetic"}}, headers); code != 200 {
+		t.Fatal(code, out)
+	}
+}

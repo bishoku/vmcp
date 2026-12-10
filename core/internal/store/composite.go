@@ -102,13 +102,7 @@ func (t *Tx) checkComposite(ctx context.Context, c configurationPolicy) error {
 	default:
 		return apierror.Forbidden("unknown composite operation")
 	}
-	if err := c.require("upstreams.connection.update", r); err != nil {
-		return err
-	}
-	if op.Verb == "read" {
-		return nil
-	}
-	return c.require("upstreams.rest.manage", r)
+	return c.require("upstreams.connection.update", r)
 }
 
 // Resolve the provider independently of the editing rights on the parent.
@@ -339,7 +333,7 @@ func (t *Tx) pinComposite(ctx context.Context, d CompositeDefinition, owner stri
 			return nil, invalidPlugin("a team composite can only bind REST targets owned by that team")
 		}
 		if owner == "" && r.OwnerTeam != "" {
-			if err := c.require("upstreams.rest.manage", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
+			if err := c.require("upstreams.connection.update", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
 				return nil, err
 			}
 		}

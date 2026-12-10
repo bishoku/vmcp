@@ -177,9 +177,9 @@ proxy restrictions and TLS verification still apply, including for OAuth token r
 ### Preview, explicit testing and API automation
 
 `POST /api/v1/upstreams/{slug}/rest/preview` validates arguments and returns the prepared
-request with masked header values. It performs no network request. Editor access is required.
+request with masked header values. It performs no network request. Both endpoints require `upstreams.rest.execute`.
 `POST /api/v1/upstreams/{slug}/rest/test` executes a real operation with saved credentials;
-it requires admin access, an enabled upstream and matching `If-Match`. The UI asks for
+it also requires an enabled upstream and matching `If-Match`. The UI asks for
 confirmation because the operation may change service data. Administrative tests do not
 impersonate an agent; identity-required operations must be tested through an authenticated
 MCP client. Both endpoints accept `{ "operation": "lookup", "arguments": { "id": "42" } }`.
@@ -573,7 +573,7 @@ shared HTTP client. Chat session IDs are distinct from MCP session IDs.
 API create, PUT, PATCH, and declarative apply/export support `callerContext`.
 Omission preserves saved settings; `{}` clears them. The entire supplied block
 replaces previous rules. The editor stores mapping rules, never runtime tokens.
-REST preview shows mapping placeholders. Admin execution tests cannot supply caller
+REST preview shows mapping placeholders. REST execution tests cannot supply caller
 context; test required fields using an actual MCP tool call instead.
 
 Caller context defaults off. Audit and log masking behavior is

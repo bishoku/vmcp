@@ -32,6 +32,17 @@ func LoadAuthorization(ctx context.Context, pool *pgxpool.Pool) (authz.Policy, e
 	return p, nil
 }
 func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
+	p, err := readAuthorizationRows(ctx, q)
+	if err != nil {
+		return authz.Policy{}, err
+	}
+	if err = p.Validate(); err != nil {
+		return authz.Policy{}, err
+	}
+	return p, nil
+}
+
+func readAuthorizationRows(ctx context.Context, q dbtx) (authz.Policy, error) {
 	var p authz.Policy
 	if err := q.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&p.Tenant, &p.Revision); err != nil {
 		return p, err
@@ -92,9 +103,6 @@ func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return authz.Policy{}, err
-	}
-	if err = p.Validate(); err != nil {
 		return authz.Policy{}, err
 	}
 	return p, nil

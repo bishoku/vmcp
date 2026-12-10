@@ -361,7 +361,7 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 		if !exists {
 			return apierror.NotFound(kind, slug)
 		}
-		if op.Family == "upstreams" && ((op.Verb == "read" && op.Action == "connection.update") || op.Action == "rest.manage") {
+		if op.Family == "upstreams" && op.Action == "connection.update" {
 			if err := c.require("upstreams.read", old); err != nil {
 				return err
 			}
@@ -431,52 +431,39 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 	}
 	fields := map[string]string{}
 	if kind == "upstream" {
-		fields = map[string]string{"slug": "", "name": "", "description": "", "ownerteam": "", "url": "connection.update", "fallbackurls": "connection.update", "kind": "connection.update", "transport": "connection.update", "enabled": "activation.update", "headers": "credentials.update", "auth": "credentials.update", "tls": "tls.update", "requestheadermappings": "identity_forwarding.update", "callercontext": "identity_forwarding.update", "local": "connection.update", "rest": "rest.manage"}
+		fields = map[string]string{"slug": "", "name": "", "description": "", "ownerteam": "", "enabled": "activation.update"}
+		for _, field := range []string{"url", "fallbackurls", "kind", "transport", "headers", "auth", "tls", "requestheadermappings", "callercontext", "local", "rest"} {
+			fields[field] = "connection.update"
+		}
 	} else {
 		fields = map[string]string{"slug": "", "name": "", "description": "", "guidance": "", "tools": "", "catalog": "", "project": "", "enabled": "publication.update", "omnienabled": "publication.update", "authrequired": "policy.update", "pii": "policy.update", "policy": "policy.update", "ratelimitperminute": "policy.update", "clientfeatures": "client_features.update"}
 	}
-	for k := range body {
-		// Creating a disabled draft is safe without activation permission.
-		// The write path also limits the default when enabled is omitted.
-		if op.Verb == "create" && k == "enabled" && body[k] == false {
-			continue
-		}
+	// Multiple connection fields share one decision. Full replacements also
+	// check omitted fields because their defaults may change protected values.
+	required := map[string]bool{}
+	for k, v := range body {
 		permission, ok := fields[k]
 		if !ok {
 			return apierror.Forbidden("unclassified configuration field: " + k)
 		}
+		if op.Verb == "create" && k == "enabled" && v == false {
+			continue
+		}
+		required[permission] = true
+	}
+	if op.Verb == "replace" {
+		for _, permission := range fields {
+			required[permission] = true
+		}
+	}
+	for permission := range required {
 		if permission != "" {
 			if err := c.require(op.Family+"."+permission, domains...); err != nil {
 				return err
 			}
 		}
 	}
-	// PUT defaults may change protected values even when omitted. Require the
-	// complete protected-field set, rather than treating an omission as harmless.
-	if op.Verb == "replace" {
-		for _, permission := range fields {
-			if permission != "" {
-				if err := c.require(op.Family+"."+permission, domains...); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	if kind == "upstream" {
-		if tls, ok := body["tls"].(map[string]any); ok {
-			for k := range tls {
-				if strings.EqualFold(k, "clientKeyPem") || strings.EqualFold(k, "clientCertPem") {
-					if err := c.require("upstreams.credentials.update", domains...); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if _, ok := body["rest"]; ok {
-			if err := c.require("upstreams.credentials.update", domains...); err != nil {
-				return err
-			}
-		}
 		if rest, ok := body["rest"].(map[string]any); ok {
 			for k, v := range rest {
 				if strings.EqualFold(k, "mock") && v != nil {
@@ -486,7 +473,6 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 				}
 			}
 		}
-
 	}
 	return nil
 }

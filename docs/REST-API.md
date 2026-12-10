@@ -138,7 +138,7 @@ draft and reports which change succeeded. **Refresh** reads configuration again.
    excluded from declarative export and prune. Provision them before importing servers that reference them.
 
 Creating or replacing requires the corresponding upstream permission plus
-`upstreams.connection.update` and `upstreams.rest.manage`. Reading a definition
+`upstreams.connection.update`. Reading a definition
 requires upstream read and connection update permissions. Updates also require
 read access. All three operations require read and catalog access on each
 referenced provider. Package selection follows the draft owner's scope.
@@ -147,7 +147,7 @@ Each selected tool must bind all its dependencies exactly once, including
 conditional branches. The composite upstream owner determines eligible providers.
 A team can bind enabled REST sources owned by that team. A tenant-wide composite
 can bind enabled REST sources anywhere in the same tenant. Binding a team source
-from tenant scope requires tenant-wide `upstreams.rest.manage` on the editor.
+from tenant scope requires tenant-wide `upstreams.connection.update` on the editor.
 An unmanaged workspace role alone cannot confer that authority. No separate
 provider approval is required. A tenant-visible plugin used by a team inherits
 the team's narrower reach. Existing virtual server publication rules still apply.
@@ -195,7 +195,7 @@ zero, which disables that limit independently.
 
 - `GET /upstreams/{slug}/rest-quota` requires upstream read access.
   Keep the returned `upstreamId` and the quota's own ETag.
-- `PUT /upstreams/{slug}/rest-quota` also requires `upstreams.rest.manage`.
+- `PUT /upstreams/{slug}/rest-quota` also requires `upstreams.connection.update`.
   Send that ETag in `If-Match` and supply `upstreamId`, `concurrent` and
   `perMinute`. A stale revision or replaced provider returns 412.
 - `concurrent` (0–4096) limits active operations on each gateway pod.

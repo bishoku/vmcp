@@ -59,9 +59,20 @@ async function routes(
               check.method === 'POST' &&
               check.body?.ownerTeam === 'payments' &&
               Object.keys(check.body).every((key) =>
-                ['ownerTeam', 'slug', 'name', 'url', 'fallbackUrls', 'transport', 'kind'].includes(
-                  key,
-                ),
+                [
+                  'ownerTeam',
+                  'slug',
+                  'name',
+                  'url',
+                  'fallbackUrls',
+                  'transport',
+                  'kind',
+                  'headers',
+                  'auth',
+                  'tls',
+                  'requestHeaderMappings',
+                  'callerContext',
+                ].includes(key),
               )
             )
           }
@@ -279,6 +290,11 @@ test('scoped create selects an allowed owner and omits forbidden default fields'
     slug: 'payments',
     name: 'Payments',
     url: 'https://payments.example/mcp',
+    headers: {},
+    auth: { type: 'none' },
+    tls: { caPem: '', serverName: '', clientCertPem: '' },
+    requestHeaderMappings: [],
+    callerContext: { enabled: false, metaKey: 'com.bank/caller-context', fields: [] },
     fallbackUrls: [],
     transport: 'streamable_http',
     kind: 'mcp',

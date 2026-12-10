@@ -46,19 +46,10 @@ group('upstreams', {
   ],
   delete: ['Delete upstreams', 'Remove upstream connections within the assigned scope.'],
   'connection.update': [
-    'Change upstream destinations',
-    'Change connection URLs, fallback URLs, transport and upstream kind.',
+    'Manage upstream connections',
+    'Configure destinations, credentials, TLS, forwarded identity, REST operations, quotas and composite dependencies. Stored secrets remain hidden.',
   ],
   'activation.update': ['Enable or disable upstreams', 'Change whether an upstream is active.'],
-  'credentials.update': [
-    'Change upstream credentials',
-    'Replace authentication credentials; this does not reveal stored secrets.',
-  ],
-  'tls.update': ['Change upstream TLS', 'Change certificate and TLS verification settings.'],
-  'identity_forwarding.update': [
-    'Change forwarded identity',
-    'Change how caller identity is forwarded to an upstream.',
-  ],
   'invocation_security.read': [
     'View upstream invocation security',
     'View verification, approval and execution policies for an upstream and its tools.',
@@ -66,10 +57,6 @@ group('upstreams', {
   'invocation_security.manage': [
     'Manage upstream invocation security',
     'Change verification, approval and execution policies for an upstream and its tools.',
-  ],
-  'rest.manage': [
-    'Manage REST operations',
-    'Configure REST operations and their generated MCP tools.',
   ],
   'catalog.read': [
     'View discovered upstream tools',
@@ -80,10 +67,9 @@ group('upstreams', {
     'Contact an upstream to refresh its discovered tool catalog.',
   ],
   test: ['Test saved upstreams', 'Send connection tests to an existing upstream.'],
-  'rest.preview': ['Preview REST requests', 'Preview the request generated from a REST operation.'],
   'rest.execute': [
-    'Execute REST requests',
-    'Send a real REST operation to an upstream; it may have side effects.',
+    'Preview and execute REST requests',
+    'Preview a saved operation or send a real test request using saved credentials. Execution may change upstream data.',
   ],
   'mock.read': [
     'View upstream mock configuration',

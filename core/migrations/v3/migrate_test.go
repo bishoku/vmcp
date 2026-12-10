@@ -204,3 +204,54 @@ func TestManagementHistoryPages(t *testing.T) {
 		t.Fatalf("detail err=%v", err)
 	}
 }
+
+func TestUpgradeUpstreamPermissions(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	for _, file := range []string{"00001_v3.sql", "00002_management_changes.sql"} {
+		raw, err := migrations.FS.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := pool.Exec(ctx, `UPDATE vmcp_schema SET version=2;
+ INSERT INTO authorization_roles(slug,name) VALUES ('preview-only','Preview'),('old-only','Old'),('copy','Copy'),('execute','Execute');
+ INSERT INTO authorization_role_permissions(role_id,permission_id)
+ SELECT r.id,p.permission_id FROM authorization_roles r JOIN (VALUES
+ ('preview-only','upstreams.rest.preview'),('old-only','upstreams.credentials.update'),
+ ('old-only','upstreams.tls.update'),('old-only','upstreams.identity_forwarding.update'),
+ ('old-only','upstreams.rest.manage'),('copy','upstreams.connection.update'),('execute','upstreams.rest.execute')
+ ) p(slug,permission_id) USING(slug);
+ INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind)
+ SELECT id,'oidc','https://idp',slug,'tenant' FROM authorization_roles WHERE NOT builtin`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrations.Apply(ctx, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy, err := store.LoadAuthorization(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.Assignments) != 4 {
+		t.Fatal("lost assignments")
+	}
+	want := map[string]string{"preview-only": "", "old-only": "", "copy": "upstreams.connection.update", "execute": "upstreams.rest.execute", "upstream-maintainer": "upstreams.catalog.read,upstreams.catalog.refresh,upstreams.read,upstreams.test,upstreams.update"}
+	for _, r := range policy.Roles {
+		if expected, ok := want[r.Slug]; ok {
+			if strings.Join(r.Permissions, ",") != expected || r.Version != 2 {
+				t.Fatalf("unexpected migrated role %+v", r)
+			}
+			delete(want, r.Slug)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatal("missing roles", want)
+	}
+}

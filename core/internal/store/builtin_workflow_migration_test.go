@@ -49,12 +49,12 @@ func TestBuiltinWorkflowMigrationPreservesCopiesAndAssignments(t *testing.T) {
  INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind) SELECT id,'oidc','https://trusted.example','test-user','tenant' FROM authorization_roles WHERE slug='credential-manager'`); err != nil {
 		t.Fatal(err)
 	}
-	before, err := LoadAuthorization(ctx, pool)
+	before, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	step(41, false)
-	after, err := LoadAuthorization(ctx, pool)
+	after, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,12 +82,12 @@ func TestBuiltinWorkflowMigrationPreservesCopiesAndAssignments(t *testing.T) {
 		}
 	}
 	step(40, true)
-	restored, err := LoadAuthorization(ctx, pool)
+	restored, err := legacyPolicy(ctx, pool)
 	if err != nil || !reflect.DeepEqual(before.Roles, restored.Roles) || !reflect.DeepEqual(before.Assignments, restored.Assignments) {
 		t.Fatal("rollback failed to restore templates", err)
 	}
 	step(41, false)
-	replay, err := LoadAuthorization(ctx, pool)
+	replay, err := legacyPolicy(ctx, pool)
 	if err != nil || !reflect.DeepEqual(after.Roles, replay.Roles) || !reflect.DeepEqual(after.Assignments, replay.Assignments) {
 		t.Fatal("replay changed policy", err)
 	}

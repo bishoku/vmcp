@@ -160,6 +160,20 @@ audit.redaction.preview plus settings.read controls synthetic preview. Global se
 
 There is no activation switch for authorization. Historical audit provenance remains separately protected.
 
+### Upstream connection permissions
+
+Upstream Maintainer can edit basic information, test saved connections and
+refresh or read the catalog. To change the destination, credentials, TLS,
+forwarded identity, local tools or REST operation definitions, grant
+`upstreams.connection.update` alongside the applicable create or update permission.
+Treat this as privileged access. Changing a target can redirect traffic carrying
+stored credentials. The same permission governs REST quotas and composite
+configuration. Existing read and dependency scope checks still apply.
+
+REST preview and live testing both use `upstreams.rest.execute`. Connection
+management alone grants neither. Activation, invocation security, discovery
+and mock synchronization retain independent checks.
+
 ### Builtin workflow dependencies
 
 Virtual Server Editor includes scoped project reads for its project selector;

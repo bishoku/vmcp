@@ -896,7 +896,7 @@
       "post": {
         "operationId": "createCompositeUpstream",
         "summary": "Save a disabled composite REST draft and pin its dependency contracts",
-        "description": "Requires upstream create, connection update and REST management rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide REST management rights. No tool is published.",
+        "description": "Requires upstream create and connection update rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide upstreams.connection.update. No tool is published.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1019,7 +1019,7 @@
       "put": {
         "operationId": "saveRESTQuota",
         "summary": "Set limits shared by all calls to this REST upstream",
-        "description": "Requires upstream read and REST management rights. Changes take effect on snapshot refresh.",
+        "description": "Requires upstreams.read and upstreams.connection.update. Changes take effect on snapshot refresh.",
         "parameters": [
           {
             "name": "If-Match",
@@ -4874,7 +4874,7 @@
         ],
         "operationId": "previewRESTOperation",
         "summary": "Preview a saved REST operation without sending it",
-        "description": "Validates arguments and returns the prepared URL/body with masked header values. No network access or impersonation. Editor or admin required.",
+        "description": "Validates arguments and returns the prepared URL/body with masked header values. No network access or impersonation. Requires upstreams.rest.execute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"
@@ -4933,8 +4933,8 @@
           "Upstreams"
         ],
         "operationId": "testRESTOperation",
-        "summary": "Execute a saved REST operation once (admin only)",
-        "description": "Real operation with possible side effects. Requires admin, enabled upstream and matching If-Match. Never impersonates an agent; identity-required operations must be tested through MCP. No retries. Errors are sanitized MCP tool results.",
+        "summary": "Execute a saved REST operation once",
+        "description": "Real operation with possible side effects. Requires upstreams.rest.execute, an enabled upstream and matching If-Match. Never impersonates an agent; identity-required operations must be tested through MCP. No retries. Errors are sanitized MCP tool results.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"

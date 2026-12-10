@@ -17,7 +17,7 @@ func TestConfigurationSelfAccessUsesLiveSourceAndFieldPolicy(t *testing.T) {
 		map[string]any{"method": "GET", "path": "/upstreams/crm"},
 		map[string]any{"method": "PATCH", "path": "/upstreams/crm", "body": map[string]any{"name": "Allowed"}},
 		map[string]any{"method": "PATCH", "path": "/upstreams/crm", "body": map[string]any{"url": "https://private.invalid"}},
-		map[string]any{"method": "GET", "path": "/upstreams/crm", "permission": "upstreams.credentials.update"},
+		map[string]any{"method": "GET", "path": "/upstreams/crm", "permission": "upstreams.connection.update"},
 		map[string]any{"method": "GET", "path": "/roles"},
 		map[string]any{"method": "GET", "path": "/upstreams/hidden"},
 		map[string]any{"method": "GET", "path": "https://external.invalid/upstreams/crm"},
@@ -138,7 +138,7 @@ func TestSessionAndTargetPermissionDiscovery(t *testing.T) {
 	if code != 200 || h.Get("Cache-Control") != "no-store" || out["readable"].(map[string]any)["upstreams"] != true || out["readable"].(map[string]any)["plugins"] != false {
 		t.Fatal(code, out)
 	}
-	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "credentials.update"}}
+	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "connection.update"}}
 	check := func(want int) {
 		t.Helper()
 		code, h, out := a.do("POST", "/api/v1/me/permissions/resolve", query, headers)
