@@ -10,9 +10,6 @@ test('every permission in the server catalog has explicit UI guidance', () => {
   for (const match of catalogSource.matchAll(/add\("([^"]+)", "([^"]+)"/g)) {
     for (const action of match[2].split(' ')) ids.add(`${match[1]}.${action}`)
   }
-  for (const family of ['roles', 'assignments', 'mappings']) {
-    for (const action of ['read', 'manage']) ids.add(`access.${family}.${action}`)
-  }
   expect(ids.size).toBeGreaterThan(90)
   expect(Object.keys(permissionHelp).sort()).toEqual([...ids].sort())
   for (const id of ids) {

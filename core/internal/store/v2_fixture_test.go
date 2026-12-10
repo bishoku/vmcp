@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/bishoku/vmcp/core/internal/authz"
 	"github.com/bishoku/vmcp/core/internal/testdb"
 	legacy "github.com/bishoku/vmcp/core/migrations"
 	v3 "github.com/bishoku/vmcp/core/migrations/v3"
@@ -112,4 +113,27 @@ func TestV3InitialAuthorization(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM authorization_mappings)+(SELECT count(*) FROM admin_tokens)").Scan(&identities); err != nil || identities != 0 {
 		t.Fatal("unexpected initial identities", identities, err)
 	}
+}
+
+// Historical migrations must compare the complete original role contents.
+// Only project out the retired IDs when exercising the current decision engine.
+var retiredAccessPermissions = []string{"access.roles.read", "access.roles.manage", "access.assignments.read", "access.assignments.manage", "access.mappings.read", "access.mappings.manage", "access.evaluate"}
+var retiredV2Permissions = []string{"upstreams.credentials.update", "upstreams.tls.update", "upstreams.identity_forwarding.update", "upstreams.rest.manage", "upstreams.rest.preview"}
+
+func currentPermissions(p authz.Policy) authz.Policy {
+	p.Roles = slices.Clone(p.Roles)
+	for i, r := range p.Roles {
+		p.Roles[i].Permissions = slices.DeleteFunc(slices.Clone(r.Permissions), func(id string) bool {
+			return id == "rest.import" || slices.Contains(retiredV2Permissions, id) || slices.Contains(retiredAccessPermissions, id)
+		})
+	}
+	return p
+}
+
+func legacyPolicy(ctx context.Context, q dbtx) (authz.Policy, error) {
+	p, err := readAuthorizationRows(ctx, q, strings.Replace(assignmentSelect, "role_ids::text[]", "ARRAY[role_id::text]", 1))
+	if err != nil {
+		return authz.Policy{}, err
+	}
+	return p, currentPermissions(p).Validate()
 }

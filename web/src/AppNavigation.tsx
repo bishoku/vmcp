@@ -40,6 +40,7 @@ const groups = [
     items: [
       { to: '/access', label: 'Access management', icon: ShieldCheck },
       { to: '/ownership', label: 'Teams & projects', icon: UserCheck },
+      { to: '/tool-grants', label: 'Tool access', icon: ShieldCheck },
       { to: '/agent-keys', label: 'Agent Keys', icon: KeyRound },
       { to: '/identities', label: 'Identities', icon: UserCheck },
     ],
@@ -48,6 +49,7 @@ const groups = [
     label: 'Administration',
     items: [
       { to: '/audit', label: 'Audit Log', icon: FileText },
+      { to: '/changes', label: 'Change History', icon: FileText },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
   },
@@ -86,11 +88,12 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
   ]
   const access = useConfigurationChecks(paths.map((path) => ({ method: 'GET', path })))
   const permitted = (to: string) => {
+    if (to === '/changes') return role === 'admin'
     const allowed = (path: string) => access.allowed[paths.indexOf(path)] === true
     if (to === '/audit' || to === '/access') return true
     if (['/connections', '/setup', '/virtual-servers'].includes(to))
       return allowed('/virtual-servers')
-    if (to === '/ownership') return ['/teams', '/projects', '/tool-grants'].some(allowed)
+    if (to === '/ownership') return ['/teams', '/projects'].some(allowed)
     if (to === '/settings') return settingsSections.some((s) => allowed(s.path))
     return allowed(to === '/identities' ? '/identity-bindings' : to)
   }

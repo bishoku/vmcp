@@ -16,7 +16,7 @@ func configurationGrant(t *testing.T, a *api, token string, permissions []string
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id,epoch_id) VALUES($1,'control_token',$2,$3,$4,$5)`, role, token, kind, id, epoch); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id,epoch_id) VALUES(ARRAY[$1::uuid],'control_token',$2,$3,$4,$5)`, role, token, kind, id, epoch); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -138,7 +138,7 @@ func TestConfigurationVirtualFieldsAndTransferDestination(t *testing.T) {
 		}
 	}
 	// Target-domain transfer authority is independent of source management rights.
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id) SELECT id,'control_token',$1,'team',$2 FROM authorization_roles WHERE slug='config-test'`, id, after); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) SELECT ARRAY[id],'control_token',$1,'team',$2 FROM authorization_roles WHERE slug='config-test'`, id, after); err != nil {
 		t.Fatal(err)
 	}
 	code, _, out = a.do("PATCH", "/api/v1/virtual-servers/chat", map[string]any{"project": "other"}, headers)
@@ -198,7 +198,7 @@ func TestConfigurationAliasFieldsAndPolicyRevocationBeforeMutation(t *testing.T)
 	if code != 422 {
 		t.Fatal("ambiguous case accepted", code)
 	}
-	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_config_before_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PATCH' THEN UPDATE authorization_assignments SET enabled=false WHERE role_id=(SELECT id FROM authorization_roles WHERE slug='config-test'); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_config_before_mutation BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_config_before_mutation()`); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_config_before_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PATCH' THEN UPDATE authorization_assignments SET enabled=false WHERE (SELECT id FROM authorization_roles WHERE slug='config-test')=ANY(role_ids); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_config_before_mutation BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_config_before_mutation()`); err != nil {
 		t.Fatal(err)
 	}
 	code, _, out := a.do("PATCH", "/api/v1/upstreams/crm", map[string]any{"name": "Must not commit"}, headers)

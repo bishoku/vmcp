@@ -17,7 +17,7 @@ func TestConfigurationSelfAccessUsesLiveSourceAndFieldPolicy(t *testing.T) {
 		map[string]any{"method": "GET", "path": "/upstreams/crm"},
 		map[string]any{"method": "PATCH", "path": "/upstreams/crm", "body": map[string]any{"name": "Allowed"}},
 		map[string]any{"method": "PATCH", "path": "/upstreams/crm", "body": map[string]any{"url": "https://private.invalid"}},
-		map[string]any{"method": "GET", "path": "/upstreams/crm", "permission": "upstreams.credentials.update"},
+		map[string]any{"method": "GET", "path": "/upstreams/crm", "permission": "upstreams.connection.update"},
 		map[string]any{"method": "GET", "path": "/roles"},
 		map[string]any{"method": "GET", "path": "/upstreams/hidden"},
 		map[string]any{"method": "GET", "path": "https://external.invalid/upstreams/crm"},
@@ -102,7 +102,7 @@ func TestConfigurationSelfAccessPreservesTokenRotationIdentityBoundary(t *testin
 	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "privileged", "scope": "admin"})
 	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "other-assigned", "scope": "read"})
 	configurationGrant(t, a, id, []string{"control_tokens.rotate"}, "tenant", nil, nil)
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind) SELECT role_id,'control_token',(SELECT id::text FROM admin_tokens WHERE slug='other-assigned'),'tenant' FROM authorization_assignments WHERE principal_id=$1`, id); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind) SELECT role_ids,'control_token',(SELECT id::text FROM admin_tokens WHERE slug='other-assigned'),'tenant' FROM authorization_assignments WHERE principal_id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,7 +138,7 @@ func TestSessionAndTargetPermissionDiscovery(t *testing.T) {
 	if code != 200 || h.Get("Cache-Control") != "no-store" || out["readable"].(map[string]any)["upstreams"] != true || out["readable"].(map[string]any)["plugins"] != false {
 		t.Fatal(code, out)
 	}
-	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "credentials.update"}}
+	query := map[string]any{"resource": "upstreams", "targets": []string{"crm", "missing"}, "actions": []string{"update", "connection.update"}}
 	check := func(want int) {
 		t.Helper()
 		code, h, out := a.do("POST", "/api/v1/me/permissions/resolve", query, headers)

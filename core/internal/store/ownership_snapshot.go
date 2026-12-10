@@ -26,7 +26,7 @@ func (o snapshotOwnership) allowTool(server, upstream, grant string) bool {
 	return ownerAllowsTool(o.owners[upstream], o.projects[server], grant)
 }
 func ownerAllowsTool(owner, team, grant string) bool {
-	return owner == "" || grant == "approved" || (owner == team && grant != "revoked" && grant != "rejected")
+	return owner == "" || grant == "approved" || (owner == team && grant == "")
 }
 
 func (o snapshotOwnership) filterCatalog(v config.VirtualServer) config.VirtualServer {

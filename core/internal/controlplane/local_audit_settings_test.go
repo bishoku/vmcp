@@ -33,7 +33,7 @@ func TestLocalAuditSettingsResourceScopeAndIsolation(t *testing.T) {
 			}
 			path := "/api/v1/" + family + "/" + slug + "/audit-settings"
 			code, h, local := a.do("GET", path, nil, headers)
-			if code != 200 || h.Get("Cache-Control") != "no-store" || len(local) != 2 {
+			if code != 200 || h.Get("Cache-Control") != "no-store" || local["capture"] == nil || local["global"] == nil || local["upstreams"] != nil || local["virtualServers"] != nil {
 				t.Fatal(code, h, local)
 			}
 			for _, method := range []string{"GET", "PUT", "POST"} {
@@ -123,7 +123,7 @@ func TestLocalAuditWriteRechecksRevocation(t *testing.T) {
 
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	_, _, local := a.do("GET", "/api/v1/upstreams/crm/audit-settings", nil, headers)
-	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_local_before_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PUT' AND NEW.action LIKE '%/audit-settings' THEN UPDATE authorization_assignments SET enabled=false WHERE role_id=(SELECT id FROM authorization_roles WHERE slug='config-test'); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_local_before_write AFTER INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_local_before_write()`); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_local_before_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PUT' AND NEW.action LIKE '%/audit-settings' THEN UPDATE authorization_assignments SET enabled=false WHERE (SELECT id FROM authorization_roles WHERE slug='config-test')=ANY(role_ids); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_local_before_write AFTER INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_local_before_write()`); err != nil {
 		t.Fatal(err)
 	}
 	code, _, out := a.do("PUT", "/api/v1/upstreams/crm/audit-settings", map[string]any{"revision": local["revision"], "rules": []any{map[string]string{"name": "blocked", "pattern": "SECRET"}}}, headers)
@@ -164,5 +164,43 @@ func TestLocalAuditPreviewDoesNotGrantWriteOrSavedPayload(t *testing.T) {
 	code, _, _ = a.do("POST", "/api/v1/upstreams/crm/audit-settings/preview", map[string]any{"revision": local["revision"], "rules": []any{}, "direction": "request", "payload": map[string]string{}, "upstream": "outside"}, headers)
 	if code != 422 {
 		t.Fatal("preview context overridden", code)
+	}
+}
+
+func TestLocalCaptureSurvivesGlobalAndMaskingUpdates(t *testing.T) {
+	a, _, _ := controlAuditFixture(t)
+	path := "/api/v1/virtual-servers/chat/audit-settings"
+	_, local := a.expect(200, "GET", path, nil)
+	pref := map[string]any{"server": map[string]any{"request": true, "response": false}}
+	local["capture"] = pref
+	a.expect(200, "PUT", path, local)
+	settings := settingsFor(t, a)
+	settings.Scopes["virtual"] = audit.Capture{}
+	a.expect(200, "PUT", "/api/v1/audit-settings", settings)
+	_, local = a.expect(200, "GET", path, nil)
+	delete(local, "capture")
+	_, saved := a.expect(200, "PUT", path, local)
+	if !reflect.DeepEqual(saved["capture"], pref) || saved["global"].(map[string]any)["request"] != false {
+		t.Fatal(saved)
+	}
+}
+
+func TestDiscoveredCapturePersistsAcrossRefresh(t *testing.T) {
+	a, _, _ := controlAuditFixture(t)
+	base := "/api/v1/upstreams/crm"
+	a.expect(200, "POST", base+"/refresh-tools", nil)
+	path := base + "/audit-settings"
+	_, local := a.expect(200, "GET", path, nil)
+	name := local["toolNames"].([]any)[0].(string)
+	tools := map[string]any{"unknown-tool": audit.Capture{Response: true}}
+	local["capture"] = map[string]any{"tools": tools}
+	a.expect(422, "PUT", path, local)
+	delete(tools, "unknown-tool")
+	tools[name] = audit.Capture{Response: true}
+	_, saved := a.expect(200, "PUT", path, local)
+	a.expect(200, "POST", base+"/refresh-tools", nil)
+	_, fresh := a.expect(200, "GET", path, nil)
+	if !reflect.DeepEqual(saved["capture"], fresh["capture"]) || fresh["capture"].(map[string]any)["tools"].(map[string]any)[name].(map[string]any)["response"] != true {
+		t.Fatal(fresh)
 	}
 }

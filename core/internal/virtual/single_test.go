@@ -283,6 +283,7 @@ func installStepJournal(t *testing.T, h *Handler, s *config.Snapshot, mode strin
 		capture = true
 	}
 	s.Audit.Scopes["upstream"] = audit.Capture{Request: capture || quota, Response: capture || quota}
+	s.Audit.Local = map[string]audit.LocalCapture{"": {Tools: map[string]audit.Capture{"lookup": s.Audit.Scopes["upstream"]}}}
 	writer, cancel := context.WithCancel(ctx)
 	journal := audit.NewRuntime(writer, pool, box, h.Log, mode)
 	journal.SetSettings(s.Audit)

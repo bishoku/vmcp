@@ -108,6 +108,10 @@ for (const width of [1280, 390])
         ],
       },
     })
+    await page
+      .getByRole('navigation', { name: 'Upstream views' })
+      .getByRole('link', { name: 'Tools', exact: true })
+      .click()
     await page.getByRole('button', { name: 'Preview request', exact: true }).click()
     await expect.poll(() => actions.length).toBe(1)
     await expect(page.getByLabel('REST operation result')).toContainText(

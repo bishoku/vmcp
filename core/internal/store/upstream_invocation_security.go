@@ -99,6 +99,7 @@ ORDER BY candidate LIMIT 1`, id, changedTools).Scan(&missing)
 	} else {
 		settings.Upstreams[id] = policy
 	}
+	t.watch(ctx, "upstream", slug)
 	t.auditTarget("upstream", slug)
 	return t.SaveInvocationSecurity(ctx, settings)
 }

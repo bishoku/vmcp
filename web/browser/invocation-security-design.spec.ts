@@ -82,6 +82,10 @@ for (const kind of ['mcp', 'rest'] as const)
     await page.goto('/upstreams/payments')
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await page
+      .getByRole('navigation', { name: 'Upstream views' })
+      .getByRole('link', { name: 'Tools', exact: true })
+      .click()
     const discovery = page.getByRole('region', {
       name: kind === 'rest' ? 'REST operations' : 'Upstream discovery',
     })

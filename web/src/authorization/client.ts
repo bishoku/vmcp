@@ -49,7 +49,7 @@ export interface IdentityMapping {
 export type MappingInput = Omit<IdentityMapping, 'id' | 'version'>
 export interface RoleAssignment {
   id: string
-  roleId: string
+  roleIds: string[]
   principal: AccessPrincipal
   mappingId?: string
   scope: AccessScope
@@ -58,7 +58,7 @@ export interface RoleAssignment {
   version: number
 }
 export interface AssignmentInput {
-  roleId: string
+  roleIds: string[]
   principal?: AccessPrincipal
   mappingId?: string
   scope: AccessScope

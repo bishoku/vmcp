@@ -119,11 +119,13 @@ export function ScopeFields({
   value,
   onChange,
   onDenied,
+  supportedScopes,
   liveOnly = false,
 }: {
   value: AccessScope
   onChange: (value: AccessScope) => void
   onDenied: () => void
+  supportedScopes?: ReadonlySet<string>
   liveOnly?: boolean
 }) {
   const options = useOptions(value.kind, onDenied),
@@ -166,7 +168,13 @@ export function ScopeFields({
       <ModeSelect
         label="Scope kind"
         value={value.kind}
-        options={liveOnly ? scopeKinds.filter((k) => k !== 'unmanaged') : scopeKinds}
+        options={
+          liveOnly
+            ? scopeKinds.filter((k) => k !== 'unmanaged')
+            : scopeKinds.filter(
+                (k) => !supportedScopes || supportedScopes.has(k) || k === value.kind,
+              )
+        }
         onChange={(kind) => {
           setManual(false)
           onChange({ kind: kind as AccessScope['kind'] })

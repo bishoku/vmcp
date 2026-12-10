@@ -48,19 +48,19 @@ func TestMappingMetadataMigrationPreservesExistingGrants(t *testing.T) {
  INSERT INTO authorization_assignments(role_id,mapping_id,scope_kind,enabled) SELECT r.id,m.id,'tenant',true FROM authorization_roles r CROSS JOIN authorization_mappings m WHERE r.slug='observer'`); err != nil {
 		t.Fatal(err)
 	}
-	before, err := LoadAuthorization(ctx, pool)
+	before, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	step(47, false)
-	after, err := LoadAuthorization(ctx, pool)
+	after, err := legacyPolicy(ctx, pool)
 	if err != nil || !reflect.DeepEqual(before.Mappings, after.Mappings) || !reflect.DeepEqual(before.Assignments, after.Assignments) {
 		t.Fatal("migration changed existing identity grants", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE authorization_mappings SET name='Support team',description='Support staff'`); err != nil {
 		t.Fatal(err)
 	}
-	named, err := LoadAuthorization(ctx, pool)
+	named, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestMappingMetadataMigrationPreservesExistingGrants(t *testing.T) {
 		}
 	}
 	step(46, true)
-	restored, err := LoadAuthorization(ctx, pool)
+	restored, err := legacyPolicy(ctx, pool)
 	if err != nil || !reflect.DeepEqual(before.Mappings, restored.Mappings) || !reflect.DeepEqual(before.Assignments, restored.Assignments) {
 		t.Fatal("rollback changed grants", err)
 	}

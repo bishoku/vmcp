@@ -244,8 +244,15 @@ for (const width of [390, 1440])
     await dialog.getByLabel('Claim mapping', { exact: true }).selectOption(mapping.id)
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
     await dialog.getByLabel('Assigned role', { exact: true }).selectOption(f.state.roles.at(-1)!.id)
+    await dialog.getByRole('button', { name: 'Add role' }).click()
+    await dialog.getByLabel('Additional role 2').selectOption(ids.observer)
+    await expect(dialog.getByLabel('Additional role 2').locator('option:checked')).toHaveText(
+      /Observer/,
+    )
+    await dialog.screenshot({ path: '/tmp/vmcp-multi-' + width + '.png' })
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
     await dialog.getByLabel('Scope kind', { exact: true }).selectOption('upstream')
+    await expect(dialog.getByText(/permissions apply to this scope/)).toBeVisible()
     await dialog.getByLabel('Resource', { exact: true }).selectOption(ids.resource)
     await dialog.getByLabel('Ownership period', { exact: true }).selectOption(ids.oldEpoch)
     await dialog.getByRole('checkbox', { name: 'control', exact: true }).check()
@@ -263,6 +270,7 @@ for (const width of [390, 1440])
       epoch: ids.oldEpoch,
       ownerTeam: ids.owner,
     })
+    expect(assigned.body!.roleIds).toEqual([f.state.roles.at(-1)!.id, ids.observer])
     expect(assigned.body!.captureScopes).toEqual(['control'])
     await page.getByRole('button', { name: 'Simulation', exact: true }).click()
     await page.getByLabel('OIDC subject', { exact: true }).fill('sample-reviewer')

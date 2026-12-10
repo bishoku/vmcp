@@ -22,7 +22,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 	family := parts[0]
 	switch family {
 	// Schema checks evaluate only caller-supplied data and access no saved resource.
-	case "configuration-access", "rest-schema-checks", "local-tool-preview", "regex-preview":
+	case "configuration-access", "rest-schema-checks", "rest-imports", "local-tool-preview", "regex-preview":
 		op.Family = "self"
 		return op, method == "POST"
 	case "me":
@@ -81,7 +81,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					}
 					op.Action = "read"
 					if method == "PUT" {
-						op.Action = "rest.manage"
+						op.Action = "connection.update"
 					}
 				case "plugin-options":
 					if len(parts) != 3 || method != "GET" {
@@ -96,9 +96,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 					op.Action = "test"
 				case "rest":
 					switch r.PathValue("action") {
-					case "preview":
-						op.Action = "rest.preview"
-					case "test":
+					case "preview", "test":
 						op.Action = "rest.execute"
 					default:
 						return op, false
@@ -142,10 +140,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 		op.Family = "connections"
 		op.Action = "test_unsaved"
 		return op, method == "POST"
-	case "rest-imports":
-		op.Family = "rest"
-		op.Action = "import"
-		return op, method == "POST"
+
 	case "mock-provider":
 		op.Family = "mock.provider"
 		op.Verb = "read"

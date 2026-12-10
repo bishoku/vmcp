@@ -25,7 +25,10 @@ group('invocation_security', {
 })
 group('teams', {
   read: ['View teams', 'List teams and view their configuration.'],
-  manage: ['Manage teams', 'Create, change and remove teams within the assigned scope.'],
+  manage: [
+    'Manage teams',
+    'Create and update teams across the tenant, including issuer and group. These settings affect membership and sign-in. Claim mappings require a platform administrator.',
+  ],
 })
 group('projects', {
   read: ['View projects', 'List projects and view their team ownership.'],
@@ -46,19 +49,10 @@ group('upstreams', {
   ],
   delete: ['Delete upstreams', 'Remove upstream connections within the assigned scope.'],
   'connection.update': [
-    'Change upstream destinations',
-    'Change connection URLs, fallback URLs, transport and upstream kind.',
+    'Manage upstream connections',
+    'Configure destinations, credentials, TLS, forwarded identity, REST operations, quotas and composite dependencies. Stored secrets remain hidden.',
   ],
   'activation.update': ['Enable or disable upstreams', 'Change whether an upstream is active.'],
-  'credentials.update': [
-    'Change upstream credentials',
-    'Replace authentication credentials; this does not reveal stored secrets.',
-  ],
-  'tls.update': ['Change upstream TLS', 'Change certificate and TLS verification settings.'],
-  'identity_forwarding.update': [
-    'Change forwarded identity',
-    'Change how caller identity is forwarded to an upstream.',
-  ],
   'invocation_security.read': [
     'View upstream invocation security',
     'View verification, approval and execution policies for an upstream and its tools.',
@@ -66,10 +60,6 @@ group('upstreams', {
   'invocation_security.manage': [
     'Manage upstream invocation security',
     'Change verification, approval and execution policies for an upstream and its tools.',
-  ],
-  'rest.manage': [
-    'Manage REST operations',
-    'Configure REST operations and their generated MCP tools.',
   ],
   'catalog.read': [
     'View discovered upstream tools',
@@ -80,10 +70,9 @@ group('upstreams', {
     'Contact an upstream to refresh its discovered tool catalog.',
   ],
   test: ['Test saved upstreams', 'Send connection tests to an existing upstream.'],
-  'rest.preview': ['Preview REST requests', 'Preview the request generated from a REST operation.'],
   'rest.execute': [
-    'Execute REST requests',
-    'Send a real REST operation to an upstream; it may have side effects.',
+    'Preview and execute REST requests',
+    'Preview a saved operation or send a real test request using saved credentials. Execution may change upstream data.',
   ],
   'mock.read': [
     'View upstream mock configuration',
@@ -166,14 +155,16 @@ group('tool_grants', {
   revoke: ['Revoke tool access', 'Remove previously granted tool access.'],
 })
 group('connections', {
+  test_draft: [
+    'Test draft connections',
+    'Send a connection test to a supplied URL from the control plane. The assignment scope does not restrict destination URLs.',
+  ],
   test_unsaved: [
     'Test unsaved connections',
     'Contact a destination using connection settings that have not been saved.',
   ],
 })
-group('rest', {
-  import: ['Import REST definitions', 'Import API definitions to prepare REST operations.'],
-})
+
 group('mock.provider', {
   read: ['View mock provider', 'View the configured mock provider information.'],
 })
@@ -211,24 +202,6 @@ group('config', {
   prune: [
     'Prune configuration',
     'Remove resources omitted from a GitOps configuration when pruning is requested.',
-  ],
-})
-for (const family of ['roles', 'assignments', 'mappings']) {
-  group(`access.${family}`, {
-    read: [
-      `View access ${family}`,
-      `View Access Management ${family}. These endpoints still require platform administrator access.`,
-    ],
-    manage: [
-      `Manage access ${family}`,
-      `Create, change and remove Access Management ${family}. This permission alone does not delegate platform administrator access.`,
-    ],
-  })
-}
-group('access', {
-  evaluate: [
-    'Simulate access decisions',
-    'Evaluate sample access decisions without granting access or revealing payloads. Platform administrator access is still required.',
   ],
 })
 group('audit', {
@@ -339,6 +312,5 @@ export const permissionGroupNames: Record<string, string> = {
   sessions: 'Sessions',
   omni: 'Omni discovery',
   config: 'GitOps configuration',
-  access: 'Access administration',
   audit: 'Audit',
 }

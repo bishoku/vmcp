@@ -1,3 +1,5 @@
+import ToolAccess from './ownership/ToolAccess'
+import History from './pages/History'
 import { ConfigurationRoute } from './ConfigurationRoute'
 import KeyboardNavigation from './KeyboardNavigation'
 import TooltipProvider from './TooltipProvider'
@@ -183,6 +185,14 @@ function Application() {
                     }
                   />
                   <Route
+                    path="/tool-grants"
+                    element={
+                      <ConfigurationRoute>
+                        <ToolAccess />
+                      </ConfigurationRoute>
+                    }
+                  />
+                  <Route
                     path="/ownership"
                     element={
                       <ConfigurationRoute>
@@ -218,7 +228,7 @@ function Application() {
                     path="/upstreams/:slug"
                     element={
                       <ConfigurationRoute>
-                        <UpstreamDetail key="detail" />
+                        <UpstreamDetail key="detail" showHistory={me.role === 'admin'} />
                       </ConfigurationRoute>
                     }
                   />
@@ -242,7 +252,7 @@ function Application() {
                     path="/virtual-servers/:slug/:view?"
                     element={
                       <ConfigurationRoute>
-                        <VirtualServerDetail />
+                        <VirtualServerDetail showHistory={me.role === 'admin'} />
                       </ConfigurationRoute>
                     }
                   />
@@ -261,6 +271,12 @@ function Application() {
                       <ConfigurationRoute>
                         <ManagementRoute page={VirtualServers} detailBase="/virtual-servers" />
                       </ConfigurationRoute>
+                    }
+                  />
+                  <Route
+                    path="/changes"
+                    element={
+                      me.role === 'admin' ? <History /> : <p>Administrator access required.</p>
                     }
                   />
                   <Route

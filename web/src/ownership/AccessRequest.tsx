@@ -13,16 +13,13 @@ import { btn, input, primary } from '../styles'
 import { ErrorBox, Modal } from '../ui'
 
 export default function AccessRequest({
-  servers,
-  grants,
   onClose,
   onSaved,
 }: {
-  servers: VirtualServer[]
-  grants: ToolGrant[]
   onClose: () => void
   onSaved: (title: string) => Promise<void>
 }) {
+  const [servers, setServers] = useState<VirtualServer[]>([])
   const [tools, setTools] = useState<ToolCatalogEntry[]>([])
   const [draft, setDraft] = useState({ server: '', tool: '', reason: '' }),
     [query, setQuery] = useState('')
@@ -30,6 +27,7 @@ export default function AccessRequest({
     { busy, run } = useOperation(),
     unsaved = useUnsaved(draft)
   const { load, loading, readError } = useSources(() => [
+    source('Virtual servers', api.listVirtualServers, setServers),
     source('Tool catalog', api.toolCatalog, setTools),
   ])
   useEffect(() => {
@@ -46,7 +44,22 @@ export default function AccessRequest({
   const selected = tools.find((tool) => JSON.stringify([tool.upstream, tool.name]) === draft.tool)
   const options = shown.slice(0, 100)
   if (selected && !options.includes(selected)) options.unshift(selected)
-  const existing = grants.find(
+  const [saved, setSaved] = useState<{ server: string; items: ToolGrant[]; error?: string }>()
+  useEffect(() => {
+    if (!draft.server) return
+    const c = new AbortController()
+    void api
+      .serverGrants(draft.server, c.signal)
+      .then((r) => {
+        if (!c.signal.aborted) setSaved({ server: draft.server, items: r.items })
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) setSaved({ server: draft.server, items: [], error: String(e) })
+      })
+    return () => c.abort()
+  }, [draft.server])
+  const current = saved?.server === draft.server ? saved : undefined
+  const existing = current?.items.find(
     (grant) =>
       grant.virtualServer === draft.server &&
       grant.upstream === selected?.upstream &&
@@ -76,7 +89,7 @@ export default function AccessRequest({
         })
       )
         return
-      if (!selected || loading || readError) return
+      if (!selected || !current || current.error || loading || readError) return
       try {
         await api.saveToolGrant({
           virtualServer: draft.server,
@@ -113,6 +126,8 @@ export default function AccessRequest({
             disabled={
               access.allowed[0] !== true ||
               loading ||
+              !current ||
+              !!current.error ||
               !!readError ||
               !servers.length ||
               existing?.status === 'approved' ||
@@ -167,6 +182,7 @@ export default function AccessRequest({
               placeholder="Tool, upstream or description"
             />
             {loading && <LoadingState compact label="Loading tool catalog…" />}
+            {current?.error && <ErrorBox>{current.error}</ErrorBox>}
             {readError && (
               <ErrorBox onRetry={load} busy={loading}>
                 {readError}
@@ -206,14 +222,14 @@ export default function AccessRequest({
               </p>
             </div>
           )}
-          {existing && (
+          {existing && selected?.ownerTeam && (
             <p role="status" className="supporting-copy text-ink-muted">
               Existing request: {existing.status}.{' '}
               {existing.status === 'approved'
                 ? 'This server already has an approved grant.'
                 : existing.status === 'pending'
                   ? 'Wait for the upstream owner to review it.'
-                  : 'You can submit a new request.'}
+                  : 'A new request requires upstream approval, even within the same team.'}
             </p>
           )}
           <FormField
@@ -230,7 +246,8 @@ export default function AccessRequest({
             />
           </FormField>
           <p className="supporting-copy text-ink-muted">
-            Unmanaged upstreams need no approval. Same-team requests are approved automatically.
+            Unmanaged upstreams need no approval. Only the first request within a team is approved
+            automatically.
           </p>
         </form>
       </FormScope>

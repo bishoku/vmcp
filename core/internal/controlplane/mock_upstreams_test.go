@@ -97,10 +97,15 @@ func TestMockUpstreamsLifecycleAndOutageIsolation(t *testing.T) {
 	if err := a.pool.QueryRow(context.Background(), `SELECT id::text FROM upstreams WHERE slug='one'`).Scan(&sourceID); err != nil {
 		t.Fatal(err)
 	}
-	configurationGrant(t, a, assignedID, []string{"upstreams.mock.sync", "upstreams.rest.execute", "upstreams.rest.preview"}, "upstream", sourceID, nil)
+	configurationGrant(t, a, assignedID, []string{"upstreams.mock.sync", "upstreams.rest.execute"}, "upstream", sourceID, nil)
 	assignedHeaders := map[string]string{"Authorization": "Bearer " + assignedToken, "If-Match": headers.Get("ETag")}
 	if code, _, body := a.do("POST", "/api/v1/upstreams/one/mock/sync", map[string]any{}, assignedHeaders); code != 200 {
 		t.Fatal("scoped mock sync rejected", code, body)
+	}
+	for slug, want := range map[string]int{"one": 200, "two": 403} {
+		if code, _, body := a.do("POST", "/api/v1/upstreams/"+slug+"/rest/preview", map[string]any{"operation": "sample", "arguments": map[string]any{}}, assignedHeaders); code != want {
+			t.Fatal("preview scope", slug, code, body)
+		}
 	}
 	if code, _, body := a.do("POST", "/api/v1/upstreams/one/rest/test", map[string]any{"operation": "sample", "arguments": map[string]any{}}, assignedHeaders); code != 200 {
 		t.Fatal("scoped execution rejected", code, body)

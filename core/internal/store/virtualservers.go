@@ -149,7 +149,7 @@ func (t *Tx) loadSelections(ctx context.Context, vs []*vsRow) error {
 		SELECT vt.virtual_server_id::text, u.slug, vt.tool_name, COALESCE(vt.alias, ''), COALESCE(vt.description, ''), COALESCE(ut.description,''),
 		       vt.description IS NOT NULL AND vt.description_basis IS DISTINCT FROM ut.description, ut.name IS NULL,
  CASE WHEN u.owner_team_id IS NULL THEN 'not_required'
- WHEN COALESCE(g.status,'') IN ('revoked','rejected') THEN g.status
+ WHEN COALESCE(g.status,'') IN ('revoked','rejected','pending') THEN g.status
  WHEN g.status='approved' THEN 'approved'
  WHEN u.owner_team_id=(SELECT owner_team_id FROM projects WHERE id=(SELECT project_id FROM virtual_servers WHERE id=vt.virtual_server_id)) THEN 'same_team'
  ELSE COALESCE(g.status,'required') END
@@ -369,6 +369,7 @@ ON CONFLICT (virtual_server_id,upstream_id,tool_name) DO UPDATE
 
 // putVirtualServer applies the validated change before ownership is finalized.
 func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServerInput, ifMatch *int64, createOnly bool, cur *vsRow) (Outcome, error) {
+	t.watch(ctx, "virtual-server", slug)
 	t.auditTarget("virtual-server", slug)
 	if in.Tools == nil {
 		in.Tools = []ToolSelection{}
@@ -471,6 +472,7 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 
 // PatchVirtualServer applies a JSON merge patch.
 func (t *Tx) PatchVirtualServer(ctx context.Context, slug string, p VirtualServerPatch, ifMatch *int64) (*VirtualServer, error) {
+	t.watch(ctx, "virtual-server", slug)
 	t.auditTarget("virtual-server", slug)
 	cur, err := t.getVS(ctx, slug, true)
 	if err != nil {
@@ -523,6 +525,7 @@ func (t *Tx) PatchVirtualServer(ctx context.Context, slug string, p VirtualServe
 
 // DeleteVirtualServer removes a virtual server and its selections.
 func (t *Tx) DeleteVirtualServer(ctx context.Context, slug string, ifMatch *int64) error {
+	t.watch(ctx, "virtual-server", slug)
 	t.auditTarget("virtual-server", slug)
 	cur, err := t.getVS(ctx, slug, true)
 	if err != nil {

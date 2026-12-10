@@ -42,7 +42,7 @@ func TestEnforcedMigrationPreservesAssignmentsAndUnclassifiedHistory(t *testing.
  INSERT INTO audit_events(method,status,virtual_server) VALUES('major-history','ok','')`); err != nil {
 		t.Fatal(err)
 	}
-	before, err := LoadAuthorization(ctx, pool)
+	before, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestEnforcedMigrationPreservesAssignmentsAndUnclassifiedHistory(t *testing.
 	if err = migrate40(); err != nil {
 		t.Fatal(err)
 	}
-	after, err := LoadAuthorization(ctx, pool)
+	after, err := legacyPolicy(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestEnforcedMigrationPreservesAssignmentsAndUnclassifiedHistory(t *testing.
 		t.Fatal("policy lost during selector removal", before, after)
 	}
 	who := authz.Principal{Kind: "oidc", Issuer: "https://trusted.example", ID: "reader"}
-	if !after.Decide(authz.Request{Principal: who, Permission: "upstreams.read", Resource: authz.Resource{Tenant: after.Tenant, Kind: "upstream"}}).Allowed {
+	if !currentPermissions(after).Decide(authz.Request{Principal: who, Permission: "upstreams.read", Resource: authz.Resource{Tenant: after.Tenant, Kind: "upstream"}}).Allowed {
 		t.Fatal("explicit grant lost")
 	}
 	var contexts, events int
@@ -82,7 +82,7 @@ func TestEnforcedMigrationPreservesAssignmentsAndUnclassifiedHistory(t *testing.
 	if err = migrate40(); err != nil {
 		t.Fatal(err)
 	}
-	repeated, err := LoadAuthorization(ctx, pool)
+	repeated, err := legacyPolicy(ctx, pool)
 	if err != nil || !reflect.DeepEqual(after.Assignments, repeated.Assignments) {
 		t.Fatal("upgrade replay changed assignments", err)
 	}

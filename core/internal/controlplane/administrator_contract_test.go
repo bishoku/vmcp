@@ -55,11 +55,34 @@ func TestPlatformOperatorIsNotAdministrator(t *testing.T) {
 		t.Fatal("operator rights survived revoke", code)
 	}
 	// Even an explicitly custom permission bundle cannot grant admin identity.
-	custom := assignmentRole(t, a, "platform-admin", "access.roles.manage", "access.assignments.manage", "access.mappings.manage")
+	custom := assignmentRole(t, a, "platform-admin", "teams.manage")
 	assignmentCall(t, a, 201, "POST", "/api/v1/role-assignments", assignmentInput(custom, id, map[string]any{"kind": "tenant"}), "")
+	team := map[string]any{"slug": "managed", "name": "Managed", "issuer": "https://first.example", "group": "first"}
+	for i := range 2 {
+		if i == 1 {
+			team["version"] = 1
+			team["issuer"] = "https://second.example"
+			team["group"] = "second"
+		}
+		if status, _, body := a.do("POST", "/api/v1/teams", team, headers); status != 200 {
+			t.Fatal("team write", i, status, body)
+		}
+	}
+	var issuer, group string
+	if err := a.pool.QueryRow(t.Context(), `SELECT issuer,group_value FROM teams WHERE slug='managed'`).Scan(&issuer, &group); err != nil || issuer != "https://second.example" || group != "second" {
+		t.Fatal(issuer, group, err)
+	}
+	for _, path := range []string{"/api/v1/identity-mappings", "/api/v1/access/evaluate", "/api/v1/role-assignments"} {
+		if status, _, _ := a.do("POST", path, map[string]any{}, headers); status != 403 {
+			t.Fatal(path, status)
+		}
+	}
+	if status, _, _ := a.do("GET", "/api/v1/access/changes", nil, headers); status != 403 {
+		t.Fatal("history", status)
+	}
 	code, _, _ = a.do("POST", "/api/v1/roles", map[string]any{"slug": "escalation", "name": "Escalation", "permissions": []string{}}, headers)
 	if code != 403 {
-		t.Fatal("custom access permission created administrator", code)
+		t.Fatal("team management granted administrator access", code)
 	}
 }
 

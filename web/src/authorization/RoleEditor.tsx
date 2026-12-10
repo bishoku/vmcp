@@ -135,9 +135,10 @@ export default function RoleEditor({
         {base && <p className="text-xs text-ink-muted">Version {base.version}</p>}
         {base && (
           <p className="supporting-copy">
-            This role is used by {data.assignments.filter((a) => a.roleId === base.id).length}{' '}
-            assignments. Permission changes affect every linked assignment on subsequent requests.
-            Other roles and grants remain independent.
+            This role is used by{' '}
+            {data.assignments.filter((a) => a.roleIds.includes(base.id)).length} assignments.
+            Permission changes affect every linked assignment on subsequent requests. Other roles
+            and grants remain independent.
           </p>
         )}
         <AccessSection

@@ -231,7 +231,7 @@ func TestAuthorizationSimulationPayloadPrivacyAndAccessStatus(t *testing.T) {
 	if status["authorizationRevision"] != float64(revision) || status["mode"] != nil || status["auditMode"] != nil || status["configurationEnforcementReady"] != nil || status["configurationEnforcement"] != nil || status["claimMappings"] != "simulation-only" || status["externalOAuthBearer"] != false {
 		t.Fatal(status)
 	}
-	if status["schemaVersion"].(float64) != 1 {
+	if status["schemaVersion"].(float64) != 6 {
 		t.Fatal(status)
 	}
 	// Audit mode and existing direct-token behavior survive simulation/status reads.
@@ -410,8 +410,8 @@ func TestAuthorizationStatusDiagnosticsAndLegacyNoBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
-		`INSERT INTO authorization_assignments(role_id,mapping_id,scope_kind) VALUES($1::uuid,$2::uuid,'tenant')`,
-		`INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id) VALUES($1::uuid,'control_token','missing-token','upstream',$2::uuid)`,
+		`INSERT INTO authorization_assignments(role_ids,mapping_id,scope_kind) VALUES(ARRAY[$1::uuid],$2::uuid,'tenant')`,
+		`INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) VALUES(ARRAY[$1::uuid],'control_token','missing-token','upstream',$2::uuid)`,
 	} {
 		arg := mapping
 		if strings.Contains(sql, "scope_id") {

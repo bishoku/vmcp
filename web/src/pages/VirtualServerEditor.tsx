@@ -765,7 +765,14 @@ export default function VirtualServerEditor({
                           className="self-start"
                           label="Enabled"
                           field="enabled"
-                          checked={draft.enabled}
+                          checked={
+                            (!draft.isNew || access.can('publication.update')) && draft.enabled
+                          }
+                          description={
+                            draft.isNew && !access.can('publication.update')
+                              ? 'This server will be created disabled. Publishing requires additional permission.'
+                              : undefined
+                          }
                           onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
                         />
                         <Switch
@@ -1001,7 +1008,7 @@ export default function VirtualServerEditor({
                                           {approvalLabel(approval)}. This tool is not available to
                                           agents.{' '}
                                           <Link
-                                            to={`/ownership?section=access&server=${encodeURIComponent(draft.slug)}`}
+                                            to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
                                             className="underline"
                                           >
                                             View requests and decisions

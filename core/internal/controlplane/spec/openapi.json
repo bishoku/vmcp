@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.0.2",
+    "version": "3.1.0",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -325,6 +325,84 @@
       "get": {
         "operationId": "listToolGrants",
         "summary": "List visible tool-grants",
+        "description": "Without pagination the legacy items list is returned. Pass limit or offset for totals and counts by status before the status filter. Pending summaries group visible requests by upstream.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "upstream",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "server",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "revoked"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "queue",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "review",
+                "outgoing"
+              ]
+            },
+            "description": "Pending requests the caller can approve or reject",
+            "or requests for readable virtual servers.": null
+          },
+          {
+            "in": "query",
+            "name": "summary",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending"
+              ]
+            },
+            "description": "Only the upstream filter applies to this summary."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Visible records",
@@ -333,6 +411,39 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "pending": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "decisions": {
+                      "type": "object",
+                      "description": "Permissions by upstream for the returned page. The current grant status also limits valid decisions.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "approved": {
+                            "type": "boolean"
+                          },
+                          "rejected": {
+                            "type": "boolean"
+                          },
+                          "revoked": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
                     "items": {
                       "type": "array",
                       "items": {
@@ -348,7 +459,8 @@
       },
       "post": {
         "operationId": "saveToolGrant",
-        "summary": "Create or update a tool grant; version required for existing records",
+        "summary": "Create or update a tool grant with the current version",
+        "description": "The first same-team request is automatically approved. A renewed request\nafter rejection or revocation remains pending until explicitly approved.\nWithdraw existing approvals with revoke. Rejection and revocation require a reason. Bulk writes follow the same rules.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -364,7 +476,7 @@
             "description": "Saved"
           },
           "403": {
-            "description": "Outside caller ownership scope"
+            "description": "Permission denied or invalid grant transition"
           },
           "412": {
             "description": "Stale version"
@@ -554,11 +666,11 @@
           "Audit"
         ],
         "operationId": "getUpstreamLocalAuditSettings",
-        "summary": "Get only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Get this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -583,8 +695,8 @@
           "Audit"
         ],
         "operationId": "saveUpstreamLocalAuditSettings",
-        "summary": "Save only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Save this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -597,7 +709,7 @@
         },
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -709,11 +821,11 @@
           "Audit"
         ],
         "operationId": "getVirtualServerLocalAuditSettings",
-        "summary": "Get only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Get this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -738,8 +850,8 @@
           "Audit"
         ],
         "operationId": "saveVirtualServerLocalAuditSettings",
-        "summary": "Save only this resource's local masking rules",
-        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nNever returns global settings or another resource's rules. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
+        "summary": "Save this resource's capture preferences and masking rules",
+        "description": "Requires audit.settings.read for GET or audit.redaction.local.update for PUT on the live\nresource. These resource checks always apply.\nOnly the relevant global direction limits are returned. PUT preserves all other settings\nand uses the shared settings revision; stale revisions return 409. Bodies are excluded from audit capture.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -752,7 +864,7 @@
         },
         "responses": {
           "200": {
-            "description": "Local rules and common policy revision; no-store.",
+            "description": "Local preferences, rules and common policy revision; no-store.",
             "content": {
               "application/json": {
                 "schema": {
@@ -895,7 +1007,7 @@
       "post": {
         "operationId": "createCompositeUpstream",
         "summary": "Save a disabled composite REST draft and pin its dependency contracts",
-        "description": "Requires upstream create, connection update and REST management rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide REST management rights. No tool is published.",
+        "description": "Requires upstream create and connection update rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide upstreams.connection.update. No tool is published.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1018,7 +1130,7 @@
       "put": {
         "operationId": "saveRESTQuota",
         "summary": "Set limits shared by all calls to this REST upstream",
-        "description": "Requires upstream read and REST management rights. Changes take effect on snapshot refresh.",
+        "description": "Requires upstreams.read and upstreams.connection.update. Changes take effect on snapshot refresh.",
         "parameters": [
           {
             "name": "If-Match",
@@ -4873,7 +4985,7 @@
         ],
         "operationId": "previewRESTOperation",
         "summary": "Preview a saved REST operation without sending it",
-        "description": "Validates arguments and returns the prepared URL/body with masked header values. No network access or impersonation. Editor or admin required.",
+        "description": "Validates arguments and returns the prepared URL/body with masked header values. No network access or impersonation. Requires upstreams.rest.execute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"
@@ -4932,8 +5044,8 @@
           "Upstreams"
         ],
         "operationId": "testRESTOperation",
-        "summary": "Execute a saved REST operation once (admin only)",
-        "description": "Real operation with possible side effects. Requires admin, enabled upstream and matching If-Match. Never impersonates an agent; identity-required operations must be tested through MCP. No retries. Errors are sanitized MCP tool results.",
+        "summary": "Execute a saved REST operation once",
+        "description": "Real operation with possible side effects. Requires upstreams.rest.execute, an enabled upstream and matching If-Match. Never impersonates an agent; identity-required operations must be tested through MCP. No retries. Errors are sanitized MCP tool results.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"
@@ -5246,7 +5358,7 @@
         ],
         "operationId": "previewRESTImport",
         "summary": "Analyze OpenAPI/Swagger operations without saving or contacting a service",
-        "description": "Editor/admin only. Upload document contents as a string. Returns selectable REST operation definitions and per-operation compatibility warnings/errors. Use existing upstream CRUD with the explicitly selected operations to save; existing REST validation, credentials, ETags and audit controls still apply. No credentials, headers, TLS settings or agent identity forwarding are imported. Unsupported media, methods, serialization, external or recursive references are not silently converted.",
+        "description": "Authenticated control plane users may parse documents without a separate permission. Upload document contents as a string. Returns selectable REST operation definitions and per-operation compatibility warnings/errors. Use existing upstream CRUD with the explicitly selected operations to save; existing REST validation, credentials, ETags and audit controls still apply. No credentials, headers, TLS settings or agent identity forwarding are imported. Unsupported media, methods, serialization, external or recursive references are not silently converted.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"
@@ -6332,6 +6444,167 @@
         }
       }
     },
+    "/api/v1/access/changes": {
+      "get": {
+        "operationId": "listManagementChanges",
+        "summary": "List permanent management changes (platform admin)",
+        "description": "Newest first. Use RFC3339 from (inclusive) and until (exclusive). Pass through from the first response on subsequent pages. Limit defaults to 50 and cannot exceed 50. Actor matches the returned actorKey, exact OIDC subject or token prefix.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "actor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slug",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operation",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "through",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Filtered total and page of summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "through": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ManagementChange"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filters"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Platform admin required"
+          }
+        }
+      }
+    },
+    "/api/v1/access/changes/{id}": {
+      "get": {
+        "operationId": "getManagementChange",
+        "summary": "Read a management change and its safe field differences (platform admin)",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Change with field differences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagementChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid identifier"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Platform admin required"
+          },
+          "404": {
+            "description": "Unknown change"
+          }
+        }
+      }
+    },
     "/api/v1/access/status": {
       "get": {
         "operationId": "getAuthorizationStatus",
@@ -6677,6 +6950,48 @@
       }
     },
     "schemas": {
+      "ManagementChange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actorKey": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "object"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "resourceName": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "auditOperationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "changes": {
+            "type": "object",
+            "description": "Detail only. Each field contains old and/or new values or a redacted flag."
+          }
+        }
+      },
       "PermissionSummary": {
         "type": "object",
         "required": [
@@ -7389,12 +7704,38 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "roleId",
           "scope"
+        ],
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "roleId"
+                ]
+              },
+              {
+                "required": [
+                  "roleIds"
+                ]
+              }
+            ]
+          }
         ],
         "description": "Use exactly one principal or mappingId. Enabled defaults to false. Payload permissions require nonempty explicit captureScopes. UUIDs are immutable database IDs, not slugs. Disabled drafts still validate resource references.",
         "properties": {
+          "roleIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "roleId": {
+            "deprecated": true,
+            "description": "Legacy single-role field. Use roleIds for multi-role assignments.",
             "type": "string",
             "format": "uuid"
           },
@@ -7507,7 +7848,7 @@
         "type": "object",
         "required": [
           "id",
-          "roleId",
+          "roleIds",
           "principal",
           "scope",
           "captureScopes",
@@ -7515,7 +7856,18 @@
           "version"
         ],
         "properties": {
+          "roleIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "roleId": {
+            "deprecated": true,
+            "description": "Legacy single-role field. Use roleIds for multi-role assignments.",
             "type": "string",
             "format": "uuid"
           },
@@ -7889,6 +8241,20 @@
           }
         }
       },
+      "LocalDirections": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "type": "boolean",
+            "default": false
+          },
+          "response": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
       "LocalAuditSettings": {
         "type": "object",
         "additionalProperties": false,
@@ -7897,6 +8263,37 @@
           "rules"
         ],
         "properties": {
+          "global": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LocalDirections"
+              }
+            ],
+            "readOnly": true
+          },
+          "toolNames": {
+            "type": "array",
+            "readOnly": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "capture": {
+            "description": "Local opt-ins limited by global settings. Omit to preserve existing preferences.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "server": {
+                "$ref": "#/components/schemas/LocalDirections"
+              },
+              "tools": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LocalDirections"
+                }
+              }
+            }
+          },
           "revision": {
             "type": "integer"
           },
@@ -8909,7 +9306,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "description": "On POST defaults to true only with activation permission at the destination. Otherwise omit or send false to create a disabled upstream. Full replacement defaults to true."
           },
           "headers": {
             "$ref": "#/components/schemas/Headers"
@@ -9771,7 +10168,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "description": "On POST defaults to true only with publication permission at the destination. Otherwise omit or send false to create a disabled virtual server. Full replacement defaults to true."
           },
           "authRequired": {
             "type": "boolean",

@@ -113,7 +113,7 @@ func (args *queryArgs) configurationPermissionSQL(p authz.Policy, who authz.Prin
 		}
 		granted := false
 		for _, r := range p.Roles {
-			if r.ID == a.RoleID && slices.Contains(r.Permissions, permission) {
+			if a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) {
 				granted = true
 				break
 			}
@@ -330,9 +330,9 @@ func (args *queryArgs) projectConfigurationPredicate(ctx context.Context) string
 	return args.ownerPredicate(ctx, "p.owner_team_id")
 }
 
-func (args *queryArgs) configurationGrantDecisionSQL(ctx context.Context) string {
+func (args *queryArgs) configurationGrantDecisionSQL(ctx context.Context, action string) string {
 	if c, ok := configurationFrom(ctx); ok {
-		return "(" + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.approve", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.reject", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.revoke", "upstream", "u") + ")"
+		return args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants."+action, "upstream", "u")
 	}
 	return args.ownerPredicate(ctx, "u.owner_team_id")
 }

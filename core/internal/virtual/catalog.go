@@ -274,6 +274,8 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 		ev.RequestID = id
 	}
 	ev.Scope = "virtual"
+	ev.LimitProvider(audit.Capture{})
+	ev.LimitVirtual(snap.Audit.Local[vs.AuditDomain.ResourceID].Server)
 	ev.Boundary = "virtual"
 	ev.RawPayload = msg.Params
 	if _, ok := h.Audit.(*audit.Runtime); ok {

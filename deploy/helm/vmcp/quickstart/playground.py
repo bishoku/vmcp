@@ -223,7 +223,7 @@ def seed_authorization(api, a, ledger, save_ledger):
             receipt = 'console/assignment/' + group + '/' + name
             if receipt in ledger: continue
             existing = next((v for v in assignments if v.get('mappingId') == mapping['id'] and
-                             v['roleId'] == roles[name]['id'] and v['scope'] == scope), None)
+                             roles[name]['id'] in v.get('roleIds', [v.get('roleId')]) and v['scope'] == scope), None)
             if existing is None:
                 existing = api.request('POST', '/api/v1/role-assignments', dict(
                     roleId=roles[name]['id'], mappingId=mapping['id'], scope=scope,

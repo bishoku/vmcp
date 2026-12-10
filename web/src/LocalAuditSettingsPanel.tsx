@@ -1,3 +1,4 @@
+import { Switch } from './SelectionControls'
 import RegexEditor from './RegexEditor'
 import ConfigurationGroup from './connections/ConfigurationGroup'
 import { useConfirm } from './confirmation'
@@ -40,8 +41,8 @@ export default function LocalAuditSettingsPanel({
   )
   return grouped ? (
     <ConfigurationGroup
-      title="Audit payload masking"
-      description="Local masking rules add to mandatory and global protection"
+      title="Audit payload capture and masking"
+      description="Choose which tool payloads to retain and how to mask sensitive fields."
     >
       {editor}
     </ConfigurationGroup>
@@ -73,6 +74,7 @@ function LocalEditor({
       .localAuditSettings(path, controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) {
+          setNames(undefined)
           resetDraft(value)
           setError('')
           setPreviews(null)
@@ -85,15 +87,39 @@ function LocalEditor({
     // A new source or explicit reload discards the old draft and samples.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, generation])
+  const [names, setNames] = useState<string[]>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const refresh = (event: Event) => {
+      if (
+        !path.endsWith(
+          '/' + encodeURIComponent((event as CustomEvent<string>).detail) + '/audit-settings',
+        )
+      )
+        return
+      void api
+        .localAuditSettings(path, controller.signal)
+        .then((v) => setNames(v.toolNames ?? []))
+        .catch((e) => {
+          if (!controller.signal.aborted) setError(String(e))
+        })
+    }
+    window.addEventListener('vmcp:tools-refreshed', refresh)
+    return () => {
+      controller.abort()
+      window.removeEventListener('vmcp:tools-refreshed', refresh)
+    }
+  }, [path])
   const save = async () => {
     if (!draft || !writable) throw new Error('Audit masking is unavailable.')
     setError('')
     try {
       const result = await api.saveLocalAuditSettings(path, draft)
+      setNames(undefined)
       resetDraft(result)
       setPreviews(null)
       setNotice(
-        'Local audit rules saved. New operations use the updated policy after configuration refresh.',
+        'Local audit settings saved. New operations use the updated policy after configuration refresh.',
       )
     } catch (error) {
       setError(String(error))
@@ -101,7 +127,7 @@ function LocalEditor({
     }
   }
   const session = useUpstreamSection('audit', {
-    label: 'Audit payload masking',
+    label: 'Audit payload capture and masking',
     isDirty,
     writable,
     dirty,
@@ -127,8 +153,8 @@ function LocalEditor({
   }
   return (
     <ServerPanel
-      title="Audit payload masking"
-      description="Local rules add to global protection. Capture and global rules are managed separately."
+      title="Audit payload capture and masking"
+      description="Capture requires global permission and local selection. Audit metadata is unaffected."
       icon={ShieldCheck}
     >
       <div className="space-y-5 panel-body">
@@ -160,6 +186,19 @@ function LocalEditor({
           <p role="status">Loading local audit settings…</p>
         ) : (
           <>
+            {draft.capture && (
+              <CaptureChoices
+                upstream={path.includes('/upstreams/')}
+                names={names ?? draft.toolNames ?? []}
+                value={draft.capture}
+                global={draft.global}
+                disabled={!editable || busy}
+                change={(capture) => {
+                  setDraft({ ...draft, capture })
+                  setNotice('')
+                }}
+              />
+            )}
             <p className="text-xs text-ink-muted">
               Local rules apply to both request and response payloads. Global rules and mandatory
               secret filters always apply.
@@ -313,7 +352,7 @@ function LocalEditor({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-ink-muted">
                 Policy revision {draft.revision}
-                {dirty ? ' · Unsaved masking changes' : ''}
+                {dirty ? ' · Unsaved audit changes' : ''}
               </span>
               {!session && (
                 <button
@@ -337,5 +376,103 @@ function LocalEditor({
         )}
       </div>
     </ServerPanel>
+  )
+}
+
+type Preferences = NonNullable<LocalAuditSettings['capture']>
+function CaptureChoices({
+  upstream,
+  names,
+  value,
+  global,
+  disabled,
+  change,
+}: {
+  upstream: boolean
+  names: string[]
+  value: Preferences
+  global: LocalAuditSettings['global']
+  disabled: boolean
+  change: (v: Preferences) => void
+}) {
+  const [query, search] = useState('')
+  const available = new Set(names)
+  const filtered = upstream
+    ? [...new Set([...names, ...Object.keys(value.tools ?? {})])].filter((n) =>
+        n.toLowerCase().includes(query.trim().toLowerCase()),
+      )
+    : ['All tools on this virtual server']
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">Payload capture</h3>
+      <p className="text-xs text-ink-muted">
+        {upstream
+          ? 'Choose what to store for each upstream call across all virtual servers. Discovery refreshes keep preferences by tool name.'
+          : 'These choices cover client calls. Upstream tools have independent settings.'}
+      </p>
+      {global && (!global.request || !global.response) && (
+        <p className="text-xs text-ink-muted">
+          Off in global settings ·{' '}
+          {[!global.request && 'Request', !global.response && 'Response']
+            .filter(Boolean)
+            .join(', ')}
+          . Selections for these directions stay inactive until allowed globally.
+        </p>
+      )}
+      {upstream && (names.length > 0 || Object.keys(value.tools ?? {}).length > 0) && (
+        <input
+          className={input}
+          type="search"
+          aria-label="Find tool"
+          placeholder="Find tool"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+      )}
+      <div className="max-h-80 overflow-auto rounded-xl border border-line divide-y divide-line">
+        {!filtered.length && (
+          <p className="p-3 text-sm text-ink-muted">
+            {query
+              ? 'No matching tools.'
+              : 'No direct upstream calls to configure. For MCP, refresh tool discovery. For composite calls, select the underlying REST operations on their upstreams.'}
+          </p>
+        )}
+        {filtered.map((n) => {
+          const absent = upstream && !available.has(n)
+          const flags = upstream ? value.tools?.[n] : value.server
+          return (
+            <div key={n} className="flex flex-wrap items-center gap-4 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-auto break-all">
+                {n}
+                {absent && ' (unavailable)'}
+              </span>
+              <div className="flex gap-4">
+                {(['request', 'response'] as const).map((d) => (
+                  <Switch
+                    key={d}
+                    variant="plain"
+                    label={d === 'request' ? 'Request' : 'Response'}
+                    aria-label={n + ' ' + d}
+                    checked={!!flags?.[d]}
+                    disabled={disabled || (absent && !flags?.[d])}
+                    onChange={(e) => {
+                      const next = {
+                        request: !!flags?.request,
+                        response: !!flags?.response,
+                        [d]: e.target.checked,
+                      }
+                      if (!upstream) return change({ ...value, server: next })
+                      const tools = { ...value.tools, [n]: next }
+                      if (!next.request && !next.response) delete tools[n]
+                      change({ ...value, tools })
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }

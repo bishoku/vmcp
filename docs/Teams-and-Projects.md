@@ -3,8 +3,9 @@
 [Ownership](#ownership) · [Example](#example) · [Approvals](#tool-approvals) · [GitOps](#api-and-gitops) · [Bulk access](#bulk-tool-access-workflow)
 
 Teams represent externally managed IdP groups. vMCP has no local user/password or
-membership editor. Platform admins create teams with an exact OIDC issuer and
-exact group claim value, then assign projects and upstreams to one team each.
+membership editor. Platform admins and holders of tenant `teams.manage` can create teams
+and update their exact OIDC issuer and group claim value. Review this grant
+carefully because it can affect membership and sign-in.
 Use stable group IDs when available; email group names are accepted when that is
 what the trusted provider emits. User email is not evidence of group membership.
 The existing `VMCP_OIDC_GROUPS_CLAIM` setting selects the claim (including dotted
@@ -16,7 +17,7 @@ paths). Missing claims never create teams or grant default editor access.
 - A project has one owner team, or Default/unmanaged ownership.
 - A virtual server has one `project` (default `default`) and inherits its owner.
 - A project can contain multiple virtual servers. Upstreams are independent of projects.
-- Only platform admins manage team mappings, projects, and ownership transfers.
+- Platform admins manage independent claim mappings and role assignments. Project management and ownership transfers have their own permission checks.
 - Explicit team-scoped role assignments authorize management of connections, virtual servers and credentials. Group membership alone is not an authorization grant.
   A credential spanning another team's virtual server cannot be managed by them.
 - Viewer/editor labels do not grant unmanaged-resource access. Assign tenant or unmanaged permissions explicitly. Platform admins have explicit full management authority.
@@ -61,7 +62,9 @@ tool, not a human approval on each invocation. It does not enforce backend row-l
 access to customer data.
 
 Unmanaged upstreams do not require grants. Same-team tools are implicitly allowed
-unless explicitly rejected/revoked; a same-team request creates an approved record.
+when no grant exists. The first same-team request is automatically approved.
+After rejection or revocation, a renewed request stays pending across retries.
+Only an explicit approval restores publication. Use revoke to withdraw an approval.
 A managed upstream still requires approval when consumed from Default. A decision
 for one virtual server grants nothing to other servers, even in the same project.
 
@@ -117,13 +120,31 @@ and repeat for the remaining tools. Rejected/revoked tools are never silently in
 explicitly select them to request again. Review the server/upstream groups and
 supply a shared reason before submitting. Existing approvals remain unchanged.
 
-In **Teams & projects → Tool access**, **Needs my review** shows authorized
-pending requests. **My servers’ requests** shows outgoing requests for servers
-you can manage; **All visible requests** includes previous decisions. Select
-individual rows or a whole server/upstream group to approve, reject, or revoke.
-The review shows the consumer project/team and upstream owner. Rejection and
-revocation require a reason. Server-editor links open this section scoped to the
-selected virtual server.
+Open **Access → Tool access** for all visible requests. The old ownership link
+redirects here. **Needs my review** shows pending requests you can approve or
+reject. **My servers’ requests** uses your virtual server read scope. Search by
+tool, upstream, virtual server, team, project or reason. Results use 50 rows per
+page. Selection applies to the current page and each action shows its eligible count.
+
+For one provider, open **Upstreams → Tool access** on its detail page or follow
+the pending count on its card. The upstream list can filter for pending requests.
+Counts include only visible requests. Approvers without upstream read permission
+can work in the central queue without loading configuration inventories.
+
+On a virtual server, **Capabilities** shows approval status and request actions
+for saved tools when authorized. The editor also retains its request workflow.
+Review shows the saved reason and last actor. A later decision replaces these
+fields. Administrators can consult Management History for earlier changes.
+
+Rejection requires a pending request and revocation withdraws an approval.
+Both require a nonblank reason for single and bulk writes. Direct provider
+approval remains available. The server checks permission and version on every write.
+
+`GET /api/v1/tool-grants` accepts `upstream`, `server`, `q`, `status` and
+`queue=review|outgoing`. Pass `limit` or `offset` for a page with a filtered
+total, counts before the status filter and decision permissions by upstream.
+Omitting both preserves the original list response. Use `summary=pending` for
+counts grouped by visible upstream.
 
 `POST /api/v1/tool-grants/bulk` accepts an `items` array of 1–200 grant objects.
 Each item uses its current `version` (0 for a new request), passes the existing

@@ -102,13 +102,7 @@ func (t *Tx) checkComposite(ctx context.Context, c configurationPolicy) error {
 	default:
 		return apierror.Forbidden("unknown composite operation")
 	}
-	if err := c.require("upstreams.connection.update", r); err != nil {
-		return err
-	}
-	if op.Verb == "read" {
-		return nil
-	}
-	return c.require("upstreams.rest.manage", r)
+	return c.require("upstreams.connection.update", r)
 }
 
 // Resolve the provider independently of the editing rights on the parent.
@@ -211,6 +205,7 @@ func (t *Tx) Composite(ctx context.Context, slug string) (CompositeDraft, error)
 // SaveComposite runs inside Store.Do. The upstream write advances the same
 // configuration revision as all other sources. A failed pin rolls it back.
 func (t *Tx) SaveComposite(ctx context.Context, d CompositeDefinition, match *int64) (CompositeDraft, error) {
+	t.watch(ctx, "upstream", d.Slug)
 	var zero CompositeDraft
 	if !ValidSlug(d.Slug) || strings.TrimSpace(d.Name) == "" || len(d.Name) > 120 || len(d.Description) > 1000 || !audit.ValidID(d.PluginID) || len(d.Tools) == 0 {
 		return zero, invalidPlugin("provide a valid slug, name (1-120 characters), description (up to 1000), pluginId and at least one tool")
@@ -338,7 +333,7 @@ func (t *Tx) pinComposite(ctx context.Context, d CompositeDefinition, owner stri
 			return nil, invalidPlugin("a team composite can only bind REST targets owned by that team")
 		}
 		if owner == "" && r.OwnerTeam != "" {
-			if err := c.require("upstreams.rest.manage", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
+			if err := c.require("upstreams.connection.update", authz.Resource{Tenant: c.Policy.Tenant, Kind: "tenant"}); err != nil {
 				return nil, err
 			}
 		}

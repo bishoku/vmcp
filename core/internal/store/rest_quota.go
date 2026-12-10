@@ -43,6 +43,7 @@ func (t *Tx) SaveRESTQuota(ctx context.Context, slug, id string, revision int64,
 	if current.UpstreamID != id || current.Revision != revision {
 		return zero, apierror.PreconditionFailed()
 	}
+	t.watch(ctx, "upstream", slug)
 	t.auditTarget("upstream", slug)
 	if current.Quota == limits {
 		return current, nil

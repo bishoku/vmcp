@@ -79,7 +79,8 @@ const sections = {
   capture: {
     title: 'Payload capture',
     icon: ListChecks,
-    description: 'Choose which bodies to retain. Turn both directions off to keep metadata only.',
+    description:
+      'Virtual servers and upstream tools also require local opt-in for each direction. Turning a direction off here stops capture and preserves local preferences.',
   },
   masking: {
     title: 'Masking rules',

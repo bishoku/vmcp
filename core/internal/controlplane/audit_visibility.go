@@ -26,7 +26,7 @@ func hasAuditPermission(policy authz.Policy, who authz.Principal, permission str
 			continue
 		}
 		for _, role := range policy.Roles {
-			if role.ID == a.RoleID && slices.Contains(role.Permissions, permission) {
+			if a.HasRole(role.ID) && slices.Contains(role.Permissions, permission) {
 				return true
 			}
 		}

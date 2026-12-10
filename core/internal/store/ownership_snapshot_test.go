@@ -17,7 +17,7 @@ func TestSnapshotOwnershipBoundaries(t *testing.T) {
 		up, grant string
 		want      bool
 	}{
-		{"shared-id", "", true}, {"local-id", "", true}, {"local-id", "revoked", false}, {"local-id", "rejected", false},
+		{"shared-id", "", true}, {"local-id", "", true}, {"local-id", "pending", false}, {"local-id", "approved", true}, {"local-id", "revoked", false}, {"local-id", "rejected", false},
 		{"other-id", "", false}, {"other-id", "pending", false}, {"other-id", "approved", true},
 	} {
 		if o.allowTool("chat", tc.up, tc.grant) != tc.want {

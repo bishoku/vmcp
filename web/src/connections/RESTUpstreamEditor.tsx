@@ -890,12 +890,8 @@ function RESTTest({
     [error, setError] = useState('')
   const { busy, run } = useOperation(),
     confirm = useConfirm()
-  const access = useConfigurationPermissions('upstreams', upstream.slug, [
-    'rest.preview',
-    'rest.execute',
-  ])
-  const admin = access.can('rest.execute'),
-    edit = access.can('rest.preview')
+  const access = useConfigurationPermissions('upstreams', upstream.slug, ['rest.execute'])
+  const canExecute = access.can('rest.execute')
   const clearResult = () => {
     setError('')
     setAgentResult(undefined)
@@ -1008,7 +1004,7 @@ function RESTTest({
         <div className="flex flex-wrap gap-2">
           <button
             className={btn}
-            disabled={!edit || busy || !operation}
+            disabled={!canExecute || busy || !operation}
             onClick={() => void perform('preview')}
           >
             Preview request
@@ -1016,7 +1012,11 @@ function RESTTest({
           <button
             className={btn}
             disabled={
-              !admin || busy || !operation || !upstream.enabled || upstream.rest?.requireIdentity
+              !canExecute ||
+              busy ||
+              !operation ||
+              !upstream.enabled ||
+              upstream.rest?.requireIdentity
             }
             onClick={() => void perform('test')}
           >
@@ -1024,8 +1024,8 @@ function RESTTest({
           </button>
         </div>
         <p className="text-xs text-ink-muted">
-          Execution requires admin access and an enabled upstream. Identity-required operations must
-          be tested through an authenticated MCP client.
+          Preview and test require REST execution permission. Tests also require an enabled
+          upstream. Identity-required operations must be tested through an authenticated MCP client.
         </p>
         {sample && (
           <>

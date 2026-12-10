@@ -791,7 +791,7 @@ async function request<T>(
   const identityRevision = configurationIdentityRevision
   const protectedConfiguration =
     !(method === 'POST' && path === '/local-tool-preview') &&
-    !/^\/(me|configuration-access|regex-preview|rest-schema-checks|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
+    !/^\/(me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
     )
   const family = collection(path)
@@ -857,6 +857,12 @@ async function request<T>(
     (res.status === 403 || (res.ok && method !== 'GET' && method !== 'HEAD'))
   )
     session = newSession()
+  if (
+    res.ok &&
+    method !== 'GET' &&
+    /^\/(upstreams|virtual-servers|composite-upstreams)(\/|$)/.test(path)
+  )
+    window.dispatchEvent(new Event('vmcp:server-saved'))
   if (res.status === 204) return undefined as T
   if (res.ok && responseType === 'blob') return (await res.blob()) as T
   const data = await res.json().catch(() => ({}))
@@ -996,7 +1002,11 @@ export interface OmniHit {
   project: string
   score: number
 }
+export type Directions = { request: boolean; response: boolean }
 export interface LocalAuditSettings {
+  capture?: { server: Directions; tools?: Record<string, Directions> }
+  global?: Directions
+  toolNames?: string[]
   revision: number
   rules: AuditRule[]
 }
@@ -1056,6 +1066,8 @@ export interface RegexPreview {
   count: number
 }
 export const api = {
+  history: <T>(path: string, signal: AbortSignal) =>
+    request<T>('GET', '/access/changes' + path, undefined, undefined, signal),
   previewLocalTool: (tool: LocalTool, args?: Record<string, unknown>) =>
     request<{ text: string }>('POST', '/local-tool-preview', { tool, arguments: args }),
   previewRegex: (
@@ -1090,11 +1102,21 @@ export const api = {
   localAuditSettings: (path: string, signal?: AbortSignal) =>
     request<LocalAuditSettings>('GET', path, undefined, undefined, signal),
   saveLocalAuditSettings: (path: string, body: LocalAuditSettings) =>
-    request<LocalAuditSettings>('PUT', path, body),
+    request<LocalAuditSettings>('PUT', path, {
+      revision: body.revision,
+      rules: body.rules,
+      capture: body.capture,
+    }),
   previewLocalAudit: (
     path: string,
     body: LocalAuditSettings & { direction: string; payload: unknown },
-  ) => request<AuditPreview>('POST', path + '/preview', body),
+  ) =>
+    request<AuditPreview>('POST', path + '/preview', {
+      revision: body.revision,
+      rules: body.rules,
+      direction: body.direction,
+      payload: body.payload,
+    }),
   inspectPermissions: async (checks: ConfigurationCheck[], signal?: AbortSignal) => {
     const revision = configurationIdentityRevision
     const exact = async (items: ConfigurationCheck[]) => {
@@ -1140,6 +1162,30 @@ export const api = {
   saveProject: (project: Project) => request('POST', '/projects', project),
   toolGrants: (signal?: AbortSignal) =>
     request<{ items: ToolGrant[] }>('GET', '/tool-grants', undefined, undefined, signal),
+  serverGrants: (server: string, signal?: AbortSignal) =>
+    request<{ items: ToolGrant[] }>(
+      'GET',
+      '/tool-grants?server=' + encodeURIComponent(server),
+      undefined,
+      undefined,
+      signal,
+    ),
+  grantPage: (params: URLSearchParams, signal: AbortSignal) =>
+    request<{
+      items: ToolGrant[]
+      counts?: Record<string, number>
+      decisions: Record<string, Partial<Record<ToolGrant['status'], boolean>>>
+      total: number
+    }>('GET', '/tool-grants?' + params, undefined, undefined, signal),
+  pendingGrants: (upstream: string, signal: AbortSignal) =>
+    request<{ pending: Record<string, number> }>(
+      'GET',
+      '/tool-grants?summary=pending' +
+        (upstream ? '&upstream=' + encodeURIComponent(upstream) : ''),
+      undefined,
+      undefined,
+      signal,
+    ),
   bulkToolGrants: (items: ToolGrant[]) =>
     request<BulkToolGrantResult>('POST', '/tool-grants/bulk', { items }),
   saveToolGrant: (grant: ToolGrant) => request('POST', '/tool-grants', grant),
@@ -1244,7 +1290,12 @@ export const api = {
   listTools: async (slug: string, signal?: AbortSignal) =>
     listAll<Tool>(`/upstreams/${encodeURIComponent(slug)}/tools`, signal),
   refreshTools: (slug: string) =>
-    request<RefreshResult>('POST', `/upstreams/${encodeURIComponent(slug)}/refresh-tools`),
+    request<RefreshResult>('POST', `/upstreams/${encodeURIComponent(slug)}/refresh-tools`).then(
+      (result) => {
+        window.dispatchEvent(new CustomEvent('vmcp:tools-refreshed', { detail: slug }))
+        return result
+      },
+    ),
   testConnection: (input: {
     url: string
     transport: string

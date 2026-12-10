@@ -59,9 +59,20 @@ async function routes(
               check.method === 'POST' &&
               check.body?.ownerTeam === 'payments' &&
               Object.keys(check.body).every((key) =>
-                ['ownerTeam', 'slug', 'name', 'url', 'fallbackUrls', 'transport', 'kind'].includes(
-                  key,
-                ),
+                [
+                  'ownerTeam',
+                  'slug',
+                  'name',
+                  'url',
+                  'fallbackUrls',
+                  'transport',
+                  'kind',
+                  'headers',
+                  'auth',
+                  'tls',
+                  'requestHeaderMappings',
+                  'callerContext',
+                ].includes(key),
               )
             )
           }
@@ -266,6 +277,9 @@ test('scoped create selects an allowed owner and omits forbidden default fields'
   const f = await routes(page, 'create')
   await page.goto('/upstreams/new')
   await page.getByRole('combobox', { name: 'Owner team', exact: true }).selectOption('payments')
+  const enabled = page.getByRole('switch', { name: 'Enabled', exact: true })
+  await expect(enabled).toBeDisabled()
+  await expect(enabled).not.toBeChecked()
   await page.getByLabel('Name', { exact: true }).fill('Payments')
   await page.getByLabel('Slug', { exact: true }).fill('payments')
   await page.getByLabel('URL', { exact: true }).fill('https://payments.example/mcp')
@@ -276,6 +290,11 @@ test('scoped create selects an allowed owner and omits forbidden default fields'
     slug: 'payments',
     name: 'Payments',
     url: 'https://payments.example/mcp',
+    headers: {},
+    auth: { type: 'none' },
+    tls: { caPem: '', serverName: '', clientCertPem: '' },
+    requestHeaderMappings: [],
+    callerContext: { enabled: false, metaKey: 'com.bank/caller-context', fields: [] },
     fallbackUrls: [],
     transport: 'streamable_http',
     kind: 'mcp',
@@ -340,6 +359,14 @@ test('an admin label cannot bypass unavailable capability decisions', async ({ p
   expect(f.dataCalls).toEqual([])
 })
 
+test('virtual server creation without publication starts disabled', async ({ page }) => {
+  await routes(page, 'vseditor')
+  await page.goto('/virtual-servers/new')
+  const enabled = page.getByRole('switch', { name: 'Enabled', exact: true })
+  await expect(enabled).toBeDisabled()
+  await expect(enabled).not.toBeChecked()
+  await expect(page.getByText(/This server will be created disabled/)).toBeVisible()
+})
 test('virtual server template edits without downloading upstream configuration', async ({
   page,
 }) => {

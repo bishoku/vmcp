@@ -111,8 +111,8 @@ def run_profile(api, sql, check, report, bootstrap, issuer):
     for count in (10, 1000):
         # Unrelated subjects stress full-policy loading without increasing this caller's rights.
         sql("DELETE FROM authorization_assignments WHERE principal_id LIKE 'profile-noise-%'; "
-            "INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind,scope_id) "
-            f"SELECT '{role['id']}'::uuid,'oidc','{issuer}','profile-noise-'||i,'team','{team}'::uuid FROM generate_series(1,{count}) i")
+            "INSERT INTO authorization_assignments(role_ids,principal_kind,issuer,principal_id,scope_kind,scope_id) "
+            f"SELECT ARRAY['{role['id']}'::uuid],'oidc','{issuer}','profile-noise-'||i,'team','{team}'::uuid FROM generate_series(1,{count}) i")
         stage = {'unrelatedAssignments': count, 'totalAssignments': int(sql('SELECT count(*) FROM authorization_assignments').strip()), 'paths': {}}
         report['httpProfile']['stages'].append(stage)
         for name, call in paths.items():

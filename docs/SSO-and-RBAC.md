@@ -101,6 +101,56 @@ Global administrators can open **Access → Access management** (`/access`) to m
 OIDC claim mappings. Builtin roles are readonly and can be copied into an independent explicit permission list. Updates
 and deletes use the loaded version; conflicts require an explicit refresh rather than overwriting another administrator.
 
+Use **Add role** to combine builtin and custom roles in a new or existing assignment.
+Every selected role must have at least one permission applicable to the shared scope.
+A single save updates the assignment version and records the change. Removing a
+role leaves other grants intact. A custom role referenced by any assignment,
+including a disabled assignment, cannot be deleted.
+
+Send `roleIds` as a nonempty array of distinct UUIDs. Legacy `roleId` works for
+single-role assignments only. The payload capture allowlist is shared. If any
+role grants payload reads, select at least one capture scope. Use independent
+assignments for different allowlists. Permission, resource and capture scope
+must match within one assignment.
+
+### Manager roles
+
+| Role | Typical assignment | Responsibilities |
+|---|---|---|
+| Upstream Manager | Team | Create, configure, activate, test and delete upstreams, refresh discovery, manage invocation security and decide tool requests |
+| Virtual Server Manager | Project or team | Create, configure and delete servers, request tool access, manage publication, policies and client features |
+
+Individual resource assignments cover existing resources only. Both roles
+include shared local audit settings and redaction permissions. A team assignment
+therefore covers local settings on both resource types. Neither role grants
+audit record reads. Add custom permissions separately for REST execution
+(including preview) or mock operations. OpenAPI document parsing is available
+to authenticated control plane users without `rest.import`.
+
+Upstream Manager includes `connections.test_draft`. This permits testing a
+user-supplied destination from the control plane, including before the first
+upstream is saved. A resource scope limits who can use the feature, without
+restricting destination URLs. Existing tenant-only `connections.test_unsaved`
+also permits draft tests. Saved tests use `upstreams.test`.
+
+Assignments to identities and claim mappings use the same scope rules. Review the applicable permissions
+before saving. For example, an upstream assignment can grant read access even when
+the same role also contains create, which only applies at a broader scope.
+
+| Permission | Supported scopes |
+|---|---|
+| `teams.manage` | Tenant |
+| `projects.read`, `projects.manage` | Tenant, team, project |
+| `upstreams.create` | Tenant, team, unmanaged |
+| `virtual_servers.create` | Tenant, team, project, unmanaged |
+| `tool_grants.request` | Tenant, team, project, virtual server, unmanaged |
+| `tool_grants.approve`, `tool_grants.reject`, `tool_grants.revoke` | Tenant, team, upstream, unmanaged |
+
+Requests follow the consuming virtual server. Decisions follow the providing upstream.
+Tenant `teams.manage` allows team creation and updates to the team name, issuer and group.
+Issuer and group affect membership and can affect sign-in. Independent claim mappings and
+role assignments remain under platform administrator control.
+
 For a request-only audit reviewer, select `audit.events.read` and `audit.payloads.request.read` in a custom role, then
 assign the principal/mapping, resource scope and required capture scopes explicitly. `audit.payloads.response.read` is a
 separate permission. Resource ownership periods preserve historical access across transfers; selecting another period
@@ -111,8 +161,7 @@ policy-only result and never downloads audit messages, creates a session or appl
 stored in browser storage or URLs. The **Migration status** section reports operational warnings and counts at `/api/v1/access/status`; it cannot alter
 permissions or backfill historical ownership.
 
-Only the global admin role opens Access Management. Assigning a custom role containing `access.*` does not
-delegate that administration. Both configuration and audit permissions always apply.
+Only the global admin role opens Access Management. Both configuration and audit permissions always apply.
 
 The console discovers support through `permissionDiscovery` on `GET /api/v1/me`.
 It shares one in-memory `GET /api/v1/me/permissions` summary across navigation and
@@ -139,6 +188,10 @@ does not apply to actual operations, role management or policy simulation.
 
 Existing upstream/virtual-server and credential edits send only changed fields. Creating a resource omits optional
 fields the user cannot set and relies on server defaults; virtual-server creation uses POST rather than replacement.
+On POST, users without activation or publication permission at the destination can
+create a disabled upstream or virtual server. Omitting enabled creates a disabled
+resource for these users. Explicit true is denied. Authorized creators keep the
+enabled default. Full replacements still require all protected field permissions.
 Destination selection needs visibility of the relevant teams/projects/virtual servers as well as the applicable create
 or access permission. Changing ownership or widening a credential still checks every original and proposed domain.
 Export/apply, audit settings, token actions, tool-grant decisions and REST/mock actions retain their separate checks.
@@ -150,10 +203,25 @@ expires. An already sent operation is never replayed automatically. Review real 
 recovery access before publishing or updating the deployment.
 
 For resource-local audit rule management, resource pages use their own audit-settings endpoint.
-audit.settings.read controls reading local rules; audit.redaction.local.update controls saving;
+audit.settings.read allows reading local rules, tool names and capture preferences.
+audit.redaction.local.update allows saving rules and selecting capture within global limits.
 audit.redaction.preview plus settings.read controls synthetic preview. Global settings remain tenant scoped.
 
 There is no activation switch for authorization. Historical audit provenance remains separately protected.
+
+### Upstream connection permissions
+
+Upstream Maintainer can edit basic information, test saved connections and
+refresh or read the catalog. To change the destination, credentials, TLS,
+forwarded identity, local tools or REST operation definitions, grant
+`upstreams.connection.update` alongside the applicable create or update permission.
+Treat this as privileged access. Changing a target can redirect traffic carrying
+stored credentials. The same permission governs REST quotas and composite
+configuration. Existing read and dependency scope checks still apply.
+
+REST preview and live testing both use `upstreams.rest.execute`. Connection
+management alone grants neither. Activation, invocation security, discovery
+and mock synchronization retain independent checks.
 
 ### Builtin workflow dependencies
 
@@ -189,9 +257,7 @@ The builtin **Platform Operator** (`platform-operator`) is a broad permission
 bundle, not an administrator identity. It includes sensitive configuration and
 audit payload permissions subject to its assignment scope and explicit capture
 allowlist. Assign it deliberately. It cannot manage Access Management or issue or
-rotate administrator credentials. Custom roles containing `access.*` also cannot
-establish administrator identity; `access.mappings.manage` can independently be
-required for authorized team issuer/group configuration changes.
+rotate administrator credentials. Its tenant team management permission includes issuer and group changes.
 
 Use the builtin slug `platform-operator` in automation. Custom names and copied permissions cannot establish administrator identity.
 

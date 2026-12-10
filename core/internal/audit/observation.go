@@ -49,7 +49,7 @@ func BeginObservation(ctx context.Context, method string, params func() any) (*O
 			return nil, errors.New("duplicate REST dispatch for composite step")
 		}
 		var raw json.RawMessage
-		if step.base.Policy.Scopes["upstream"].Request {
+		if step.base.capture("upstream").Request {
 			var err error
 			raw, err = json.Marshal(params())
 			if err != nil {
@@ -65,9 +65,13 @@ func BeginObservation(ctx context.Context, method string, params func() any) (*O
 	if scope == "" {
 		return nil, nil
 	}
-	raw, err := json.Marshal(params())
-	if err != nil {
-		return nil, errors.New("audit request serialization failed")
+	var raw json.RawMessage
+	if op.base.capture(scope).Request {
+		var err error
+		raw, err = json.Marshal(params())
+		if err != nil {
+			return nil, errors.New("audit request serialization failed")
+		}
 	}
 	e := op.base
 	e.ParentOperationID = e.OperationID

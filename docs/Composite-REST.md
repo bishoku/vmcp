@@ -117,7 +117,7 @@ selectable. The composite upstream's owner determines which providers it can use
 | Composite owner | Eligible providers |
 |---|---|
 | Team | That team's REST upstreams, including when using a tenant-visible plugin |
-| Tenant | REST upstreams in this tenant. Binding a team's provider requires tenant-wide REST management authority. |
+| Tenant | REST upstreams in this tenant. Binding a team's provider requires tenant-wide `upstreams.connection.update`. |
 
 The editor also needs the relevant provider permissions. Both source and
 operation must be enabled. Only GET operations marked read-only qualify.

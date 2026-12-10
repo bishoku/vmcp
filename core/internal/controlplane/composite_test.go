@@ -169,7 +169,7 @@ func TestCompositeDelegationAndIndependentBindings(t *testing.T) {
 	d.OwnerTeam = "crm"
 	d.Tools[1].Bindings[0].Dependency = "customer"
 	tok, id := payloadReader(t, a)
-	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.update", "upstreams.read", "upstreams.connection.update", "upstreams.rest.manage"}, "team", team, nil)
+	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.update", "upstreams.read", "upstreams.connection.update"}, "team", team, nil)
 	headers := map[string]string{"Authorization": "Bearer " + tok}
 	check := func(method, path string, body any, want int) map[string]any {
 		t.Helper()
@@ -340,10 +340,10 @@ func TestUnmanagedEditorCannotAcquireTenantAuthority(t *testing.T) {
 	compositeREST(a, "crm")
 	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
 	tok, id := payloadReader(t, a)
-	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.read", "upstreams.catalog.read", "upstreams.connection.update", "upstreams.rest.manage"}, "unmanaged", nil, nil)
+	configurationGrant(t, a, id, []string{"upstreams.create", "upstreams.read", "upstreams.catalog.read", "upstreams.connection.update"}, "unmanaged", nil, nil)
 	// Even rights over both individual workspaces are not tenant-wide authority.
-	if _, err := a.pool.Exec(t.Context(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id)
- SELECT r.id,'control_token',$1,'team',t.id FROM authorization_roles r CROSS JOIN teams t WHERE r.slug='config-test' AND t.slug='crm'`, id); err != nil {
+	if _, err := a.pool.Exec(t.Context(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id)
+ SELECT ARRAY[r.id],'control_token',$1,'team',t.id FROM authorization_roles r CROSS JOIN teams t WHERE r.slug='config-test' AND t.slug='crm'`, id); err != nil {
 		t.Fatal(err)
 	}
 	headers := map[string]string{"Authorization": "Bearer " + tok}

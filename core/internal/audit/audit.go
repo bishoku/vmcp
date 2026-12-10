@@ -18,8 +18,9 @@ import (
 
 // Event is one audited action. Payload is optional and never included in metadata queries.
 type Event struct {
-	parentSpan trace.SpanContext
-	Access     *AccessContext
+	virtualCapture, providerCapture *Capture
+	parentSpan                      trace.SpanContext
+	Access                          *AccessContext
 	correlation.IDs
 	Mode                 string
 	PolicyRevision       int64

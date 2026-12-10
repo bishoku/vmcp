@@ -40,25 +40,32 @@ export function scopeName(scope: AccessScope, directory: Directory = {}) {
   const resource = directory[scope.kind]?.find((v) => v.id === scope.id)
   return `${scope.kind.replaceAll('_', ' ')} · ${resource?.name || scope.id || 'not selected'}`
 }
+export function roleNames(ids: string[], data: AccessData) {
+  return ids.map((id) => data.roles.find((r) => r.id === id)?.name ?? id).join(', ')
+}
 export function assignmentWarnings(a: AssignmentInput, data: AccessData) {
   const warnings: string[] = []
-  const role = data.roles.find((r) => r.id === a.roleId)
-  if (!role) warnings.push('The role is unavailable.')
-  else {
-    const applicable = role.permissions.filter((id) =>
-      data.permissions.find((p) => p.id === id)?.scopes.includes(a.scope.kind),
-    )
-    if (!role.permissions.length)
-      warnings.push('This role has no permissions and grants no access.')
-    else if (applicable.length !== role.permissions.length)
-      warnings.push(
-        `${role.permissions.length - applicable.length} of ${role.permissions.length} permissions do not apply to this scope.`,
+  for (const id of a.roleIds) {
+    const role = data.roles.find((r) => r.id === id)
+    if (!role) warnings.push('The role is unavailable.')
+    else {
+      const applicable = role.permissions.filter((id) =>
+        data.permissions.find((p) => p.id === id)?.scopes.includes(a.scope.kind),
       )
-    if (
-      role.permissions.some((id) => data.permissions.find((p) => p.id === id)?.captureRestricted) &&
-      !a.captureScopes.length
-    )
-      warnings.push('Payload permissions need an explicit capture allowlist.')
+      if (!role.permissions.length)
+        warnings.push('This role has no permissions and grants no access.')
+      else if (applicable.length !== role.permissions.length)
+        warnings.push(
+          `${role.permissions.length - applicable.length} of ${role.permissions.length} permissions do not apply to this scope.`,
+        )
+      if (
+        role.permissions.some(
+          (id) => data.permissions.find((p) => p.id === id)?.captureRestricted,
+        ) &&
+        !a.captureScopes.length
+      )
+        warnings.push('Payload permissions need an explicit capture allowlist.')
+    }
   }
   const mapping = data.mappings.find((m) => m.id === a.mappingId)
   if (a.mappingId !== undefined) {
@@ -74,7 +81,7 @@ export function assignmentWarnings(a: AssignmentInput, data: AccessData) {
     (!data.status.trustedIssuer || issuer !== data.status.trustedIssuer)
   )
     warnings.push('The identity provider does not match the configured OIDC issuer.')
-  return warnings
+  return [...new Set(warnings)]
 }
 // Directory failures never turn a UUID into a misleading name or imply lost access.
 export function useAccessDirectory(kinds: string[], onDenied: () => void) {

@@ -72,9 +72,12 @@ test('opens a full read-only page and saving returns to read-only with the lates
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Edit upstream' }))
-  fireEvent.change(name, { target: { value: 'Updated' } })
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } })
   vi.mocked(api.getUpstream).mockResolvedValue({ ...upstream, version: 3, name: 'Updated' })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  // The shared save bar stays disabled until the security and audit editors are ready.
+  const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
   await waitFor(() =>
     expect(api.patchUpstream).toHaveBeenCalledWith(
       'alpha',
@@ -252,7 +255,9 @@ async function editSecurityAndAudit() {
   fireEvent.change(screen.getByLabelText('Automatic retry'), { target: { value: 'once' } })
   fireEvent.click(screen.getByRole('button', { name: 'Stage policy' }))
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   fireEvent.click(await screen.findByRole('button', { name: 'Add masking rule' }))
   fireEvent.change(screen.getByLabelText('Audit rule 1 name'), { target: { value: 'customer' } })
@@ -294,7 +299,9 @@ test('security and audit are read-only until Edit, and share one Save with upstr
     screen.getByText('Invocation security', { selector: 'summary span.font-semibold' }),
   )
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   await screen.findByText(/No local masking rules/)
   expect(screen.queryByRole('button', { name: 'Configure default' })).toBeNull()
@@ -305,7 +312,9 @@ test('security and audit are read-only until Edit, and share one Save with upstr
     screen.getByText('Invocation security', { selector: 'summary span.font-semibold' }),
   )
   fireEvent.click(
-    screen.getByText('Audit payload masking', { selector: 'summary span.font-semibold' }),
+    screen.getByText('Audit payload capture and masking', {
+      selector: 'summary span.font-semibold',
+    }),
   )
   await editSecurityAndAudit()
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated' } })
@@ -462,8 +471,9 @@ test('shows saved composite mappings without opening the connection editor', asy
     },
   })
   open()
+  expect(await screen.findByText(/Review required/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('link', { name: 'Tools' }))
   expect(await screen.findByText('overview')).toBeTruthy()
-  expect(screen.getByText(/Review required/)).toBeTruthy()
   expect(screen.getByText('lookup')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
   expect(await screen.findByRole('button', { name: 'Edit upstream' })).toBeTruthy()

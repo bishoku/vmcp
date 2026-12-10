@@ -29,6 +29,7 @@ func loadAdmissionSettings(ctx context.Context, q dbtx) (admission.Settings, err
 var ErrAdmissionSettingsConflict = errors.New("admission settings revision conflict")
 
 func (t *Tx) SaveAdmissionSettings(ctx context.Context, s admission.Settings, version int64) error {
+	t.watch(ctx, "admission-settings", "global")
 	if err := s.Validate(); err != nil {
 		return err
 	}

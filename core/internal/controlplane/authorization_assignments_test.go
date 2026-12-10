@@ -345,3 +345,69 @@ func TestAuthorizationAssignmentChangesApplyToAuditPayloads(t *testing.T) {
 	assignmentCall(t, a, 200, "PUT", "/api/v1/role-assignments/"+out["id"].(string), in, "\"1\"")
 	controlPayloadRead(t, a, token, request, 404)
 }
+
+func TestManagerAssignmentRoleSet(t *testing.T) {
+	a := setup(t)
+	_, token := payloadReader(t, a)
+	get := func(slug string) string {
+		r := assignmentCall(t, a, 200, "GET", "/api/v1/roles/"+slug, nil, "")
+		for _, p := range r["permissions"].([]any) {
+			switch p {
+			case "upstreams.rest.execute", "mock.provider.read", "upstreams.mock.read", "upstreams.mock.sync", "rest.import":
+				t.Fatalf("unexpected %v", p)
+			}
+		}
+		return r["id"].(string)
+	}
+	u, v := get("upstream-manager"), get("virtual-server-manager")
+	input := assignmentInput(u, token, map[string]any{"kind": "tenant"})
+	delete(input, "captureScopes")
+	base := "/api/v1/role-assignments"
+	out := assignmentCall(t, a, 201, "POST", base, input, "")
+	path := base + "/" + out["id"].(string)
+	delete(input, "roleId")
+	for _, ids := range [][]string{{}, {u, u}, {u, "00000000-0000-0000-0000-000000000001"}} {
+		input["roleIds"] = ids
+		assignmentCall(t, a, 422, "PUT", path, input, `"1"`)
+	}
+	input["roleIds"] = []string{u, v}
+	assignmentCall(t, a, 200, "PUT", path, input, `"1"`)
+	out = assignmentCall(t, a, 200, "GET", path, nil, "")
+	if len(out["roleIds"].([]any)) != 2 || out["roleId"] != nil {
+		t.Fatal(out)
+	}
+	delete(input, "roleIds")
+	input["roleId"] = u
+	assignmentCall(t, a, 422, "PUT", path, input, `"2"`)
+	delete(input, "roleId")
+	input["roleIds"] = []string{v}
+	out = assignmentCall(t, a, 200, "PUT", path, input, `"2"`)
+	if out["roleId"] != v {
+		t.Fatal(out)
+	}
+}
+
+func TestRoleDeletionSerializesWithDisabledAssignment(t *testing.T) {
+	a := setup(t)
+	_, token := payloadReader(t, a)
+	role := assignmentRole(t, a, "race-role", "upstreams.read")
+	in := assignmentInput(role, token, map[string]any{"kind": "tenant"})
+	in["enabled"] = false
+	start := make(chan struct{})
+	assigned, deleted := make(chan int, 1), make(chan int, 1)
+	go func() { <-start; code, _, _ := a.do("POST", "/api/v1/role-assignments", in, nil); assigned <- code }()
+	go func() {
+		<-start
+		code, _, _ := a.do("DELETE", "/api/v1/roles/race-role", nil, map[string]string{"If-Match": `"1"`})
+		deleted <- code
+	}()
+	close(start)
+	createCode, deleteCode := <-assigned, <-deleted
+	if !(createCode == 201 && deleteCode == 409 || createCode == 422 && deleteCode == 204) {
+		t.Fatalf("assignment %d, deletion %d", createCode, deleteCode)
+	}
+	var orphan bool
+	if err := a.pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM authorization_assignments a CROSS JOIN LATERAL unnest(a.role_ids) x(id) LEFT JOIN authorization_roles r ON r.id=x.id WHERE r.id IS NULL)`).Scan(&orphan); err != nil || orphan {
+		t.Fatal("orphaned assignment", err)
+	}
+}

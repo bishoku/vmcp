@@ -34,7 +34,7 @@ export default function ServerToolAccess({
     setBusy(true)
     setError('')
     try {
-      const grants = (await api.toolGrants()).items
+      const grants = (await api.serverGrants(server.slug)).items
       const tools = all
         ? missing.slice(0, 200)
         : candidates.filter((tool) => selected.includes(id(tool)))
@@ -90,7 +90,7 @@ export default function ServerToolAccess({
       )}
       <Link
         className="text-sm text-accent-700 underline"
-        to={`/ownership?section=access&server=${encodeURIComponent(server.slug)}`}
+        to={`/tool-grants?server=${encodeURIComponent(server.slug)}`}
       >
         View requests and decisions
       </Link>
@@ -155,6 +155,7 @@ export default function ServerToolAccess({
           }}
           onComplete={async () => {
             setSelected([])
+            window.dispatchEvent(new Event('vmcp:ownership-changed'))
             await onReload()
           }}
         />

@@ -47,7 +47,7 @@ func (c configurationPolicy) any(permission string) bool {
 			continue
 		}
 		for _, r := range c.Policy.Roles {
-			if r.ID == a.RoleID && slices.Contains(r.Permissions, permission) {
+			if a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) {
 				return true
 			}
 		}
@@ -113,6 +113,12 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 		}
 		return nil
 	}
+	if op.Family == "connections" && op.Action == "test_unsaved" {
+		if c.any("connections.test_unsaved") {
+			return nil
+		}
+		return t.requireDraftTest(ctx, c)
+	}
 	if op.Family == "self" {
 		return nil
 	}
@@ -160,21 +166,7 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 			}
 			return apierror.Forbidden("teams.read required")
 		}
-		if err := c.require("teams.manage", tenant); err != nil {
-			return err
-		}
-		slug, _ := configString(body, "slug")
-		var exists bool
-		var issuer, group string
-		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE slug=$1),COALESCE((SELECT issuer FROM teams WHERE slug=$1),''),COALESCE((SELECT group_value FROM teams WHERE slug=$1),'')`, slug).Scan(&exists, &issuer, &group); err != nil {
-			return err
-		}
-		nextIssuer, _ := configString(body, "issuer")
-		nextGroup, _ := configString(body, "group")
-		if !exists || nextIssuer != issuer || nextGroup != group {
-			return c.require("access.mappings.manage", tenant)
-		}
-		return nil
+		return c.require("teams.manage", tenant)
 
 	case "projects":
 		if op.Verb == "read" {
@@ -361,7 +353,7 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 		if !exists {
 			return apierror.NotFound(kind, slug)
 		}
-		if op.Family == "upstreams" && ((op.Verb == "read" && op.Action == "connection.update") || op.Action == "rest.manage") {
+		if op.Family == "upstreams" && op.Action == "connection.update" {
 			if err := c.require("upstreams.read", old); err != nil {
 				return err
 			}
@@ -431,47 +423,39 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 	}
 	fields := map[string]string{}
 	if kind == "upstream" {
-		fields = map[string]string{"slug": "", "name": "", "description": "", "ownerteam": "", "url": "connection.update", "fallbackurls": "connection.update", "kind": "connection.update", "transport": "connection.update", "enabled": "activation.update", "headers": "credentials.update", "auth": "credentials.update", "tls": "tls.update", "requestheadermappings": "identity_forwarding.update", "callercontext": "identity_forwarding.update", "local": "connection.update", "rest": "rest.manage"}
+		fields = map[string]string{"slug": "", "name": "", "description": "", "ownerteam": "", "enabled": "activation.update"}
+		for _, field := range []string{"url", "fallbackurls", "kind", "transport", "headers", "auth", "tls", "requestheadermappings", "callercontext", "local", "rest"} {
+			fields[field] = "connection.update"
+		}
 	} else {
 		fields = map[string]string{"slug": "", "name": "", "description": "", "guidance": "", "tools": "", "catalog": "", "project": "", "enabled": "publication.update", "omnienabled": "publication.update", "authrequired": "policy.update", "pii": "policy.update", "policy": "policy.update", "ratelimitperminute": "policy.update", "clientfeatures": "client_features.update"}
 	}
-	for k := range body {
+	// Multiple connection fields share one decision. Full replacements also
+	// check omitted fields because their defaults may change protected values.
+	required := map[string]bool{}
+	for k, v := range body {
 		permission, ok := fields[k]
 		if !ok {
 			return apierror.Forbidden("unclassified configuration field: " + k)
 		}
+		if op.Verb == "create" && k == "enabled" && v == false {
+			continue
+		}
+		required[permission] = true
+	}
+	if op.Verb == "replace" {
+		for _, permission := range fields {
+			required[permission] = true
+		}
+	}
+	for permission := range required {
 		if permission != "" {
 			if err := c.require(op.Family+"."+permission, domains...); err != nil {
 				return err
 			}
 		}
 	}
-	// PUT defaults may change protected values even when omitted. Require the
-	// complete protected-field set, rather than treating an omission as harmless.
-	if op.Verb == "replace" {
-		for _, permission := range fields {
-			if permission != "" {
-				if err := c.require(op.Family+"."+permission, domains...); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	if kind == "upstream" {
-		if tls, ok := body["tls"].(map[string]any); ok {
-			for k := range tls {
-				if strings.EqualFold(k, "clientKeyPem") || strings.EqualFold(k, "clientCertPem") {
-					if err := c.require("upstreams.credentials.update", domains...); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if _, ok := body["rest"]; ok {
-			if err := c.require("upstreams.credentials.update", domains...); err != nil {
-				return err
-			}
-		}
 		if rest, ok := body["rest"].(map[string]any); ok {
 			for k, v := range rest {
 				if strings.EqualFold(k, "mock") && v != nil {
@@ -481,7 +465,6 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 				}
 			}
 		}
-
 	}
 	return nil
 }
@@ -754,4 +737,38 @@ func (t *Tx) checkConfigurationDocument(ctx context.Context, c configurationPoli
 		}
 	}
 	return nil
+}
+
+// A draft has no resource ID. A team may test its first endpoint, but a
+// deleted resource or a historical ownership period must not enable probes.
+func (t *Tx) requireDraftTest(ctx context.Context, c configurationPolicy) error {
+	const permission = "connections.test_draft"
+	for _, a := range c.Policy.Assignments {
+		if !a.Enabled || a.MappingID != "" || a.Principal != c.Who {
+			continue
+		}
+		granted := slices.ContainsFunc(c.Policy.Roles, func(r authz.Role) bool { return a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) })
+		if !granted {
+			continue
+		}
+		var active bool
+		var err error
+		switch a.Scope.Kind {
+		case "tenant", "unmanaged":
+			return nil
+		case "team":
+			err = t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE id=$1::uuid)`, a.Scope.ID).Scan(&active)
+		case "upstream":
+			err = t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM upstreams u WHERE u.tenant_id=`+tenantSQL+` AND u.id=$1::uuid
+ AND ($2::text='' OR EXISTS(SELECT 1 FROM audit_resource_epochs e WHERE e.tenant_id=vmcp_tenant_id()
+ AND e.resource_kind='upstream' AND e.resource_id=u.id AND e.end_revision IS NULL AND e.epoch_id::text=$2)))`, a.Scope.ID, a.Scope.Epoch).Scan(&active)
+		}
+		if err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+	}
+	return apierror.Forbidden("testing a draft requires connections.test_unsaved or connections.test_draft")
 }

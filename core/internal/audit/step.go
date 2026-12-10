@@ -23,6 +23,7 @@ func (r *Runtime) AdmitStep(ctx context.Context, slug string, domain AccessDomai
 		Scope: "upstream", Boundary: "upstream", Action: "composite/step", Method: "composite/step",
 		Target: slug, Upstream: slug, Tool: tool,
 	})
+	e.LimitProvider(e.Policy.Local[domain.ResourceID].Tools[tool])
 	if p.Mode == "relax" {
 		// One synchronous REST dispatch owns this state. Parallel dependencies
 		// each derive a separate context. Never mutate an event handed to the writer.
@@ -72,7 +73,10 @@ func (s *relaxedStep) admit(ctx context.Context, r *Runtime, method string, raw 
 }
 
 func (o *Observation) WantsResponse() bool {
-	return o.step == nil || o.step.base.Policy.Scopes["upstream"].Response
+	if o.step != nil {
+		return o.step.base.capture("upstream").Response
+	}
+	return o.admitted.capture(o.admitted.Scope).Response
 }
 
 // Measure from dispatch through response consumption, excluding token lookup

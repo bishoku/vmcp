@@ -450,6 +450,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		ev.Action = "omni/tools/call"
 	}
 	ev.Scope = "virtual"
+	ev.LimitVirtual(snap.Audit.Local[vs.AuditDomain.ResourceID].Server)
 	ev.Boundary = "virtual"
 	ev.RawPayload = msg.Params
 	var p mcp.CallToolParams
@@ -557,6 +558,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 	ev.Upstream = up.Slug
+	ev.LimitProvider(snap.Audit.Local[vt.UpstreamID].Tools[vt.UpstreamName])
 	ctx, cancel := target.bind(ctx)
 	defer cancel()
 

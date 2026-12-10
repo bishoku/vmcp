@@ -1,4 +1,7 @@
-import { useConfigurationPermissions } from '../configuration-access'
+import { RecentChanges } from './History'
+import { History as HistoryIcon } from 'lucide-react'
+import ServerToolAccess from '../ownership/ServerToolAccess'
+import { useConfigurationChecks, useConfigurationPermissions } from '../configuration-access'
 import AuditSettingsPanel from '../AuditSettingsPanel'
 import { useEffect, useState } from 'react'
 import { api, type VirtualServer } from '../api'
@@ -40,6 +43,7 @@ const viewIcons = {
   protection: ShieldCheck,
   connect: Cable,
   activity: Radio,
+  changes: HistoryIcon,
 }
 const views = [
   'overview',
@@ -50,14 +54,27 @@ const views = [
   'connect',
   'activity',
 ] as const
-export default function VirtualServerDetail() {
+export default function VirtualServerDetail({ showHistory = false }: { showHistory?: boolean }) {
+  const visibleViews = showHistory ? [...views, 'changes' as const] : views
   const { slug = '', view = 'overview' } = useParams()
   const inventory = useInventory()
 
   const access = useConfigurationPermissions('virtual_servers', slug, ['update'])
+  const grantsAccess = useConfigurationChecks(
+    view === 'capabilities'
+      ? [
+          { method: 'GET', path: '/tool-grants' },
+          {
+            method: 'POST',
+            path: '/tool-grants',
+            body: { virtualServer: slug, status: 'pending' },
+          },
+        ]
+      : [],
+  )
   const edit = access.can('update')
   const server = inventory.servers.find((s) => s.slug === slug)
-  const active = views.includes(view as (typeof views)[number]) ? view : 'overview'
+  const active = visibleViews.some((section) => section === view) ? view : 'overview'
   const grants = relationships(
     inventory.servers,
     inventory.upstreams,
@@ -177,7 +194,7 @@ export default function VirtualServerDetail() {
         aria-label="Virtual server views"
         className="flex gap-5 overflow-x-auto border-b border-line"
       >
-        {views.map((section) => {
+        {visibleViews.map((section) => {
           const Icon = viewIcons[section]
           return (
             <Link
@@ -187,13 +204,24 @@ export default function VirtualServerDetail() {
               to={serverPath(slug, section)}
             >
               <Icon aria-hidden="true" className="icon-control" />
-              {section[0].toUpperCase() + section.slice(1)}
+              {section === 'changes' ? 'Changes' : section[0].toUpperCase() + section.slice(1)}
             </Link>
           )
         })}
       </nav>
       {active === 'overview' && (
         <ServerOverview server={server} upstreams={inventory.upstreams} grants={grants} />
+      )}
+      {active === 'capabilities' && grantsAccess.allowed[0] && (
+        <div className="surface-card overflow-hidden">
+          <h2 className="section-title px-5 pt-4">Tool access</h2>
+          <ServerToolAccess
+            key={slug}
+            server={server}
+            canEdit={grantsAccess.allowed[1] === true}
+            onReload={inventory.load}
+          />
+        </div>
       )}
       {active === 'capabilities' && (
         <SavedContent
@@ -221,6 +249,7 @@ export default function VirtualServerDetail() {
         </>
       )}
       {active === 'connect' && <Connect key={`${slug}:${server.version}`} server={server} />}
+      {active === 'changes' && <RecentChanges type="virtual-server" />}
       {active === 'activity' && <RecentActivity key={slug} slug={slug} />}
     </div>
   )

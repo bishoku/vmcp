@@ -97,6 +97,10 @@ test('read-only switches stay disabled, capability radios support arrows, and ed
     path: test.info().outputPath('selection-controls-disabled.png'),
     animations: 'disabled',
   })
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   const group = page.getByRole('radiogroup', { name: 'Capability family' })
   await group.getByRole('radio', { name: /All/ }).focus()
   await page.keyboard.press('ArrowRight')

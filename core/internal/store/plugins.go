@@ -126,10 +126,12 @@ func (t *Tx) CreatePlugin(ctx context.Context, v plugins.Version, raw []byte) (p
 	if err != nil {
 		return plugins.Version{}, pluginConflict(err)
 	}
+	t.created("plugin", id)
 	return t.recordPlugin(ctx, id, v.UploadedBy)
 }
 
 func (t *Tx) DeletePlugin(ctx context.Context, id string, revision int64) error {
+	t.watch(ctx, "plugin", id)
 	// Lock the version against edits and new bindings, and serialize cleanup
 	// across versions sharing the same tenant artifact.
 	var current int64
@@ -168,6 +170,7 @@ func (t *Tx) DeletePlugin(ctx context.Context, id string, revision int64) error 
 }
 
 func (t *Tx) UpdatePlugin(ctx context.Context, id string, revision int64, c plugins.Configuration, actor plugins.Actor) (plugins.Version, error) {
+	t.watch(ctx, "plugin", id)
 	v, err := t.Plugin(ctx, id)
 	if err != nil {
 		return plugins.Version{}, err
