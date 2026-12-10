@@ -53,6 +53,21 @@ func TestLegacyAuthorizationMigration(t *testing.T) {
 	var count int
 	// The archived v2 catalog predates the v3 permission consolidation.
 	legacy := authz.Catalog()
+	// The v2 catalog advertised broader scopes before v3 revision 4.
+	for i, p := range legacy {
+		switch p.ID {
+		case "teams.manage":
+			legacy[i].Scopes = []string{"tenant", "team"}
+		case "projects.read", "projects.manage":
+			legacy[i].Scopes = []string{"tenant", "team", "project", "unmanaged"}
+		case "upstreams.create":
+			legacy[i].Scopes = []string{"tenant", "team", "upstream", "unmanaged"}
+		case "virtual_servers.create":
+			legacy[i].Scopes = []string{"tenant", "team", "project", "virtual_server", "unmanaged"}
+		case "tool_grants.request", "tool_grants.approve", "tool_grants.reject", "tool_grants.revoke":
+			legacy[i].Scopes = []string{"tenant", "team", "project", "upstream", "virtual_server", "unmanaged"}
+		}
+	}
 	for _, id := range retiredV2Permissions {
 		legacy = append(legacy, authz.Permission{ID: id, Scopes: []string{"tenant", "team", "upstream", "unmanaged"}})
 	}

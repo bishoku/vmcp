@@ -195,3 +195,32 @@ func TestHistoricalEpochGrantCannotManageTransferredResource(t *testing.T) {
 		t.Fatal("historical grant became live management after transfer")
 	}
 }
+
+func TestMixedRoleUsesProviderAndConsumerScopes(t *testing.T) {
+	const request = "tool_grants.request"
+	const approve = "tool_grants.approve"
+	p := fixture(request, approve, "upstreams.create", "upstreams.read")
+	upstream := Resource{Tenant: "t", Kind: "upstream", ID: "u", OwnerTeam: "provider"}
+	server := Resource{Tenant: "t", Kind: "virtual_server", ID: "v", OwnerTeam: "consumer", Project: "p"}
+	for _, tc := range []struct {
+		scope      Scope
+		resource   Resource
+		permission string
+		allowed    bool
+	}{
+		{Scope{Kind: "upstream", ID: "u"}, upstream, "upstreams.read", true},
+		{Scope{Kind: "upstream", ID: "u"}, upstream, "upstreams.create", false},
+		{Scope{Kind: "upstream", ID: "u"}, upstream, approve, true},
+		{Scope{Kind: "upstream", ID: "u"}, upstream, request, false},
+		{Scope{Kind: "project", ID: "p"}, server, request, true},
+		{Scope{Kind: "project", ID: "p"}, server, approve, false},
+		{Scope{Kind: "virtual_server", ID: "v"}, server, approve, false},
+		{Scope{Kind: "team", ID: "consumer"}, upstream, approve, false},
+		{Scope{Kind: "team", ID: "provider"}, upstream, approve, true},
+	} {
+		p.Assignments[0].Scope = tc.scope
+		if got := p.Decide(Request{Principal: person, Permission: tc.permission, Resource: tc.resource}).Allowed; got != tc.allowed {
+			t.Errorf("%+v: allowed=%v", tc, got)
+		}
+	}
+}

@@ -255,3 +255,44 @@ func TestUpgradeUpstreamPermissions(t *testing.T) {
 		t.Fatal("missing roles", want)
 	}
 }
+
+func TestScopeUpgradePreservesMixedAssignments(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	for _, name := range []string{"00001_v3.sql", "00002_management_changes.sql", "00003_upstream_permissions.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := pool.Exec(ctx, `UPDATE vmcp_schema SET version=3;
+ INSERT INTO authorization_roles(slug,name) VALUES ('create-only','Create'),('mixed','Mixed');
+ INSERT INTO authorization_role_permissions(role_id,permission_id)
+ SELECT id,'upstreams.create' FROM authorization_roles WHERE slug IN ('create-only','mixed');
+ INSERT INTO authorization_role_permissions(role_id,permission_id)
+ SELECT id,'upstreams.read' FROM authorization_roles WHERE slug='mixed';
+ INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind,scope_id)
+ SELECT id,'oidc','https://idp',slug,'upstream',gen_random_uuid() FROM authorization_roles WHERE slug IN ('create-only','mixed');
+ WITH m AS (INSERT INTO authorization_mappings(issuer,principal_kind,conditions)
+ VALUES ('https://idp','oidc','[{"path":"groups","operator":"equals","value":"dev"}]') RETURNING id)
+ INSERT INTO authorization_assignments(role_id,mapping_id,scope_kind,scope_id)
+ SELECT r.id,m.id,'upstream',gen_random_uuid() FROM authorization_roles r,m WHERE r.slug='create-only'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrations.Apply(ctx, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var disabled, mixed int
+	err = pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE r.slug='create-only' AND NOT a.enabled AND a.version=2),
+ count(*) FILTER(WHERE r.slug='mixed' AND a.enabled AND a.version=1)
+ FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id`).Scan(&disabled, &mixed)
+	if err != nil || disabled != 2 || mixed != 1 {
+		t.Fatalf("disabled=%d mixed=%d err=%v", disabled, mixed, err)
+	}
+}

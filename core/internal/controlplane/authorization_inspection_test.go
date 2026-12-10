@@ -231,7 +231,7 @@ func TestAuthorizationSimulationPayloadPrivacyAndAccessStatus(t *testing.T) {
 	if status["authorizationRevision"] != float64(revision) || status["mode"] != nil || status["auditMode"] != nil || status["configurationEnforcementReady"] != nil || status["configurationEnforcement"] != nil || status["claimMappings"] != "simulation-only" || status["externalOAuthBearer"] != false {
 		t.Fatal(status)
 	}
-	if status["schemaVersion"].(float64) != 3 {
+	if status["schemaVersion"].(float64) != 4 {
 		t.Fatal(status)
 	}
 	// Audit mode and existing direct-token behavior survive simulation/status reads.

@@ -74,6 +74,30 @@ export default function AssignmentEditor({
     role?.permissions.filter((id) =>
       data.permissions.find((p) => p.id === id)?.scopes.includes(e.draft.scope.kind),
     ) ?? []
+  const inactive = role?.permissions.filter((id) => !applicable.includes(id)) ?? []
+  const supportedScopes = new Set(
+    data.permissions.filter((p) => role?.permissions.includes(p.id)).flatMap((p) => p.scopes),
+  )
+  const scopeSummary = (
+    <div
+      className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 supporting-copy"
+      role="status"
+    >
+      <strong>
+        {applicable.length} of {role?.permissions.length ?? 0} permissions apply to this scope
+      </strong>
+      {!applicable.length && <p>Choose a compatible role or scope to continue.</p>}
+      {inactive.length > 0 && (
+        <p className="break-words">Outside this scope: {inactive.join(', ')}</p>
+      )}
+      {applicable.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">View applicable permissions</summary>
+          <p className="break-words">{applicable.join(', ')}</p>
+        </details>
+      )}
+    </div>
+  )
   const capture = role?.permissions.some(
     (p) => data.permissions.find((v) => v.id === p)?.captureRestricted,
   )
@@ -91,6 +115,10 @@ export default function AssignmentEditor({
     }
     if (step === 1 && !role) {
       e.setError('Choose a role.')
+      return
+    }
+    if (step === 2 && !applicable.length) {
+      e.setError('None of the selected role permissions support this scope.')
       return
     }
     if (
@@ -120,7 +148,7 @@ export default function AssignmentEditor({
       )
       return
     }
-    if (role.permissions.length && !applicable.length) {
+    if (!applicable.length) {
       e.setError('None of the selected role permissions support this scope.')
       return
     }
@@ -381,10 +409,12 @@ export default function AssignmentEditor({
             description="Limit this assignment to the intended resources. Payload capture scopes are an additional restriction, not a payload permission."
           >
             <ScopeFields
+              supportedScopes={supportedScopes}
               value={e.draft.scope}
               onChange={(scope) => e.setDraft({ ...e.draft, scope })}
               onDenied={onDenied}
             />
+            {scopeSummary}
             {capture && (
               <fieldset className="space-y-2">
                 <legend className="field-label">Payload capture allowlist</legend>
@@ -443,6 +473,11 @@ export default function AssignmentEditor({
                 </dd>
               </div>
             </dl>
+            {inactive.length > 0 && (
+              <p className="supporting-copy break-words">
+                Outside this scope: {inactive.join(', ')}
+              </p>
+            )}
             {namesFailed && (
               <p role="status" className="supporting-copy">
                 Some resource names could not be loaded. Identifiers are shown instead.

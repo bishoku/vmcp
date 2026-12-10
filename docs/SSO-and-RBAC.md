@@ -101,6 +101,23 @@ Global administrators can open **Access → Access management** (`/access`) to m
 OIDC claim mappings. Builtin roles are readonly and can be copied into an independent explicit permission list. Updates
 and deletes use the loaded version; conflicts require an explicit refresh rather than overwriting another administrator.
 
+Assignments to identities and claim mappings use the same scope rules. The editor
+shows scopes supported by at least one permission. Review the applicable permissions
+before saving. For example, an upstream assignment can grant read access even when
+the same role also contains create, which only applies at a broader scope.
+
+| Permission | Supported scopes |
+|---|---|
+| `teams.manage` | Tenant |
+| `projects.read`, `projects.manage` | Tenant, team, project |
+| `upstreams.create` | Tenant, team, unmanaged |
+| `virtual_servers.create` | Tenant, team, project, unmanaged |
+| `tool_grants.request` | Tenant, team, project, virtual server, unmanaged |
+| `tool_grants.approve`, `tool_grants.reject`, `tool_grants.revoke` | Tenant, team, upstream, unmanaged |
+
+Requests follow the consuming virtual server. Decisions follow the providing upstream.
+Team creation and changes to team identity mappings also require tenant mapping management.
+
 For a request-only audit reviewer, select `audit.events.read` and `audit.payloads.request.read` in a custom role, then
 assign the principal/mapping, resource scope and required capture scopes explicitly. `audit.payloads.response.read` is a
 separate permission. Resource ownership periods preserve historical access across transfers; selecting another period

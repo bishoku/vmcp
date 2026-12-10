@@ -221,7 +221,7 @@ func (t *Tx) SaveAuthorizationAssignment(ctx context.Context, id string, in Assi
 		}
 		seen[scope] = true
 	}
-	auditRole, capture, applicable := false, false, len(permissions) == 0
+	auditRole, capture, applicable := false, false, false
 	for _, id := range permissions {
 		p, _ := authz.Lookup(id)
 		auditRole = auditRole || strings.HasPrefix(id, "audit.")
