@@ -61,7 +61,7 @@ func payloadGrant(t *testing.T, a *api, id string, permissions []string, scopeKi
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.pool.Exec(ctx, `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id,epoch_id,capture_scopes) VALUES($1,'control_token',$2,$3,$4,$5,ARRAY['virtual'])`, role, id, scopeKind, scopeID, epoch); err != nil {
+	if _, err := a.pool.Exec(ctx, `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id,epoch_id,capture_scopes) VALUES(ARRAY[$1::uuid],'control_token',$2,$3,$4,$5,ARRAY['virtual'])`, role, id, scopeKind, scopeID, epoch); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1,3 +1,4 @@
+import { roleNames } from './presentation'
 import { useMemo, useState } from 'react'
 import { ShieldCheck, UserCheck, Fingerprint, Copy, Trash2, Pencil, Eye } from 'lucide-react'
 import Button from '../Button'
@@ -92,12 +93,12 @@ export default function Inventory({
         scope: '',
         details: [
           ['Permissions', r.permissions.length],
-          ['Assignments', data.assignments.filter((a) => a.roleId === r.id).length],
+          ['Assignments', data.assignments.filter((a) => a.roleIds.includes(r.id)).length],
         ],
         editor: { kind: 'role', value: r },
         copy: r,
         protected: r.builtin,
-        references: data.assignments.filter((a) => a.roleId === r.id).length,
+        references: data.assignments.filter((a) => a.roleIds.includes(r.id)).length,
         search: r.permissions.join(' '),
       }))
     if (section === 'assignments')
@@ -105,14 +106,14 @@ export default function Inventory({
         id: a.id,
         name: identityName(a, data, directory),
         identifier: a.id,
-        description: `${data.roles.find((r) => r.id === a.roleId)?.name ?? a.roleId} → ${scopeName(a.scope, directory)}`,
+        description: `${roleNames(a.roleIds, data)} → ${scopeName(a.scope, directory)}`,
         status: a.enabled ? 'enabled' : 'disabled',
         attention: a.enabled && assignmentWarnings(a, data).length > 0,
         type: a.mappingId ? 'Mapping' : 'Principal',
         version: a.version,
         scope: a.scope.kind,
         details: [
-          ['Role', data.roles.find((r) => r.id === a.roleId)?.name ?? a.roleId],
+          ['Role', roleNames(a.roleIds, data)],
           ['Where', scopeName(a.scope, directory)],
           [
             'Configuration',
@@ -341,13 +342,14 @@ export default function Inventory({
                     <div className="mt-3 space-y-3">
                       {data.assignments
                         .filter((a) =>
-                          row.editor.kind === 'role' ? a.roleId === row.id : a.mappingId === row.id,
+                          row.editor.kind === 'role'
+                            ? a.roleIds.includes(row.id)
+                            : a.mappingId === row.id,
                         )
                         .map((a) => (
                           <div key={a.id} className="surface-inset p-3">
                             <p className="supporting-copy break-words">
-                              {identityName(a, data, directory)} →{' '}
-                              {data.roles.find((r) => r.id === a.roleId)?.name ?? a.roleId} →{' '}
+                              {identityName(a, data, directory)} → {roleNames(a.roleIds, data)} →{' '}
                               {scopeName(a.scope, directory)}
                             </p>
                             <p className="supporting-copy">
@@ -384,7 +386,9 @@ export default function Inventory({
                         onEdit({
                           kind: 'assignment',
                           initial:
-                            row.editor.kind === 'role' ? { roleId: row.id } : { mappingId: row.id },
+                            row.editor.kind === 'role'
+                              ? { roleIds: [row.id] }
+                              : { mappingId: row.id },
                         })
                       }
                     >

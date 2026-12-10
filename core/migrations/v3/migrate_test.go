@@ -291,7 +291,7 @@ func TestScopeUpgradePreservesMixedAssignments(t *testing.T) {
 	var disabled, mixed int
 	err = pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE r.slug='create-only' AND NOT a.enabled AND a.version=2),
  count(*) FILTER(WHERE r.slug='mixed' AND a.enabled AND a.version=1)
- FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id`).Scan(&disabled, &mixed)
+ FROM authorization_assignments a JOIN authorization_roles r ON r.id=ANY(a.role_ids)`).Scan(&disabled, &mixed)
 	if err != nil || disabled != 2 || mixed != 1 {
 		t.Fatalf("disabled=%d mixed=%d err=%v", disabled, mixed, err)
 	}
@@ -334,10 +334,43 @@ func TestTeamManagementUpgrade(t *testing.T) {
  count(*) FILTER(WHERE r.slug='mixed' AND a.enabled AND a.version=1 AND rp.permission_id='teams.read'),
  (SELECT count(*) FROM authorization_permissions WHERE id LIKE 'access.%'),
  count(*) FILTER(WHERE rp.permission_id IS NOT NULL AND (r.slug='mapping-only' OR rp.permission_id<>'teams.read'))
- FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id
+ FROM authorization_assignments a JOIN authorization_roles r ON r.id=ANY(a.role_ids)
  LEFT JOIN authorization_role_permissions rp ON rp.role_id=r.id
  WHERE r.slug IN ('mapping-only','mixed') AND r.version=2`).Scan(&disabled, &mixed, &remaining, &unexpected)
 	if err != nil || disabled != 2 || mixed != 1 || remaining != 0 || unexpected != 0 {
 		t.Fatalf("disabled=%d mixed=%d remaining=%d unexpected=%d err=%v", disabled, mixed, remaining, unexpected, err)
+	}
+}
+
+func TestManagerUpgradePreservesSingleRoleAssignments(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	for _, name := range []string{"00001_v3.sql", "00002_management_changes.sql", "00003_upstream_permissions.sql", "00004_permission_scopes.sql", "00005_team_management.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := pool.Exec(ctx, `UPDATE vmcp_schema SET version=5;
+ INSERT INTO authorization_roles(slug,name) VALUES ('import-only','Import only');
+ INSERT INTO authorization_role_permissions(role_id,permission_id) SELECT id,'rest.import' FROM authorization_roles WHERE slug='import-only';
+ INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind,capture_scopes,enabled,version)
+ SELECT id,'oidc','https://trusted.example','subject','tenant',ARRAY['virtual'],false,7 FROM authorization_roles WHERE slug='import-only'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	var preserved bool
+	err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments a JOIN authorization_roles r ON a.role_ids=ARRAY[r.id]
+ WHERE r.slug='import-only' AND NOT r.builtin AND NOT a.enabled AND a.version=7 AND a.capture_scopes=ARRAY['virtual']
+ AND NOT EXISTS(SELECT 1 FROM authorization_role_permissions WHERE role_id=r.id))
+ AND NOT EXISTS(SELECT 1 FROM authorization_permissions WHERE id='rest.import')`).Scan(&preserved)
+	if err != nil || !preserved {
+		t.Fatal("legacy assignment or retired permission", err)
 	}
 }

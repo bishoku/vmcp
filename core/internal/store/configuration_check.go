@@ -47,7 +47,7 @@ func (c configurationPolicy) any(permission string) bool {
 			continue
 		}
 		for _, r := range c.Policy.Roles {
-			if r.ID == a.RoleID && slices.Contains(r.Permissions, permission) {
+			if a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) {
 				return true
 			}
 		}
@@ -112,6 +112,12 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 			return apierror.Forbidden("platform admin required for plugin management")
 		}
 		return nil
+	}
+	if op.Family == "connections" && op.Action == "test_unsaved" {
+		if c.any("connections.test_unsaved") {
+			return nil
+		}
+		return t.requireDraftTest(ctx, c)
 	}
 	if op.Family == "self" {
 		return nil
@@ -731,4 +737,38 @@ func (t *Tx) checkConfigurationDocument(ctx context.Context, c configurationPoli
 		}
 	}
 	return nil
+}
+
+// A draft has no resource ID. A team may test its first endpoint, but a
+// deleted resource or a historical ownership period must not enable probes.
+func (t *Tx) requireDraftTest(ctx context.Context, c configurationPolicy) error {
+	const permission = "connections.test_draft"
+	for _, a := range c.Policy.Assignments {
+		if !a.Enabled || a.MappingID != "" || a.Principal != c.Who {
+			continue
+		}
+		granted := slices.ContainsFunc(c.Policy.Roles, func(r authz.Role) bool { return a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) })
+		if !granted {
+			continue
+		}
+		var active bool
+		var err error
+		switch a.Scope.Kind {
+		case "tenant", "unmanaged":
+			return nil
+		case "team":
+			err = t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE id=$1::uuid)`, a.Scope.ID).Scan(&active)
+		case "upstream":
+			err = t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM upstreams u WHERE u.tenant_id=`+tenantSQL+` AND u.id=$1::uuid
+ AND ($2::text='' OR EXISTS(SELECT 1 FROM audit_resource_epochs e WHERE e.tenant_id=vmcp_tenant_id()
+ AND e.resource_kind='upstream' AND e.resource_id=u.id AND e.end_revision IS NULL AND e.epoch_id::text=$2)))`, a.Scope.ID, a.Scope.Epoch).Scan(&active)
+		}
+		if err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+	}
+	return apierror.Forbidden("testing a draft requires connections.test_unsaved or connections.test_draft")
 }

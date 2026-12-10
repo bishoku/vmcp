@@ -9,7 +9,7 @@ import (
 
 func assignBuiltin(t *testing.T, a *api, token, slug, kind string, id any) {
 	t.Helper()
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id) SELECT id,'control_token',$1,$2,$3 FROM authorization_roles WHERE slug=$4 AND builtin`, token, kind, id, slug); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) SELECT ARRAY[id],'control_token',$1,$2,$3 FROM authorization_roles WHERE slug=$4 AND builtin`, token, kind, id, slug); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -295,4 +295,34 @@ func TestUpstreamConnectionBoundary(t *testing.T) {
 	if code, _, out := a.do("PATCH", path, map[string]any{"headers": map[string]string{"Authorization": "Bearer synthetic"}}, headers); code != 200 {
 		t.Fatal(code, out)
 	}
+}
+
+func TestCombinedManagersStayWithinTeam(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	token, id := payloadReader(t, a)
+	role := func(slug string) string {
+		return assignmentCall(t, a, 200, "GET", "/api/v1/roles/"+slug, nil, "")["id"].(string)
+	}
+	u, v := role("upstream-manager"), role("virtual-server-manager")
+	in := map[string]any{"roleIds": []string{u, v}, "scope": map[string]any{"kind": "team", "id": team}, "principal": map[string]any{"kind": "control_token", "id": id}, "enabled": true}
+	out := assignmentCall(t, a, 201, "POST", "/api/v1/role-assignments", in, "")
+	check := func(want int, method, path string, body any) {
+		t.Helper()
+		code, _, result := a.do(method, "/api/v1/"+path, body, map[string]string{"Authorization": "Bearer " + token})
+		if code != want {
+			t.Fatalf("%s: %d want %d %v", path, code, want, result)
+		}
+	}
+	check(200, "GET", "upstreams/crm", nil)
+	check(200, "GET", "virtual-servers/chat", nil)
+	check(200, "POST", "connection-tests", map[string]any{"url": a.fixture.URL})
+	check(201, "POST", "upstreams", map[string]any{"slug": "own", "name": "Own", "ownerTeam": "before", "url": a.fixture.URL})
+	check(403, "POST", "upstreams", map[string]any{"slug": "outside", "name": "Outside", "ownerTeam": "after", "url": a.fixture.URL})
+	check(201, "POST", "virtual-servers", map[string]any{"slug": "own-server", "name": "Own", "project": "product"})
+	check(403, "GET", "mock-provider", nil)
+	in["roleIds"] = []string{v}
+	assignmentCall(t, a, 200, "PUT", "/api/v1/role-assignments/"+out["id"].(string), in, `"1"`)
+	check(403, "GET", "upstreams/crm", nil)
+	check(403, "POST", "connection-tests", map[string]any{"url": a.fixture.URL})
+	check(200, "GET", "virtual-servers/chat", nil)
 }

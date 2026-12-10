@@ -155,14 +155,16 @@ group('tool_grants', {
   revoke: ['Revoke tool access', 'Remove previously granted tool access.'],
 })
 group('connections', {
+  test_draft: [
+    'Test draft connections',
+    'Send a connection test to a supplied URL from the control plane. The assignment scope does not restrict destination URLs.',
+  ],
   test_unsaved: [
     'Test unsaved connections',
     'Contact a destination using connection settings that have not been saved.',
   ],
 })
-group('rest', {
-  import: ['Import REST definitions', 'Import API definitions to prepare REST operations.'],
-})
+
 group('mock.provider', {
   read: ['View mock provider', 'View the configured mock provider information.'],
 })

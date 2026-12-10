@@ -81,7 +81,7 @@ export const accessFixture: AccessData = {
   assignments: [
     {
       id: ids.assignment,
-      roleId: ids.custom,
+      roleIds: [ids.custom],
       principal: { kind: 'oidc', issuer: 'https://trusted.example', id: 'original-subject' },
       scope: { kind: 'upstream', id: ids.resource, epoch: ids.oldEpoch, ownerTeam: ids.owner },
       captureScopes: ['control'],

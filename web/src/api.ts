@@ -791,7 +791,7 @@ async function request<T>(
   const identityRevision = configurationIdentityRevision
   const protectedConfiguration =
     !(method === 'POST' && path === '/local-tool-preview') &&
-    !/^\/(me|configuration-access|regex-preview|rest-schema-checks|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
+    !/^\/(me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
     )
   const family = collection(path)

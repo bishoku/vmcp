@@ -160,12 +160,28 @@ test('request payload roles require an explicit capture allowlist on assignments
   fireEvent.click(screen.getByRole('button', { name: 'Save assignment' }))
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
   expect(create.mock.calls[0][0]).toEqual({
-    roleId: ids.custom,
+    roleIds: [ids.custom],
     principal: { kind: 'oidc', issuer: fixture.status.trustedIssuer, id: 'new-subject' },
     scope: { kind: 'tenant' },
     captureScopes: ['control'],
     enabled: false,
   })
+})
+test('existing assignments can add and remove roles without replacing the assignment', async () => {
+  const update = vi.spyOn(api, 'updateAccessAssignment').mockResolvedValue(fixture.assignments[0])
+  render(view('admin', 'assignments'))
+  await screen.findByText('Request reader')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add role' }))
+  fill('Additional role 2', ids.observer)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove role 1' }))
+  expect(screen.queryByText('Payload capture allowlist')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Add role' }))
+  fill('Additional role 2', ids.custom)
+  fireEvent.click(screen.getByRole('button', { name: 'Save assignment' }))
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+  expect(update.mock.calls[0][0].id).toBe(ids.assignment)
+  expect(update.mock.calls[0][1].roleIds).toEqual([ids.observer, ids.custom])
 })
 test('editing an assignment retains its historical resource and owner pins', async () => {
   const update = vi.spyOn(api, 'updateAccessAssignment').mockResolvedValue(fixture.assignments[0])
@@ -565,7 +581,7 @@ test('guided access creates a named mapping inline and keeps the selected role',
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
   expect(create.mock.calls[0][0]).toMatchObject({
     mappingId: mapping.id,
-    roleId: ids.observer,
+    roleIds: [ids.observer],
     enabled: false,
   })
   expect(create.mock.calls[0][0]).not.toHaveProperty('principal')

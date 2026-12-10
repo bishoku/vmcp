@@ -32,8 +32,8 @@ func TestRESTImportPreviewIsAuthorizedAndDoesNotMutate(t *testing.T) {
 	a.expect(422, "POST", "/api/v1/rest-imports", map[string]string{"document": "openapi: 9.0.0"})
 	a.expect(422, "POST", "/api/v1/rest-imports", map[string]string{"url": "https://example.com/spec"})
 	_, reader := a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "reader", "scope": "read"})
-	if code, _, _ := a.do("POST", "/api/v1/rest-imports", map[string]string{"document": document}, map[string]string{"Authorization": "Bearer " + reader["token"].(string)}); code != 403 {
-		t.Fatal("viewer can import", code)
+	if code, _, _ := a.do("POST", "/api/v1/rest-imports", map[string]string{"document": document}, map[string]string{"Authorization": "Bearer " + reader["token"].(string)}); code != 200 {
+		t.Fatal("viewer cannot parse document", code)
 	}
 	// Selected operations use the ordinary REST save path; import does not bypass it.
 	op := operations[1].(map[string]any)["operation"]

@@ -113,7 +113,7 @@ func (args *queryArgs) configurationPermissionSQL(p authz.Policy, who authz.Prin
 		}
 		granted := false
 		for _, r := range p.Roles {
-			if r.ID == a.RoleID && slices.Contains(r.Permissions, permission) {
+			if a.HasRole(r.ID) && slices.Contains(r.Permissions, permission) {
 				granted = true
 				break
 			}

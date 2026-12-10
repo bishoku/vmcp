@@ -61,7 +61,7 @@ func TestAuthorizationRoleAssignmentGuards(t *testing.T) {
 	}
 	_, tokenID := payloadReader(t, a)
 	_, _, role := a.do("POST", "/api/v1/roles", map[string]any{"slug": "assigned-role", "name": "Assigned", "permissions": []string{"audit.events.read"}}, nil)
-	_, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,enabled) VALUES($1::uuid,'control_token',$2,'tenant',false)`, role["id"], tokenID)
+	_, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,enabled) VALUES(ARRAY[$1::uuid],'control_token',$2,'tenant',false)`, role["id"], tokenID)
 	if err != nil {
 		t.Fatal(err)
 	}

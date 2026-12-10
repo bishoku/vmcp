@@ -62,7 +62,7 @@ func CanOIDCLogin(ctx context.Context, pool *pgxpool.Pool, issuer, subject strin
 			continue
 		}
 		for _, r := range p.Roles {
-			if r.ID != a.RoleID {
+			if !a.HasRole(r.ID) {
 				continue
 			}
 			for _, permission := range r.Permissions {

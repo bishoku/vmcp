@@ -1,3 +1,4 @@
+import { roleNames } from './presentation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api } from '../api'
 import Button from '../Button'
@@ -21,7 +22,7 @@ import {
 } from './presentation'
 function assignmentInput(item: RoleAssignment): AssignmentInput {
   return {
-    roleId: item.roleId,
+    roleIds: [...item.roleIds],
     ...(item.mappingId ? { mappingId: item.mappingId } : { principal: { ...item.principal } }),
     scope: { ...item.scope },
     captureScopes: [...item.captureScopes],
@@ -59,7 +60,7 @@ export default function AssignmentEditor({
     assignment
       ? assignmentInput(assignment)
       : {
-          roleId: '',
+          roleIds: [''],
           principal: { kind: 'oidc', id: '', issuer: data.status.trustedIssuer },
           scope: { kind: 'tenant' },
           captureScopes: [],
@@ -69,14 +70,31 @@ export default function AssignmentEditor({
     onDenied,
   )
   const mapped = e.draft.mappingId !== undefined,
-    role = data.roles.find((r) => r.id === e.draft.roleId)
+    selected = data.roles.filter((r) => e.draft.roleIds.includes(r.id)),
+    role =
+      selected.length && selected.length === e.draft.roleIds.length
+        ? {
+            name: roleNames(e.draft.roleIds, data),
+            permissions: [...new Set(selected.flatMap((r) => r.permissions))].sort(),
+          }
+        : undefined
   const applicable =
     role?.permissions.filter((id) =>
       data.permissions.find((p) => p.id === id)?.scopes.includes(e.draft.scope.kind),
     ) ?? []
   const inactive = role?.permissions.filter((id) => !applicable.includes(id)) ?? []
   const supportedScopes = new Set(
-    data.permissions.filter((p) => role?.permissions.includes(p.id)).flatMap((p) => p.scopes),
+    data.permissions
+      .flatMap((p) => p.scopes)
+      .filter(
+        (scope) =>
+          !!selected.length &&
+          selected.every((r) =>
+            r.permissions.some((id) =>
+              data.permissions.find((p) => p.id === id)?.scopes.includes(scope),
+            ),
+          ),
+      ),
   )
   const scopeSummary = (
     <div
@@ -86,7 +104,9 @@ export default function AssignmentEditor({
       <strong>
         {applicable.length} of {role?.permissions.length ?? 0} permissions apply to this scope
       </strong>
-      {!applicable.length && <p>Choose a compatible role or scope to continue.</p>}
+      {!supportedScopes.has(e.draft.scope.kind) && (
+        <p>Choose a compatible role or scope to continue.</p>
+      )}
       {inactive.length > 0 && (
         <p className="break-words">Outside this scope: {inactive.join(', ')}</p>
       )}
@@ -117,7 +137,7 @@ export default function AssignmentEditor({
       e.setError('Choose a role.')
       return
     }
-    if (step === 2 && !applicable.length) {
+    if (step === 2 && !supportedScopes.has(e.draft.scope.kind)) {
       e.setError('None of the selected role permissions support this scope.')
       return
     }
@@ -148,7 +168,7 @@ export default function AssignmentEditor({
       )
       return
     }
-    if (!applicable.length) {
+    if (!supportedScopes.has(e.draft.scope.kind)) {
       e.setError('None of the selected role permissions support this scope.')
       return
     }
@@ -171,7 +191,7 @@ export default function AssignmentEditor({
     }
     void e.execute(async (signal) => {
       const body: AssignmentInput = {
-        roleId: e.draft.roleId,
+        roleIds: e.draft.roleIds,
         ...(mapped
           ? { mappingId: e.draft.mappingId }
           : {
@@ -228,7 +248,7 @@ export default function AssignmentEditor({
   return (
     <Modal
       title={base ? 'Edit role assignment' : 'Grant access'}
-      description="Connect a role to an identity and limit where its permissions apply."
+      description="Assign roles to an identity and choose where their permissions apply."
       size="wide"
       busy={e.busy}
       onClose={() => e.unsaved.guard(onClose)}
@@ -358,22 +378,58 @@ export default function AssignmentEditor({
         {(base || step === 1) && (
           <AccessSection
             title="What can they do?"
-            description="Choose a reusable role. Only its explicit permissions can be granted."
+            description="Choose one or more roles. All selected roles share the same scope."
           >
-            <Field label="Assigned role">
-              <Select
-                required
-                value={e.draft.roleId}
-                onChange={(event) => e.setDraft({ ...e.draft, roleId: event.target.value })}
-              >
-                <option value="">Choose a role</option>
-                {data.roles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.slug})
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {e.draft.roleIds.map((id, index) => (
+              <div key={index} className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <Field label={index === 0 ? 'Assigned role' : 'Additional role ' + (index + 1)}>
+                    <Select
+                      required
+                      value={id}
+                      onChange={(event) =>
+                        e.setDraft({
+                          ...e.draft,
+                          roleIds: e.draft.roleIds.map((v, i) =>
+                            i === index ? event.target.value : v,
+                          ),
+                        })
+                      }
+                    >
+                      <option value="">Choose a role</option>
+                      {data.roles.map((r) => (
+                        <option
+                          key={r.id}
+                          value={r.id}
+                          disabled={r.id !== id && e.draft.roleIds.includes(r.id)}
+                        >
+                          {r.name} ({r.slug})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                {e.draft.roleIds.length > 1 && (
+                  <Button
+                    aria-label={'Remove role ' + (index + 1)}
+                    onClick={() =>
+                      e.setDraft({
+                        ...e.draft,
+                        roleIds: e.draft.roleIds.filter((_, i) => i !== index),
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            ))}
+            <Button
+              disabled={!role || selected.length >= data.roles.length}
+              onClick={() => e.setDraft({ ...e.draft, roleIds: [...e.draft.roleIds, ''] })}
+            >
+              Add role
+            </Button>
             {role && (
               <details>
                 <summary className="cursor-pointer text-xs font-medium">
@@ -447,7 +503,7 @@ export default function AssignmentEditor({
         {(base || step === 3) && (
           <AccessSection
             title="Review access"
-            description="Confirm who receives the role and where it applies. Saving an enabled assignment changes subsequent policy decisions."
+            description="Review the selected roles and their shared scope. Saving an enabled assignment changes subsequent policy decisions."
           >
             <dl className="space-y-3">
               <div>
@@ -496,9 +552,9 @@ export default function AssignmentEditor({
             {base && (
               <p className="supporting-copy">
                 Previously: {identityName(assignmentInput(base), data, directory)} →{' '}
-                {data.roles.find((r) => r.id === base.roleId)?.name ?? base.roleId} →{' '}
-                {scopeName(base.scope, directory)} ({base.enabled ? 'enabled' : 'disabled'}). This
-                changes this assignment only; other grants can still provide access.
+                {roleNames(base.roleIds, data)} → {scopeName(base.scope, directory)} (
+                {base.enabled ? 'enabled' : 'disabled'}). This changes this assignment only; other
+                grants can still provide access.
               </p>
             )}
             {warnings.map((warning) => (
@@ -519,7 +575,7 @@ export default function AssignmentEditor({
               After saving, use Test access to evaluate the stored policy with a sample identity.
             </p>
             <Checkbox
-              description="Enable only after reviewing the role, identity and scope. Changes apply to subsequent requests."
+              description="Enable only after reviewing the roles, identity and scope. Changes apply to subsequent requests."
               label="Assignment enabled"
               checked={e.draft.enabled}
               onChange={(event) => e.setDraft({ ...e.draft, enabled: event.target.checked })}

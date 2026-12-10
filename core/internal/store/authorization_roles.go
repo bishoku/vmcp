@@ -108,7 +108,7 @@ func (t *Tx) SaveAuthorizationRole(ctx context.Context, slug string, in RoleInpu
 	}
 	if !creating && capture {
 		var incompatible bool
-		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id WHERE r.slug=$1 AND cardinality(a.capture_scopes)=0)`, slug).Scan(&incompatible); err != nil {
+		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments a JOIN authorization_roles r ON r.id=ANY(a.role_ids) WHERE r.slug=$1 AND cardinality(a.capture_scopes)=0)`, slug).Scan(&incompatible); err != nil {
 			return out, err
 		}
 		if incompatible {
@@ -117,7 +117,7 @@ func (t *Tx) SaveAuthorizationRole(ctx context.Context, slug string, in RoleInpu
 	}
 	if !creating && auditRole {
 		var unpinned bool
-		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id WHERE r.slug=$1 AND a.scope_kind IN ('upstream','virtual_server') AND a.epoch_id IS NULL)`, slug).Scan(&unpinned); err != nil {
+		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments a JOIN authorization_roles r ON r.id=ANY(a.role_ids) WHERE r.slug=$1 AND a.scope_kind IN ('upstream','virtual_server') AND a.epoch_id IS NULL)`, slug).Scan(&unpinned); err != nil {
 			return out, err
 		}
 		if unpinned {
@@ -166,7 +166,7 @@ func (t *Tx) DeleteAuthorizationRole(ctx context.Context, slug string, expected 
 		return apierror.PreconditionFailed()
 	}
 	var used bool
-	if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments WHERE role_id=$1::uuid)`, r.ID).Scan(&used); err != nil {
+	if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM authorization_assignments WHERE $1::uuid=ANY(role_ids))`, r.ID).Scan(&used); err != nil {
 		return err
 	}
 	if used {

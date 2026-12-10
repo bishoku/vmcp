@@ -233,7 +233,7 @@ or tool name, select the operations to include, and choose **Add to draft**. Use
 or edit the imported operations, then use the upstream's main **Save** action.
 Canceling the import or upstream draft does not change saved configuration.
 
-The import preview is also available to editors/admins through
+The import preview is available to authenticated control plane users through
 `POST /api/v1/rest-imports` with `{ "document": "<complete JSON or YAML text>" }`.
 The response contains `title`, `version`, informational `servers`, `warnings` and
 `operations`. Each candidate has a stable method/path `id`, `summary`, `tags`,

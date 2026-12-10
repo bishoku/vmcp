@@ -56,6 +56,8 @@ func TestLegacyAuthorizationMigration(t *testing.T) {
 	// The v2 catalog advertised broader scopes before v3 revision 4.
 	for i, p := range legacy {
 		switch p.ID {
+		case "connections.test_draft":
+			legacy[i] = authz.Permission{ID: "rest.import", Scopes: []string{"tenant"}}
 		case "teams.manage":
 			legacy[i].Scopes = []string{"tenant", "team"}
 		case "projects.read", "projects.manage":
@@ -165,7 +167,7 @@ func TestAuthorizationCatalogAndPolicyLoading(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT id::text FROM authorization_roles WHERE slug='observer'").Scan(&roleID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind) VALUES($1,'oidc','https://idp','alice','tenant')`, roleID); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO authorization_assignments(role_ids,principal_kind,issuer,principal_id,scope_kind) VALUES(ARRAY[$1::uuid],'oidc','https://idp','alice','tenant')`, roleID); err != nil {
 		t.Fatal(err)
 	}
 	next, err := LoadAuthorization(ctx, pool)

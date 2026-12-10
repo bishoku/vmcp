@@ -101,8 +101,39 @@ Global administrators can open **Access → Access management** (`/access`) to m
 OIDC claim mappings. Builtin roles are readonly and can be copied into an independent explicit permission list. Updates
 and deletes use the loaded version; conflicts require an explicit refresh rather than overwriting another administrator.
 
-Assignments to identities and claim mappings use the same scope rules. The editor
-shows scopes supported by at least one permission. Review the applicable permissions
+Use **Add role** to combine builtin and custom roles in a new or existing assignment.
+Every selected role must have at least one permission applicable to the shared scope.
+A single save updates the assignment version and records the change. Removing a
+role leaves other grants intact. A custom role referenced by any assignment,
+including a disabled assignment, cannot be deleted.
+
+Send `roleIds` as a nonempty array of distinct UUIDs. Legacy `roleId` works for
+single-role assignments only. The payload capture allowlist is shared. If any
+role grants payload reads, select at least one capture scope. Use independent
+assignments for different allowlists. Permission, resource and capture scope
+must match within one assignment.
+
+### Manager roles
+
+| Role | Typical assignment | Responsibilities |
+|---|---|---|
+| Upstream Manager | Team | Create, configure, activate, test and delete upstreams, refresh discovery, manage invocation security and decide tool requests |
+| Virtual Server Manager | Project or team | Create, configure and delete servers, request tool access, manage publication, policies and client features |
+
+Individual resource assignments cover existing resources only. Both roles
+include shared local audit settings and redaction permissions. A team assignment
+therefore covers local settings on both resource types. Neither role grants
+audit record reads. Add custom permissions separately for REST execution
+(including preview) or mock operations. OpenAPI document parsing is available
+to authenticated control plane users without `rest.import`.
+
+Upstream Manager includes `connections.test_draft`. This permits testing a
+user-supplied destination from the control plane, including before the first
+upstream is saved. A resource scope limits who can use the feature, without
+restricting destination URLs. Existing tenant-only `connections.test_unsaved`
+also permits draft tests. Saved tests use `upstreams.test`.
+
+Assignments to identities and claim mappings use the same scope rules. Review the applicable permissions
 before saving. For example, an upstream assignment can grant read access even when
 the same role also contains create, which only applies at a broader scope.
 

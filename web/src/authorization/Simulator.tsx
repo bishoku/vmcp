@@ -1,3 +1,4 @@
+import { roleNames } from './presentation'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../api'
 import Button from '../Button'
@@ -27,7 +28,9 @@ export default function Simulator({
   assignment?: RoleAssignment
 }) {
   const mapping = data.mappings.find((m) => m.id === assignment?.mappingId)
-  const role = data.roles.find((r) => r.id === assignment?.roleId)
+  const permissions = data.roles
+    .filter((r) => assignment?.roleIds.includes(r.id))
+    .flatMap((r) => r.permissions)
   const { directory } = useAccessDirectory(
     data.assignments.map((a) => a.scope.kind),
     onDenied,
@@ -53,7 +56,7 @@ export default function Simulator({
         },
   )
   const [permission, setPermission] = useState(
-      role?.permissions.find((id) =>
+      permissions.find((id) =>
         data.permissions
           .find((p) => p.id === id)
           ?.scopes.includes(assignment?.scope.kind ?? 'tenant'),
@@ -145,7 +148,7 @@ export default function Simulator({
         <div className="surface-card panel-body space-y-2">
           <h2 className="panel-title">Test saved access</h2>
           <p className="supporting-copy">
-            {identityName(assignment, data)} → {role?.name ?? assignment.roleId} →{' '}
+            {identityName(assignment, data)} → {roleNames(assignment.roleIds, data)} →{' '}
             {scopeName(assignment.scope, directory)}
           </p>
           <p className="supporting-copy">
@@ -324,7 +327,7 @@ export default function Simulator({
                     {(() => {
                       const a = data.assignments.find((v) => v.id === id)
                       return a
-                        ? `${identityName(a, data)} → ${data.roles.find((r) => r.id === a.roleId)?.name ?? a.roleId} → ${scopeName(a.scope, directory)}`
+                        ? `${identityName(a, data)} → ${roleNames(a.roleIds, data)} → ${scopeName(a.scope, directory)}`
                         : 'Unavailable assignment'
                     })()}{' '}
                     <span className="text-ink-muted">· {id}</span>

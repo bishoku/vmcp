@@ -426,7 +426,7 @@ func TestAdminTokens(t *testing.T) {
 	if code, _ := a.withToken(secret, "GET", "/api/v1/upstreams", nil); code != 403 {
 		t.Fatal("unassigned token inherited coarse read rights", code)
 	}
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind) SELECT r.id,'control_token',t.id::text,'tenant' FROM authorization_roles r CROSS JOIN admin_tokens t WHERE r.slug='observer' AND t.slug='ci'`); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind) SELECT ARRAY[r.id],'control_token',t.id::text,'tenant' FROM authorization_roles r CROSS JOIN admin_tokens t WHERE r.slug='observer' AND t.slug='ci'`); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := a.withToken(secret, "GET", "/api/v1/upstreams", nil); code != 200 {

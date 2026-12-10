@@ -5358,7 +5358,7 @@
         ],
         "operationId": "previewRESTImport",
         "summary": "Analyze OpenAPI/Swagger operations without saving or contacting a service",
-        "description": "Editor/admin only. Upload document contents as a string. Returns selectable REST operation definitions and per-operation compatibility warnings/errors. Use existing upstream CRUD with the explicitly selected operations to save; existing REST validation, credentials, ETags and audit controls still apply. No credentials, headers, TLS settings or agent identity forwarding are imported. Unsupported media, methods, serialization, external or recursive references are not silently converted.",
+        "description": "Authenticated control plane users may parse documents without a separate permission. Upload document contents as a string. Returns selectable REST operation definitions and per-operation compatibility warnings/errors. Use existing upstream CRUD with the explicitly selected operations to save; existing REST validation, credentials, ETags and audit controls still apply. No credentials, headers, TLS settings or agent identity forwarding are imported. Unsupported media, methods, serialization, external or recursive references are not silently converted.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"
@@ -7704,12 +7704,38 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "roleId",
           "scope"
+        ],
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "roleId"
+                ]
+              },
+              {
+                "required": [
+                  "roleIds"
+                ]
+              }
+            ]
+          }
         ],
         "description": "Use exactly one principal or mappingId. Enabled defaults to false. Payload permissions require nonempty explicit captureScopes. UUIDs are immutable database IDs, not slugs. Disabled drafts still validate resource references.",
         "properties": {
+          "roleIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "roleId": {
+            "deprecated": true,
+            "description": "Legacy single-role field. Use roleIds for multi-role assignments.",
             "type": "string",
             "format": "uuid"
           },
@@ -7822,7 +7848,7 @@
         "type": "object",
         "required": [
           "id",
-          "roleId",
+          "roleIds",
           "principal",
           "scope",
           "captureScopes",
@@ -7830,7 +7856,18 @@
           "version"
         ],
         "properties": {
+          "roleIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "roleId": {
+            "deprecated": true,
+            "description": "Legacy single-role field. Use roleIds for multi-role assignments.",
             "type": "string",
             "format": "uuid"
           },

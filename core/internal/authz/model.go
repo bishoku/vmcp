@@ -27,9 +27,20 @@ type Principal struct {
 	Issuer string `json:"issuer,omitempty"`
 	ID     string `json:"id"`
 }
+
+// IDs accepts legacy singleton policies and synthetic administrator assignments.
+func (a Assignment) IDs() []string {
+	if a.RoleIDs == nil && a.RoleID != "" {
+		return []string{a.RoleID}
+	}
+	return a.RoleIDs
+}
+func (a Assignment) HasRole(id string) bool { return slices.Contains(a.IDs(), id) }
+
 type Assignment struct {
 	ID            string    `json:"id"`
-	RoleID        string    `json:"roleId"`
+	RoleID        string    `json:"roleId,omitempty"`
+	RoleIDs       []string  `json:"roleIds,omitempty"`
 	Principal     Principal `json:"principal"`
 	MappingID     string    `json:"mappingId,omitempty"`
 	Scope         Scope     `json:"scope"`
@@ -126,7 +137,7 @@ func (p Policy) Decide(q Request) Decision {
 			continue
 		}
 		for _, role := range p.Roles {
-			if role.ID == a.RoleID && slices.Contains(role.Permissions, q.Permission) {
+			if a.HasRole(role.ID) && slices.Contains(role.Permissions, q.Permission) {
 				return Decision{Allowed: true, Reason: "assignment", AssignmentID: a.ID}
 			}
 		}

@@ -37,7 +37,7 @@ func buildCatalog() []Permission {
 	add("tool_grants", "approve reject revoke", upstream)
 	add("tool_grants", "read", []string{"tenant", "team", "project", "upstream", "virtual_server", "unmanaged"})
 	add("connections", "test_unsaved", tenant)
-	add("rest", "import", tenant)
+	add("connections", "test_draft", upstream)
 	add("mock.provider", "read", tenant)
 	add("runtime_jwts", "revoke", tenant)
 	add("sessions", "revoke", tenant)

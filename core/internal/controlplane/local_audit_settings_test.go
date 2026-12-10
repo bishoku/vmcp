@@ -123,7 +123,7 @@ func TestLocalAuditWriteRechecksRevocation(t *testing.T) {
 
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	_, _, local := a.do("GET", "/api/v1/upstreams/crm/audit-settings", nil, headers)
-	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_local_before_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PUT' AND NEW.action LIKE '%/audit-settings' THEN UPDATE authorization_assignments SET enabled=false WHERE role_id=(SELECT id FROM authorization_roles WHERE slug='config-test'); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_local_before_write AFTER INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_local_before_write()`); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `CREATE FUNCTION revoke_local_before_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.stage='admission' AND NEW.method='PUT' AND NEW.action LIKE '%/audit-settings' THEN UPDATE authorization_assignments SET enabled=false WHERE (SELECT id FROM authorization_roles WHERE slug='config-test')=ANY(role_ids); END IF; RETURN NEW; END $$; CREATE TRIGGER revoke_local_before_write AFTER INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION revoke_local_before_write()`); err != nil {
 		t.Fatal(err)
 	}
 	code, _, out := a.do("PUT", "/api/v1/upstreams/crm/audit-settings", map[string]any{"revision": local["revision"], "rules": []any{map[string]string{"name": "blocked", "pattern": "SECRET"}}}, headers)

@@ -37,8 +37,15 @@ func (p Policy) Validate() error {
 	}
 	assignments := map[string]bool{}
 	for _, a := range p.Assignments {
-		if a.ID == "" || assignments[a.ID] || !roles[a.RoleID] || !a.Scope.valid() {
+		if a.ID == "" || assignments[a.ID] || len(a.IDs()) == 0 || !a.Scope.valid() {
 			return fmt.Errorf("invalid assignment")
+		}
+		seenRoles := map[string]bool{}
+		for _, id := range a.IDs() {
+			if !roles[id] || seenRoles[id] {
+				return fmt.Errorf("invalid assignment role")
+			}
+			seenRoles[id] = true
 		}
 		assignments[a.ID] = true
 		if a.MappingID != "" {

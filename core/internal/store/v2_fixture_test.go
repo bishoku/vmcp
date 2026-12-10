@@ -124,14 +124,14 @@ func currentPermissions(p authz.Policy) authz.Policy {
 	p.Roles = slices.Clone(p.Roles)
 	for i, r := range p.Roles {
 		p.Roles[i].Permissions = slices.DeleteFunc(slices.Clone(r.Permissions), func(id string) bool {
-			return slices.Contains(retiredV2Permissions, id) || slices.Contains(retiredAccessPermissions, id)
+			return id == "rest.import" || slices.Contains(retiredV2Permissions, id) || slices.Contains(retiredAccessPermissions, id)
 		})
 	}
 	return p
 }
 
 func legacyPolicy(ctx context.Context, q dbtx) (authz.Policy, error) {
-	p, err := readAuthorizationRows(ctx, q)
+	p, err := readAuthorizationRows(ctx, q, strings.Replace(assignmentSelect, "role_ids::text[]", "ARRAY[role_id::text]", 1))
 	if err != nil {
 		return authz.Policy{}, err
 	}

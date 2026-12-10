@@ -32,7 +32,7 @@ func LoadAuthorization(ctx context.Context, pool *pgxpool.Pool) (authz.Policy, e
 	return p, nil
 }
 func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
-	p, err := readAuthorizationRows(ctx, q)
+	p, err := readAuthorizationRows(ctx, q, assignmentSelect)
 	if err != nil {
 		return authz.Policy{}, err
 	}
@@ -42,7 +42,7 @@ func readAuthorization(ctx context.Context, q dbtx) (authz.Policy, error) {
 	return p, nil
 }
 
-func readAuthorizationRows(ctx context.Context, q dbtx) (authz.Policy, error) {
+func readAuthorizationRows(ctx context.Context, q dbtx, assignmentSelect string) (authz.Policy, error) {
 	var p authz.Policy
 	if err := q.QueryRow(ctx, `SELECT vmcp_tenant_id(),revision FROM authorization_state WHERE singleton`).Scan(&p.Tenant, &p.Revision); err != nil {
 		return p, err
@@ -88,13 +88,13 @@ func readAuthorizationRows(ctx context.Context, q dbtx) (authz.Policy, error) {
 	if err != nil {
 		return authz.Policy{}, err
 	}
-	rows, err = q.Query(ctx, `SELECT id::text,role_id::text,COALESCE(principal_kind,''),issuer,COALESCE(principal_id,''),COALESCE(mapping_id::text,''),scope_kind,COALESCE(scope_id::text,''),COALESCE(epoch_id::text,''),COALESCE(owner_team_id::text,''),capture_scopes,enabled,version FROM authorization_assignments ORDER BY id`)
+	rows, err = q.Query(ctx, assignmentSelect+" ORDER BY id")
 	if err != nil {
 		return authz.Policy{}, err
 	}
 	for rows.Next() {
-		var a authz.Assignment
-		if err = rows.Scan(&a.ID, &a.RoleID, &a.Principal.Kind, &a.Principal.Issuer, &a.Principal.ID, &a.MappingID, &a.Scope.Kind, &a.Scope.ID, &a.Scope.Epoch, &a.Scope.OwnerTeam, &a.CaptureScopes, &a.Enabled, &a.Version); err != nil {
+		a, err := scanAssignment(rows)
+		if err != nil {
 			rows.Close()
 			return authz.Policy{}, err
 		}

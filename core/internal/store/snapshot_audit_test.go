@@ -66,8 +66,8 @@ func TestSnapshotAuditOwnershipTransferAndHistoricalAccess(t *testing.T) {
 			if err = pool.QueryRow(ctx, `SELECT id::text FROM authorization_roles WHERE slug='observer'`).Scan(&roleID); err != nil {
 				t.Fatal(err)
 			}
-			exec(`INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id) VALUES($1,'control_token','live-test','virtual_server',$2)`, roleID, vsID)
-			exec(`INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind,scope_id,epoch_id) VALUES($1,'control_token','history-test','virtual_server',$2,$3)`, roleID, vsID, old.EpochID)
+			exec(`INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) VALUES(ARRAY[$1::uuid],'control_token','live-test','virtual_server',$2)`, roleID, vsID)
+			exec(`INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id,epoch_id) VALUES(ARRAY[$1::uuid],'control_token','history-test','virtual_server',$2,$3)`, roleID, vsID, old.EpochID)
 			writerCtx, cancel := context.WithCancel(ctx)
 			r := audit.NewRuntime(writerCtx, pool, box, slog.New(slog.NewTextHandler(io.Discard, nil)), "strict")
 			defer func() { cancel(); <-r.Done() }()

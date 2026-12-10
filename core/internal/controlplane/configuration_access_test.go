@@ -102,7 +102,7 @@ func TestConfigurationSelfAccessPreservesTokenRotationIdentityBoundary(t *testin
 	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "privileged", "scope": "admin"})
 	a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": "other-assigned", "scope": "read"})
 	configurationGrant(t, a, id, []string{"control_tokens.rotate"}, "tenant", nil, nil)
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_id,principal_kind,principal_id,scope_kind) SELECT role_id,'control_token',(SELECT id::text FROM admin_tokens WHERE slug='other-assigned'),'tenant' FROM authorization_assignments WHERE principal_id=$1`, id); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind) SELECT role_ids,'control_token',(SELECT id::text FROM admin_tokens WHERE slug='other-assigned'),'tenant' FROM authorization_assignments WHERE principal_id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
 
