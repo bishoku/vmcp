@@ -65,6 +65,7 @@ func TestOwnerGrantControlsExistingMCPSession(t *testing.T) {
 	wait(true)
 	call(true)
 	grant.Status = "revoked"
+	grant.Reason = "Withdraw access"
 	grant.Version = 1
 	mutate(func(tx *store.Tx) error { return tx.PutToolGrant(admin, grant) })
 	wait(false)

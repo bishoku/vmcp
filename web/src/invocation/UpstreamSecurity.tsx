@@ -1,3 +1,4 @@
+import { useUpstreamView } from '../pages/upstream-view'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import {
@@ -292,7 +293,9 @@ function Editor({
       setError('')
     },
   })
+  const { active, go } = useUpstreamView()
   const open = (tool?: string) => {
+    if (!session?.editing) go('configuration')
     const group = section.current?.querySelector('details')
     if (group) group.open = true
     requestAnimationFrame(() => {
@@ -340,6 +343,8 @@ function Editor({
       {children}
       {readable && (
         <section
+          hidden={!session?.editing && active !== 'configuration'}
+          style={!session?.editing && active !== 'configuration' ? { display: 'none' } : undefined}
           ref={section}
           aria-label="Upstream invocation security"
           className="layout-stack scroll-mt-24"
@@ -518,7 +523,9 @@ function Editor({
           </ConfigurationGroup>
         </section>
       )}
-      <LocalAuditSettingsPanel grouped scope="upstream" slug={slug} />
+      <div className={session?.editing || active === 'configuration' ? 'contents' : 'hidden'}>
+        <LocalAuditSettingsPanel grouped scope="upstream" slug={slug} />
+      </div>
     </ToolSecurity.Provider>
   )
 }

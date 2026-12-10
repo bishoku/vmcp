@@ -471,8 +471,9 @@ test('shows saved composite mappings without opening the connection editor', asy
     },
   })
   open()
+  expect(await screen.findByText(/Review required/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('link', { name: 'Tools' }))
   expect(await screen.findByText('overview')).toBeTruthy()
-  expect(screen.getByText(/Review required/)).toBeTruthy()
   expect(screen.getByText('lookup')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'crm' }).getAttribute('href')).toBe('/upstreams/crm')
   expect(await screen.findByRole('button', { name: 'Edit upstream' })).toBeTruthy()

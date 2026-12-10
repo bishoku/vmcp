@@ -1,6 +1,7 @@
 import { RecentChanges } from './History'
 import { History as HistoryIcon } from 'lucide-react'
-import { useConfigurationPermissions } from '../configuration-access'
+import ServerToolAccess from '../ownership/ServerToolAccess'
+import { useConfigurationChecks, useConfigurationPermissions } from '../configuration-access'
 import AuditSettingsPanel from '../AuditSettingsPanel'
 import { useEffect, useState } from 'react'
 import { api, type VirtualServer } from '../api'
@@ -59,6 +60,18 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
   const inventory = useInventory()
 
   const access = useConfigurationPermissions('virtual_servers', slug, ['update'])
+  const grantsAccess = useConfigurationChecks(
+    view === 'capabilities'
+      ? [
+          { method: 'GET', path: '/tool-grants' },
+          {
+            method: 'POST',
+            path: '/tool-grants',
+            body: { virtualServer: slug, status: 'pending' },
+          },
+        ]
+      : [],
+  )
   const edit = access.can('update')
   const server = inventory.servers.find((s) => s.slug === slug)
   const active = visibleViews.some((section) => section === view) ? view : 'overview'
@@ -198,6 +211,17 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
       </nav>
       {active === 'overview' && (
         <ServerOverview server={server} upstreams={inventory.upstreams} grants={grants} />
+      )}
+      {active === 'capabilities' && grantsAccess.allowed[0] && (
+        <div className="surface-card overflow-hidden">
+          <h2 className="section-title px-5 pt-4">Tool access</h2>
+          <ServerToolAccess
+            key={slug}
+            server={server}
+            canEdit={grantsAccess.allowed[1] === true}
+            onReload={inventory.load}
+          />
+        </div>
       )}
       {active === 'capabilities' && (
         <SavedContent

@@ -1008,7 +1008,7 @@ export default function VirtualServerEditor({
                                           {approvalLabel(approval)}. This tool is not available to
                                           agents.{' '}
                                           <Link
-                                            to={`/ownership?section=access&server=${encodeURIComponent(draft.slug)}`}
+                                            to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
                                             className="underline"
                                           >
                                             View requests and decisions

@@ -330,9 +330,9 @@ func (args *queryArgs) projectConfigurationPredicate(ctx context.Context) string
 	return args.ownerPredicate(ctx, "p.owner_team_id")
 }
 
-func (args *queryArgs) configurationGrantDecisionSQL(ctx context.Context) string {
+func (args *queryArgs) configurationGrantDecisionSQL(ctx context.Context, action string) string {
 	if c, ok := configurationFrom(ctx); ok {
-		return "(" + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.approve", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.reject", "upstream", "u") + " OR " + args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants.revoke", "upstream", "u") + ")"
+		return args.configurationPermissionSQL(c.Policy, c.Who, "tool_grants."+action, "upstream", "u")
 	}
 	return args.ownerPredicate(ctx, "u.owner_team_id")
 }

@@ -120,13 +120,31 @@ and repeat for the remaining tools. Rejected/revoked tools are never silently in
 explicitly select them to request again. Review the server/upstream groups and
 supply a shared reason before submitting. Existing approvals remain unchanged.
 
-In **Teams & projects → Tool access**, **Needs my review** shows authorized
-pending requests. **My servers’ requests** shows outgoing requests for servers
-you can manage; **All visible requests** includes previous decisions. Select
-individual rows or a whole server/upstream group to approve, reject, or revoke.
-The review shows the consumer project/team and upstream owner. Rejection and
-revocation require a reason. Server-editor links open this section scoped to the
-selected virtual server.
+Open **Access → Tool access** for all visible requests. The old ownership link
+redirects here. **Needs my review** shows pending requests you can approve or
+reject. **My servers’ requests** uses your virtual server read scope. Search by
+tool, upstream, virtual server, team, project or reason. Results use 50 rows per
+page. Selection applies to the current page and each action shows its eligible count.
+
+For one provider, open **Upstreams → Tool access** on its detail page or follow
+the pending count on its card. The upstream list can filter for pending requests.
+Counts include only visible requests. Approvers without upstream read permission
+can work in the central queue without loading configuration inventories.
+
+On a virtual server, **Capabilities** shows approval status and request actions
+for saved tools when authorized. The editor also retains its request workflow.
+Review shows the saved reason and last actor. A later decision replaces these
+fields. Administrators can consult Management History for earlier changes.
+
+Rejection requires a pending request and revocation withdraws an approval.
+Both require a nonblank reason for single and bulk writes. Direct provider
+approval remains available. The server checks permission and version on every write.
+
+`GET /api/v1/tool-grants` accepts `upstream`, `server`, `q`, `status` and
+`queue=review|outgoing`. Pass `limit` or `offset` for a page with a filtered
+total, counts before the status filter and decision permissions by upstream.
+Omitting both preserves the original list response. Use `summary=pending` for
+counts grouped by visible upstream.
 
 `POST /api/v1/tool-grants/bulk` accepts an `items` array of 1–200 grant objects.
 Each item uses its current `version` (0 for a new request), passes the existing

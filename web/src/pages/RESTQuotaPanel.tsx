@@ -1,3 +1,4 @@
+import { useUpstreamView } from './upstream-view'
 import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { api, type RESTQuota } from '../api'
@@ -9,6 +10,7 @@ import { ErrorBox } from '../ui'
 import { useUpstreamSection } from './upstream-edit-session'
 
 export default function RESTQuotaPanel({ slug }: { slug: string }) {
+  const { active } = useUpstreamView()
   const path = `/upstreams/${encodeURIComponent(slug)}/rest-quota`
   const { allowed } = useConfigurationChecks([{ method: 'PUT', path }])
   const writable = allowed[0] === true
@@ -51,6 +53,7 @@ export default function RESTQuotaPanel({ slug }: { slug: string }) {
       accept(await api.saveRESTQuota(path, { ...saved, concurrent, perMinute }))
     },
   })
+  if (!session?.editing && active !== 'configuration') return null
   return (
     <section className="surface-card space-y-3 p-5">
       <h2 className="font-semibold">REST target quota</h2>

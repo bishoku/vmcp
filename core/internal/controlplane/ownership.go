@@ -1,8 +1,11 @@
 package controlplane
 
 import (
+	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 func (s *Server) teams(w http.ResponseWriter, r *http.Request) error {
@@ -41,11 +44,50 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) error {
 }
 func (s *Server) toolGrants(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == http.MethodGet {
-		v, err := s.Store.Reader().ListToolGrants(r.Context())
+		q := r.URL.Query()
+		f := store.GrantFilter{Queue: q.Get("queue"), Upstream: q.Get("upstream"), Server: q.Get("server"), Search: strings.TrimSpace(q.Get("q")), Status: q.Get("status")}
+		if q.Get("summary") == "pending" {
+			counts, err := s.Store.Reader().PendingToolGrants(r.Context(), f.Upstream)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, 200, map[string]any{"pending": counts})
+		}
+		invalid := func(field string) error {
+			return apierror.Validation([]apierror.FieldError{{Message: "invalid tool access " + field}})
+		}
+		if f.Queue != "" && f.Queue != "review" && f.Queue != "outgoing" {
+			return invalid("queue")
+		}
+		switch f.Status {
+		case "", "pending", "approved", "rejected", "revoked":
+		default:
+			return invalid("status")
+		}
+		if q.Has("limit") || q.Has("offset") {
+			f.Limit = 50
+			var err error
+			if q.Has("limit") {
+				f.Limit, err = strconv.Atoi(q.Get("limit"))
+				if err != nil || f.Limit < 1 || f.Limit > 200 {
+					return invalid("limit")
+				}
+			}
+			if q.Has("offset") {
+				f.Offset, err = strconv.Atoi(q.Get("offset"))
+				if err != nil || f.Offset < 0 {
+					return invalid("offset")
+				}
+			}
+		}
+		page, err := s.Store.Reader().SearchToolGrants(r.Context(), f)
 		if err != nil {
 			return err
 		}
-		return writeJSON(w, 200, map[string]any{"items": v})
+		if f.Limit == 0 {
+			return writeJSON(w, 200, map[string]any{"items": page.Items})
+		}
+		return writeJSON(w, 200, page)
 	}
 	var v store.ToolGrant
 	if err := decode(r, &v); err != nil {

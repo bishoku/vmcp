@@ -1,4 +1,5 @@
-import { RecentChanges } from './History'
+import { UpstreamTabs } from './UpstreamViews'
+import { useUpstreamView } from './upstream-view'
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type CompositeDraft, type CompositeOptions, type Team, type Upstream } from '../api'
@@ -531,13 +532,8 @@ export function CompositeEditor({
   )
 }
 
-export function CompositeDetails({
-  upstream,
-  showHistory = false,
-}: {
-  upstream: Upstream
-  showHistory?: boolean
-}) {
+export function CompositeDetails({ upstream }: { upstream: Upstream }) {
+  const { active } = useUpstreamView()
   const navigate = useNavigate()
   const { notify } = useNotifications()
   const [draft, set] = useState<CompositeDraft>(),
@@ -604,6 +600,7 @@ export function CompositeDetails({
           </Button>
         }
       />
+      <UpstreamTabs />
       {readError && (
         <ErrorBox onRetry={load} busy={loading}>
           {readError}
@@ -612,182 +609,201 @@ export function CompositeDetails({
       {loading && !draft && <LoadingState label="Loading saved configuration…" />}
       {draft && definition && (
         <>
-          {draft.needsReview && (
-            <ErrorBox title="Review required">
-              Review the affected dependencies and save the mappings again to pin the current REST
-              contracts.
-            </ErrorBox>
-          )}
-          {draft.pluginEligible === false && (
-            <ErrorBox>
-              Plugin disabled or outside the owner scope. All selected tools are affected.
-            </ErrorBox>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <SummaryTile
-              label="Transport"
-              value="Composite REST"
-              detail="Embedded WASM plugin"
-              icon={Cable}
-            />
-            <SummaryTile
-              label="Defined tools"
-              value={definition.tools.length}
-              detail="Selected plugin tools"
-              icon={Wrench}
-            />
-            <SummaryTile
-              label="Dependencies"
-              value={definition.tools.reduce((n, t) => n + t.bindings.length, 0)}
-              detail="Saved REST mappings"
-              icon={Link2}
-            />
-            <SummaryTile
-              label="Virtual servers"
-              value={new Set(selections.map((x) => x.server)).size}
-              detail="Visible server selections"
-              icon={Server}
-            />
-          </div>
-          <ConfigurationGroup
-            title="Connection & identity"
-            description={definition.slug + ' · ' + (definition.ownerTeam || 'Tenant-wide')}
-            defaultOpen
-          >
-            <ServerPanel
-              title="Connection settings"
-              description="Saved ownership and plugin version"
-              icon={Cable}
-            >
-              <dl className="panel-inset divide-y divide-line">
-                <DetailRow label="Identifier">{definition.slug}</DetailRow>
-                <DetailRow label="Owner scope">{definition.ownerTeam || 'Tenant-wide'}</DetailRow>
-                <DetailRow label="Plugin version">
-                  {allowed[2] ? (
-                    <Link
-                      className="text-accent-700 hover:underline"
-                      to={'/plugins/versions/' + encodeURIComponent(definition.pluginId)}
-                    >
-                      {plugin}
-                    </Link>
-                  ) : (
-                    plugin
-                  )}
-                </DetailRow>
-                <DetailRow label="Enabled">{enabled ? 'Yes' : 'No'}</DetailRow>
-              </dl>
-              {enabled && (
-                <p className="panel-body text-xs text-ink-muted">
-                  If a published tool is missing, check the composite section of{' '}
-                  <code>/readyz</code> on each gateway. A zero{' '}
-                  <code>VMCP_COMPOSITE_MEMORY_MIB</code> budget disables execution. Restart the
-                  gateway after changing its budget.
-                </p>
+          {active === 'configuration' && (
+            <>
+              {' '}
+              {draft.needsReview && (
+                <ErrorBox title="Review required">
+                  Review the affected dependencies and save the mappings again to pin the current
+                  REST contracts.
+                </ErrorBox>
               )}
-              <details className="panel-body text-xs">
-                <summary className="cursor-pointer text-accent-700">Package identifiers</summary>
-                <dl className="divide-y divide-line">
-                  <DetailRow label="Version ID">{definition.pluginId}</DetailRow>
-                  <DetailRow label="SHA-256">
-                    <code className="break-all">{draft.sha256}</code>
-                  </DetailRow>
-                </dl>
-              </details>
-            </ServerPanel>
-          </ConfigurationGroup>
-          <ConfigurationGroup
-            title="Tools and dependencies"
-            description="REST operations used by each selected plugin tool. Configure audit payload capture on the upstream that provides each REST operation."
-            defaultOpen
-          >
-            {definition.tools.map((t) => (
-              <ServerPanel
-                key={t.name}
-                title={t.name}
-                description={
-                  t.bindings.length +
-                  ' REST ' +
-                  (t.bindings.length === 1 ? 'dependency' : 'dependencies')
-                }
-                icon={Wrench}
+              {draft.pluginEligible === false && (
+                <ErrorBox>
+                  Plugin disabled or outside the owner scope. All selected tools are affected.
+                </ErrorBox>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <SummaryTile
+                  label="Transport"
+                  value="Composite REST"
+                  detail="Embedded WASM plugin"
+                  icon={Cable}
+                />
+                <SummaryTile
+                  label="Defined tools"
+                  value={definition.tools.length}
+                  detail="Selected plugin tools"
+                  icon={Wrench}
+                />
+                <SummaryTile
+                  label="Dependencies"
+                  value={definition.tools.reduce((n, t) => n + t.bindings.length, 0)}
+                  detail="Saved REST mappings"
+                  icon={Link2}
+                />
+                <SummaryTile
+                  label="Virtual servers"
+                  value={new Set(selections.map((x) => x.server)).size}
+                  detail="Visible server selections"
+                  icon={Server}
+                />
+              </div>
+              <ConfigurationGroup
+                title="Connection & identity"
+                description={definition.slug + ' · ' + (definition.ownerTeam || 'Tenant-wide')}
+                defaultOpen
               >
-                {t.bindings.length > 0 && (
-                  <DataTable
-                    caption={t.name + ' mappings'}
-                    columns={['Dependency', 'REST upstream', 'Operation']}
-                  >
-                    {t.bindings.map((b) => (
-                      <tr key={b.dependency}>
-                        <td>{b.dependency}</td>
-                        <td>
-                          <Link
-                            className="text-accent-700 hover:underline"
-                            to={'/upstreams/' + encodeURIComponent(b.upstream)}
-                          >
-                            {b.upstream}
-                          </Link>
-                        </td>
-                        <td>{b.operation}</td>
-                      </tr>
-                    ))}
-                  </DataTable>
-                )}
-                {draft.issues
-                  ?.filter((x) => x.tool === t.name)
-                  .map((x) => (
-                    <div className="panel-body" key={x.dependency + x.reason}>
-                      <ErrorBox title={x.dependency || t.name}>{x.reason}</ErrorBox>
-                    </div>
-                  ))}
-              </ServerPanel>
-            ))}
-          </ConfigurationGroup>
-          <ConfigurationGroup
-            title="Virtual server selections"
-            description={
-              selections.length +
-              ' visible selections · Gateway readiness determines live availability'
-            }
-            defaultOpen
-          >
-            <ServerPanel
-              title="Selected tools"
-              description="Saved names and configuration status on each virtual server"
-              icon={Server}
-              actions={
-                <Link className={btn} to="/virtual-servers">
-                  Manage virtual servers
-                </Link>
-              }
-            >
-              {selections.length ? (
-                <DataTable
-                  caption="Virtual server selections"
-                  columns={['Virtual server / exposed tool', 'Plugin tool', 'Configuration status']}
+                <ServerPanel
+                  title="Connection settings"
+                  description="Saved ownership and plugin version"
+                  icon={Cable}
                 >
-                  {selections.map((x) => (
-                    <tr key={x.server + '/' + x.exposed}>
-                      <td>
+                  <dl className="panel-inset divide-y divide-line">
+                    <DetailRow label="Identifier">{definition.slug}</DetailRow>
+                    <DetailRow label="Owner scope">
+                      {definition.ownerTeam || 'Tenant-wide'}
+                    </DetailRow>
+                    <DetailRow label="Plugin version">
+                      {allowed[2] ? (
                         <Link
                           className="text-accent-700 hover:underline"
-                          to={'/virtual-servers/' + encodeURIComponent(x.server)}
+                          to={'/plugins/versions/' + encodeURIComponent(definition.pluginId)}
                         >
-                          {x.server} / {x.exposed}
+                          {plugin}
                         </Link>
-                      </td>
-                      <td>{x.tool}</td>
-                      <td>{x.status}</td>
-                    </tr>
-                  ))}
-                </DataTable>
-              ) : (
-                <p className="panel-body supporting-copy">No visible server selects these tools.</p>
-              )}
-            </ServerPanel>
-          </ConfigurationGroup>
+                      ) : (
+                        plugin
+                      )}
+                    </DetailRow>
+                    <DetailRow label="Enabled">{enabled ? 'Yes' : 'No'}</DetailRow>
+                  </dl>
+                  {enabled && (
+                    <p className="panel-body text-xs text-ink-muted">
+                      If a published tool is missing, check the composite section of{' '}
+                      <code>/readyz</code> on each gateway. A zero{' '}
+                      <code>VMCP_COMPOSITE_MEMORY_MIB</code> budget disables execution. Restart the
+                      gateway after changing its budget.
+                    </p>
+                  )}
+                  <details className="panel-body text-xs">
+                    <summary className="cursor-pointer text-accent-700">
+                      Package identifiers
+                    </summary>
+                    <dl className="divide-y divide-line">
+                      <DetailRow label="Version ID">{definition.pluginId}</DetailRow>
+                      <DetailRow label="SHA-256">
+                        <code className="break-all">{draft.sha256}</code>
+                      </DetailRow>
+                    </dl>
+                  </details>
+                </ServerPanel>
+              </ConfigurationGroup>
+            </>
+          )}{' '}
+          {active === 'tools' && (
+            <>
+              {' '}
+              <ConfigurationGroup
+                title="Tools and dependencies"
+                description="REST operations used by each selected plugin tool. Configure audit payload capture on the upstream that provides each REST operation."
+                defaultOpen
+              >
+                {definition.tools.map((t) => (
+                  <ServerPanel
+                    key={t.name}
+                    title={t.name}
+                    description={
+                      t.bindings.length +
+                      ' REST ' +
+                      (t.bindings.length === 1 ? 'dependency' : 'dependencies')
+                    }
+                    icon={Wrench}
+                  >
+                    {t.bindings.length > 0 && (
+                      <DataTable
+                        caption={t.name + ' mappings'}
+                        columns={['Dependency', 'REST upstream', 'Operation']}
+                      >
+                        {t.bindings.map((b) => (
+                          <tr key={b.dependency}>
+                            <td>{b.dependency}</td>
+                            <td>
+                              <Link
+                                className="text-accent-700 hover:underline"
+                                to={'/upstreams/' + encodeURIComponent(b.upstream)}
+                              >
+                                {b.upstream}
+                              </Link>
+                            </td>
+                            <td>{b.operation}</td>
+                          </tr>
+                        ))}
+                      </DataTable>
+                    )}
+                    {draft.issues
+                      ?.filter((x) => x.tool === t.name)
+                      .map((x) => (
+                        <div className="panel-body" key={x.dependency + x.reason}>
+                          <ErrorBox title={x.dependency || t.name}>{x.reason}</ErrorBox>
+                        </div>
+                      ))}
+                  </ServerPanel>
+                ))}
+              </ConfigurationGroup>
+              <ConfigurationGroup
+                title="Virtual server selections"
+                description={
+                  selections.length +
+                  ' visible selections · Gateway readiness determines live availability'
+                }
+                defaultOpen
+              >
+                <ServerPanel
+                  title="Selected tools"
+                  description="Saved names and configuration status on each virtual server"
+                  icon={Server}
+                  actions={
+                    <Link className={btn} to="/virtual-servers">
+                      Manage virtual servers
+                    </Link>
+                  }
+                >
+                  {selections.length ? (
+                    <DataTable
+                      caption="Virtual server selections"
+                      columns={[
+                        'Virtual server / exposed tool',
+                        'Plugin tool',
+                        'Configuration status',
+                      ]}
+                    >
+                      {selections.map((x) => (
+                        <tr key={x.server + '/' + x.exposed}>
+                          <td>
+                            <Link
+                              className="text-accent-700 hover:underline"
+                              to={'/virtual-servers/' + encodeURIComponent(x.server)}
+                            >
+                              {x.server} / {x.exposed}
+                            </Link>
+                          </td>
+                          <td>{x.tool}</td>
+                          <td>{x.status}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : (
+                    <p className="panel-body supporting-copy">
+                      No visible server selects these tools.
+                    </p>
+                  )}
+                </ServerPanel>
+              </ConfigurationGroup>
+            </>
+          )}
         </>
       )}
-      {showHistory && <RecentChanges type="upstream" />}
     </div>
   )
 }

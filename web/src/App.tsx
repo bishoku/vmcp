@@ -1,3 +1,4 @@
+import ToolAccess from './ownership/ToolAccess'
 import History from './pages/History'
 import { ConfigurationRoute } from './ConfigurationRoute'
 import KeyboardNavigation from './KeyboardNavigation'
@@ -180,6 +181,14 @@ function Application() {
                     element={
                       <ConfigurationRoute>
                         <Omni />
+                      </ConfigurationRoute>
+                    }
+                  />
+                  <Route
+                    path="/tool-grants"
+                    element={
+                      <ConfigurationRoute>
+                        <ToolAccess />
                       </ConfigurationRoute>
                     }
                   />

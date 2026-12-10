@@ -67,7 +67,7 @@ test('desktop sidebar groups links and retains active section on deep routes and
   await expect(
     navigation.getByRole('link', { name: 'Virtual Servers', exact: true }),
   ).toHaveAttribute('aria-current', 'page')
-  await expect(navigation.getByRole('link')).toHaveCount(12)
+  await expect(navigation.getByRole('link')).toHaveCount(13)
   await expect(navigation.getByRole('link', { name: 'Change History' })).toHaveAttribute(
     'href',
     '/changes',
@@ -111,7 +111,7 @@ test('mobile drawer supports keyboard closing focus restoration route changes an
     'aria-current',
     'page',
   )
-  await expect(drawer.getByRole('link')).toHaveCount(12)
+  await expect(drawer.getByRole('link')).toHaveCount(13)
   await expect(drawer.getByRole('link', { name: 'Change History' })).toHaveAttribute(
     'href',
     '/changes',

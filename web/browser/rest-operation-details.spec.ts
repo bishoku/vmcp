@@ -109,6 +109,10 @@ test('reader can inspect inputs, request and projected result without editing or
   page,
 }) => {
   const state = await setup(page, 'reader')
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   await page.getByRole('button', { name: 'Details browse', exact: true }).click()
   const details = page.getByRole('dialog', { name: 'REST operation details · browse' })
   await expect(details.getByText('6 agent inputs · 1 fixed')).toBeVisible()
@@ -172,6 +176,10 @@ test('convert a saved JSON operation, inspect its draft, save and test text', as
   await expect(page.getByLabel('Agent result')).toContainText('"a": "first"')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(state.writes).toBe(1)
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   await expect(page.getByText(/Preview and test use the saved Plain text operation/)).toBeVisible()
   await expect(page.getByText('Unsaved change', { exact: true })).toHaveCount(0)
   await execute()
@@ -184,7 +192,15 @@ test('filter 120 operations, inspect and select saved tests without executing', 
 }) => {
   const state = await setup(page, 'administrator', true)
   const list = page.getByRole('region', { name: 'REST operations', exact: true })
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Configuration' })
+    .click()
   await page.getByRole('button', { name: 'View REST operations (120)' }).click()
   await expect(list).toBeVisible()
   await expect(list.getByRole('article')).toHaveCount(20)

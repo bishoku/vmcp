@@ -6,7 +6,7 @@ import { api, type ToolGrant, type VirtualServer } from '../api'
 import { RoleContext } from '../interaction'
 import ServerToolAccess from './ServerToolAccess'
 import BulkGrantDialog from './BulkGrantDialog'
-import Ownership from '../pages/Ownership'
+import ToolAccess from './ToolAccess'
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -50,7 +50,7 @@ const grant = (
 })
 
 test('request all excludes existing approvals, pending and revoked decisions; uses current versions', async () => {
-  vi.spyOn(api, 'toolGrants').mockResolvedValue({
+  vi.spyOn(api, 'serverGrants').mockResolvedValue({
     items: [grant('list'), grant('write', 'revoked'), grant('echo', 'approved')],
   })
   const submit = vi
@@ -67,7 +67,7 @@ test('request all excludes existing approvals, pending and revoked decisions; us
   ).toBeTruthy()
   expect(
     screen.getByRole('link', { name: 'View requests and decisions' }).getAttribute('href'),
-  ).toBe('/ownership?section=access&server=chat')
+  ).toBe('/tool-grants?server=chat')
   fireEvent.click(screen.getByRole('button', { name: 'Request all missing approvals (1)' }))
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('get · pending')).toBeTruthy()
@@ -124,27 +124,26 @@ test('bulk decisions expose partial failures and cannot replay the successful se
 })
 
 test('owner review queue selects only authorized pending tools as a group', async () => {
-  vi.spyOn(api, 'teams').mockResolvedValue({ items: [] })
-  vi.spyOn(api, 'projects').mockResolvedValue({ items: [] })
-  vi.spyOn(api, 'listVirtualServers').mockResolvedValue([])
-  vi.spyOn(api, 'toolGrants').mockResolvedValue({
+  vi.spyOn(api, 'grantPage').mockResolvedValue({
+    total: 4,
+    decisions: { crm: { approved: true }, other: {} },
     items: [
       grant('get'),
       grant('list'),
-      grant('other', 'pending', false),
-      grant('old', 'approved'),
+      { ...grant('other', 'pending', false), upstream: 'other' },
+      { ...grant('old', 'approved'), upstream: 'other' },
     ],
   })
   render(
     <MemoryRouter initialEntries={['/ownership?section=access']}>
       <RoleContext.Provider value="team">
-        <Ownership />
+        <ToolAccess />
       </RoleContext.Provider>
     </MemoryRouter>,
   )
   const group = await screen.findByRole('checkbox', { name: 'chat → crm · 2 requests' })
   fireEvent.click(group)
-  fireEvent.click(screen.getByRole('button', { name: 'Approve selected pending (2)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Approve selected (2)' }))
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('get · pending')).toBeTruthy()
   expect(within(dialog).getByText('list · pending')).toBeTruthy()
@@ -153,7 +152,7 @@ test('owner review queue selects only authorized pending tools as a group', asyn
 })
 
 test('explicit re-request uses the revoked grant version, and viewers cannot submit requests', async () => {
-  vi.spyOn(api, 'toolGrants').mockResolvedValue({ items: [grant('write', 'revoked')] })
+  vi.spyOn(api, 'serverGrants').mockResolvedValue({ items: [grant('write', 'revoked')] })
   const submit = vi
     .spyOn(api, 'bulkToolGrants')
     .mockResolvedValue({ items: [], changed: 1, unchanged: 0, failed: 0 })

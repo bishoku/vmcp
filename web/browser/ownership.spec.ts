@@ -72,6 +72,25 @@ async function fixture(page: Page, role = 'admin') {
         },
       })
     }
+    if (path.endsWith('/tool-grants') && request.method() === 'GET') {
+      const q = new URL(request.url()).searchParams
+      const visible = grants.filter((g) => !q.get('upstream') || g.upstream === q.get('upstream'))
+      const counts: Record<string, number> = {}
+      for (const g of visible) {
+        const key = String(g.status)
+        counts[key] = (counts[key] ?? 0) + 1
+      }
+      const items = visible.filter((g) => !q.get('status') || g.status === q.get('status'))
+      const can = role === 'admin' || role === 'team'
+      return route.fulfill({
+        json: {
+          items,
+          total: items.length,
+          counts,
+          decisions: { crm: { approved: can, rejected: can, revoked: can } },
+        },
+      })
+    }
     if (items) {
       if (path.endsWith('/teams') && state.failTeams)
         return route.fulfill({ status: 503, json: { message: 'Team service unavailable' } })
@@ -199,7 +218,8 @@ for (const width of [390, 1440])
     await expect(project).toHaveCount(0)
     await expect.poll(() => state.projects.length).toBe(2)
     await page.screenshot({ path: test.info().outputPath(`projects-${width}.png`), fullPage: true })
-    await section(page, 'Tool access')
+    if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click()
+    await page.getByRole('link', { name: 'Tool access', exact: true }).click()
     await page.getByRole('button', { name: 'Request access', exact: true }).first().click()
     const request = page.getByRole('dialog', { name: 'Request tool access', exact: true })
     await expectCenteredModal(page, 'Request tool access')
@@ -247,7 +267,7 @@ for (const width of [390, 1440])
       .click()
     await expect.poll(() => state.grants[0]?.status).toBe('revoked')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await page.getByLabel('Access request status').selectOption('pending')
+    await page.getByRole('button', { name: /^Pending / }).click()
     await expect(page.getByText('No matching results', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Clear filters', exact: true }).first().click()
     await expect(
@@ -343,10 +363,7 @@ for (const role of ['viewer', 'editor'])
       .getByRole('button', { name: 'Close', exact: true })
       .last()
       .click()
-    await page
-      .getByRole('navigation', { name: 'Ownership sections' })
-      .getByRole('button', { name: /Tool access/ })
-      .click()
+    await page.getByRole('link', { name: 'Tool access', exact: true }).click()
     await page.getByRole('button', { name: 'View request', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
     await expect(page.getByRole('dialog')).toContainText(
@@ -421,7 +438,7 @@ for (const width of [390, 1440])
     )
     await page.goto('/ownership?section=access')
     await page.getByRole('checkbox', { name: 'chat → crm · 2 requests' }).check()
-    await page.getByRole('button', { name: 'Approve selected pending (2)' }).click()
+    await page.getByRole('button', { name: 'Approve selected (2)' }).click()
     const dialog = page.getByRole('dialog', { name: 'Approve access', exact: true })
     await expectCenteredModal(page, 'Approve access')
     await expect(dialog.locator('.surface-card').getByText(/Project: customer-chat/)).toBeVisible()
@@ -439,7 +456,7 @@ for (const width of [390, 1440])
       fullPage: true,
     })
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
-    await expect(page.getByRole('button', { name: 'Approve selected pending (0)' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Approve selected (0)' })).toBeDisabled()
   })
 
 test('team creation uses one write check even when another list is unavailable', async ({
@@ -463,4 +480,41 @@ test('team creation uses one write check even when another list is unavailable',
   await expect(dialog.getByLabel('OIDC issuer', { exact: true })).toBeEnabled()
   await expect(dialog.getByLabel('Group claim value', { exact: true })).toBeEnabled()
   expect(checks).toHaveLength(1)
+})
+
+test('an approver can review without downloading team, project, upstream or server lists', async ({
+  page,
+}) => {
+  const state = await fixture(page, 'team')
+  state.grants.push({
+    virtualServer: 'chat',
+    upstream: 'crm',
+    tool: 'lookup',
+    status: 'pending',
+    reason: 'Support',
+    version: 1,
+  })
+  const unrelated: string[] = []
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (/^\/api\/v1\/(teams|projects|upstreams|virtual-servers)$/.test(path)) unrelated.push(path)
+  })
+  await page.route('**/api/v1/configuration-access', (route) => {
+    const { checks } = route.request().postDataJSON() as {
+      checks: { path: string; permission?: string }[]
+    }
+    return route.fulfill({
+      json: {
+        authorizationRevision: 1,
+        allowed: checks.map(
+          (c) => c.path.split('?')[0] === '/tool-grants' && c.permission !== 'tool_grants.request',
+        ),
+      },
+    })
+  })
+  await page.goto('/ownership?section=access')
+  await expect(page).toHaveURL(/\/tool-grants/)
+  await page.getByRole('button', { name: 'Review request' }).click()
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
+  expect(unrelated).toEqual([])
 })

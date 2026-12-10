@@ -1162,6 +1162,30 @@ export const api = {
   saveProject: (project: Project) => request('POST', '/projects', project),
   toolGrants: (signal?: AbortSignal) =>
     request<{ items: ToolGrant[] }>('GET', '/tool-grants', undefined, undefined, signal),
+  serverGrants: (server: string, signal?: AbortSignal) =>
+    request<{ items: ToolGrant[] }>(
+      'GET',
+      '/tool-grants?server=' + encodeURIComponent(server),
+      undefined,
+      undefined,
+      signal,
+    ),
+  grantPage: (params: URLSearchParams, signal: AbortSignal) =>
+    request<{
+      items: ToolGrant[]
+      counts?: Record<string, number>
+      decisions: Record<string, Partial<Record<ToolGrant['status'], boolean>>>
+      total: number
+    }>('GET', '/tool-grants?' + params, undefined, undefined, signal),
+  pendingGrants: (upstream: string, signal: AbortSignal) =>
+    request<{ pending: Record<string, number> }>(
+      'GET',
+      '/tool-grants?summary=pending' +
+        (upstream ? '&upstream=' + encodeURIComponent(upstream) : ''),
+      undefined,
+      undefined,
+      signal,
+    ),
   bulkToolGrants: (items: ToolGrant[]) =>
     request<BulkToolGrantResult>('POST', '/tool-grants/bulk', { items }),
   saveToolGrant: (grant: ToolGrant) => request('POST', '/tool-grants', grant),

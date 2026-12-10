@@ -126,11 +126,30 @@ test('upstream detail panels remain responsive and discovery reads never trigger
   await expect(page.getByRole('region', { name: 'Connection settings' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Connection verification' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Recorded node health' })).toBeVisible()
+  const spacing = await page.getByText('Recorded health', { exact: true }).evaluate((label) => {
+    const grid = label.closest('.grid')!
+    const tabs = document.querySelector('nav[aria-label="Upstream views"]')!
+    const bounds = grid.getBoundingClientRect()
+    return [
+      bounds.top - tabs.getBoundingClientRect().bottom,
+      grid.nextElementSibling!.getBoundingClientRect().top - bounds.bottom,
+    ]
+  })
+  expect(spacing[0]).toBeGreaterThan(0)
+  expect(spacing[1]).toBeCloseTo(spacing[0], 0)
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   await expect(
     page
       .getByRole('table', { name: 'Stored upstream capabilities' })
       .getByText('doc://team', { exact: true }),
   ).toBeVisible()
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Configuration' })
+    .click()
   expect(storedTests).toBe(0)
   await page.getByRole('heading', { name: 'Alpha', exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({
@@ -141,6 +160,10 @@ test('upstream detail panels remain responsive and discovery reads never trigger
   await page.getByRole('button', { name: 'Test stored credentials' }).click()
   await expect(page.getByText('Connected · 1 tools', { exact: true })).toBeVisible()
   expect(storedTests).toBe(1)
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
   await page.getByRole('radio', { name: 'Resources (1)', exact: true }).click()
   const table = page.getByRole('table', { name: 'Stored upstream capabilities' })
   await expect(table.getByText('lookup', { exact: true })).toHaveCount(0)
@@ -248,4 +271,47 @@ test('saved capabilities search and filter the full catalog before paging', asyn
   await expect(page.getByText('Pending owner approval')).toBeVisible()
   await page.setViewportSize({ width: 390, height: 900 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('pending badge opens a scoped, paged queue with reject-only controls', async ({ page }) => {
+  const queries: URLSearchParams[] = []
+  await page.route('**/api/v1/tool-grants?*', (route) => {
+    const q = new URL(route.request().url()).searchParams
+    if (q.has('summary')) return route.fulfill({ json: { pending: { alpha: 51 } } })
+    queries.push(q)
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            virtualServer: 'chat',
+            upstream: 'alpha',
+            tool: q.get('offset') === '50' ? 'last_tool' : 'first_tool',
+            status: 'pending',
+            reason: 'Review',
+            version: 1,
+          },
+        ],
+        counts: { pending: 51 },
+        total: 51,
+        decisions: { alpha: { rejected: true } },
+      },
+    })
+  })
+  await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
+  await page.getByRole('link', { name: '51 pending requests' }).click()
+  await expect(page.getByText('first_tool', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Approve selected/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('last_tool', { exact: true })).toBeVisible()
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
+    upstream: 'alpha',
+    limit: '50',
+    offset: '50',
+    status: 'pending',
+  })
+  await page.getByRole('button', { name: 'Review request' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(dialog).toContainText('Enter a decision reason')
 })

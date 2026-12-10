@@ -5,6 +5,7 @@ import { render } from '../test-utils'
 import { api, ApiError, type PluginVersion, type CompositeDraft } from '../api'
 import { upstream } from '../connections/fixtures'
 import Plugins from './Plugins'
+import { UpstreamViews } from './UpstreamViews'
 import { CompositeDetails, CompositeEditor } from './CompositeEditor'
 
 const plugin: PluginVersion = {
@@ -207,9 +208,12 @@ test('review identifies stale operations and aliases, activation and replacement
   const save = vi.spyOn(api, 'saveComposite').mockRejectedValue(new Error('Mapping conflict'))
   render(
     <MemoryRouter>
-      <CompositeDetails upstream={parent} />
+      <UpstreamViews slug={parent.slug} history={false} create={false}>
+        <CompositeDetails upstream={parent} />
+      </UpstreamViews>
     </MemoryRouter>,
   )
+  fireEvent.click(await screen.findByRole('link', { name: 'Tools' }))
   await screen.findByText('Provider configuration changed')
   expect(screen.getByText('sales / customer')).toBeTruthy()
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)

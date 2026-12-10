@@ -210,7 +210,39 @@ func TestSameTeamRequestCannotRestoreDeniedGrant(t *testing.T) {
 	check("revoked")
 	write("pending", headers)
 	check("pending")
-	write("rejected", nil)
+	role := assignmentRole(t, a, "reject-only", "tool_grants.read", "tool_grants.reject")
+	assignmentCall(t, a, 201, "POST", "/api/v1/role-assignments", assignmentInput(role, id, map[string]any{"kind": "team", "id": team}), "")
+	reviewHeaders := headers
+	get := func(query string) map[string]any {
+		t.Helper()
+		code, _, out := a.do("GET", path+query, nil, reviewHeaders)
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		return out
+	}
+	page := get("?limit=1&upstream=crm&server=chat&status=pending&q=CHAT")
+	if page["total"] != float64(1) || len(page["items"].([]any)) != 1 || page["counts"].(map[string]any)["pending"] != float64(1) {
+		t.Fatal(page)
+	}
+	decisions := page["decisions"].(map[string]any)["crm"].(map[string]any)
+	if decisions["approved"] != false || decisions["rejected"] != true || decisions["revoked"] != false {
+		t.Fatal(decisions)
+	}
+	if get("?limit=1&queue=review")["total"] != float64(1) || get("?limit=1&queue=outgoing")["total"] != float64(0) {
+		t.Fatal("review and outgoing queues must use independent permissions")
+	}
+	if get("?summary=pending")["pending"].(map[string]any)["crm"] != float64(1) || get("?limit=1&upstream=other")["total"] != float64(0) || len(get("?limit=1&offset=1")["items"].([]any)) != 0 {
+		t.Fatal("grant filters or summary")
+	}
+	g["status"] = "rejected"
+	g["version"] = version
+	g["reason"] = " "
+	if code, _, _ := a.do("POST", path, g, reviewHeaders); code != 422 {
+		t.Fatal("blank rejection reason", code)
+	}
+	g["reason"] = "test"
+	write("rejected", reviewHeaders)
 	check("rejected")
 	g["status"] = "pending"
 	g["version"] = version

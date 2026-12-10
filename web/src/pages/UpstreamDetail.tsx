@@ -1,4 +1,5 @@
-import { RecentChanges } from './History'
+import { UpstreamViews } from './UpstreamViews'
+
 import { EmptyState, LoadingState } from '../Feedback'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -23,23 +24,12 @@ export default function UpstreamDetail({
   const [params] = useSearchParams()
   if (create && params.get('kind') === 'composite_rest') return <CompositeEditor />
   return (
-    <UpstreamPage
-      key={create ? 'create:' : slug}
-      slug={slug}
-      create={create}
-      showHistory={showHistory}
-    />
+    <UpstreamViews slug={slug} history={showHistory} create={create}>
+      <UpstreamPage key={create ? 'create:' : slug} slug={slug} create={create} />
+    </UpstreamViews>
   )
 }
-function UpstreamPage({
-  slug,
-  create,
-  showHistory,
-}: {
-  slug: string
-  create: boolean
-  showHistory: boolean
-}) {
+function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
   const navigate = useNavigate()
   const [items, setItems] = useState<Upstream[]>([])
   const [replacement, setReplacement] = useState<Upstream | null>(null)
@@ -106,8 +96,7 @@ function UpstreamPage({
       </div>
     )
 
-  if (upstream?.kind === 'composite_rest')
-    return <CompositeDetails upstream={upstream} showHistory={showHistory} />
+  if (upstream?.kind === 'composite_rest') return <CompositeDetails upstream={upstream} />
   const form = (
     <>
       {readError && (
@@ -140,7 +129,6 @@ function UpstreamPage({
           {form}
         </UpstreamSecurity>
         {upstream?.kind === 'rest' && <RESTQuotaPanel key={revision} slug={slug} />}
-        {showHistory && <RecentChanges type="upstream" />}
       </div>
     </UpstreamEditProvider>
   )

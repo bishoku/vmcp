@@ -205,6 +205,16 @@ paths:
     get:
       operationId: listToolGrants
       summary: List visible tool-grants
+      description: Without pagination the legacy items list is returned. Pass limit or offset for totals and counts by status before the status filter. Pending summaries group visible requests by upstream.
+      parameters:
+        - { in: query, name: upstream, schema: { type: string } }
+        - { in: query, name: server, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: status, schema: { type: string, enum: [pending, approved, rejected, revoked] } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { in: query, name: offset, schema: { type: integer, minimum: 0 } }
+        - { in: query, name: queue, schema: { type: string, enum: [review, outgoing] }, description: Pending requests the caller can approve or reject, or requests for readable virtual servers. }
+        - { in: query, name: summary, schema: { type: string, enum: [pending] }, description: Only the upstream filter applies to this summary. }
       responses:
         "200":
           description: Visible records
@@ -213,6 +223,18 @@ paths:
               schema:
                 type: object
                 properties:
+                  total: { type: integer }
+                  counts: { type: object, additionalProperties: { type: integer } }
+                  pending: { type: object, additionalProperties: { type: integer } }
+                  decisions:
+                    type: object
+                    description: Permissions by upstream for the returned page. The current grant status also limits valid decisions.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        approved: { type: boolean }
+                        rejected: { type: boolean }
+                        revoked: { type: boolean }
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/ToolGrant" }
@@ -222,7 +244,7 @@ paths:
       description: |
         The first same-team request is automatically approved. A renewed request
         after rejection or revocation remains pending until explicitly approved.
-        Withdraw existing approvals with revoke. Bulk writes follow the same rules.
+        Withdraw existing approvals with revoke. Rejection and revocation require a reason. Bulk writes follow the same rules.
       requestBody:
         required: true
         content:

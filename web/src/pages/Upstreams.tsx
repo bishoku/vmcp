@@ -1,3 +1,4 @@
+import { usePendingGrants } from '../ownership/usePendingGrants'
 import {
   useConfigurationChecks,
   useConfigurationRows,
@@ -146,6 +147,8 @@ function DiscoveryStatus({ u }: { u: Upstream }) {
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e))
 
 export default function Upstreams() {
+  const { allowed: canReadGrants, counts, refresh: refreshPending } = usePendingGrants()
+  const [pending, setPending] = useState('')
   const { notify } = useNotifications()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -183,6 +186,7 @@ export default function Upstreams() {
           ` ${u.slug} ${u.name} ${u.url} ${u.description}`
             .toLowerCase()
             .includes(query.trim().toLowerCase()) &&
+          (!pending || !canReadGrants || counts[u.slug] > 0) &&
           (!owner || u.ownerTeam === owner) &&
           (!status || (u.enabled ? 'enabled' : 'disabled') === status) &&
           (!transport ||
@@ -195,7 +199,7 @@ export default function Upstreams() {
                   : u.transport) === transport) &&
           (!discovery || discoveryOf(u) === discovery),
       ),
-    [items, query, owner, status, transport, discovery],
+    [items, query, owner, status, transport, discovery, pending, canReadGrants, counts],
   )
 
   const sorting = useTableSort(shown, {
@@ -217,6 +221,7 @@ export default function Upstreams() {
   )
 
   const reset = () => {
+    setPending('')
     setOwner('')
     setQuery('')
     setStatus('')
@@ -299,6 +304,7 @@ export default function Upstreams() {
             onClick={() => {
               setError('')
               setOrphanedWarning('')
+              refreshPending()
               void load()
             }}
           >
@@ -367,6 +373,10 @@ export default function Upstreams() {
           setPage(0)
         }}
         activeFilters={[
+          filterItem('Tool access', pending, () => {
+            setPending('')
+            setPage(0)
+          }),
           filterItem('Team', owner, () => {
             setOwner('')
             setPage(0)
@@ -415,6 +425,19 @@ export default function Upstreams() {
             </option>
           ))}
         </ServerListSelect>
+        {canReadGrants && (
+          <ServerListSelect
+            label="Tool access"
+            value={pending}
+            onChange={(value) => {
+              setPending(value)
+              setPage(0)
+            }}
+          >
+            <option value="">All requests</option>
+            <option value="Pending">Pending requests</option>
+          </ServerListSelect>
+        )}
         <ServerListSelect
           label="Upstream status"
           value={status}
@@ -511,6 +534,14 @@ export default function Upstreams() {
               <Pill status={u.enabled ? 'enabled' : 'disabled'} />
             </div>
             <div className="flex-1 px-4 pb-3">
+              {canReadGrants && counts[u.slug] > 0 && (
+                <Link
+                  className="relative z-10 mb-2 inline-flex rounded-full bg-accent-50 px-2 py-1 text-xs font-medium text-accent-700 hover:underline"
+                  to={'/upstreams/' + encodeURIComponent(u.slug) + '?view=access'}
+                >
+                  {counts[u.slug]} pending {counts[u.slug] === 1 ? 'request' : 'requests'}
+                </Link>
+              )}
               {u.description && (
                 <p className="mb-2 line-clamp-2 break-words text-xs text-ink-muted">
                   {u.description}
