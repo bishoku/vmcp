@@ -194,6 +194,8 @@ export default function Ownership() {
       : section.id === 'teams'
         ? teamAccess.can('manage')
         : projectAccess.can('manage')
+  // Team creation needs no related lists. The server checks permission and rejects duplicate slugs with a stale version.
+  const createBlocked = loading || busy || (section.id !== 'teams' && !!readError)
   const saved = async (title: string) => {
     setSelection(null)
     setRequesting(false)
@@ -262,7 +264,7 @@ export default function Ownership() {
             Refresh list
           </Button>
           {canCreate && (
-            <button className={primary} disabled={loading || busy || !!readError} onClick={create}>
+            <button className={primary} disabled={createBlocked} onClick={create}>
               <Plus aria-hidden="true" className="icon-control" />
               {createLabel}
             </button>
@@ -668,7 +670,7 @@ export default function Ownership() {
                 <button className={btn} onClick={clear}>
                   Clear filters
                 </button>
-              ) : canCreate && !readError ? (
+              ) : canCreate && !createBlocked ? (
                 <button className={btn} onClick={create}>
                   {createLabel}
                 </button>
@@ -688,7 +690,7 @@ export default function Ownership() {
       </ServerPanel>
       <p className="text-xs leading-relaxed text-ink-muted">
         {section.id === 'teams'
-          ? 'Only platform admins can change identity mappings. Users and group membership are managed outside vMCP.'
+          ? 'The issuer and group affect team membership and sign-in. Changing them requires teams.manage. Platform admins manage separate claim mappings in Access Management.'
           : section.id === 'projects'
             ? 'Default keeps existing workspace permissions. Upstream ownership is configured independently on each upstream.'
             : 'Approval allows a tool to be exposed on one virtual server; it does not approve each invocation.'}

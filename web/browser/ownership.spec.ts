@@ -441,3 +441,26 @@ for (const width of [390, 1440])
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
     await expect(page.getByRole('button', { name: 'Approve selected pending (0)' })).toBeDisabled()
   })
+
+test('team creation uses one write check even when another list is unavailable', async ({
+  page,
+}) => {
+  await fixture(page, 'custom')
+  const checks: unknown[] = []
+  await page.route('**/api/v1/configuration-access', (route) => {
+    const body = route.request().postDataJSON() as {
+      checks: { method: string; path: string; body?: unknown }[]
+    }
+    checks.push(...body.checks.filter((c) => c.method === 'POST' && c.path === '/teams' && c.body))
+    return route.fulfill({
+      json: { authorizationRevision: 1, allowed: body.checks.map((c) => c.path !== '/projects') },
+    })
+  })
+  await page.goto('/ownership?section=teams')
+  await expect(page.getByRole('alert')).toContainText('Saved configuration could not be loaded')
+  await page.getByRole('button', { name: 'New team', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('OIDC issuer', { exact: true })).toBeEnabled()
+  await expect(dialog.getByLabel('Group claim value', { exact: true })).toBeEnabled()
+  expect(checks).toHaveLength(1)
+})

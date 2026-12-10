@@ -117,12 +117,15 @@ func TestV3InitialAuthorization(t *testing.T) {
 
 // Historical migrations must compare the complete original role contents.
 // Only project out the retired IDs when exercising the current decision engine.
+var retiredAccessPermissions = []string{"access.roles.read", "access.roles.manage", "access.assignments.read", "access.assignments.manage", "access.mappings.read", "access.mappings.manage", "access.evaluate"}
 var retiredV2Permissions = []string{"upstreams.credentials.update", "upstreams.tls.update", "upstreams.identity_forwarding.update", "upstreams.rest.manage", "upstreams.rest.preview"}
 
 func currentPermissions(p authz.Policy) authz.Policy {
 	p.Roles = slices.Clone(p.Roles)
 	for i, r := range p.Roles {
-		p.Roles[i].Permissions = slices.DeleteFunc(slices.Clone(r.Permissions), func(id string) bool { return slices.Contains(retiredV2Permissions, id) })
+		p.Roles[i].Permissions = slices.DeleteFunc(slices.Clone(r.Permissions), func(id string) bool {
+			return slices.Contains(retiredV2Permissions, id) || slices.Contains(retiredAccessPermissions, id)
+		})
 	}
 	return p
 }

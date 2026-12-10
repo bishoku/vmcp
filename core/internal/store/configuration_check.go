@@ -160,21 +160,7 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 			}
 			return apierror.Forbidden("teams.read required")
 		}
-		if err := c.require("teams.manage", tenant); err != nil {
-			return err
-		}
-		slug, _ := configString(body, "slug")
-		var exists bool
-		var issuer, group string
-		if err := t.q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE slug=$1),COALESCE((SELECT issuer FROM teams WHERE slug=$1),''),COALESCE((SELECT group_value FROM teams WHERE slug=$1),'')`, slug).Scan(&exists, &issuer, &group); err != nil {
-			return err
-		}
-		nextIssuer, _ := configString(body, "issuer")
-		nextGroup, _ := configString(body, "group")
-		if !exists || nextIssuer != issuer || nextGroup != group {
-			return c.require("access.mappings.manage", tenant)
-		}
-		return nil
+		return c.require("teams.manage", tenant)
 
 	case "projects":
 		if op.Verb == "read" {

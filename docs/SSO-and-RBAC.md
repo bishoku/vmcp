@@ -116,7 +116,9 @@ the same role also contains create, which only applies at a broader scope.
 | `tool_grants.approve`, `tool_grants.reject`, `tool_grants.revoke` | Tenant, team, upstream, unmanaged |
 
 Requests follow the consuming virtual server. Decisions follow the providing upstream.
-Team creation and changes to team identity mappings also require tenant mapping management.
+Tenant `teams.manage` allows team creation and updates to the team name, issuer and group.
+Issuer and group affect membership and can affect sign-in. Independent claim mappings and
+role assignments remain under platform administrator control.
 
 For a request-only audit reviewer, select `audit.events.read` and `audit.payloads.request.read` in a custom role, then
 assign the principal/mapping, resource scope and required capture scopes explicitly. `audit.payloads.response.read` is a
@@ -128,8 +130,7 @@ policy-only result and never downloads audit messages, creates a session or appl
 stored in browser storage or URLs. The **Migration status** section reports operational warnings and counts at `/api/v1/access/status`; it cannot alter
 permissions or backfill historical ownership.
 
-Only the global admin role opens Access Management. Assigning a custom role containing `access.*` does not
-delegate that administration. Both configuration and audit permissions always apply.
+Only the global admin role opens Access Management. Both configuration and audit permissions always apply.
 
 The console discovers support through `permissionDiscovery` on `GET /api/v1/me`.
 It shares one in-memory `GET /api/v1/me/permissions` summary across navigation and
@@ -225,9 +226,7 @@ The builtin **Platform Operator** (`platform-operator`) is a broad permission
 bundle, not an administrator identity. It includes sensitive configuration and
 audit payload permissions subject to its assignment scope and explicit capture
 allowlist. Assign it deliberately. It cannot manage Access Management or issue or
-rotate administrator credentials. Custom roles containing `access.*` also cannot
-establish administrator identity; `access.mappings.manage` can independently be
-required for authorized team issuer/group configuration changes.
+rotate administrator credentials. Its tenant team management permission includes issuer and group changes.
 
 Use the builtin slug `platform-operator` in automation. Custom names and copied permissions cannot establish administrator identity.
 

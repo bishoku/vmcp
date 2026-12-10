@@ -296,3 +296,48 @@ func TestScopeUpgradePreservesMixedAssignments(t *testing.T) {
 		t.Fatalf("disabled=%d mixed=%d err=%v", disabled, mixed, err)
 	}
 }
+
+func TestTeamManagementUpgrade(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	for _, name := range []string{"00001_v3.sql", "00002_management_changes.sql", "00003_upstream_permissions.sql", "00004_permission_scopes.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := pool.Exec(ctx, `UPDATE vmcp_schema SET version=4;
+ INSERT INTO authorization_roles(slug,name) VALUES ('mapping-only','Mapping'),('mixed','Mixed');
+ INSERT INTO authorization_role_permissions(role_id,permission_id)
+ SELECT id,'access.mappings.manage' FROM authorization_roles WHERE slug IN ('mapping-only','mixed');
+ INSERT INTO authorization_role_permissions(role_id,permission_id)
+ SELECT id,'teams.read' FROM authorization_roles WHERE slug='mixed';
+ INSERT INTO authorization_assignments(role_id,principal_kind,issuer,principal_id,scope_kind)
+ SELECT id,'oidc','https://idp',slug,'tenant' FROM authorization_roles WHERE slug IN ('mapping-only','mixed');
+ WITH m AS (INSERT INTO authorization_mappings(issuer,principal_kind,conditions)
+ VALUES ('https://idp','oidc','[{"path":"groups","operator":"equals","value":"dev"}]') RETURNING id)
+ INSERT INTO authorization_assignments(role_id,mapping_id,scope_kind)
+ SELECT r.id,m.id,'tenant' FROM authorization_roles r,m WHERE r.slug='mapping-only'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrations.Apply(ctx, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var disabled, mixed, remaining, unexpected int
+	err = pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE r.slug='mapping-only' AND NOT a.enabled AND a.version=2),
+ count(*) FILTER(WHERE r.slug='mixed' AND a.enabled AND a.version=1 AND rp.permission_id='teams.read'),
+ (SELECT count(*) FROM authorization_permissions WHERE id LIKE 'access.%'),
+ count(*) FILTER(WHERE rp.permission_id IS NOT NULL AND (r.slug='mapping-only' OR rp.permission_id<>'teams.read'))
+ FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id
+ LEFT JOIN authorization_role_permissions rp ON rp.role_id=r.id
+ WHERE r.slug IN ('mapping-only','mixed') AND r.version=2`).Scan(&disabled, &mixed, &remaining, &unexpected)
+	if err != nil || disabled != 2 || mixed != 1 || remaining != 0 || unexpected != 0 {
+		t.Fatalf("disabled=%d mixed=%d remaining=%d unexpected=%d err=%v", disabled, mixed, remaining, unexpected, err)
+	}
+}

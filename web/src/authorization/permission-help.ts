@@ -25,7 +25,10 @@ group('invocation_security', {
 })
 group('teams', {
   read: ['View teams', 'List teams and view their configuration.'],
-  manage: ['Manage teams', 'Create, change and remove teams within the assigned scope.'],
+  manage: [
+    'Manage teams',
+    'Create and update teams across the tenant, including issuer and group. These settings affect membership and sign-in. Claim mappings require a platform administrator.',
+  ],
 })
 group('projects', {
   read: ['View projects', 'List projects and view their team ownership.'],
@@ -199,24 +202,6 @@ group('config', {
     'Remove resources omitted from a GitOps configuration when pruning is requested.',
   ],
 })
-for (const family of ['roles', 'assignments', 'mappings']) {
-  group(`access.${family}`, {
-    read: [
-      `View access ${family}`,
-      `View Access Management ${family}. These endpoints still require platform administrator access.`,
-    ],
-    manage: [
-      `Manage access ${family}`,
-      `Create, change and remove Access Management ${family}. This permission alone does not delegate platform administrator access.`,
-    ],
-  })
-}
-group('access', {
-  evaluate: [
-    'Simulate access decisions',
-    'Evaluate sample access decisions without granting access or revealing payloads. Platform administrator access is still required.',
-  ],
-})
 group('audit', {
   'events.read': [
     'View audit events',
@@ -325,6 +310,5 @@ export const permissionGroupNames: Record<string, string> = {
   sessions: 'Sessions',
   omni: 'Omni discovery',
   config: 'GitOps configuration',
-  access: 'Access administration',
   audit: 'Audit',
 }

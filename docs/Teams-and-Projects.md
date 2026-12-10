@@ -3,8 +3,9 @@
 [Ownership](#ownership) · [Example](#example) · [Approvals](#tool-approvals) · [GitOps](#api-and-gitops) · [Bulk access](#bulk-tool-access-workflow)
 
 Teams represent externally managed IdP groups. vMCP has no local user/password or
-membership editor. Platform admins create teams with an exact OIDC issuer and
-exact group claim value, then assign projects and upstreams to one team each.
+membership editor. Platform admins and holders of tenant `teams.manage` can create teams
+and update their exact OIDC issuer and group claim value. Review this grant
+carefully because it can affect membership and sign-in.
 Use stable group IDs when available; email group names are accepted when that is
 what the trusted provider emits. User email is not evidence of group membership.
 The existing `VMCP_OIDC_GROUPS_CLAIM` setting selects the claim (including dotted
@@ -16,7 +17,7 @@ paths). Missing claims never create teams or grant default editor access.
 - A project has one owner team, or Default/unmanaged ownership.
 - A virtual server has one `project` (default `default`) and inherits its owner.
 - A project can contain multiple virtual servers. Upstreams are independent of projects.
-- Only platform admins manage team mappings, projects, and ownership transfers.
+- Platform admins manage independent claim mappings and role assignments. Project management and ownership transfers have their own permission checks.
 - Explicit team-scoped role assignments authorize management of connections, virtual servers and credentials. Group membership alone is not an authorization grant.
   A credential spanning another team's virtual server cannot be managed by them.
 - Viewer/editor labels do not grant unmanaged-resource access. Assign tenant or unmanaged permissions explicitly. Platform admins have explicit full management authority.

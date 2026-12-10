@@ -38,14 +38,7 @@ export default function OwnershipEditor({
   // payload again on save. Only a project owner selection changes the target scope.
   const access = useConfigurationChecks(
     baseline.kind === 'team'
-      ? [
-          { method: 'POST', path: '/teams', body: baseline.value },
-          {
-            method: 'POST',
-            path: '/teams',
-            body: { ...baseline.value, issuer: baseline.value.issuer + '#mapping-change' },
-          },
-        ]
+      ? [{ method: 'POST', path: '/teams', body: baseline.value }]
       : [
           {
             method: 'POST',
@@ -58,12 +51,7 @@ export default function OwnershipEditor({
           },
         ],
   )
-  const canMap = access.allowed[1] === true
-  const mappingChanged =
-    draft.kind === 'team' &&
-    baseline.kind === 'team' &&
-    (draft.value.issuer !== baseline.value.issuer || draft.value.group !== baseline.value.group)
-  const canSave = access.allowed[0] === true && (!mappingChanged || canMap)
+  const canSave = access.allowed[0] === true
   const close = () => unsaved.guard(onClose)
   const name = kind === 'team' ? 'team' : 'project'
   const save = () =>
@@ -111,7 +99,7 @@ export default function OwnershipEditor({
           !(await confirm({
             title: 'Change team identity mapping?',
             description:
-              'Access to this team’s resources will follow the new issuer and group claim. Existing members may lose access.',
+              'Changing the issuer or group can affect team membership and sign-in. Separate claim mappings and role assignments stay unchanged.',
             confirmLabel: 'Change mapping',
             tone: 'warning',
           }))
@@ -247,7 +235,7 @@ export default function OwnershipEditor({
                     hint="Match the issuer from your trusted identity provider exactly."
                   >
                     <input
-                      disabled={!canMap}
+                      disabled={!canSave}
                       className={input}
                       placeholder="https://idp.example.com"
                       value={draft.value.issuer}
@@ -266,7 +254,7 @@ export default function OwnershipEditor({
                     hint="Use the group ID or mail group value emitted in the configured groups claim. Membership stays in your identity provider."
                   >
                     <input
-                      disabled={!canMap}
+                      disabled={!canSave}
                       className={input}
                       placeholder="crm-product-owners"
                       value={draft.value.group}

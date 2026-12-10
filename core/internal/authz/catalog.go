@@ -43,10 +43,6 @@ func buildCatalog() []Permission {
 	add("sessions", "revoke", tenant)
 	add("omni", "status.read status.details.read preview reindex", tenant)
 	add("config", "export validate apply prune", tenant)
-	for _, family := range []string{"roles", "assignments", "mappings"} {
-		add("access."+family, "read manage", tenant)
-	}
-	add("access", "evaluate", tenant)
 	audit := []string{"tenant", "team", "project", "upstream", "virtual_server", "unmanaged"}
 	add("audit", "events.read identities.read details.read settings.read redaction.local.update redaction.preview", audit)
 	add("audit", "status.read durability.update retention.update capture.update redaction.global.update export_policy.update diagnostics.update diagnostics.denied.read legacy.events.read legacy.payloads.read legacy.payloads.unclassified.read", tenant)

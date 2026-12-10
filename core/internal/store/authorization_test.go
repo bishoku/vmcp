@@ -71,6 +71,9 @@ func TestLegacyAuthorizationMigration(t *testing.T) {
 	for _, id := range retiredV2Permissions {
 		legacy = append(legacy, authz.Permission{ID: id, Scopes: []string{"tenant", "team", "upstream", "unmanaged"}})
 	}
+	for _, id := range retiredAccessPermissions {
+		legacy = append(legacy, authz.Permission{ID: id, Scopes: []string{"tenant"}})
+	}
 	checkCatalog(t, pool, legacy)
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM audit_access_contexts`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("legacy events backfilled", count, err)
