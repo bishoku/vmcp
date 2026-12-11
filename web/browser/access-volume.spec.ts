@@ -34,6 +34,7 @@ for (const screen of [
       if (path === '/me/permissions') {
         summaries++
         const names = [
+          'certificates',
           'upstreams',
           'virtual_servers',
           'agent_keys',
