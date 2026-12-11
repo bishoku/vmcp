@@ -1,3 +1,4 @@
+import Certificates from './Certificates'
 import { settingsSections } from '../settings-sections'
 import { useConfigurationChecks } from '../configuration-access'
 import { Link, Navigate, useLocation } from 'react-router-dom'
@@ -157,6 +158,7 @@ export default function SettingsPage({ role }: Props) {
   return (
     <div className="page-layout">
       {back}
+      {section.to === '/settings/certificates' && <Certificates />}
       {section.to === '/settings/tokens' && <Tokens role={role} />}
       {section.to === '/settings/configuration' && <GitOps />}
       {section.to === '/settings/gateway' && <Gateway role={role} />}

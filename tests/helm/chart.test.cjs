@@ -196,3 +196,32 @@ test('composite budgets are opt-in, gateway-only and unambiguous',()=>{
  render({runtime,dataPlane},[],false);
  for(const composite of [{minIdle:1},{memoryMiB:-1},{memoryMiB:1.5},{minIdle:-1}])render({runtime:{composite}},[],false);
 });
+
+test('optional certificate preparation uses each workload image and preserves operator trust', () => {
+  const original = '/etc/ssl/certs:/etc/corporate-ca';
+  const managed = '/etc/vmcp/managed-certs';
+  const omni = {enabled: true, image: 'example/omni@sha256:' + 'a'.repeat(64), secret: {existingSecret: 'omni-secret'}};
+  for (const enabled of [false, true]) {
+    const values = {managedCertificates: {enabled}, dataPlane: {env: {SSL_CERT_DIR: original}}, omni};
+    const docs = render(values, ['-f', chart + '/examples/exporters.yaml']);
+    for (const deployment of deployments(docs)) {
+      const pod = deployment.spec.template.spec;
+      const main = pod.containers[0];
+      const init = pod.initContainers?.find(c => c.name === 'prepare-certs');
+      const applies = enabled && ['control-plane', 'data-plane', 'omni-mcp'].includes(main.name);
+      assert.equal(Boolean(init), applies, main.name);
+      assert.equal(Boolean(pod.volumes?.some(v => v.name === 'managed-certificates')), applies);
+      const roots = main.env?.find(e => e.name === 'SSL_CERT_DIR')?.value;
+      const base = main.name === 'data-plane' ? original : '/etc/ssl/certs';
+      assert.equal(roots, applies ? base + ':' + managed : main.name === 'data-plane' ? original : undefined);
+      if (!applies) continue;
+      assert.equal(init.image, main.image);
+      assert.deepEqual(init.command, ['/prepare-certs']);
+      assert.deepEqual(init.env.find(e => e.name === 'VMCP_DATABASE_URL').valueFrom.secretKeyRef,
+        {name: 'vmcp-database', key: 'control-plane-url'});
+      assert.equal(main.volumeMounts.find(v => v.mountPath === managed).readOnly, true);
+      assert.ok(!init.volumeMounts.find(v => v.mountPath === managed).readOnly);
+      if (main.name === 'omni-mcp') assert.ok(!main.env.some(e => e.name === 'VMCP_DATABASE_URL'));
+    }
+  }
+});

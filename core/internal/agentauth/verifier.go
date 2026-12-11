@@ -63,13 +63,16 @@ var ErrInvalidToken = errors.New("invalid token")
 
 const notBeforeSkew = 30 * time.Second
 
+var ErrAudienceRequired = errors.New("agent oidc: VMCP_AGENT_OIDC_AUDIENCE is required")
+var ErrAlgorithmNotAllowed = errors.New("agent oidc: VMCP_AGENT_OIDC_ALGS contains a prohibited algorithm")
+
 // NewVerifier contacts the provider (discovery) once; signing keys are fetched lazily and cached.
 func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("agent oidc: issuer is required")
 	}
 	if cfg.Audience == "" {
-		return nil, errors.New("agent oidc: audience is required (VMCP_AGENT_OIDC_AUDIENCE)")
+		return nil, ErrAudienceRequired
 	}
 	algs := cfg.Algs
 	if len(algs) == 0 {
@@ -77,7 +80,7 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	}
 	for _, a := range algs {
 		if a == "none" || strings.HasPrefix(a, "HS") {
-			return nil, fmt.Errorf("agent oidc: algorithm %q is not allowed", a)
+			return nil, ErrAlgorithmNotAllowed
 		}
 	}
 	httpClient := cfg.HTTPClient

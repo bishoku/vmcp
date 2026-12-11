@@ -92,6 +92,7 @@ func (s *Server) permissionSummary(w http.ResponseWriter, r *http.Request, famil
 		// a family does not necessarily permit listing that collection.
 		for name, path := range map[string]string{
 			"upstreams":           "upstreams",
+			"certificates":        "certificates",
 			"plugins":             "plugins",
 			"virtual_servers":     "virtual-servers",
 			"agent_keys":          "agent-keys",

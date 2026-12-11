@@ -44,10 +44,10 @@ func run(sdk *telemetry.SDK) error {
 	log := sdk.Log
 
 	if _, err := netpolicy.FromEnv(); err != nil {
-		return err
+		return telemetry.Startup("egress_policy", err, "")
 	}
 	if _, err := netpolicy.Origins(); err != nil {
-		return err
+		return telemetry.Startup("allowed_origins", err, "")
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	ctx, cancelBackground := context.WithCancel(context.Background())
@@ -62,32 +62,32 @@ func run(sdk *telemetry.SDK) error {
 
 	dbURL, err := config.MustEnv("VMCP_DATABASE_URL")
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	masterKey, err := config.MustEnv("VMCP_MASTER_KEY")
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	box, err := secrets.FromEnv(masterKey)
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 
 	pool, journal, err := store.DataPools(ctx, dbURL)
 	if err != nil {
-		return err
+		return telemetry.Startup("database_connection", err, "")
 	}
 	if journal != pool {
 		defer journal.Close()
 	}
 	if err := store.CheckSchema(ctx, pool); err != nil {
 		pool.Close()
-		return err
+		return telemetry.Startup("schema_check", err, "")
 	}
 	auditMode, err := audit.DeploymentMode(config.Env("VMCP_AUDIT_MODE", ""))
 	if err != nil {
 		pool.Close()
-		return err
+		return telemetry.StartupConfig(errors.New("invalid VMCP_AUDIT_MODE"))
 	}
 	auditor := audit.NewRuntime(auditCtx, journal, box, log, auditMode)
 	// Cancel background goroutines (the NOTIFY listener holds a pool connection)
@@ -102,11 +102,11 @@ func run(sdk *telemetry.SDK) error {
 
 	drainTimeout, err := time.ParseDuration(config.Env("VMCP_DRAIN_TIMEOUT", "75s"))
 	if err != nil || drainTimeout < 65*time.Second || drainTimeout > 2*time.Minute {
-		return errors.New("VMCP_DRAIN_TIMEOUT must be between 65s and 2m")
+		return telemetry.StartupConfig(errors.New("VMCP_DRAIN_TIMEOUT must be between 65s and 2m"))
 	}
 	maxStale, err := time.ParseDuration(config.Env("VMCP_AUTH_MAX_STALE", "30s"))
 	if err != nil || maxStale <= 0 {
-		return errors.New("VMCP_AUTH_MAX_STALE must be a positive duration")
+		return telemetry.StartupConfig(errors.New("VMCP_AUTH_MAX_STALE must be a positive duration"))
 	}
 	sessions := virtual.NewManager()
 	defer sessions.Close()
@@ -129,18 +129,18 @@ func run(sdk *telemetry.SDK) error {
 	var runtime *embedded.Manager
 	memory, idle, err := compositeConfig()
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	if memory > 0 {
 		budget, err := wasmpool.NewBudget(memory)
 		if err != nil {
-			return err
+			return telemetry.Startup("composite_memory_budget", err, "")
 		}
 		defer budget.Close()
 		runtime = embedded.Attach(syncer, budget, idle)
 	}
 	if err := syncer.Start(ctx); err != nil {
-		return err
+		return telemetry.Startup("initial_snapshot", err, "")
 	}
 
 	go func() { defer lifecycle.Guard(ctx, "session reaper"); sessions.RunReaper(ctx, sessionIdleTTL) }()
@@ -148,11 +148,11 @@ func run(sdk *telemetry.SDK) error {
 	// Consecutive failures before an upstream is cut off, and how long it stays cut off. 0 disables.
 	threshold, err := strconv.Atoi(config.Env("VMCP_BREAKER_THRESHOLD", "5"))
 	if err != nil || threshold < 0 {
-		return errors.New("VMCP_BREAKER_THRESHOLD must be a non-negative integer")
+		return telemetry.StartupConfig(errors.New("VMCP_BREAKER_THRESHOLD must be a non-negative integer"))
 	}
 	cooldown, err := time.ParseDuration(config.Env("VMCP_BREAKER_COOLDOWN", "30s"))
 	if err != nil || cooldown <= 0 {
-		return errors.New("VMCP_BREAKER_COOLDOWN must be a positive duration such as 30s")
+		return telemetry.StartupConfig(errors.New("VMCP_BREAKER_COOLDOWN must be a positive duration such as 30s"))
 	}
 	breakers := resilience.NewRegistry(threshold, cooldown)
 
@@ -160,11 +160,11 @@ func run(sdk *telemetry.SDK) error {
 	var limiter ratelimit.Limiter = ratelimit.NewLocal()
 	if url := config.Env("VMCP_REDIS_URL", ""); url != "" {
 		if limiter, err = ratelimit.NewRedis(url, log); err != nil {
-			return fmt.Errorf("VMCP_REDIS_URL: %w", err)
+			return telemetry.Startup("VMCP_REDIS_URL", err, "")
 		}
 		policy := config.Env("VMCP_REDIS_FAILURE_POLICY", "local")
 		if policy != "local" && policy != "strict" {
-			return errors.New("VMCP_REDIS_FAILURE_POLICY must be local or strict")
+			return telemetry.StartupConfig(errors.New("VMCP_REDIS_FAILURE_POLICY must be local or strict"))
 		}
 		limiter.(*ratelimit.FailOpen).Strict = policy == "strict"
 		log.Info("rate limits are shared through Redis", "failure_policy", policy)
@@ -174,7 +174,7 @@ func run(sdk *telemetry.SDK) error {
 
 	interval, err := time.ParseDuration(config.Env("VMCP_HEALTH_INTERVAL", "30s"))
 	if err != nil || interval < 0 {
-		return errors.New("VMCP_HEALTH_INTERVAL must be a duration such as 30s (0 disables)")
+		return telemetry.StartupConfig(errors.New("VMCP_HEALTH_INTERVAL must be a duration such as 30s (0 disables)"))
 	}
 	node := config.Env("VMCP_NODE_ID", "")
 	if node == "" {
@@ -227,7 +227,7 @@ func run(sdk *telemetry.SDK) error {
 	})
 	trusted, err := config.ParsePrefixes(config.Env("VMCP_TRUSTED_PROXIES", ""))
 	if err != nil {
-		return fmt.Errorf("invalid VMCP_TRUSTED_PROXIES: %w", err)
+		return telemetry.Startup("VMCP_TRUSTED_PROXIES", err, "")
 	}
 	var jwt *agentauth.Verifier
 	if issuer := config.Env("VMCP_AGENT_OIDC_ISSUER", ""); issuer != "" {
@@ -243,7 +243,10 @@ func run(sdk *telemetry.SDK) error {
 			Revocations: agentauth.PostgresRevocations{Pool: pool},
 		})
 		if err != nil {
-			return fmt.Errorf("agent oauth: %w", err)
+			if errors.Is(err, agentauth.ErrAudienceRequired) || errors.Is(err, agentauth.ErrAlgorithmNotAllowed) {
+				return telemetry.StartupConfig(err)
+			}
+			return telemetry.Startup("agent_oidc_setup", err, config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", issuer))
 		}
 		log.Info("accepting access tokens from an identity provider", "issuer", issuer)
 	}
@@ -253,7 +256,7 @@ func run(sdk *telemetry.SDK) error {
 		deliveryStore.Run(ctx)
 	}()
 	if config.Env("VMCP_APPROVAL_URL", "") != "" {
-		return fmt.Errorf("VMCP_APPROVAL_URL was removed; configure invocation-security policies")
+		return telemetry.StartupConfig(errors.New("VMCP_APPROVAL_URL was removed; configure invocation-security policies"))
 	}
 	metrics := sdk.Metrics
 	virtualHandler := &virtual.Handler{Metrics: metrics, ReserveInvocation: func(ctx context.Context, id, binding string) error {
@@ -278,11 +281,11 @@ func run(sdk *telemetry.SDK) error {
 	virtualHandler.Register(mux)
 	omniSecret := config.Env("VMCP_OMNI_SECRET", "")
 	if omniSecret != "" && len(omniSecret) < 32 {
-		return errors.New("VMCP_OMNI_SECRET must contain at least 32 characters")
+		return telemetry.StartupConfig(errors.New("VMCP_OMNI_SECRET must contain at least 32 characters"))
 	}
 	omniAllowAnonymous, err := strconv.ParseBool(config.Env("VMCP_OMNI_ALLOW_ANONYMOUS", "false"))
 	if err != nil {
-		return errors.New("VMCP_OMNI_ALLOW_ANONYMOUS must be a boolean")
+		return telemetry.StartupConfig(errors.New("VMCP_OMNI_ALLOW_ANONYMOUS must be a boolean"))
 	}
 	virtualHandler.OmniAllowAnonymous = omniAllowAnonymous
 	virtualHandler.RegisterOmni(mux, omniSecret)
@@ -350,7 +353,7 @@ func run(sdk *telemetry.SDK) error {
 
 	select {
 	case err := <-errCh:
-		return err
+		return telemetry.Startup("http_listener", err, "")
 	case <-signalCtx.Done():
 	case <-supervisor.Done():
 	}

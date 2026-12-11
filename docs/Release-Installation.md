@@ -17,6 +17,8 @@ and configuration using [Production deployment](PRODUCTION_DEPLOYMENT.md) and th
 
 For release bundles supporting kubectl or GitOps, see [Kustomize and Argo CD installation](Kustomize-Installation.md).
 
+For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#helm).
+
 ## Download a version
 
 Choose a version from [GitHub Releases](https://github.com/bishoku/vmcp/releases).
@@ -91,7 +93,7 @@ running Helm. From the downloaded release directory, with `jq` available:
 ```bash
 set -euo pipefail
 # Set this independently to the release you intend to install.
-version=v3.1.0
+version=v3.1.1
 identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
 cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json

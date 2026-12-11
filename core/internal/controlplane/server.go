@@ -34,13 +34,16 @@ const (
 
 // Server is the control plane HTTP API.
 type Server struct {
-	AuditMode      string
-	Metrics        *telemetry.Registry
-	Store          *store.Store
-	AdminToken     string
-	Version        string
-	Log            *slog.Logger
-	TrustedProxies []netip.Prefix
+	ManagedCertificates bool
+	certInspectionOnce  sync.Once
+	certInspections     chan struct{}
+	AuditMode           string
+	Metrics             *telemetry.Registry
+	Store               *store.Store
+	AdminToken          string
+	Version             string
+	Log                 *slog.Logger
+	TrustedProxies      []netip.Prefix
 	// OIDC enables browser sign-in; nil means bearer tokens only.
 	OIDC        *oidc.Provider
 	auditOnce   sync.Once
@@ -52,6 +55,7 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // Handler returns the full HTTP handler (API plus health probes).
 func (s *Server) Handler() http.Handler {
+	s.certInspectionOnce.Do(func() { s.certInspections = make(chan struct{}, 4) })
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +75,15 @@ func (s *Server) Handler() http.Handler {
 			}
 		})
 	}
+	api("GET /api/v1/certificates", s.managedCertificates)
+	api("GET /api/v1/certificates/expiry", s.managedCertificates)
+	api("POST /api/v1/certificates/inspect", s.managedCertificates)
+	api("POST /api/v1/certificates/preview-chain", s.managedCertificates)
+	api("POST /api/v1/certificates/import", s.managedCertificates)
+	api("POST /api/v1/certificates/preview", s.managedCertificates)
+	api("POST /api/v1/certificates", s.managedCertificates)
+	api("PUT /api/v1/certificates/{id}", s.managedCertificates)
+	api("DELETE /api/v1/certificates/{id}", s.managedCertificates)
 	api("GET /api/v1/me/permissions", s.myPermissions)
 	api("POST /api/v1/me/permissions/resolve", s.resolvePermissions)
 	api("POST /api/v1/configuration-access", s.configurationAccess(probe))
@@ -87,7 +100,7 @@ func (s *Server) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		rec := &statusCapture{ResponseWriter: w, status: http.StatusOK}
+		rec := &statusCapture{ResponseWriter: w, status: http.StatusOK, markLogin: s.ManagedCertificates}
 		s.OIDC.Callback(rec, r)
 		status := "ok"
 		reason := ""

@@ -10,6 +10,7 @@ const families = new Map(
   Object.entries({
     upstreams: 'upstreams',
     plugins: 'plugins',
+    certificates: 'certificates',
     'virtual-servers': 'virtual_servers',
     'agent-keys': 'agent_keys',
     'identity-bindings': 'identity_bindings',

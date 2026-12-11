@@ -75,6 +75,9 @@ func TestPermissionInspectionDoesNotCreateAuditEvents(t *testing.T) {
 		t.Fatal(out)
 	}
 	_, summary := a.expect(200, "GET", "/api/v1/me/permissions", nil)
+	if summary["readable"].(map[string]any)["certificates"] != true {
+		t.Fatal("admin certificate visibility", summary)
+	}
 	if summary["readable"].(map[string]any)["plugins"] != true {
 		t.Fatal("admin plugin visibility", summary)
 	}

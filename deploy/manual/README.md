@@ -202,3 +202,7 @@ Yeni bir checkout'ta Docker Compose, Go, Node ve OpenSSL gerekir. Repo kökünde
 `npm ci --prefix web` çalıştır. Ardından `deploy/manual/start.sh` uygulamaları
 derler, ilk kurulumda yerel sırları üretir ve ortamı başlatır. Kod değiştiğinde
 aynı betik servisleri yeniden oluşturur. Plugin projesi ve CLI kurulumu ayrıdır.
+
+## Yönetilen sertifikaları deneme
+
+Settings → Certificates sayfasında tek sertifika veya Chrome’dan zincir olarak dışa aktarılan PEM dosyasını yükleyin. Zincirde kaydetmek istediğiniz sertifikaları seçip adlandırın. Her seçim ayrı kayıt olur. Details düğmesi sertifika bilgilerini modalda açar. İzin verilen HTTPS hedeflerinin sunduğu sertifikaları da inceleyebilirsiniz. Manuel ortamda özellik açıktır. Veritabanı mevcut `pgdata` volume’unda kalır. Kaydedilmiş güven değişikliğini uygulamak için bu dizinde `./start.sh` çalıştırın. Script migration ve hazırlık adımlarından sonra servisleri yeniden oluşturur. Uygulama verilerini korumak için volume silme işlemi gerekmez.
