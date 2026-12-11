@@ -17,6 +17,8 @@ and configuration using [Production deployment](PRODUCTION_DEPLOYMENT.md) and th
 
 For release bundles supporting kubectl or GitOps, see [Kustomize and Argo CD installation](Kustomize-Installation.md).
 
+For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#helm).
+
 ## Download a version
 
 Choose a version from [GitHub Releases](https://github.com/bishoku/vmcp/releases).

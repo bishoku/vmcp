@@ -10,6 +10,8 @@ contains ordinary Kubernetes resources rendered from that release's production
 chart and signed-image digest inventory. Consumers need kubectl with Kustomize,
 or an Argo CD Application using its built-in Kustomize support.
 
+For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#plain-kubernetes-manifests-and-kustomize).
+
 ## Prepare the environment repository
 
 Run these commands from the directory in your infrastructure repository that

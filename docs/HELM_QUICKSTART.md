@@ -15,6 +15,8 @@ DML permissions, private upstream address ranges are allowed, and application
 NetworkPolicies are disabled. Use an isolated development cluster or namespace.
 For production, follow [Production deployment](PRODUCTION_DEPLOYMENT.md).
 
+For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#helm).
+
 ## Prerequisites
 
 - A clone of this repository containing `deploy/helm/vmcp/quickstart.sh` and its
