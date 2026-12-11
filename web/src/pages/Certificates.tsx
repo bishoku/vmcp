@@ -5,7 +5,9 @@ import { useNotifications } from '../notifications'
 import { CalendarClock, ShieldCheck, FileUp, Plus, Globe, Clipboard, ArrowLeft } from 'lucide-react'
 import { api, ApiError, type ManagedCertificate, type CertificateInspection } from '../api'
 import Button from '../Button'
-import { DataTable } from '../DataTable'
+import { DataTable, RowActions } from '../DataTable'
+import { ServerPanel } from '../connections/ServerPanels'
+import { useTableSort } from '../table-sorting'
 import { ErrorBox, Modal } from '../ui'
 import { input } from '../styles'
 import { useConfirm } from '../confirmation'
@@ -198,6 +200,16 @@ export default function Certificates() {
     setMode(null)
     setError('')
   }
+  const sorting = useTableSort(items, {
+    Certificate: (c) => c.name,
+    Type: (c) => c.kind,
+    Expires: (c) => (c.kind === 'Invalid' ? null : Date.parse(c.notAfter)),
+  })
+  function showDetails(c: ManagedCertificate) {
+    setNow(Date.now())
+    setSelected(c)
+    setMode('view')
+  }
   const restart = 'Recreate the affected pods to apply trust changes.'
   return (
     <>
@@ -223,9 +235,16 @@ export default function Certificates() {
           deployment.
         </div>
       ) : enabled === true ? (
-        <>
+        <ServerPanel
+          title="Managed certificates"
+          icon={ShieldCheck}
+          description={
+            items.length === 1 ? '1 saved certificate' : `${items.length} saved certificates`
+          }
+        >
           {items.length === 0 ? (
             <EmptyState
+              compact
               icon={ShieldCheck}
               title="No managed certificates"
               description="Add a certificate when a service uses your organization’s private certificate authority."
@@ -235,34 +254,41 @@ export default function Certificates() {
               caption="Managed certificates"
               columns={['Certificate', 'Type', 'Expires', 'Validity', 'Actions']}
               actions={4}
+              sorting={sorting}
             >
-              {items.map((c) => (
+              {sorting.rows.map((c) => (
                 <tr key={c.id}>
-                  <td className="break-all">
-                    {c.name}
-                    <div className="text-xs text-ink-muted font-mono" title={c.fingerprint}>
-                      {c.fingerprint.slice(0, 16)}
-                    </div>
+                  <td className="max-w-80">
+                    <button
+                      className="break-all text-left text-sm font-medium text-accent-700 hover:underline"
+                      onClick={() => showDetails(c)}
+                    >
+                      {c.name}
+                    </button>
+                    {c.fingerprint && (
+                      <p
+                        className="mt-1 font-mono text-[11px] text-ink-muted"
+                        title={c.fingerprint}
+                      >
+                        SHA-256 · {c.fingerprint.slice(0, 16)}…
+                      </p>
+                    )}
                   </td>
-                  <td>{c.kind}</td>
-                  <td>{c.kind === 'Invalid' ? '—' : new Date(c.notAfter).toLocaleDateString()}</td>
+                  <td className="text-sm">{c.kind}</td>
+                  <td className="whitespace-nowrap text-xs text-ink-muted">
+                    {c.kind === 'Invalid' ? '—' : new Date(c.notAfter).toLocaleDateString()}
+                  </td>
                   <td>{validity(c, now)}</td>
                   <td>
-                    <Button
-                      onClick={() => {
-                        setNow(Date.now())
-                        setSelected(c)
-                        setMode('view')
-                      }}
-                    >
-                      Details
-                    </Button>
+                    <RowActions label={`Actions for ${c.name}`}>
+                      <Button onClick={() => showDetails(c)}>Details</Button>
+                    </RowActions>
                   </td>
                 </tr>
               ))}
             </DataTable>
           )}
-        </>
+        </ServerPanel>
       ) : (
         !error && <LoadingState label="Loading certificates…" />
       )}
