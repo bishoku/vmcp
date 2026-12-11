@@ -171,6 +171,62 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ManagedCertificate'
+  /api/v1/certificates/preview-chain:
+    post:
+      operationId: previewManagedCertificateChain
+      summary: List unique certificates from a public PEM chain before selection
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pem:
+                  type: string
+              required:
+              - pem
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ManagedCertificate'}
+  /api/v1/certificates/import:
+    post:
+      operationId: importManagedCertificates
+      summary: Store the selected certificates as separate records in one transaction
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  items: {$ref: '#/components/schemas/ManagedCertificateInput'}
+      responses:
+        '201':
+          description: All selected certificates were imported
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imported]
+                properties:
+                  imported: {type: integer}
   /api/v1/certificates/inspect:
     post:
       operationId: inspectCertificateChain

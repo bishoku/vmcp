@@ -13,6 +13,59 @@ import (
 func certField(field, message string) error {
 	return apierror.Validation([]apierror.FieldError{{Field: "/" + field, Message: message}})
 }
+
+type certificateInput struct {
+	Name string `json:"name"`
+	PEM  string `json:"pem"`
+}
+
+func (input certificateInput) validate(info managedcerts.Certificate) (managedcerts.Certificate, error) {
+	if info.NotAfter.Before(time.Now()) {
+		return info, certField("pem", "certificate has expired")
+	}
+	info.Name = strings.TrimSpace(input.Name)
+	if info.Name == "" || len([]rune(info.Name)) > 160 {
+		return info, certField("name", "name must contain 1–160 characters")
+	}
+	return info, nil
+}
+
+func (s *Server) importCertificates(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		Items []certificateInput `json:"items"`
+	}
+	if err := decode(r, &body); err != nil {
+		return err
+	}
+	if len(body.Items) == 0 || len(body.Items) > managedcerts.MaxChainCertificates {
+		return certField("items", "select 1–16 certificates")
+	}
+	records := make([]managedcerts.Certificate, 0, len(body.Items))
+	for _, item := range body.Items {
+		cert, err := managedcerts.Parse(item.PEM)
+		if err != nil {
+			return certField("pem", err.Error())
+		}
+		info, err := item.validate(managedcerts.Describe(cert))
+		if err != nil {
+			return err
+		}
+		records = append(records, info)
+	}
+	err := s.Store.Do(r.Context(), func(tx *store.Tx) error {
+		for _, c := range records {
+			if _, err := tx.SaveManagedCertificate(r.Context(), c, ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, map[string]int{"imported": len(records)})
+}
+
 func (s *Server) managedCertificates(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	if !s.ManagedCertificates {
@@ -61,6 +114,9 @@ func (s *Server) managedCertificates(w http.ResponseWriter, r *http.Request) err
 		}
 		return writeJSON(w, 200, result)
 	}
+	if r.URL.Path == "/api/v1/certificates/import" {
+		return s.importCertificates(w, r)
+	}
 	id := r.PathValue("id")
 	if r.Method == "DELETE" {
 		if err := s.Store.Do(ctx, func(tx *store.Tx) error { return tx.DeleteManagedCertificate(ctx, id) }); err != nil {
@@ -69,12 +125,16 @@ func (s *Server) managedCertificates(w http.ResponseWriter, r *http.Request) err
 		w.WriteHeader(204)
 		return nil
 	}
-	var body struct {
-		Name string `json:"name"`
-		PEM  string `json:"pem"`
-	}
+	var body certificateInput
 	if err := decode(r, &body); err != nil {
 		return err
+	}
+	if r.URL.Path == "/api/v1/certificates/preview-chain" {
+		items, err := managedcerts.PreviewChain(body.PEM)
+		if err != nil {
+			return certField("pem", err.Error())
+		}
+		return writeJSON(w, 200, map[string]any{"items": items})
 	}
 	c, err := managedcerts.Parse(body.PEM)
 	if err != nil {
@@ -84,12 +144,9 @@ func (s *Server) managedCertificates(w http.ResponseWriter, r *http.Request) err
 	if strings.HasSuffix(r.URL.Path, "/preview") {
 		return writeJSON(w, 200, info)
 	}
-	if c.NotAfter.Before(time.Now()) {
-		return certField("pem", "certificate has expired")
-	}
-	info.Name = strings.TrimSpace(body.Name)
-	if len(info.Name) == 0 || len([]rune(info.Name)) > 160 {
-		return certField("name", "name must contain 1–160 characters")
+	info, err = body.validate(info)
+	if err != nil {
+		return err
 	}
 	if err := s.Store.Do(ctx, func(tx *store.Tx) error {
 		var e error

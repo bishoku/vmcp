@@ -78,6 +78,8 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/v1/certificates", s.managedCertificates)
 	api("GET /api/v1/certificates/expiry", s.managedCertificates)
 	api("POST /api/v1/certificates/inspect", s.managedCertificates)
+	api("POST /api/v1/certificates/preview-chain", s.managedCertificates)
+	api("POST /api/v1/certificates/import", s.managedCertificates)
 	api("POST /api/v1/certificates/preview", s.managedCertificates)
 	api("POST /api/v1/certificates", s.managedCertificates)
 	api("PUT /api/v1/certificates/{id}", s.managedCertificates)

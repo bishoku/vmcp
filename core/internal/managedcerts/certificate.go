@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,48 @@ func Parse(raw string) (*x509.Certificate, error) {
 	}
 	return c, nil
 }
+
+// PreviewChain reads public PEM blocks in file order. Reject the entire input
+// when any block is malformed or contains material other than certificates.
+func PreviewChain(raw string) ([]Certificate, error) {
+	const end = "-----END CERTIFICATE-----"
+	if len(raw) > 512<<10 {
+		return nil, errors.New("PEM file exceeds 512 KiB")
+	}
+	remaining := strings.TrimSpace(strings.TrimPrefix(raw, "\uFEFF"))
+	if remaining == "" {
+		return nil, errors.New("no PEM certificate found")
+	}
+	var result []Certificate
+	seen := map[string]bool{}
+	for count := 0; remaining != ""; count++ {
+		if count >= MaxChainCertificates {
+			return nil, errors.New("a PEM file can contain up to 16 certificates")
+		}
+		part, rest, found := strings.Cut(remaining, end)
+		if !found {
+			_, err := Parse(remaining)
+			if err != nil {
+				return nil, err
+			}
+			return nil, errors.New("missing END CERTIFICATE line")
+		}
+		cert, err := Parse(part + end)
+		if err != nil {
+			return nil, err
+		}
+		info := Describe(cert)
+		if !seen[info.Fingerprint] {
+			result = append(result, info)
+			seen[info.Fingerprint] = true
+		}
+		remaining = strings.TrimSpace(rest)
+	}
+	return result, nil
+}
+
+const MaxChainCertificates = 16
+
 func Describe(c *x509.Certificate) Certificate {
 	sum := sha256.Sum256(c.Raw)
 	kind := "Leaf"

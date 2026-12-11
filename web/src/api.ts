@@ -1092,8 +1092,10 @@ export const api = {
       'GET',
       '/certificates/expiry',
     ),
-  previewCertificate: (pem: string) =>
-    request<ManagedCertificate>('POST', '/certificates/preview', { pem }),
+  previewCertificateChain: (pem: string) =>
+    request<{ items: ManagedCertificate[] }>('POST', '/certificates/preview-chain', { pem }),
+  importCertificates: (items: { name: string; pem: string }[]) =>
+    request<{ imported: number }>('POST', '/certificates/import', { items }),
   inspectCertificates: (url: string) =>
     request<CertificateInspection>('POST', '/certificates/inspect', { url }),
   saveCertificate: (name: string, pem: string, id?: string) =>

@@ -81,11 +81,15 @@ export default function Certificates() {
     [name, setName] = useState(''),
     [pem, setPem] = useState(''),
     [url, setURL] = useState('')
+  const [chain, setChain] = useState<ManagedCertificate[]>([])
+  const [choices, setChoices] = useState<Record<string, string>>({})
   const confirm = useConfirm()
   const { notify } = useNotifications()
   const [source, setSource] = useState<'file' | 'paste' | 'url'>('file')
   const displayName = useRef<HTMLInputElement>(null)
   function resetSource(next: typeof source) {
+    setChain([])
+    setChoices({})
     setSource(next)
     setCandidate(undefined)
     setInspection(undefined)
@@ -139,8 +143,47 @@ export default function Certificates() {
     if (!selected) setName(c.name || c.subject)
     requestAnimationFrame(() => displayName.current?.focus())
   }
+  async function preview(raw: string) {
+    const { items: entries } = await api.previewCertificateChain(raw)
+    if (entries.length === 1) {
+      choose(entries[0])
+      return
+    }
+    setNow(Date.now())
+    setChain(entries)
+    setChoices({})
+  }
+  const chosen = chain.filter((c) => Object.hasOwn(choices, c.fingerprint))
+  async function importSelection() {
+    try {
+      await api.importCertificates(
+        chosen.map((c) => ({ name: choices[c.fingerprint], pem: c.pem })),
+      )
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const latest = await api.certificates()
+        setItems(latest.items)
+        setChoices((previous) =>
+          Object.fromEntries(
+            Object.entries(previous).filter(
+              ([fp]) => !latest.items.some((c) => c.fingerprint === fp),
+            ),
+          ),
+        )
+      }
+      throw e
+    }
+    notify({
+      title: `${chosen.length} ${chosen.length === 1 ? 'certificate' : 'certificates'} added`,
+      description: restart,
+    })
+    close()
+    await load()
+  }
   function edit(c?: ManagedCertificate) {
     setNow(Date.now())
+    setChain([])
+    setChoices({})
     setSource('file')
     setSelected(c)
     setCandidate(c?.kind === 'Invalid' ? undefined : c)
@@ -225,7 +268,7 @@ export default function Certificates() {
       )}
       {mode === 'view' && selected && (
         <Modal
-          variant="drawer"
+          size="wide"
           title={selected.name || 'Certificate details'}
           onClose={close}
           busy={busy}
@@ -270,9 +313,13 @@ export default function Certificates() {
           onClose={close}
           busy={busy}
           description={
-            candidate
-              ? 'Review the certificate and give it a name before saving.'
-              : 'Choose where to read the public certificate from.'
+            chain.length && !candidate
+              ? selected
+                ? 'Select one certificate to replace this record.'
+                : 'Select the certificates to trust across this installation.'
+              : candidate
+                ? 'Review the certificate and give it a name before saving.'
+                : 'Choose where to read the public certificate from.'
           }
           footer={
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -299,12 +346,23 @@ export default function Certificates() {
                 >
                   Save certificate
                 </Button>
+              ) : chain.length ? (
+                selected ? null : (
+                  <Button
+                    variant="primary"
+                    loading={busy}
+                    disabled={!chosen.length || chosen.some((c) => !choices[c.fingerprint].trim())}
+                    onClick={() => void run(importSelection)}
+                  >
+                    Import selected ({chosen.length})
+                  </Button>
+                )
               ) : source === 'paste' ? (
                 <Button
                   variant="primary"
                   disabled={!pem.trim()}
                   loading={busy}
-                  onClick={() => void run(async () => choose(await api.previewCertificate(pem)))}
+                  onClick={() => void run(async () => preview(pem))}
                 >
                   Review certificate
                 </Button>
@@ -324,7 +382,80 @@ export default function Certificates() {
           }
         >
           <div className="grid min-w-0 gap-5">
-            {!candidate ? (
+            {!candidate && chain.length > 0 ? (
+              <>
+                <fieldset className="grid min-w-0 gap-3">
+                  <legend className="panel-title mb-3">
+                    Certificates in file ({chain.length})
+                  </legend>
+                  {chain.map((c) => {
+                    const saved = items.find((item) => item.fingerprint === c.fingerprint)
+                    const blocked =
+                      Boolean(saved && saved.id !== selected?.id) || Date.parse(c.notAfter) < now
+                    const checked = Object.hasOwn(choices, c.fingerprint)
+                    return (
+                      <div
+                        className="surface-card panel-body min-w-0 grid gap-2"
+                        key={c.fingerprint}
+                      >
+                        <label className="flex items-start gap-3">
+                          {selected ? (
+                            <input
+                              aria-label={c.subject || c.fingerprint}
+                              type="radio"
+                              name="replacement"
+                              disabled={blocked}
+                              onChange={() => choose(c)}
+                            />
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={blocked}
+                              onChange={(e) => {
+                                const next = { ...choices }
+                                if (e.target.checked)
+                                  next[c.fingerprint] = (c.subject || c.fingerprint).slice(0, 160)
+                                else delete next[c.fingerprint]
+                                setChoices(next)
+                              }}
+                            />
+                          )}
+                          <span className="min-w-0">
+                            <strong className="block break-all">
+                              {c.subject || c.fingerprint}
+                            </strong>
+                            <span className="text-xs text-ink-muted">
+                              {c.kind} ·{' '}
+                              {saved ? 'Already registered' : 'Expires ' + timestamp(c.notAfter)}
+                            </span>
+                          </span>
+                        </label>
+                        <p className="supporting-copy break-all">Issued by {c.issuer}</p>
+                        <p className="text-xs font-mono break-all">SHA-256 {c.fingerprint}</p>
+                        <div>{validity(c, now)}</div>
+                        {checked && (
+                          <label className="grid gap-1 text-sm font-medium">
+                            Display name
+                            <input
+                              className={input}
+                              maxLength={160}
+                              value={choices[c.fingerprint]}
+                              onChange={(e) =>
+                                setChoices({ ...choices, [c.fingerprint]: e.target.value })
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )
+                  })}
+                </fieldset>
+                <div>
+                  <Button onClick={() => resetSource(source)}>Choose another source</Button>
+                </div>
+              </>
+            ) : !candidate ? (
               <>
                 <fieldset className="grid min-w-0 grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1">
                   <legend className="sr-only">Certificate source</legend>
@@ -355,7 +486,8 @@ export default function Certificates() {
                     <FileUp aria-hidden="true" className="mx-auto mb-3 size-7 text-accent-700" />
                     <h3 className="panel-title">Upload a certificate file</h3>
                     <p className="panel-description mt-1">
-                      One PEM-encoded public certificate, up to 64 KiB.
+                      Choose a public PEM certificate or chain. Up to 16 certificates, 64 KiB each
+                      and 512 KiB per file.
                     </p>
                     <label className="mt-4 inline-block cursor-pointer">
                       <input
@@ -368,11 +500,11 @@ export default function Certificates() {
                           e.currentTarget.value = ''
                           if (file)
                             void run(async () => {
-                              if (file.size > 65536)
+                              if (file.size > 512 * 1024)
                                 throw Error(
-                                  `File is ${file.size.toLocaleString()} bytes. The limit is 65,536 bytes per certificate.`,
+                                  `File is ${file.size.toLocaleString()} bytes. The file limit is 512 KiB.`,
                                 )
-                              choose(await api.previewCertificate(await file.text()))
+                              await preview(await file.text())
                             })
                         }}
                       />
@@ -394,7 +526,8 @@ export default function Certificates() {
                       onChange={(e) => setPem(e.target.value)}
                     />
                     <span className="supporting-copy text-ink-muted">
-                      Include the BEGIN and END CERTIFICATE lines.
+                      Paste one certificate or a chain, including the BEGIN and END CERTIFICATE
+                      lines.
                     </span>
                   </label>
                 )}

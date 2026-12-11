@@ -28,7 +28,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 			return op, method == "GET" || method == "POST"
 		case "certificates/expiry":
 			return op, method == "GET"
-		case "certificates/inspect", "certificates/preview":
+		case "certificates/inspect", "certificates/preview", "certificates/preview-chain", "certificates/import":
 			return op, method == "POST"
 		case "certificates/{id}":
 			return op, method == "PUT" || method == "DELETE"
