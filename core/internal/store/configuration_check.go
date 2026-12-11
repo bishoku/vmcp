@@ -107,6 +107,12 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 	if op.Family == "composite" {
 		return t.checkComposite(ctx, c)
 	}
+	if op.Family == "certificates" {
+		if !op.GlobalAdmin {
+			return apierror.Forbidden("platform admin required for certificate management")
+		}
+		return nil
+	}
 	if op.Family == "plugins" {
 		if !op.GlobalAdmin {
 			return apierror.Forbidden("platform admin required for plugin management")

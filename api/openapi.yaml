@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: vMCP Control Plane API
-  version: 3.1.0
+  version: 3.1.1
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -61,6 +61,151 @@ tags:
     description: Server information.
 
 paths:
+  /api/v1/certificates:
+    get:
+      operationId: listManagedCertificates
+      summary: List managed certificates in expiration order
+      description: Platform administrator access required.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ManagedCertificate'
+    post:
+      operationId: addManagedCertificate
+      summary: Trust a certificate
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedCertificateInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedCertificate'
+  /api/v1/certificates/{id}:
+    put:
+      operationId: updateManagedCertificate
+      summary: Replace or rename a certificate
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagedCertificateInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedCertificate'
+    delete:
+      operationId: deleteManagedCertificate
+      summary: Remove a managed certificate
+      description: Platform administrator access required.
+      responses:
+        '204':
+          description: Success
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  /api/v1/certificates/expiry:
+    get:
+      operationId: managedCertificateExpiry
+      summary: Summarize expired certificates and those expiring within 30 days
+      description: Platform administrator access required.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  expired:
+                    type: integer
+                  expiring:
+                    type: integer
+  /api/v1/certificates/preview:
+    post:
+      operationId: previewManagedCertificate
+      summary: Read certificate details before import
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pem:
+                  type: string
+              required:
+              - pem
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedCertificate'
+  /api/v1/certificates/inspect:
+    post:
+      operationId: inspectCertificateChain
+      summary: Inspect an HTTPS server and verify its chain against configured trust
+      description: Platform administrator access required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  format: uri
+              required:
+              - url
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  presented:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ManagedCertificate'
+                  verifiedPath:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ManagedCertificate'
+                  reason:
+                    type: string
   /invocation-security:
     get:
       operationId: getInvocationSecurity
@@ -3682,6 +3827,59 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    ManagedCertificate:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        pem:
+          type: string
+        fingerprint:
+          type: string
+        subject:
+          type: string
+        issuer:
+          type: string
+        serial:
+          type: string
+        kind:
+          type: string
+        notBefore:
+          type: string
+          format: date-time
+        notAfter:
+          type: string
+          format: date-time
+        dnsNames:
+          type: array
+          items:
+            type: string
+        ipAddresses:
+          type: array
+          items:
+            type: string
+      required:
+      - pem
+      - fingerprint
+      - subject
+      - issuer
+      - serial
+      - kind
+      - notBefore
+      - notAfter
+    ManagedCertificateInput:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 160
+        pem:
+          type: string
+      required:
+      - name
+      - pem
     ManagementChange:
       type: object
       properties:

@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { Modal as CertificateNotice } from './ui'
 import ToolAccess from './ownership/ToolAccess'
 import History from './pages/History'
 import { ConfigurationRoute } from './ConfigurationRoute'
@@ -75,6 +77,19 @@ function SignOut({ onDone }: { onDone: () => void }) {
 function Application() {
   // undefined = still checking; null = signed out.
   const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [notice, setNotice] = useState('')
+  const notifyExpiry = (identity: Me) => {
+    setNotice('')
+    if (identity.role !== 'admin') return
+    const revision = refreshNumber.current
+    void api
+      .certificateExpiry()
+      .then(({ enabled, expired = 0, expiring = 0 }) => {
+        if (revision === refreshNumber.current && enabled && (expired || expiring))
+          setNotice(`${expired} expired · ${expiring} expiring in the next 30 days`)
+      })
+      .catch(() => {})
+  }
   const [expired, setExpired] = useState(false)
   const [configurationRevision, setConfigurationRevision] = useState(0)
   const claimsExpirationHandled = useRef(false)
@@ -86,6 +101,12 @@ function Application() {
       (value) => {
         if (current !== refreshNumber.current) return
         resetConfigurationIdentity(value.permissionDiscovery)
+        const location = new URL(window.location.href)
+        if (location.searchParams.has('signed-in')) {
+          location.searchParams.delete('signed-in')
+          window.history.replaceState(window.history.state, '', location)
+          if (value.via === 'oidc') notifyExpiry(value)
+        }
         setMe(value)
         setExpired(false)
       },
@@ -122,6 +143,7 @@ function Application() {
   const signedIn = (identity: Me) => {
     claimsExpirationHandled.current = false
     resetConfigurationIdentity(identity.permissionDiscovery)
+    notifyExpiry(identity)
     setMe(identity)
     setExpired(false)
   }
@@ -142,6 +164,25 @@ function Application() {
               : JSON.stringify([me.id, me.issuer, me.name, me.role, configurationRevision])
           }
         >
+          {notice && me.role === 'admin' && (
+            <CertificateNotice
+              title="Certificate expiry"
+              tone="warning"
+              description="Review managed certificates that need renewal."
+              onClose={() => setNotice('')}
+              footer={
+                <Link
+                  to="/settings/certificates"
+                  className="action-button action-primary"
+                  onClick={() => setNotice('')}
+                >
+                  View certificates
+                </Link>
+              }
+            >
+              <p className="surface-card panel-body font-medium">{notice}</p>
+            </CertificateNotice>
+          )}
           {expired && <SessionRecovery onDone={signedIn} />}
           <div className="flex h-full min-h-0 flex-col md:flex-row">
             <AppNavigation

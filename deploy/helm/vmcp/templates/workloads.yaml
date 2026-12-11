@@ -1,6 +1,7 @@
 {{- range $c, $cfg := (include "vmcp.components" . | fromJson) }}
 {{- if $cfg.enabled }}
 {{- $ctx := dict "root" $ "component" $c "cfg" $cfg }}
+{{- $certs := and $.Values.managedCertificates.enabled (has $c (list "control-plane" "data-plane" "omni-mcp")) }}
 {{- $isExporter := hasPrefix "audit-exporter-" $c }}
 {{- $port := 8080 }}{{ if eq $c "control-plane" }}{{ $port = 8081 }}{{ else if eq $c "web" }}{{ $port = 8080 }}{{ else if eq $c "tenant-router" }}{{ $port = 8443 }}{{ end }}
 ---
@@ -62,6 +63,30 @@ spec:
             matchLabels:
               {{- include "vmcp.labels" $ctx | nindent 14 }}
       {{- end }}
+      {{- if $certs }}
+      initContainers:
+        - name: prepare-certs
+          image: {{ $cfg.image | quote }}
+          imagePullPolicy: {{ $cfg.imagePullPolicy }}
+          command: ["/prepare-certs"]
+          securityContext:
+            {{- toYaml $cfg.securityContext | nindent 12 }}
+          env:
+            {{- $src := $.Values.managedCertificates.database }}
+            {{- if or $src.value $src.existingSecret }}
+            {{- include "vmcp.secretEnv" (dict "root" $ "id" "database-certificates" "source" $src "env" "VMCP_DATABASE_URL") | nindent 12 }}
+            {{- else }}
+            {{- include "vmcp.secretEnv" (dict "root" $ "id" "database-control-plane" "source" $.Values.database.controlPlane "env" "VMCP_DATABASE_URL") | nindent 12 }}
+            {{- end }}
+            {{- range $key := list "SSL_CERT_FILE" "SSL_CERT_DIR" }}
+            {{- if hasKey $cfg.env $key }}
+            - {name: {{ $key }}, value: {{ index $cfg.env $key | quote }}}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - {name: managed-certificates, mountPath: /etc/vmcp/managed-certs}
+            {{- with $cfg.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
+      {{- end }}
       containers:
         - name: {{ $c }}
           image: {{ required (printf "%s.image is required" $c) $cfg.image | quote }}
@@ -90,6 +115,9 @@ spec:
           resources:
             {{- toYaml $cfg.resources | nindent 12 }}
           volumeMounts:
+            {{- if $certs }}
+            - {name: managed-certificates, mountPath: /etc/vmcp/managed-certs, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
             {{- if eq $c "web" }}
             - {name: web-config, mountPath: /usr/share/nginx/html/runtime-config.js, subPath: runtime-config.js, readOnly: true}
@@ -98,6 +126,9 @@ spec:
             {{- end }}
             {{- with $cfg.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
       volumes:
+        {{- if $certs }}
+        - {name: managed-certificates, emptyDir: {}}
+        {{- end }}
         - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
         {{- if eq $c "web" }}
         - {name: web-config, configMap: {name: {{ include "vmcp.name" $ctx }}-runtime}}

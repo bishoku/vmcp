@@ -1,0 +1,61 @@
+// Package managedcerts handles public certificates shared by the management API and pod initializer.
+package managedcerts
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"time"
+)
+
+const Directory = "/etc/vmcp/managed-certs"
+
+type Certificate struct {
+	ID          string    `json:"id,omitempty"`
+	Name        string    `json:"name,omitempty"`
+	PEM         string    `json:"pem"`
+	Fingerprint string    `json:"fingerprint"`
+	Subject     string    `json:"subject"`
+	Issuer      string    `json:"issuer"`
+	Serial      string    `json:"serial"`
+	Kind        string    `json:"kind"`
+	DNSNames    []string  `json:"dnsNames,omitempty"`
+	IPAddresses []string  `json:"ipAddresses,omitempty"`
+	NotBefore   time.Time `json:"notBefore"`
+	NotAfter    time.Time `json:"notAfter"`
+}
+
+func Parse(raw string) (*x509.Certificate, error) {
+	const begin = "-----BEGIN CERTIFICATE-----"
+	data := bytes.TrimSpace([]byte(raw))
+	if len(data) > 65536 || !bytes.HasPrefix(data, []byte(begin)) || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
+		return nil, errors.New("expected one PEM certificate (maximum 64 KiB)")
+	}
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("invalid certificate PEM")
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, errors.New("invalid X.509 certificate")
+	}
+	return c, nil
+}
+func Describe(c *x509.Certificate) Certificate {
+	sum := sha256.Sum256(c.Raw)
+	kind := "Leaf"
+	if c.IsCA {
+		kind = "Intermediate CA"
+		if bytes.Equal(c.RawSubject, c.RawIssuer) && c.CheckSignatureFrom(c) == nil {
+			kind = "Root CA"
+		}
+	}
+	info := Certificate{PEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})), Fingerprint: hex.EncodeToString(sum[:]), Subject: c.Subject.String(), Issuer: c.Issuer.String(), Serial: c.SerialNumber.Text(16), Kind: kind, DNSNames: c.DNSNames, NotBefore: c.NotBefore, NotAfter: c.NotAfter}
+	for _, ip := range c.IPAddresses {
+		info.IPAddresses = append(info.IPAddresses, ip.String())
+	}
+	return info
+}

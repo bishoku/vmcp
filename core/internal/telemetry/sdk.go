@@ -43,13 +43,23 @@ type SDK struct {
 func Run(service, version string, serve func(*SDK) error) int {
 	sdk, err := Start(context.Background(), service, version)
 	if err != nil {
-		slog.Error("telemetry initialization failed", "error_type", fmt.Sprintf("%T", err))
+		var setup *StartupError
+		if errors.As(err, &setup) {
+			slog.Error("startup failed", "service", service, "stage", "telemetry", "reason", setup.Reason)
+		} else {
+			slog.Error("startup failed", "service", service, "stage", "telemetry", "error_type", fmt.Sprintf("%T", err))
+		}
 		return 1
 	}
 	defer sdk.Close()
 	slog.SetDefault(sdk.Log)
 	if err := serve(sdk); err != nil {
-		sdk.Log.Error("service stopped", "error", err)
+		var startup *StartupError
+		if errors.As(err, &startup) {
+			sdk.Log.Error("startup failed", "stage", startup.Stage, "reason", startup.Reason, "host", startup.Host)
+		} else {
+			sdk.Log.Error("service stopped", "error", err)
+		}
 		return 1
 	}
 	return 0
@@ -60,7 +70,7 @@ func Run(service, version string, serve func(*SDK) error) int {
 func Start(ctx context.Context, service, version string) (sdk *SDK, err error) {
 	protocols, err := signals()
 	if err != nil {
-		return nil, err
+		return nil, StartupConfig(err)
 	}
 	attrs := []attribute.KeyValue{attribute.String("service.name", "vmcp-"+service)}
 	if version != "" {
@@ -95,7 +105,7 @@ func Start(ctx context.Context, service, version string) (sdk *SDK, err error) {
 	}
 	s.Log, err = newLogger(service, extra)
 	if err != nil {
-		return nil, err
+		return nil, StartupConfig(err)
 	}
 	r := &Registry{started: time.Now()}
 	var opts []sdkmetric.Option

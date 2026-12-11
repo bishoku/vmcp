@@ -404,3 +404,28 @@ per replica with `runtime.composite.memoryMiB` and set the default warm
 target with `runtime.composite.minIdle`. Allow extra container memory for
 compiled modules, Go and normal gateway traffic. Check each replica after
 rollout. See [gateway operation](../../../docs/composite-embedded.md).
+
+### Managed outbound certificates
+
+Set `managedCertificates.enabled: true`. Each control-plane, data-plane and Omni pod runs its own image with command `/prepare-certs` before starting the service. The initializer defaults to the control-plane database Secret; set `managedCertificates.database.existingSecret` and `key` to override it. Include PostgreSQL in the permitted egress of these pods. Existing workload `env.SSL_CERT_DIR` paths are retained.
+
+For plain Kubernetes manifests apply the same pod settings to each of the three Deployments. Use the existing service image (including its digest) in place of SERVICE_IMAGE. The volume must be writable by the non-root initializer (for example, pod fsGroup 65532).
+
+```yaml
+# spec.template.spec
+volumes:
+  - name: managed-certificates
+    emptyDir: {}
+initContainers:
+  - name: prepare-certs
+    image: SERVICE_IMAGE
+    command: ["/prepare-certs"]
+    env:
+      - name: VMCP_DATABASE_URL
+        valueFrom:
+          secretKeyRef: {name: vmcp-database, key: control-plane-url}
+    volumeMounts:
+      - {name: managed-certificates, mountPath: /etc/vmcp/managed-certs}
+```
+
+Add a read-only mount of the same volume at the same path to the service container. Set `SSL_CERT_DIR=/etc/ssl/certs:/etc/vmcp/managed-certs`, retaining additional operator CA directories, and set `VMCP_MANAGED_CERTIFICATES_ENABLED=true` on the control-plane. Recreate pods to apply saved changes.

@@ -21,6 +21,19 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 	parts := strings.Split(path, "/")
 	family := parts[0]
 	switch family {
+	case "certificates":
+		op.Family = "certificates"
+		switch path {
+		case "certificates":
+			return op, method == "GET" || method == "POST"
+		case "certificates/expiry":
+			return op, method == "GET"
+		case "certificates/inspect", "certificates/preview":
+			return op, method == "POST"
+		case "certificates/{id}":
+			return op, method == "PUT" || method == "DELETE"
+		}
+		return op, false
 	// Schema checks evaluate only caller-supplied data and access no saved resource.
 	case "configuration-access", "rest-schema-checks", "rest-imports", "local-tool-preview", "regex-preview":
 		op.Family = "self"

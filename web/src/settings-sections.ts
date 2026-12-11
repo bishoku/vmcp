@@ -3,6 +3,14 @@ import { Code2, Gauge, KeyRound, Server, ShieldCheck, FileSearch } from 'lucide-
 export const settingsSections = [
   {
     group: 'Access and security',
+    to: '/settings/certificates',
+    path: '/certificates',
+    title: 'Certificates',
+    description: 'Manage certificates trusted by outbound TLS connections.',
+    icon: ShieldCheck,
+  },
+  {
+    group: 'Access and security',
     to: '/settings/tokens',
     path: '/admin-tokens',
     title: 'Admin API tokens',

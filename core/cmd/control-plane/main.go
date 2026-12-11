@@ -36,10 +36,10 @@ func run(sdk *telemetry.SDK) error {
 	log := sdk.Log
 
 	if _, err := netpolicy.FromEnv(); err != nil {
-		return err
+		return telemetry.Startup("egress_policy", err, "")
 	}
 	if _, err := netpolicy.Origins(); err != nil {
-		return err
+		return telemetry.Startup("allowed_origins", err, "")
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -52,23 +52,23 @@ func run(sdk *telemetry.SDK) error {
 
 	mode, err := audit.DeploymentMode(os.Getenv("VMCP_AUDIT_MODE"))
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(errors.New("invalid VMCP_AUDIT_MODE"))
 	}
 	dbURL, err := config.MustEnv("VMCP_DATABASE_URL")
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	masterKey, err := config.MustEnv("VMCP_MASTER_KEY")
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	adminToken, err := config.MustEnv("VMCP_ADMIN_TOKEN")
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 	box, err := secrets.FromEnv(masterKey)
 	if err != nil {
-		return err
+		return telemetry.StartupConfig(err)
 	}
 
 	if err := func() error {
@@ -77,11 +77,11 @@ func run(sdk *telemetry.SDK) error {
 		}
 		return store.Migrate(ctx, dbURL)
 	}(); err != nil {
-		return err
+		return telemetry.Startup("database_migration", err, "")
 	}
 	pool, err := store.Connect(ctx, dbURL)
 	if err != nil {
-		return err
+		return telemetry.Startup("database_connection", err, "")
 	}
 	var bgWg sync.WaitGroup
 	defer func() {
@@ -90,12 +90,12 @@ func run(sdk *telemetry.SDK) error {
 		pool.Close()
 	}()
 	if err := store.CheckSchema(ctx, pool); err != nil {
-		return err
+		return telemetry.Startup("schema_check", err, "")
 	}
 
 	var retention audit.Retention
 	if days, err := strconv.Atoi(config.Env("VMCP_AUDIT_RETENTION_DAYS", "90")); err != nil || days < 0 {
-		return errors.New("VMCP_AUDIT_RETENTION_DAYS must be a non-negative integer")
+		return telemetry.StartupConfig(errors.New("VMCP_AUDIT_RETENTION_DAYS must be a non-negative integer"))
 	} else {
 		bgWg.Add(1)
 		go func(d int) {
@@ -107,13 +107,17 @@ func run(sdk *telemetry.SDK) error {
 
 	provider, err := oidcFromEnv(ctx, masterKey, pool)
 	if err != nil {
-		return err
+		return telemetry.Startup("oidc_setup", err, config.Env("VMCP_OIDC_DISCOVERY_URL", os.Getenv("VMCP_OIDC_ISSUER")))
 	}
 	trusted, err := config.ParsePrefixes(config.Env("VMCP_TRUSTED_PROXIES", ""))
 	if err != nil {
-		return errors.New("invalid VMCP_TRUSTED_PROXIES: " + err.Error())
+		return telemetry.Startup("VMCP_TRUSTED_PROXIES", err, "")
 	}
-	api := &controlplane.Server{
+	managed, err := strconv.ParseBool(config.Env("VMCP_MANAGED_CERTIFICATES_ENABLED", "false"))
+	if err != nil {
+		return telemetry.StartupConfig(errors.New("VMCP_MANAGED_CERTIFICATES_ENABLED must be a boolean"))
+	}
+	api := &controlplane.Server{ManagedCertificates: managed,
 		AuditMode:      mode,
 		OIDC:           provider,
 		Store:          &store.Store{Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
@@ -176,7 +180,7 @@ func run(sdk *telemetry.SDK) error {
 
 	select {
 	case err := <-errCh:
-		return err
+		return telemetry.Startup("http_listener", err, "")
 	case <-signalCtx.Done():
 	case <-supervisor.Done():
 	}
@@ -203,15 +207,15 @@ func oidcFromEnv(ctx context.Context, masterKey string, pool *pgxpool.Pool) (*oi
 	}
 	providerLogout, err := strconv.ParseBool(config.Env("VMCP_OIDC_PROVIDER_LOGOUT_ENABLED", "true"))
 	if err != nil {
-		return nil, errors.New("VMCP_OIDC_PROVIDER_LOGOUT_ENABLED must be true or false")
+		return nil, telemetry.StartupConfig(errors.New("VMCP_OIDC_PROVIDER_LOGOUT_ENABLED must be true or false"))
 	}
 	clientID, err := config.MustEnv("VMCP_OIDC_CLIENT_ID")
 	if err != nil {
-		return nil, err
+		return nil, telemetry.StartupConfig(err)
 	}
 	redirect, err := config.MustEnv("VMCP_OIDC_REDIRECT_URL")
 	if err != nil {
-		return nil, err
+		return nil, telemetry.StartupConfig(err)
 	}
 	list := func(name string) []string {
 		var out []string
@@ -226,13 +230,13 @@ func oidcFromEnv(ctx context.Context, masterKey string, pool *pgxpool.Pool) (*oi
 	if raw, ok := os.LookupEnv("VMCP_OIDC_CLAIM_TTL_SECONDS"); ok {
 		seconds, err := strconv.ParseInt(raw, 10, 32)
 		if err != nil || seconds <= 0 {
-			return nil, errors.New("VMCP_OIDC_CLAIM_TTL_SECONDS must be an integer between 1 and 2147483647")
+			return nil, telemetry.StartupConfig(errors.New("VMCP_OIDC_CLAIM_TTL_SECONDS must be an integer between 1 and 2147483647"))
 		}
 		claimTTL = time.Duration(seconds) * time.Second
 	}
 	box, err := secrets.FromEnv(masterKey)
 	if err != nil {
-		return nil, err
+		return nil, telemetry.StartupConfig(err)
 	}
 	// Cookies contain only signed references; sensitive records use the keyring.
 	// A separate cookie name prevents older nodes interpreting references as identities.

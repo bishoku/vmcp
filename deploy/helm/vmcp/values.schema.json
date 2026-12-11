@@ -63,6 +63,14 @@
         }
       }
     },
+    "managedCertificates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "database": {"$ref": "#/definitions/secretSource"}
+      }
+    },
     "database": {
       "type": "object",
       "additionalProperties": false,

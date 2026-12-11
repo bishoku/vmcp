@@ -119,8 +119,17 @@
 {{ include "vmcp.secretEnv" (dict "root" $r "id" "omni-embedding-key" "source" $v.omni.embeddingKey "env" "VMCP_OMNI_EMBEDDING_KEY") }}
 {{- end }}
 {{- end }}
+{{- $certs := and $v.managedCertificates.enabled (has $c (list "control-plane" "data-plane" "omni-mcp")) }}
+{{- if $certs }}
+- {name: SSL_CERT_DIR, value: {{ printf "%s:/etc/vmcp/managed-certs" (default "/etc/ssl/certs" (get $cfg.env "SSL_CERT_DIR")) | quote }}}
+{{- if eq $c "control-plane" }}
+- {name: VMCP_MANAGED_CERTIFICATES_ENABLED, value: "true"}
+{{- end }}
+{{- end }}
 {{- range $name, $value := $cfg.env }}
+{{- if not (and $certs (eq $name "SSL_CERT_DIR")) }}
 - {name: {{ $name }}, value: {{ $value | toString | quote }}}
+{{- end }}
 {{- end }}
 {{- range $name, $source := $cfg.secretEnv }}
 {{ include "vmcp.secretEnv" (dict "root" $r "id" (printf "%s-%s" $c ($name | lower | replace "_" "-")) "source" $source "env" $name) }}

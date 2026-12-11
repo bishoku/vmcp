@@ -35,24 +35,46 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "vmcp"]
       interval: 3s
       retries: 20
+  migrate:
+    <<: *runtime
+    command: /app/migrate
+    environment:
+      VMCP_DATABASE_URL: postgres://vmcp:${LAB_DB_PASSWORD}@db:5432/vmcp?sslmode=disable
+    depends_on:
+      db: {condition: service_healthy}
+  prepare-certs:
+    <<: *runtime
+    user: "${LOCAL_CERT_UID:-65532}:${LOCAL_CERT_GID:-65532}"
+    command: /app/prepare-certs
+    environment:
+      VMCP_DATABASE_URL: postgres://vmcp:${LAB_DB_PASSWORD}@db:5432/vmcp?sslmode=disable
+    volumes: ["./.local/bin:/app:ro", "./.local/managed-certs:/etc/vmcp/managed-certs"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
   control-plane:
     <<: *runtime
+    volumes: ["./.local/bin:/app:ro", "./.local/managed-certs:/etc/vmcp/managed-certs:ro"]
     command: /app/control-plane
     environment:
       <<: *settings
+      VMCP_MANAGED_CERTIFICATES_ENABLED: "true"
+      VMCP_SKIP_MIGRATIONS: "true"
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/vmcp/managed-certs
       VMCP_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?run start.sh}
     ports: ["127.0.0.1:18081:8081"]
     depends_on:
-      db: {condition: service_healthy}
+      prepare-certs: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/readyz"]
       interval: 5s
       retries: 20
   data-plane:
     <<: *runtime
+    volumes: ["./.local/bin:/app:ro", "./.local/managed-certs:/etc/vmcp/managed-certs:ro"]
     command: /app/data-plane
     environment:
       <<: *settings
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/vmcp/managed-certs
       VMCP_COMPOSITE_MEMORY_MIB: "512"
       VMCP_COMPOSITE_MIN_IDLE: "1"
       VMCP_AUTH_MAX_STALE: 5s

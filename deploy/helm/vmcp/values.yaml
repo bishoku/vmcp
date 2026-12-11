@@ -10,6 +10,10 @@ imagePolicy: {requireDigest: true}
 credentials:
   masterKey: {existingSecret: "", key: master-key, value: ""}
   adminToken: {existingSecret: "", key: admin-token, value: ""}
+managedCertificates:
+  enabled: false
+  # Optional init-only URL override. Defaults to database.controlPlane.
+  database: {existingSecret: "", key: url, value: ""}
 database:
   # Use distinct LOGIN roles. Values are full PostgreSQL URLs, including TLS options.
   controlPlane: {existingSecret: "", key: control-plane-url, value: ""}

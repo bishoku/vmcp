@@ -1065,7 +1065,45 @@ export interface RegexPreview {
   masked: string
   count: number
 }
+export interface ManagedCertificate {
+  id?: string
+  name?: string
+  pem: string
+  fingerprint: string
+  subject: string
+  issuer: string
+  serial: string
+  kind: string
+  notBefore: string
+  notAfter: string
+  dnsNames?: string[]
+  ipAddresses?: string[]
+}
+export interface CertificateInspection {
+  presented: ManagedCertificate[]
+  verifiedPath?: ManagedCertificate[]
+  reason?: string
+}
 export const api = {
+  certificates: () =>
+    request<{ enabled: boolean; items: ManagedCertificate[] }>('GET', '/certificates'),
+  certificateExpiry: () =>
+    request<{ enabled: boolean; expired?: number; expiring?: number }>(
+      'GET',
+      '/certificates/expiry',
+    ),
+  previewCertificate: (pem: string) =>
+    request<ManagedCertificate>('POST', '/certificates/preview', { pem }),
+  inspectCertificates: (url: string) =>
+    request<CertificateInspection>('POST', '/certificates/inspect', { url }),
+  saveCertificate: (name: string, pem: string, id?: string) =>
+    request<ManagedCertificate>(
+      id ? 'PUT' : 'POST',
+      '/certificates' + (id ? '/' + encodeURIComponent(id) : ''),
+      { name, pem },
+    ),
+  removeCertificate: (id: string) =>
+    request<void>('DELETE', '/certificates/' + encodeURIComponent(id)),
   history: <T>(path: string, signal: AbortSignal) =>
     request<T>('GET', '/access/changes' + path, undefined, undefined, signal),
   previewLocalTool: (tool: LocalTool, args?: Record<string, unknown>) =>
