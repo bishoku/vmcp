@@ -243,6 +243,9 @@ func run(sdk *telemetry.SDK) error {
 			Revocations: agentauth.PostgresRevocations{Pool: pool},
 		})
 		if err != nil {
+			if errors.Is(err, agentauth.ErrAudienceRequired) || errors.Is(err, agentauth.ErrAlgorithmNotAllowed) {
+				return telemetry.StartupConfig(err)
+			}
 			return telemetry.Startup("agent_oidc_setup", err, config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", issuer))
 		}
 		log.Info("accepting access tokens from an identity provider", "issuer", issuer)
@@ -253,7 +256,7 @@ func run(sdk *telemetry.SDK) error {
 		deliveryStore.Run(ctx)
 	}()
 	if config.Env("VMCP_APPROVAL_URL", "") != "" {
-		return fmt.Errorf("VMCP_APPROVAL_URL was removed; configure invocation-security policies")
+		return telemetry.StartupConfig(errors.New("VMCP_APPROVAL_URL was removed; configure invocation-security policies"))
 	}
 	metrics := sdk.Metrics
 	virtualHandler := &virtual.Handler{Metrics: metrics, ReserveInvocation: func(ctx context.Context, id, binding string) error {

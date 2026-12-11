@@ -58,3 +58,16 @@ Preserve any extra CA directories in `SSL_CERT_DIR` as colon-separated paths. Mo
 1. Open **Settings → Certificates** as an admin. Add one public PEM or inspect an HTTPS endpoint and select a presented certificate. Inspection uses the control plane’s egress policy and shows whether the saved trust configuration already validates the server.
 2. After adding, replacing or removing a certificate, recreate the affected pods through your normal rollout. Each new pod reads the saved certificates at startup.
 3. Inspect preparation with `kubectl logs -n <namespace> <pod> -c prepare-certs`. A malformed, mismatched or expired record produces a warning and the remaining certificates load. A database read or volume write failure keeps the pod in init. Check migration completion, Secret references, network access and volume permissions according to the reported stage.
+
+### Troubleshoot a PEM import
+
+The upload form accepts one public X.509 certificate per record, up to 65,536 bytes (64 KiB). The size shown beside **Choose file** is the accepted maximum. After selecting a file, the validation message identifies a size, format, or validity problem.
+
+To check a file locally without printing its contents:
+
+```sh
+wc -c < certificate.pem
+grep -c '^-----BEGIN CERTIFICATE-----' certificate.pem
+```
+
+A count above one indicates a certificate chain or bundle. Export the intended root, intermediate or leaf as a separate public PEM. For an unrecognized format, check that the exported certificate includes both the BEGIN CERTIFICATE and END CERTIFICATE lines. Keep private keys out of the upload.

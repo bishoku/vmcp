@@ -56,7 +56,7 @@ func run(sdk *telemetry.SDK) error {
 	}
 	interval, err := time.ParseDuration(config.Env("VMCP_OMNI_REFRESH_INTERVAL", "30s"))
 	if err != nil || interval < time.Second {
-		return telemetry.StartupConfig(errors.New("refresh interval must be at least 1s"))
+		return telemetry.StartupConfig(errors.New("VMCP_OMNI_REFRESH_INTERVAL must be at least 1s"))
 	}
 	proxies, err := config.ParsePrefixes(config.Env("VMCP_TRUSTED_PROXIES", ""))
 	if err != nil {

@@ -10,15 +10,15 @@ import { ErrorBox, Modal } from '../ui'
 import { input } from '../styles'
 import { useConfirm } from '../confirmation'
 
-function validity(c: ManagedCertificate) {
-  const remaining = Date.parse(c.notAfter) - Date.now()
+function validity(c: ManagedCertificate, now: number) {
+  const remaining = Date.parse(c.notAfter) - now
   const days = Math.ceil(remaining / 86400000)
   let label = `${days} days left`
   let tone: 'neutral' | 'danger' | 'warning' = 'neutral'
   if (c.kind === 'Invalid' || remaining < 0) {
     label = c.kind === 'Invalid' ? 'Invalid record' : 'Expired'
     tone = 'danger'
-  } else if (Date.parse(c.notBefore) > Date.now()) {
+  } else if (Date.parse(c.notBefore) > now) {
     label = 'Not yet valid'
     tone = 'warning'
   } else if (days <= 30) {
@@ -34,14 +34,14 @@ function validity(c: ManagedCertificate) {
 function timestamp(value: string) {
   return new Date(value).toLocaleString(undefined, { timeZoneName: 'short' })
 }
-function Details({ cert }: { cert: ManagedCertificate }) {
+function Details({ cert, now }: { cert: ManagedCertificate; now: number }) {
   const fields = {
     Type: cert.kind,
     Subject: cert.subject,
     Issuer: cert.issuer,
     'Valid from': cert.kind === 'Invalid' ? undefined : timestamp(cert.notBefore),
     'Valid until': cert.kind === 'Invalid' ? undefined : timestamp(cert.notAfter),
-    Status: validity(cert),
+    Status: validity(cert, now),
     'SHA-256': cert.fingerprint,
     Serial: cert.serial,
     'DNS / IP': [...(cert.dnsNames ?? []), ...(cert.ipAddresses ?? [])].join(', '),
@@ -69,6 +69,7 @@ function Details({ cert }: { cert: ManagedCertificate }) {
   )
 }
 export default function Certificates() {
+  const [now, setNow] = useState(Date.now)
   const [items, setItems] = useState<ManagedCertificate[]>([]),
     [enabled, setEnabled] = useState<boolean>(),
     [error, setError] = useState(''),
@@ -132,12 +133,14 @@ export default function Certificates() {
     }
   }
   function choose(c: ManagedCertificate) {
+    setNow(Date.now())
     setCandidate(c)
     setPem(c.pem)
     if (!selected) setName(c.name || c.subject)
     requestAnimationFrame(() => displayName.current?.focus())
   }
   function edit(c?: ManagedCertificate) {
+    setNow(Date.now())
     setSource('file')
     setSelected(c)
     setCandidate(c?.kind === 'Invalid' ? undefined : c)
@@ -200,10 +203,11 @@ export default function Certificates() {
                   </td>
                   <td>{c.kind}</td>
                   <td>{c.kind === 'Invalid' ? '—' : new Date(c.notAfter).toLocaleDateString()}</td>
-                  <td>{validity(c)}</td>
+                  <td>{validity(c, now)}</td>
                   <td>
                     <Button
                       onClick={() => {
+                        setNow(Date.now())
                         setSelected(c)
                         setMode('view')
                       }}
@@ -227,7 +231,7 @@ export default function Certificates() {
           busy={busy}
         >
           <section className="surface-card panel-body">
-            <Details cert={selected} />
+            <Details cert={selected} now={now} />
           </section>
           {error && <ErrorBox>{error}</ErrorBox>}
           <div className="flex gap-2 mt-4">
@@ -279,7 +283,7 @@ export default function Certificates() {
                 <Button
                   variant="primary"
                   loading={busy}
-                  disabled={!name.trim() || Date.parse(candidate.notAfter) < Date.now()}
+                  disabled={!name.trim() || Date.parse(candidate.notAfter) < now}
                   onClick={() =>
                     void run(async () => {
                       await api.saveCertificate(name, candidate.pem, selected?.id)
@@ -364,7 +368,10 @@ export default function Certificates() {
                           e.currentTarget.value = ''
                           if (file)
                             void run(async () => {
-                              if (file.size > 65536) throw Error('Maximum file size is 64 KiB')
+                              if (file.size > 65536)
+                                throw Error(
+                                  `File is ${file.size.toLocaleString()} bytes. The limit is 65,536 bytes per certificate.`,
+                                )
                               choose(await api.previewCertificate(await file.text()))
                             })
                         }}
@@ -443,7 +450,8 @@ export default function Certificates() {
                     )}
                     <p className="text-sm text-ink-muted">
                       Only certificates sent by the server are available to select. Servers often
-                      omit their root CA.
+                      omit their root CA. To trust an omitted root, upload its PEM from your PKI
+                      administrator.
                     </p>
                     {inspection.presented.map((c) => (
                       <div
@@ -487,19 +495,48 @@ export default function Certificates() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
+                {Date.parse(candidate.notAfter) < now && (
+                  <ErrorBox>
+                    This certificate has expired. Select a valid replacement to save.
+                  </ErrorBox>
+                )}
                 <section className="surface-card panel-body">
                   <h3 className="panel-title mb-4">Certificate details</h3>
-                  <Details cert={candidate} />
+                  <Details cert={candidate} now={now} />
                 </section>
                 <p className="supporting-copy text-ink-muted">
                   {candidate.kind === 'Leaf'
                     ? 'Saving trusts this leaf across the installation. When it is renewed, add its replacement.'
-                    : 'Saving trusts server certificates that chain to this CA across the installation.'}
+                    : candidate.kind === 'Intermediate CA'
+                      ? 'This intermediate CA becomes a trust anchor. Servers can remain trusted through it even if its parent root is removed.'
+                      : 'Saving trusts server certificates that chain to this root CA across the installation.'}
                 </p>
                 {selected && selected.fingerprint !== candidate.fingerprint && (
-                  <p className="supporting-copy break-all">
-                    Replaces {selected.fingerprint} · expires {timestamp(selected.notAfter)}
-                  </p>
+                  <section className="surface-card panel-body">
+                    <h3 className="panel-title mb-3">Certificate replacement</h3>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {(
+                        [
+                          ['Current', selected],
+                          ['Replacement', candidate],
+                        ] as const
+                      ).map(([label, cert]) => (
+                        <div key={label} className="min-w-0">
+                          <h4 className="text-sm font-semibold">{label}</h4>
+                          <p className="supporting-copy mt-1">
+                            {cert.kind === 'Invalid'
+                              ? 'Invalid stored certificate'
+                              : 'Expires ' + timestamp(cert.notAfter)}
+                          </p>
+                          {cert.fingerprint && (
+                            <p className="mt-2 break-all font-mono text-xs">
+                              SHA-256 {cert.fingerprint}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 )}
                 <div>
                   <Button variant="secondary" onClick={() => resetSource(source)}>

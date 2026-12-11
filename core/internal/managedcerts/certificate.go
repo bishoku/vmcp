@@ -30,9 +30,21 @@ type Certificate struct {
 
 func Parse(raw string) (*x509.Certificate, error) {
 	const begin = "-----BEGIN CERTIFICATE-----"
+	if len(raw) > 64<<10 {
+		return nil, errors.New("certificate input exceeds the 64 KiB limit")
+	}
 	data := bytes.TrimSpace([]byte(raw))
-	if len(data) > 65536 || !bytes.HasPrefix(data, []byte(begin)) || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
-		return nil, errors.New("expected one PEM certificate (maximum 64 KiB)")
+	if bytes.Contains(data, []byte("PRIVATE KEY-----")) {
+		return nil, errors.New("private key detected; upload only the public certificate")
+	}
+	switch n := bytes.Count(data, []byte(begin)); {
+	case n > 1:
+		return nil, errors.New("multiple certificates found; import each certificate separately")
+	case n == 0:
+		return nil, errors.New("no PEM certificate found; include the BEGIN CERTIFICATE and END CERTIFICATE lines")
+	}
+	if !bytes.HasPrefix(data, []byte(begin)) || bytes.Count(data, []byte("-----BEGIN ")) != 1 {
+		return nil, errors.New("unexpected content alongside the certificate; upload a single public certificate block")
 	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 || len(bytes.TrimSpace(rest)) != 0 {
