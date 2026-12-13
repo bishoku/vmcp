@@ -6,6 +6,11 @@ dist/
 core/bin/
 
 .agents
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/vmcp-local-deploy/
 verification.jsonl
 /test-results/
 

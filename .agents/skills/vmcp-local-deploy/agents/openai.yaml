@@ -1,0 +1,4 @@
+interface:
+  display_name: "vMCP Local Deploy"
+  short_description: "Update and verify the local vMCP Compose lab"
+  default_prompt: "Use $vmcp-local-deploy to update my local vMCP installation from this checkout and verify it."
