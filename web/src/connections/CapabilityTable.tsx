@@ -1,3 +1,7 @@
+import { useState } from 'react'
+import { btn } from '../styles'
+import SelectedToolDialog from './SelectedToolDialog'
+import type { VirtualServer } from '../api'
 import { approvalLabel } from '../ownership/grants'
 import DescriptionOverride from '../DescriptionOverride'
 import { StatusBadge, TagBadge } from '../Badge'
@@ -6,18 +10,21 @@ import { useTableSort } from '../table-sorting'
 import { EmptyState } from '../Feedback'
 import type { Capability } from './model'
 export default function CapabilityTable({
+  server,
   objects,
   limit,
   start = 0,
   compact = false,
   onSort,
 }: {
+  server?: VirtualServer
   objects: Capability[]
   limit?: number
   start?: number
   compact?: boolean
   onSort?: () => void
 }) {
+  const [selected, setSelected] = useState<string>()
   const sorting = useTableSort(objects, {
     Kind: (o) => o.kind,
     'Upstream / original': (o) => `${o.upstream}/${o.original}`,
@@ -25,6 +32,8 @@ export default function CapabilityTable({
     Policy: (o) => o.policy,
     Discovery: (o) => (o.missing ? 'missing' : 'discovered'),
   })
+  const tools = server ? sorting.rows.filter((o) => o.kind === 'tool') : []
+  const position = tools.findIndex((o) => o.exposed === selected)
   return (
     <div className={compact ? 'mt-4 capability-summary' : 'mt-4'}>
       <p className="mb-3 text-xs leading-relaxed text-ink-muted">
@@ -40,6 +49,7 @@ export default function CapabilityTable({
           'Description',
           'Policy',
           'Discovery',
+          ...(server ? ['Actions'] : []),
         ]}
         sorting={{
           ...sorting,
@@ -101,9 +111,32 @@ export default function CapabilityTable({
                 }
               />
             </td>
+            {server && (
+              <td className="panel-inset py-3">
+                {object.kind === 'tool' && (
+                  <button
+                    type="button"
+                    className={btn}
+                    aria-label={'Details ' + object.exposed}
+                    onClick={() => setSelected(object.exposed)}
+                  >
+                    Details
+                  </button>
+                )}
+              </td>
+            )}
           </tr>
         ))}
       </DataTable>
+      {server && position >= 0 && (
+        <SelectedToolDialog
+          server={server}
+          tools={tools}
+          position={position}
+          move={(i) => setSelected(tools[i].exposed)}
+          close={() => setSelected(undefined)}
+        />
+      )}
       {objects.length === 0 && <EmptyState title="No capabilities selected." compact />}
     </div>
   )

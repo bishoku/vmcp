@@ -54,6 +54,19 @@ counts, authentication, rate limits and status. Select a server to open its
 read-only detail page. Overview, Capabilities, Guidance, Access, Protection, Connect and
 Activity remain available without entering edit mode.
 
+In **Capabilities**, choose **Details** on a tool to compare the exposed name
+and description with the source, inspect input and output schemas or copy their
+JSON. Previous and Next follow filtered tool order. Reading the server permits
+reading schemas of its selected tools, even with pending approval or a deny
+policy. This does not authorize invocation or reveal the full upstream catalog.
+The read-only API is `GET /api/v1/virtual-servers/{slug}/tools/{tool}`, where
+`tool` is the exposed name. Removed selections are unavailable. A selection that
+lost its source tool is marked missing.
+
+Editing from Capabilities, Guidance or Protection opens the matching section.
+Other entry points start with Server identity. Save and Cancel return to the
+originating tab when available.
+
 Choose **Edit configuration** at the top to open the full-page editor at
 `/virtual-servers/<slug>/edit`. Order of `tools` is the order agents see. In the
 editor, drag tools to reorder, type aliases and descriptions, and set per-tool

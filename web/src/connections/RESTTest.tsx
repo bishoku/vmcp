@@ -129,7 +129,7 @@ export default function RESTTest({
     text && typeof structured.result === 'string' ? structured.result : pretty(structured.result)
   return (
     <section aria-label="Operation preview & test" className="space-y-3 pt-4">
-      <div className="surface-inset space-y-1 p-3 text-sm">
+      <div className="surface-card space-y-1 panel-body text-sm">
         <code className="break-all">
           {operation.name} · {operation.method} {operation.path}
         </code>
@@ -138,7 +138,7 @@ export default function RESTTest({
           {text ? 'Plain text' : 'JSON'} operation.
         </p>
       </div>
-      <fieldset disabled={busy} className="layout-stack min-w-0">
+      <fieldset disabled={busy} className="surface-card panel-body layout-stack min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -234,7 +234,7 @@ export default function RESTTest({
       </p>
       {error && <ErrorBox title="Request failed">{error}</ErrorBox>}
       {preview && (
-        <section>
+        <section className="surface-card panel-body">
           <h3 className="font-semibold">Request preview</h3>
           <CodeView label="REST operation result" text={preview.text} />
         </section>
@@ -247,7 +247,7 @@ export default function RESTTest({
             </p>
           )}
           {hasAgentResult && (
-            <section>
+            <section className="surface-card panel-body">
               <h3 className="font-semibold">Agent result</h3>
               <CodeView
                 label="Agent result"
@@ -256,7 +256,7 @@ export default function RESTTest({
               />
             </section>
           )}
-          <details>
+          <details className="surface-card panel-body">
             <summary>Full MCP response</summary>
             <CodeView label="REST operation result" text={pretty(result)} />
           </details>

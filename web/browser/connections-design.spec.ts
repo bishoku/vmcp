@@ -68,7 +68,11 @@ test('premium connection flow retains drill-down tracing and route details acros
   await expect(flow.getByRole('status', { name: 'Highlighted tool path' })).toContainText(
     'Tracing alpha / lookup through all virtual servers',
   )
-  await expect(flow.locator('[data-highlighted="false"]')).not.toHaveCount(0)
+  await expect(flow.locator('[data-highlighted="false"]')).toHaveCount(0)
+  await expect(flow.getByRole('button', { name: 'Research workspace', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Direct tool paths', exact: true })).toContainText(
+    'lookup',
+  )
   await flow.getByRole('button', { name: 'Expand canvas', exact: true }).click()
   await expect(flow.getByRole('button', { name: 'Standard canvas', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -79,6 +83,7 @@ test('premium connection flow retains drill-down tracing and route details acros
     path: test.info().outputPath('connections-drilldown.png'),
     animations: 'disabled',
   })
+  await flow.getByRole('button', { name: 'Clear tool highlight' }).click()
   await flow.getByText('Connection details · 1 upstream route', { exact: true }).click()
   await flow.getByRole('button', { name: 'View connection demo to alpha', exact: true }).click()
   const detail = page.getByRole('dialog', { name: 'demo → alpha', exact: true })
@@ -108,6 +113,7 @@ test('premium connection flow retains drill-down tracing and route details acros
   await expect(
     flow.getByRole('group', { name: 'Identities through exposed tools to upstream definitions' }),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Relationship index', exact: true }).click()
   await page
     .getByRole('combobox', { name: 'Relationship kind', exact: true })
     .selectOption('binding')

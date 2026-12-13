@@ -28,7 +28,7 @@ func controlAuditTarget(r *http.Request) (kind string) {
 		return "virtual_server"
 	case "GET /api/v1/upstreams/{slug}", "GET /api/v1/upstreams/{slug}/tools", "GET /api/v1/upstreams/{slug}/catalog", "PUT /api/v1/upstreams/{slug}", "PATCH /api/v1/upstreams/{slug}", "DELETE /api/v1/upstreams/{slug}":
 		return "upstream"
-	case "GET /api/v1/virtual-servers/{slug}", "PUT /api/v1/virtual-servers/{slug}", "PATCH /api/v1/virtual-servers/{slug}", "DELETE /api/v1/virtual-servers/{slug}":
+	case "GET /api/v1/virtual-servers/{slug}/tools/{tool}", "GET /api/v1/virtual-servers/{slug}", "PUT /api/v1/virtual-servers/{slug}", "PATCH /api/v1/virtual-servers/{slug}", "DELETE /api/v1/virtual-servers/{slug}":
 		return "virtual_server"
 	}
 	return ""

@@ -146,6 +146,10 @@ test('failed stale save retains edits until explicit reload, then uses the lates
     expect((screen.getByLabelText('Alias for alpha/one') as HTMLInputElement).value).toBe('first'),
   )
   expect(confirm).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+    target: { value: 'Updated description' },
+  })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patchVirtualServer).toHaveBeenCalledTimes(2))
   expect(vi.mocked(api.patchVirtualServer).mock.calls[1][2]).toBe(8)
@@ -163,6 +167,10 @@ test('the virtual server inventory does not depend on upstream discovery', async
 })
 test('successful save announces the saved server without retaining a dirty draft', async () => {
   await open()
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+    target: { value: 'Updated description' },
+  })
   await save()
   expect(
     await screen.findByText('Saved Demo server. Refreshing the saved configuration.'),
@@ -209,6 +217,10 @@ test('tool upstream and description filters keep exposed tools and their policie
   fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value: 'alpha' } })
   fireEvent.change(screen.getByLabelText('Filter tools'), { target: { value: 'customer' } })
   expect(screen.getByRole('button', { name: /one.*Find customer records/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+    target: { value: 'Updated description' },
+  })
   const [, body] = await save()
   expect(body).not.toHaveProperty('policy')
 })
@@ -234,6 +246,10 @@ test('loads full guidance before editing and preserves it on unrelated saves', a
   vi.mocked(api.getVirtualServer).mockResolvedValue({ ...server, hasGuidance: true, guidance })
   await open()
   expect(api.getVirtualServer).toHaveBeenCalledWith('demo', expect.any(AbortSignal))
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+    target: { value: 'Updated description' },
+  })
   const [, body] = await save()
   expect(body).not.toHaveProperty('guidance')
 })

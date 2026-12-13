@@ -2,7 +2,7 @@ import Button from './Button'
 import { ToggleButton } from './SelectionControls'
 import { FormField, FormScope, FormErrors } from './FormField'
 import { useFormValidation, requiredText } from './form-validation'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import {
   ArrowRight,
   Eye,
@@ -21,12 +21,17 @@ import { ServerPanel } from './connections/ServerPanels'
 
 export default function SignIn({
   onDone,
-  reauthenticate = false,
+  expired = false,
 }: {
   onDone: (identity: Me) => void
-  reauthenticate?: boolean
+  expired?: boolean
 }) {
   const [token, setTokenInput] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (expanded) formRef.current?.querySelector('input')?.focus()
+  }, [expanded])
   const [visible, setVisible] = useState(false)
   const validation = useFormValidation()
   const [method, setMethod] = useState<'loading' | 'token' | 'sso'>('loading')
@@ -69,17 +74,23 @@ export default function SignIn({
   const form = (
     <FormScope validation={validation}>
       <ServerPanel
-        title={reauthenticate ? 'Restore access' : 'Administrative access'}
+        title="Administrative access"
         description={
-          reauthenticate
-            ? 'Verify your identity to continue in this workspace'
-            : method === 'sso'
-              ? 'Use SSO or an admin token to open the control plane'
-              : 'Use an admin API token to open the control plane'
+          method === 'sso'
+            ? 'Sign in with your organization'
+            : method === 'token'
+              ? 'Use an admin API token to open the control plane'
+              : 'Checking sign-in options'
         }
         icon={ShieldCheck}
       >
         <div className="layout-stack panel-body">
+          {expired && (
+            <p role="status">
+              Your session expired. Unsaved drafts were cleared. Failed requests will not be retried
+              automatically.
+            </p>
+          )}
           {method === 'loading' && (
             <p role="status" className="inline-flex items-center gap-2 text-xs text-ink-muted">
               <LoaderCircle aria-hidden="true" className="icon-inline motion-spin" />
@@ -103,92 +114,108 @@ export default function SignIn({
                   Use your organization’s identity provider for regular access.
                 </p>
               </div>
-              <div className="flex items-center gap-3">
-                <span className="h-px flex-1 bg-line" />
-                <span className="text-[11px] text-ink-muted">or use an admin token</span>
-                <span className="h-px flex-1 bg-line" />
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={busy}
+                aria-expanded={expanded}
+                onClick={() => {
+                  if (expanded) {
+                    setTokenInput('')
+                    setVisible(false)
+                    validation.reset()
+                  }
+                  setExpanded(!expanded)
+                }}
+              >
+                <KeyRound aria-hidden className="icon-control" />
+                Admin sign-in
+              </Button>
+            </>
+          )}
+          {(method === 'token' || expanded) && (
+            <>
+              <form
+                ref={formRef}
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  submit()
+                }}
+                className="space-y-4"
+                aria-label="Token sign-in"
+              >
+                <FormErrors validation={validation} title="Unable to sign in" />
+                <FormField
+                  name="token"
+                  label="Admin token"
+                  required
+                  hint="Use an admin API token. Your role determines which settings you can change."
+                  renderControl={(control) => (
+                    <div className="relative">
+                      <KeyRound
+                        aria-hidden="true"
+                        className="absolute left-3 top-3 icon-control text-ink-muted"
+                      />
+                      {control}
+                      <ToggleButton
+                        variant="ghost"
+                        className="absolute right-1 top-1 p-1.5"
+                        disabled={busy}
+                        aria-label={visible ? 'Hide token' : 'Show token'}
+                        aria-pressed={visible}
+                        onClick={() => setVisible((value) => !value)}
+                      >
+                        {visible ? (
+                          <EyeOff aria-hidden="true" className="icon-control" />
+                        ) : (
+                          <Eye aria-hidden="true" className="icon-control" />
+                        )}
+                      </ToggleButton>
+                    </div>
+                  )}
+                >
+                  <input
+                    disabled={busy}
+                    type={visible ? 'text' : 'password'}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    className={`${input} signin-token-input py-2.5 pl-9 pr-14`}
+                    value={token}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                  />
+                </FormField>
+                <Button
+                  type="submit"
+                  loading={busy}
+                  loadingLabel="Signing in…"
+                  variant={method === 'sso' ? 'secondary' : 'primary'}
+                  className="w-full py-2.5"
+                >
+                  Continue
+                  <ArrowRight aria-hidden="true" className="icon-control" />
+                </Button>
+                {busy && (
+                  <p role="status" className="text-xs text-ink-muted">
+                    Verifying your session…
+                  </p>
+                )}
+              </form>
+              <div className="flex items-start gap-2 surface-inset p-3 text-xs leading-relaxed text-ink-muted">
+                <ShieldCheck aria-hidden="true" className="mt-0.5 icon-control shrink-0" />
+                <p>
+                  Token sign-in lasts until this tab reloads. The token is held in memory for this
+                  tab.
+                </p>
               </div>
             </>
           )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-            className="space-y-4"
-            aria-label="Token sign-in"
-          >
-            <FormErrors validation={validation} title="Unable to sign in" />
-            <FormField
-              name="token"
-              label="Admin token"
-              required
-              hint="Use an admin API token. Your role determines which settings you can change."
-              renderControl={(control) => (
-                <div className="relative">
-                  <KeyRound
-                    aria-hidden="true"
-                    className="absolute left-3 top-3 icon-control text-ink-muted"
-                  />
-                  {control}
-                  <ToggleButton
-                    variant="ghost"
-                    className="absolute right-1 top-1 p-1.5"
-                    disabled={busy}
-                    aria-label={visible ? 'Hide token' : 'Show token'}
-                    aria-pressed={visible}
-                    onClick={() => setVisible((value) => !value)}
-                  >
-                    {visible ? (
-                      <EyeOff aria-hidden="true" className="icon-control" />
-                    ) : (
-                      <Eye aria-hidden="true" className="icon-control" />
-                    )}
-                  </ToggleButton>
-                </div>
-              )}
-            >
-              <input
-                disabled={busy}
-                type={visible ? 'text' : 'password'}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className={`${input} signin-token-input py-2.5 pl-9 pr-14`}
-                value={token}
-                onChange={(e) => setTokenInput(e.target.value)}
-              />
-            </FormField>
-            <Button
-              type="submit"
-              loading={busy}
-              loadingLabel="Signing in…"
-              variant={method === 'sso' ? 'secondary' : 'primary'}
-              className="w-full py-2.5"
-            >
-              Continue
-              <ArrowRight aria-hidden="true" className="icon-control" />
-            </Button>
-            {busy && (
-              <p role="status" className="text-xs text-ink-muted">
-                Verifying your session…
-              </p>
-            )}
-          </form>
-          <div className="flex items-start gap-2 surface-inset p-3 text-xs leading-relaxed text-ink-muted">
-            <ShieldCheck aria-hidden="true" className="mt-0.5 icon-control shrink-0" />
-            <p>
-              Token sign-in lasts until this tab reloads.{' '}
-              {reauthenticate
-                ? 'Signing in reloads your permitted configuration.'
-                : 'The token is held in memory for this tab.'}
-            </p>
-          </div>
         </div>
       </ServerPanel>
     </FormScope>
   )
-  if (reauthenticate) return form
+
   return (
     <main className="auth-layout h-full overflow-y-auto">
       <div className="mx-auto flex min-h-full max-w-5xl flex-col justify-center gap-8 lg:grid lg:grid-cols-[1fr_1fr] lg:items-center lg:gap-16">

@@ -103,6 +103,15 @@ func (s *Server) getVirtualServer(w http.ResponseWriter, r *http.Request) error 
 	return writeJSON(w, http.StatusOK, v)
 }
 
+func (s *Server) getSelectedTool(w http.ResponseWriter, r *http.Request) error {
+	tool, err := s.Store.Reader().SelectedTool(r.Context(), r.PathValue("slug"), r.PathValue("tool"))
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, http.StatusOK, tool)
+}
+
 func (s *Server) createVirtualServer(w http.ResponseWriter, r *http.Request) error {
 	var body virtualServerWire
 	if err := decode(r, &body); err != nil {

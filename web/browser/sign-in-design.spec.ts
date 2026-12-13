@@ -41,6 +41,10 @@ for (const sso of [false, true])
       path: test.info().outputPath(sso ? 'sign-in-sso.png' : 'sign-in-token.png'),
       animations: 'disabled',
     })
+    if (sso) {
+      await expect(page.getByLabel('Admin token', { exact: true })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Admin sign-in' }).click()
+    }
     const token = page.getByLabel('Admin token', { exact: true })
     await token.fill('   ')
     await token.press('Enter')
@@ -73,6 +77,7 @@ for (const sso of [false, true])
     expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
     expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual([])
     await page.reload()
+    if (sso) await page.getByRole('button', { name: 'Admin sign-in' }).click()
     await expect(token).toHaveValue('')
   })
 
@@ -90,10 +95,7 @@ test('session recovery clears expired drafts and never replays a write', async (
       path = new URL(request.url()).pathname
     if (path.endsWith('/me'))
       return route.fulfill({
-        status: ['Bearer accepted', 'Bearer replacement'].includes(request.headers().authorization)
-          ? 200
-          : 401,
-        json: { name: 'Editor', role: 'editor' },
+        json: { name: 'Editor', role: 'editor', via: 'oidc' },
       })
     if (path.endsWith('/agent-keys') && request.method() === 'POST') {
       writes++
@@ -102,8 +104,6 @@ test('session recovery clears expired drafts and never replays a write', async (
     return route.fulfill({ json: { items: [] } })
   })
   await page.goto('/agent-keys')
-  await page.getByLabel('Admin token', { exact: true }).fill('accepted')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByRole('button', { name: 'New key', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('retained-draft')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
@@ -120,11 +120,8 @@ test('session recovery clears expired drafts and never replays a write', async (
   })
   await page.keyboard.press('Escape')
   await expect(expired).toBeVisible()
-  await expired.getByLabel('Admin token', { exact: true }).fill('rejected')
-  await expired.getByRole('button', { name: 'Continue', exact: true }).click()
-  await expect(
-    expired.getByRole('form', { name: 'Token sign-in', exact: true }).getByRole('alert'),
-  ).toContainText('This token was not accepted')
+  await expect(expired.getByLabel('Admin token')).toHaveCount(0)
+  await expect(expired.getByRole('button', { name: 'Admin sign-in' })).toHaveCount(0)
   expect(writes).toBe(1)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(
@@ -133,18 +130,5 @@ test('session recovery clears expired drafts and never replays a write', async (
       .first()
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true)
-  await expired
-    .getByRole('region', { name: 'Restore access', exact: true })
-    .evaluate((el) => el.scrollIntoView({ block: 'start' }))
-  await page.screenshot({
-    path: test.info().outputPath('session-recovery-mobile.png'),
-    animations: 'disabled',
-  })
-  await expired.getByLabel('Admin token', { exact: true }).fill('replacement')
-  await expired.getByRole('button', { name: 'Continue', exact: true }).click()
-  await expect(expired).toHaveCount(0)
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page.getByRole('button', { name: 'New key', exact: true }).click()
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('')
-  expect(writes).toBe(1)
+  await page.screenshot({ path: test.info().outputPath('session-recovery-mobile.png') })
 })

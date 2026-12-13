@@ -76,7 +76,7 @@ error. JSON bodies can be formatted and statically previewed. Invalid JSON,
 duplicate/invalid response headers and invalid rule fields prevent Apply while
 retaining the draft. Enable **Dynamic response templates** to evaluate WireMock
 templates. The static preview does not execute templates or predict rule matching:
-save, wait for **active**, then use **Preview & test → Preview request → Execute test
+save, wait for **active**, then use **Details → Preview & test → Preview request → Execute test
 request** against the saved upstream. A response schema applies to all responses,
 including error presets, so review inferred schemas before publishing.
 

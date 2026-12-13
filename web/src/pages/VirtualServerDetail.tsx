@@ -32,7 +32,7 @@ import ServerCapabilities from '../connections/ServerCapabilities'
 import ServerAccess from '../connections/ServerAccess'
 import Connect from '../connections/Connect'
 import RecentActivity from '../connections/RecentActivity'
-import { ErrorBox, Pill } from '../ui'
+import { CopyButton, ErrorBox, Pill } from '../ui'
 import { btn, primary } from '../styles'
 
 const viewIcons = {
@@ -125,7 +125,8 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
             Virtual servers
           </Link>
           <ChevronRight aria-hidden="true" className="icon-inline" />
-          <span className="font-mono">{server.slug}</span>
+          <span className="font-mono break-all">{server.slug}</span>
+          <CopyButton value={server.slug} label="Copy virtual server slug" />
         </div>
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div className="flex min-w-0 flex-[1_1_280px] items-start gap-4">
@@ -159,7 +160,11 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
               Refresh
             </Button>
             {edit && (
-              <Link className={primary} to={`/virtual-servers/${encodeURIComponent(slug)}/edit`}>
+              <Link
+                state={{ fromView: active, slug }}
+                className={primary}
+                to={`/virtual-servers/${encodeURIComponent(slug)}/edit`}
+              >
                 <Pencil aria-hidden="true" className="icon-inline" />
                 Edit configuration
               </Link>

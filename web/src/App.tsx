@@ -153,7 +153,8 @@ function Application() {
         <LoadingState label="Checking session…" detail="Verifying access to your workspace." />
       </div>
     )
-  if (me === null) return <SignIn onDone={signedIn} />
+  if (me === null || (expired && me.via !== 'oidc'))
+    return <SignIn onDone={signedIn} expired={!!me && expired} />
   return (
     <RoleContext.Provider value={me.role === 'viewer' && me.teamMember ? 'team' : me.role}>
       <ConfirmationProvider>
@@ -183,7 +184,7 @@ function Application() {
               <p className="surface-card panel-body font-medium">{notice}</p>
             </CertificateNotice>
           )}
-          {expired && <SessionRecovery onDone={signedIn} />}
+          {expired && <SessionRecovery />}
           <div className="flex h-full min-h-0 flex-col md:flex-row">
             <AppNavigation
               me={me}
@@ -297,7 +298,7 @@ function Application() {
                       </ConfigurationRoute>
                     }
                   />
-                  <Route path="/" element={<Navigate to="/virtual-servers" replace />} />
+                  <Route path="/" element={<Navigate to="/connections" replace />} />
                   <Route
                     path="/upstreams"
                     element={

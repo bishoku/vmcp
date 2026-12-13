@@ -12,10 +12,12 @@ import { Boxes, RefreshCw } from 'lucide-react'
 import type { Catalog, Tool } from '../api'
 import { btn } from '../styles'
 import { ToolTabs, BrowseTools, SchemaView } from './ToolViews'
-import { ErrorBox, Modal } from '../ui'
+import { fmt } from '../format'
+import { CopyButton, ErrorBox, Modal } from '../ui'
 import { ServerPanel } from './ServerPanels'
 
 interface Props {
+  lastRefreshAt?: string | null
   tools: Tool[]
   catalog: Catalog | null
   loading: boolean
@@ -25,6 +27,7 @@ interface Props {
   reload: () => Promise<void>
 }
 export default function UpstreamDiscovery({
+  lastRefreshAt,
   tools,
   catalog,
   loading,
@@ -34,6 +37,10 @@ export default function UpstreamDiscovery({
   busy,
 }: Props) {
   const [current, setCurrent] = useState<Tool>()
+  const inspect = (t: Tool) => {
+    setCurrent(t)
+    setTab('overview')
+  }
   const [tab, setTab] = useState('overview')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
@@ -85,17 +92,24 @@ export default function UpstreamDiscovery({
         <div>
           <h2 className="section-title">Discovered capabilities</h2>
           <p className="section-description mt-1 text-sm text-ink-muted">
-            Stored tools, resources, templates and prompts for this upstream.
+            Stored tools, resources, templates and prompts for this upstream.{' '}
+            {lastRefreshAt && <>Last discovery · {fmt(lastRefreshAt)}</>}
           </p>
         </div>
         {discover && (
           <Button className={btn} disabled={busy || loading} onClick={discover}>
-            Discover capabilities
+            Discover from upstream
           </Button>
         )}
-        <Button loading={loading} className={btn} onClick={() => reload()} disabled={loading}>
+        <Button
+          aria-label="Reload discovery snapshots"
+          title="Reload saved discovery without contacting the upstream"
+          loading={loading}
+          className={btn}
+          onClick={() => reload()}
+          disabled={loading}
+        >
           <RefreshCw aria-hidden="true" className={`icon-inline ${loading ? 'motion-spin' : ''}`} />
-          Reload discovery snapshots
         </Button>
       </div>
       {error && (
@@ -168,7 +182,7 @@ export default function UpstreamDiscovery({
         {shown.length > 0 ? (
           <DataTable
             caption="Stored upstream capabilities"
-            columns={['Kind', 'Name / URI', 'Description']}
+            columns={['Kind', 'Name / URI', 'Description', 'Actions']}
             sorting={sorting}
             primary={1}
             minWidth={640}
@@ -186,10 +200,7 @@ export default function UpstreamDiscovery({
                     <button
                       type="button"
                       className="text-left font-medium text-accent-700 hover:underline"
-                      onClick={() => {
-                        setCurrent(r.tool)
-                        setTab('overview')
-                      }}
+                      onClick={() => r.tool && inspect(r.tool)}
                     >
                       {r.name}
                     </button>
@@ -205,6 +216,18 @@ export default function UpstreamDiscovery({
                     <div className="mt-2">
                       <ToolInvocationPolicy name={r.name} />
                     </div>
+                  )}
+                </td>
+                <td className="panel-inset py-3">
+                  {r.tool && (
+                    <button
+                      type="button"
+                      className={btn}
+                      aria-label={'Details ' + r.name}
+                      onClick={() => r.tool && inspect(r.tool)}
+                    >
+                      Details
+                    </button>
                   )}
                 </td>
               </tr>
@@ -264,7 +287,7 @@ export default function UpstreamDiscovery({
           >
             <div
               key={JSON.stringify([current.name, tab])}
-              className="layout-stack pt-4 text-sm [overflow-wrap:anywhere]"
+              className="surface-card panel-body layout-stack mt-4 text-sm [overflow-wrap:anywhere]"
             >
               {tab === 'overview' ? (
                 <>
@@ -273,6 +296,10 @@ export default function UpstreamDiscovery({
                     {current.fetchedAt && ' · ' + new Date(current.fetchedAt).toLocaleString()}
                     {error && ' · May be outdated'}
                   </p>
+                  <div className="flex items-center gap-2">
+                    <code>{current.name}</code>
+                    <CopyButton label="Copy tool name" value={current.name} />
+                  </div>
                   {current.title && <h3 className="font-semibold">{current.title}</h3>}
                   <p className="whitespace-pre-wrap">
                     {current.description || 'No description provided.'}

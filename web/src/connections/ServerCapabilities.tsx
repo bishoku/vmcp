@@ -5,7 +5,7 @@ import ListPage from '../ListPage'
 import { pageSize, pageStart } from '../list-page'
 import { EmptyState } from '../Feedback'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpRight,
   ChevronDown,
@@ -32,10 +32,11 @@ export default function ServerCapabilities({
   upstreams: Upstream[]
 }) {
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState('')
+  const [params] = useSearchParams()
+  const [kind, setKind] = useState(params.get('kind') === 'tool' ? 'tool' : '')
   const [page, setPage] = useState(0)
   const [source, setSource] = useState('')
-  const [state, setState] = useState('')
+  const [state, setState] = useState(params.get('status') === 'missing' ? 'missing' : '')
   const upstreamObjects = capabilitiesOf(server)
   const local: Capability[] = [
     ...(server.guidance?.resources ?? [])
@@ -81,17 +82,8 @@ export default function ServerCapabilities({
     ]),
   ]
   const terms = query.trim().toLowerCase().split(/\s+/)
-  const shown = objects.filter((o) => {
+  const scoped = objects.filter((o) => {
     if ((kind && o.kind !== kind) || (source && o.upstream !== source)) return false
-    const approval = ['required', 'pending', 'rejected', 'revoked'].includes(o.approvalStatus ?? '')
-    if (
-      (state === 'missing' && !o.missing) ||
-      (state === 'approval' && !approval) ||
-      (state === 'changed' && !o.descriptionDrift) ||
-      (state === 'attention' && !o.missing && !approval && !o.descriptionDrift) ||
-      (['allow', 'deny', 'read_only'].includes(state) && o.policy !== state)
-    )
-      return false
     const text = [
       o.original,
       o.exposed,
@@ -105,6 +97,24 @@ export default function ServerCapabilities({
       .toLowerCase()
     return terms.every((term) => text.includes(term))
   })
+  const statuses = [
+    ['attention', 'Needs attention'],
+    ['missing', 'Missing objects'],
+    ['approval', 'Approval unresolved'],
+    ['changed', 'Description changed'],
+  ] as const
+  const matches = (o: Capability, key: string) => {
+    const approval = ['required', 'pending', 'rejected', 'revoked'].includes(o.approvalStatus ?? '')
+    if (key === 'attention') return o.missing || approval || o.descriptionDrift
+    if (key === 'approval') return approval
+    if (key === 'missing') return o.missing
+    if (key === 'changed') return o.descriptionDrift
+    return !key || key === o.policy
+  }
+  const shown = scoped.filter((o) => matches(o, state))
+  const counts = statuses
+    .map(([id, label]) => ({ id, label, n: scoped.filter((o) => matches(o, id)).length }))
+    .filter((c) => c.n)
   const start = pageStart(page, shown.length)
   const families = [
     { kind: 'tool', label: 'Tools', icon: Wrench },
@@ -195,6 +205,24 @@ export default function ServerCapabilities({
             <option value="deny">Policy · Deny</option>
           </Select>
         </div>
+        {counts.length > 0 && (
+          <div className="flex flex-wrap gap-2 panel-inset py-3">
+            {counts.map(({ id, label, n }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={state === id}
+                className="rounded-lg border border-line px-3 py-1 text-sm text-amber-800 aria-pressed:bg-amber-100"
+                onClick={() => {
+                  setState(state === id ? '' : id)
+                  setPage(0)
+                }}
+              >
+                {label} ({n})
+              </button>
+            ))}
+          </div>
+        )}
         <ActiveFilters
           className="border-b border-line panel-footer"
           label="Active selections filters"
@@ -236,6 +264,7 @@ export default function ServerCapabilities({
         {shown.length > 0 ? (
           <div className="panel-inset pb-5">
             <CapabilityTable
+              server={server}
               objects={shown}
               start={start}
               limit={pageSize}

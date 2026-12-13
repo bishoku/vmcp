@@ -34,6 +34,7 @@ export function connectionGraph(
   keys: AgentKey[],
   bindings: IdentityBinding[],
   relationships: Relationship[],
+  partial = false,
 ) {
   const nodes: FlowNode[] = [
     ...keys.map((k) => ({
@@ -66,7 +67,13 @@ export function connectionGraph(
     })),
   ]
   const known = new Set(nodes.map((n) => n.id))
-  const toolCounts = new Map(servers.map((s) => [s.slug, s.tools.length]))
+  const toolCounts = new Map<string, number>()
+  for (const r of relationships)
+    if (r.kind === 'upstream')
+      toolCounts.set(
+        r.server,
+        (toolCounts.get(r.server) ?? 0) + r.capabilities.filter((c) => c.kind === 'tool').length,
+      )
   const edges = relationships.map((r) => {
     const upstream = r.kind === 'upstream'
     const from = nodeId(upstream ? 'server' : r.kind, r.from)
@@ -80,7 +87,12 @@ export function connectionGraph(
           id,
           column,
           label,
-          status: r.kind === 'anonymous' ? 'public access' : 'missing configuration',
+          status:
+            r.kind === 'anonymous'
+              ? 'public access'
+              : partial
+                ? 'configuration unavailable'
+                : 'missing configuration',
           href:
             column === 1
               ? serverPath(label)

@@ -31,30 +31,23 @@ export default function LocalAuditSettingsPanel({
   ])
   const readable = access.allowed[0] === true
   if (!readable) return null
-  const editor = (
+  return (
     <LocalEditor
+      grouped={grouped}
       key={path}
       path={path}
       writable={access.allowed[1] === true}
       previewable={access.allowed[2] === true}
     />
   )
-  return grouped ? (
-    <ConfigurationGroup
-      title="Audit payload capture and masking"
-      description="Choose which tool payloads to retain and how to mask sensitive fields."
-    >
-      {editor}
-    </ConfigurationGroup>
-  ) : (
-    editor
-  )
 }
 function LocalEditor({
+  grouped,
   path,
   writable,
   previewable,
 }: {
+  grouped: boolean
   path: string
   writable: boolean
   previewable: boolean
@@ -151,7 +144,7 @@ function LocalEditor({
     setPreviews(null)
     setNotice('')
   }
-  return (
+  const panel = (
     <ServerPanel
       title="Audit payload capture and masking"
       description="Capture requires global permission and local selection. Audit metadata is unaffected."
@@ -376,6 +369,24 @@ function LocalEditor({
         )}
       </div>
     </ServerPanel>
+  )
+  if (!grouped) return panel
+  const capture = draft?.capture?.server
+  return (
+    <ConfigurationGroup
+      key={String(session?.editing)}
+      title="Audit payload capture and masking"
+      modified={dirty}
+      description={
+        error
+          ? 'Audit settings unavailable'
+          : !draft
+            ? 'Loading audit settings…'
+            : `${capture ? 'Local request capture ' + (capture.request ? 'on' : 'off') + ' · Response capture ' + (capture.response ? 'on' : 'off') : 'Inherited capture settings'} · ${rules.length} masking rules`
+      }
+    >
+      {panel}
+    </ConfigurationGroup>
   )
 }
 

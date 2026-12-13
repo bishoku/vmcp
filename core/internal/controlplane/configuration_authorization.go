@@ -73,6 +73,9 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 			}
 			return op, false
 		}
+		if r.Pattern == "GET /api/v1/virtual-servers/{slug}/tools/{tool}" {
+			return op, true
+		}
 		if len(parts) > 2 {
 			op.Action = parts[2]
 			if method != "GET" {

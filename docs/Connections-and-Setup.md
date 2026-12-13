@@ -54,16 +54,15 @@ until Save; it never displays a stored header value.
 
 ## Sign-in and session recovery
 
-Sign-in uses the same panel and input styles as the workspace. Configured SSO is
-shown alongside token access; rejected tokens and unavailable sign-in are reported
-separately. Tokens remain in memory for the current tab and are never persisted to
-browser storage. Empty token submissions are ignored, and the visibility control
-only changes how the current input is displayed.
+The default destination after sign-in is **Connections**. With SSO enabled, use
+**Sign in with SSO** or expand **Admin sign-in** for token access. Closing the form
+clears its input. Without SSO the token form opens immediately. Tokens stay in
+memory for the current tab.
 
-Session expiry opens a recovery dialog while keeping the current page mounted.
-Signing in with a token preserves the draft and never automatically replays a
-failed write. The SSO option warns that redirecting reloads the page and may lose
-unsaved in-memory changes. The dialog remains open until authentication succeeds.
+Expired sessions clear unsaved drafts. A failed request is never automatically
+replayed. An expired SSO session offers only SSO in its recovery dialog. Expired
+admin and bootstrap tokens return to the sign-in page at the current address.
+Claim freshness warnings remain separate from session expiry.
 
 ## Follow the setup guide
 
@@ -148,23 +147,23 @@ virtual server's tool count. These counts repeat across grants and are not runti
 metrics or proof of effective permission. Zero-tool relationships (including
 catalog-only connections) remain visible as thin dashed lines.
 
-The Connections page uses summary tiles for all loaded identities, virtual servers,
-upstreams and configured relationships. Explore server jumps directly into a
-Sankey scope; breadcrumbs and Back one level preserve drill-down navigation.
-Expand canvas provides a taller scrollable diagram for larger inventories.
-Relationship-index search, virtual-server and kind filters remain independent of
-the diagram scope. Focused upstream routes can open a wide connection-detail view
-from the Sankey, with searchable capability mappings, kind filters and stored
-upstream observations. Closing details preserves the current diagram scope.
+Use **Find a connection** to start from an upstream, a selected tool, an
+exposed name, a virtual server or an access source. Pick an upstream and tool
+pair to see every visible direct selection, then pick a server to narrow the
+paths. Remove a filter to broaden the results. The URL preserves selected
+identifiers and the table view. Recipients see only their own permitted inventory.
 
-Hover or keyboard-focus a node to preview its paths; select it to pin the highlight.
-Select a virtual or upstream server to unfold exposed aliases and upstream tool
-definitions as two additional Sankey columns. Search narrows tool nodes directly
-in the canvas; tool mappings do not open a separate table. Select
-an upstream tool to trace every exact mapping back to identities, or select an
-exposed alias to restrict the trace to that virtual server. Denied, conditional and
-missing mappings remain visible. Unselected upstream tool definitions are available
-from the upstream configuration page.
+The summary tiles, flow and **Direct paths** share the selection. Each row shows
+an access source, server, alias, upstream, original tool, policy and status. Two
+keys assigned to the same server yield two paths for one tool selection.
+**Relationship index** includes non-tool routes. Its local text and kind filters
+refine the index. Unselected tools remain available in the upstream catalog.
+The diagram excludes indirect steps inside composite tools. Use Audit to
+investigate actual calls when authorized.
+
+Select a virtual server or upstream to expand the alias and original tool
+columns. Hover or focus to preview a path. Select to narrow the visible scope.
+**Expand canvas** provides more room for large inventories.
 
 Columns with more than twelve nodes are bundled into deterministic, labelled groups;
 all nodes and edges are represented in those groups. Expand a group or select

@@ -550,3 +550,30 @@ func normalizePII(c pii.Config) pii.Config {
 }
 
 func mustJSON(v any) []byte { raw, _ := json.Marshal(v); return raw }
+
+// SelectedToolSchemas intentionally excludes other catalog entries and upstream configuration.
+type SelectedToolSchemas struct {
+	Upstream string          `json:"upstream"`
+	Original string          `json:"original"`
+	Version  int64           `json:"version"`
+	Missing  bool            `json:"missing"`
+	Input    json.RawMessage `json:"inputSchema,omitempty"`
+	Output   json.RawMessage `json:"outputSchema,omitempty"`
+}
+
+// SelectedTool resolves the exposed name and reads only its schemas in one snapshot.
+func (t *Tx) SelectedTool(ctx context.Context, slug, exposed string) (SelectedToolSchemas, error) {
+	var result SelectedToolSchemas
+	err := t.q.QueryRow(ctx, `SELECT u.slug, vt.tool_name, v.version, ut.name IS NULL,
+ ut.input_schema, ut.definition->'outputSchema'
+ FROM virtual_servers v
+ JOIN virtual_server_tools vt ON vt.virtual_server_id=v.id
+ JOIN upstreams u ON u.id=vt.upstream_id AND u.tenant_id=v.tenant_id
+ LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=vt.tool_name
+ WHERE v.tenant_id=`+tenantSQL+` AND v.slug=$1
+ AND COALESCE(NULLIF(vt.alias,''),u.slug || '__' || vt.tool_name)=$2`, slug, exposed).Scan(&result.Upstream, &result.Original, &result.Version, &result.Missing, &result.Input, &result.Output)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, apierror.NotFound("selected tool", exposed)
+	}
+	return result, err
+}

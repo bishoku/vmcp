@@ -281,7 +281,6 @@ export default function RESTUpstreamEditor({
   )
   const associated = (op: RESTOperation) =>
     op.enabled && !(onChange && changedNames.has(op.name) && detached.has(op.name))
-  const testable = new Set(upstream?.rest?.operations.filter(associated).map((op) => op.name))
   const access = useConfigurationPermissions(
     'upstreams',
     upstream?.slug ?? '',
@@ -484,15 +483,7 @@ export default function RESTUpstreamEditor({
                     >
                       Details
                     </button>
-                    {testable.has(op.name) && (
-                      <button
-                        className={btn}
-                        aria-label={'Preview or test saved ' + op.name}
-                        onClick={() => inspect(op, 'test')}
-                      >
-                        Preview &amp; test
-                      </button>
-                    )}
+
                     {onChange && (
                       <button
                         className={btn}

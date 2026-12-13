@@ -9,6 +9,7 @@ test('production CSP permits draft schema checks before explicit Save', async ({
   const headers = { Authorization: 'Bearer demo-admin-token' }
   const document = await page.goto('/upstreams/new')
   expect(document?.headers()['content-security-policy']).toContain("script-src 'self';")
+  await page.getByRole('button', { name: 'Admin sign-in' }).click()
   await page.getByLabel('Admin token').fill('demo-admin-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByLabel('Upstream type', { exact: true }).selectOption('rest')

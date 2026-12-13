@@ -88,6 +88,7 @@ export interface Relationship {
   state: string
   detail: string
   href: string
+  serverDisabled?: boolean
   capabilities: Capability[]
   search?: string
 }
@@ -98,6 +99,7 @@ export function relationships(
   keys: AgentKey[],
   bindings: IdentityBinding[],
   now = Date.now(),
+  partial = false,
 ): Relationship[] {
   const byServer = new Map(servers.map((s) => [s.slug, s]))
   const byUpstream = new Map(upstreams.map((u) => [u.slug, u]))
@@ -118,7 +120,9 @@ export function relationships(
         to: target,
         server: target,
         state: !server
-          ? 'missing virtual server'
+          ? partial
+            ? 'virtual server unavailable'
+            : 'missing virtual server'
           : !server.enabled
             ? `${state} · server disabled`
             : !server.authRequired
@@ -176,7 +180,9 @@ export function relationships(
         to: slug,
         server: server.slug,
         state: !upstream
-          ? 'missing upstream'
+          ? partial
+            ? 'upstream unavailable'
+            : 'missing upstream'
           : !upstream.enabled
             ? 'upstream disabled'
             : (upstream.health?.state ?? 'unknown'),
@@ -188,6 +194,7 @@ export function relationships(
           .join('; '),
         search: `${server.name} ${upstream?.name ?? ''}`,
         href: editorPath('upstreams', slug),
+        serverDisabled: !server.enabled,
         capabilities: objects,
       })
     }

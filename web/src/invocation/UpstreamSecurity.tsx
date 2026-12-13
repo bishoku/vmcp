@@ -363,6 +363,8 @@ function Editor({
           {loading && <LoadingState label="Loading upstream invocation security…" />}
           <ConfigurationGroup
             title="Invocation security"
+            modified={dirty}
+            key={String(session?.editing)}
             description={
               saved
                 ? `${names.length} tools · ${Object.keys(policy.tools ?? {}).length} tool-specific policies · ${Object.keys(policy.services ?? {}).length} local services`
@@ -523,7 +525,7 @@ function Editor({
           </ConfigurationGroup>
         </section>
       )}
-      <div className={session?.editing || active === 'configuration' ? 'contents' : 'hidden'}>
+      <div className={session?.editing || active === 'configuration' ? 'empty:hidden' : 'hidden'}>
         <LocalAuditSettingsPanel grouped scope="upstream" slug={slug} />
       </div>
     </ToolSecurity.Provider>

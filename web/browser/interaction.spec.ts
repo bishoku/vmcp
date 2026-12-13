@@ -43,11 +43,12 @@ test('dirty navigation can be cancelled, accepted and guarded on browser Back', 
   await withConfirmation(page, false, () => page.goBack())
   await expect(page).toHaveURL(/agent-keys/)
   await withConfirmation(page, true, () => page.goBack())
-  await expect(page).toHaveURL(/virtual-servers/)
+  await expect(page).toHaveURL(/connections/)
 })
 for (const role of ['viewer', 'editor', 'admin'] as const) {
   test(`${role} controls reflect API permissions`, async ({ page }) => {
     await login(page, role)
+    await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
     if (role === 'viewer') {
       await expect(
         page.getByRole('button', { name: 'New virtual server', exact: true }),
@@ -96,7 +97,8 @@ test('expired mutation clears the draft and never replays the write', async ({ p
   await page.getByRole('button', { name: 'New key', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('retained')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
-  const expired = page.getByRole('dialog', { name: 'Session expired', exact: true })
+  await expect(page.getByRole('dialog', { name: 'Session expired' })).toHaveCount(0)
+  const expired = page.getByRole('form', { name: 'Token sign-in' })
   await expect(expired).toBeVisible()
   await expired.getByLabel('Admin token').fill('replacement')
   await expired.getByRole('button', { name: 'Continue', exact: true }).click()
@@ -134,7 +136,8 @@ test('reauthentication as another identity discards the previous draft without r
   await page.getByRole('button', { name: 'New key', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('previous-identity-draft')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
-  const expired = page.getByRole('dialog', { name: 'Session expired', exact: true })
+  await expect(page.getByRole('dialog', { name: 'Session expired' })).toHaveCount(0)
+  const expired = page.getByRole('form', { name: 'Token sign-in' })
   await expect(expired).toBeVisible()
   await expired.getByLabel('Admin token').fill('replacement-other-identity')
   await expired.getByRole('button', { name: 'Continue', exact: true }).click()

@@ -26,6 +26,7 @@ test('real upstream catalog policy survives save and supports tool-only removal'
     const refresh = await request.post(`${api}/upstreams/${slug}/refresh-tools`, { headers })
     expect(refresh.ok(), await refresh.text()).toBe(true)
     await page.goto('/upstreams/' + slug)
+    await page.getByRole('button', { name: 'Admin sign-in' }).click()
     await page.getByLabel('Admin token').fill('demo-admin-token')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     const section = page.getByRole('region', { name: 'Upstream invocation security' })
@@ -57,6 +58,7 @@ test('real upstream catalog policy survives save and supports tool-only removal'
       .getByRole('button', { name: `View invocation policy for ${tool}` })
       .click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+    await page.getByRole('button', { name: 'Invocation security', exact: true }).click()
     await section.getByRole('button', { name: `Add invocation rule for ${tool}` }).click()
     modal = page.getByRole('dialog', { name: `Invocation policy for ${tool}` })
     await modal.getByLabel('Accepted ACR values').fill('hardware')
@@ -75,6 +77,7 @@ test('real upstream catalog policy survives save and supports tool-only removal'
     expect(saved.policy.services['local-approval']).toMatchObject({ hasToken: true })
     expect(saved.policy.services['local-approval'].token).toBeUndefined()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+    await page.getByRole('button', { name: 'Invocation security', exact: true }).click()
     await withConfirmation(page, true, () =>
       section.getByRole('button', { name: `Remove invocation rule for ${tool}` }).click(),
     )

@@ -212,6 +212,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/v1/virtual-servers", s.listVirtualServers)
 	api("POST /api/v1/virtual-servers", s.createVirtualServer)
 	api("GET /api/v1/virtual-servers/{slug}", s.getVirtualServer)
+	api("GET /api/v1/virtual-servers/{slug}/tools/{tool}", s.getSelectedTool)
 	api("PUT /api/v1/virtual-servers/{slug}", s.putVirtualServer)
 	api("PATCH /api/v1/virtual-servers/{slug}", s.patchVirtualServer)
 	api("DELETE /api/v1/virtual-servers/{slug}", s.deleteVirtualServer)
