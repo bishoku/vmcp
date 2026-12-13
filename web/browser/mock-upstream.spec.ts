@@ -70,13 +70,16 @@ for (const width of [390, 1440])
       .getByLabel('Quick mock request example')
       .fill(JSON.stringify({ order: { items: [{ productId: 'SKU-42', quantity: 2 }] } }))
     await quick.getByRole('button', { name: 'Review operation', exact: true }).click()
-    const operation = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
+    const operation = page.getByRole('dialog', {
+      name: /^(Edit|Create) REST operation$/,
+      exact: true,
+    })
     await operation.getByLabel('Tool name', { exact: true }).fill('sample')
     await operation.getByLabel('Operation path', { exact: true }).fill('/sample')
-    await operation.getByRole('button', { name: 'Parameters (0)', exact: true }).click()
+    await operation.getByRole('tab', { name: 'Parameters (0)', exact: true }).click()
     await operation.getByRole('button', { name: 'Add query parameter', exact: true }).click()
     await operation.getByLabel('Parameter 1 name', { exact: true }).fill('name')
-    await operation.getByRole('button', { name: 'Mock responses', exact: true }).click()
+    await operation.getByRole('tab', { name: 'Mock responses', exact: true }).click()
     await operation.getByRole('button', { name: 'Add dynamic response', exact: true }).click()
     await operation.getByLabel('Response status', { exact: true }).fill('201')
     await operation.getByLabel('Response delay', { exact: true }).fill('25')
@@ -176,7 +179,7 @@ for (const width of [390, 1440])
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
     await page.getByRole('button', { name: 'Edit operation sample', exact: true }).click()
-    await operation.getByRole('button', { name: 'Mock responses', exact: true }).click()
+    await operation.getByRole('tab', { name: 'Mock responses', exact: true }).click()
     await operation.getByRole('button', { name: 'WireMock JSON', exact: true }).click()
     expect(
       JSON.parse(

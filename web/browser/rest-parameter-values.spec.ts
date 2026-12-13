@@ -65,7 +65,7 @@ for (const width of [390, 1440])
       await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
       await page.getByRole('button', { name: 'Edit operation sample', exact: true }).click()
       const operation = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
-      await operation.getByRole('button', { name: 'Parameters (2)', exact: true }).click()
+      await operation.getByRole('tab', { name: 'Parameters (2)', exact: true }).click()
       return operation
     }
     await page.goto('/upstreams/sample-rest')

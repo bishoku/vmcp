@@ -14,7 +14,7 @@ export function formatLabel(op: RESTOperation) {
   return op.responseFormat === 'text' ? 'Plain text' : 'JSON'
 }
 
-export function inputCounts(op: RESTOperation) {
+export function inputCounts(op: RESTOperation, compact = false) {
   const fixed = op.parameters.filter((p) => p.exposeToMcp === false).length
   const body = schemaObject(op.bodySchema)
   const bodyFields =
@@ -22,6 +22,24 @@ export function inputCounts(op: RESTOperation) {
       ? Object.keys(schemaObject(body.properties)).length
       : Number(op.bodySchema !== undefined)
   const visible = op.parameters.length - fixed + bodyFields
+  if (compact) {
+    const required =
+      op.parameters.filter(
+        (p) =>
+          p.exposeToMcp !== false &&
+          p.defaultValue === undefined &&
+          (p.required || (p.in === 'path' && !p.pathMode)),
+      ).length +
+      (body.type === 'object'
+        ? Array.isArray(body.required)
+          ? body.required.length
+          : 0
+        : bodyFields)
+    return (
+      `${required} required · ${Math.max(0, visible - required)} optional` +
+      (fixed ? ` · ${fixed} fixed` : '')
+    )
+  }
   return `${visible} agent input${visible === 1 ? '' : 's'} · ${fixed} fixed`
 }
 
@@ -51,4 +69,23 @@ export function returnedSummary(op: RESTOperation) {
         ' root fields · ' +
         (partial ? 'Some branches are whole only' : 'Selection available'))
   )
+}
+
+export function fieldRules(schema: Record<string, unknown>) {
+  return [
+    'minimum',
+    'exclusiveMinimum',
+    'maximum',
+    'exclusiveMaximum',
+    'minLength',
+    'maxLength',
+    'minItems',
+    'maxItems',
+    'format',
+    'pattern',
+    'const',
+  ]
+    .filter((k) => schema[k] !== undefined)
+    .map((k) => k + ' ' + JSON.stringify(schema[k]))
+    .join(' · ')
 }

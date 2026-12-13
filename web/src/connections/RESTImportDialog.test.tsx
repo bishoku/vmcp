@@ -78,6 +78,7 @@ test('analysis is explicit, unsupported operations cannot be selected, and only 
   expect(apply).toHaveBeenCalledWith([operation])
 })
 test('name collisions preserve existing tools and changing source invalidates the analysis', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   const apply = vi.fn()
   render(
     <RESTImportDialog
@@ -92,7 +93,16 @@ test('name collisions preserve existing tools and changing source invalidates th
   fireEvent.change(screen.getByLabelText('OpenAPI / Swagger definition'), {
     target: { value: 'changed' },
   })
-  expect(screen.queryByRole('checkbox', { name: 'GET /orders' })).toBeNull()
+  await waitFor(() => expect(confirm).toHaveBeenCalled())
+  expect(screen.getByRole('checkbox', { name: 'GET /orders' })).toHaveProperty('checked', true)
+  confirm.mockReturnValue(true)
+  await waitFor(() =>
+    expect(screen.getByLabelText('OpenAPI / Swagger definition')).toHaveProperty('disabled', false),
+  )
+  fireEvent.change(screen.getByLabelText('OpenAPI / Swagger definition'), {
+    target: { value: 'changed' },
+  })
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'GET /orders' })).toBeNull())
   expect(
     (screen.getByRole('button', { name: 'Add 0 to draft' }) as HTMLButtonElement).disabled,
   ).toBe(true)
@@ -132,7 +142,7 @@ test('large inventories render incrementally and refuse selection beyond the ups
   fireEvent.click(screen.getByRole('button', { name: 'Analyze definition' }))
   await screen.findByRole('button', { name: 'Show more operations' })
   expect(screen.getAllByRole('checkbox')).toHaveLength(50)
-  fireEvent.click(screen.getByRole('button', { name: 'Select available results' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Select available results (250)' }))
   await screen.findByText('Only 200 slots remain. Narrow the search or select fewer operations.')
   expect(
     (screen.getByRole('button', { name: 'Add 0 to draft' }) as HTMLButtonElement).disabled,

@@ -29,6 +29,14 @@ separate from the credentials used to contact the provider.
 
 ## View and edit in the web UI
 
+On the **Tools** tab of an MCP upstream, open a discovered tool by name.
+**Overview** shows its full description and upstream hints. Expand fields under
+**Input schema** or **Output schema**, or open **Schema JSON** to copy the
+stored schema. Missing output schemas mean the provider did not declare the
+shape of the result. **Previous** and **Next** follow the filtered tool list.
+Inspecting a tool uses the stored discovery snapshot without contacting the provider.
+
+
 The Upstreams table opens a dedicated page at `/upstreams/<slug>`. Saved
 configuration opens read-only, with node health and stored discovery snapshots.
 Choose **Edit upstream** at the top to change connection settings, credentials,
@@ -297,7 +305,7 @@ custom tags and duplicate keys are rejected. The importer never fetches a URL or
 reads referenced files. Existing REST save-time validation and all runtime security
 controls still apply to imported operations.
 
-For repeatable transfers between environments, **Export operations** writes a versioned JSON file containing tool names, descriptions, parameters, schemas, response projections and catalog settings. On the destination REST upstream choose **Import operations file**, review additions and updates, apply to the draft and save. Matching uses the tool name. Destination-only tools and operation headers are retained. Connection URL, auth, TLS and upstream settings stay local. A rename creates a new tool. Review literal defaults and schemas for environment-specific values before sharing the file.
+For repeatable transfers between environments, **Export operations** writes a versioned JSON file containing tool names, descriptions, parameters, schemas, response projections and catalog settings. On the destination REST upstream choose **Import operations file**, review the changed fields, select additions and updates individually, then apply to the draft and save. Both groups start unselected. **Select new** includes only matching additions. Check the hidden selection count when filtering. Review any warning about removing response filters before accepting an update. Matching uses the tool name. Destination-only tools and operation headers are retained. Connection URL, auth, TLS and upstream settings stay local. A rename creates a new tool. Review literal defaults and schemas for environment-specific values before sharing the file.
 
 Format references: [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html),
 [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0.html),
@@ -318,13 +326,22 @@ replacing imported constraints, required fields or scalar types. Closed objects
 sections remain available through the advanced JSON editor; constrained types
 are locked in the visual editor to avoid silently dropping imported rules.
 
+Open **Preview & test** for a saved, enabled operation. Complete the required
+fields and expand optional groups as needed. Use **Reset** on a field to omit it.
+Omitting a value is different from sending false, zero, an empty string or null.
+Use the inline JSON editor for complex fields or switch the whole request to
+**JSON** to paste tool arguments. Review the URL, masked headers and body with
+**Preview request**. The web console requires a fresh successful preview and
+confirmation for each execution. Changing an argument invalidates the preview.
+Direct API clients retain the same request and version requirements.
+
 For a saved upstream, **Execute test request** uses the saved configuration and
 credentials, even while editing a draft. After a successful test, **Use test
 response as schema** adds schema information to the matching draft operation.
 It uses the returned result, including any saved response-field projection, not
 the MCP envelope. Failed results cannot be used. Save the draft to publish the
 schema. New operations must first be saved before they can be tested; execution
-still requires administrator access and explicit confirmation.
+requires `upstreams.rest.execute` and explicit confirmation in the web console.
 
 ### Diagnose REST request-body mapping
 
@@ -348,7 +365,7 @@ schema. A property literally named `body` is an ordinary field. When all body
 properties are optional, omitting them sends `{}`. Path and query names,
 including fixed parameters, must be distinct from body fields.
 
-For a root array, set **Array argument name** under **Request & response schemas**
+For a root array, set **Array argument name** under **Request body**
 (default `body`). For example, naming it `items` maps `{"items":[1,2]}` to HTTP
 body `[1,2]`. Scalar bodies use the required argument `body`. Declare the root
 type explicitly. Scalar unions are supported. When an object body has path or
@@ -652,9 +669,11 @@ the draft, **Cancel** discards modal edits, and **Save** persists the upstream.
 
 ## REST operation and schema workspaces
 
-The REST operations list opens each operation in a modal. Use the operation's
-Request & tool, Parameters, Request & response schemas, and Advanced settings
-sections to work on one part at a time. Parameter search helps with large input
+Open **Details** to inspect the HTTP request, visible inputs, response fields and
+generated MCP definition. Browse the filtered operations with **Previous** and
+**Next**. **Edit operation** opens a separate editor with **General**, **Parameters**,
+**Request body**, **Response**, **Advanced** and **MCP preview** tabs. The MCP
+preview shows the draft tool definition without sending a request. Parameter search helps with large input
 lists. **Apply operation to upstream draft** updates the upstream draft; **Save** persists it.
 Canceling an operation window discards changes made within that window.
 
@@ -704,6 +723,6 @@ The API representation uses `"pathMode": "relative"` on that parameter. Send pla
 
 ### Plain text REST responses
 
-In **Edit REST operation → Request & response schemas → Response format**, choose **Plain text** for endpoints that return diffs, logs or other UTF-8 text. For example, set a GET operation at `/reports/{id}/diff` to `"responseFormat": "text"` and leave the operation at `/reports/{id}` as JSON on the same upstream. Confirm the removal of any JSON response schema and selected fields when switching. The draft takes effect after saving the upstream.
+In **Edit REST operation → Response → Response format**, choose **Plain text** for endpoints that return diffs, logs or other UTF-8 text. For example, set a GET operation at `/reports/{id}/diff` to `"responseFormat": "text"` and leave the operation at `/reports/{id}` as JSON on the same upstream. Confirm the removal of any JSON response schema and selected fields when switching. The draft takes effect after saving the upstream.
 
 vMCP sends `Accept: text/plain` for the text operation and returns the full successful response in `structuredContent.result` as a single string. JSON-looking text and line endings are preserved. An empty 200 or 204 response yields an empty string. Invalid UTF-8 and responses larger than 1 MiB return a tool error. The default response format is JSON.

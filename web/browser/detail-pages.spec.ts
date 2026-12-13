@@ -315,3 +315,64 @@ test('pending badge opens a scoped, paged queue with reject-only controls', asyn
   await dialog.getByRole('button', { name: 'Reject', exact: true }).click()
   await expect(dialog).toContainText('Enter a decision reason')
 })
+
+test('cached tool details browse the filtered list and copy the exact schema', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  let reads = 0
+  const schema = {
+    type: 'object',
+    required: ['id'],
+    properties: {
+      id: { type: 'integer', minimum: 1 },
+      options: { type: 'array', items: { type: 'string', enum: ['A', 'B'] } },
+    },
+  }
+  await page.route('**/api/v1/upstreams/alpha/tools*', (route) => {
+    reads++
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            name: 'find_order',
+            description: 'Full description\nSecond line',
+            inputSchema: schema,
+            outputSchema: { type: 'object', properties: { total: { type: 'number' } } },
+          },
+          { name: 'ignored' },
+          { name: 'list_orders', inputSchema: {} },
+        ],
+      },
+    })
+  })
+  await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
+  await page.getByRole('link', { name: 'Alpha', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Upstream views' })
+    .getByRole('link', { name: 'Tools', exact: true })
+    .click()
+  await page.getByLabel('Search discovered capabilities').fill('order')
+  const link = page.getByRole('button', { name: 'find_order', exact: true })
+  await link.click()
+  const modal = page.getByRole('dialog')
+  await expect(modal).toContainText('Second line')
+  const initial = reads
+  await modal.getByRole('tab', { name: 'Overview' }).press('ArrowRight')
+  await expect(modal).toContainText('Required')
+  await modal.getByText('Schema JSON', { exact: true }).click()
+  await modal.getByRole('button', { name: 'Copy schema JSON' }).click()
+  await expect(modal.getByText('Copied', { exact: true })).toBeVisible()
+  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual(schema)
+  await modal.getByRole('tab', { name: 'Output schema' }).click()
+  await expect(modal.getByText('total', { exact: true })).toBeVisible()
+  await modal.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(modal).toContainText('No output schema provided')
+  await expect(modal).toContainText('2 / 2')
+  await page.setViewportSize({ width: 375, height: 800 })
+  expect(await modal.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(link).toBeFocused()
+  expect(reads).toBe(initial)
+})
