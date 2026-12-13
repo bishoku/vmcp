@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -24,7 +25,7 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 		if seen[key] {
 			return nil, errors.New("recursive schemas require manual configuration")
 		}
-		resolved, err := i.reference(source, seen, 0)
+		resolved, err := i.reference(schemaReference, source, seen, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -33,7 +34,8 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 		return i.schema(resolved, direction, next, depth+1)
 	}
 	out := map[string]any{}
-	for key, value := range source {
+	for _, key := range slices.Sorted(maps.Keys(source)) {
+		value := source[key]
 		switch key {
 		case "discriminator":
 			d := obj(value)
@@ -62,11 +64,12 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 				return nil, errors.New("schema property maps must be objects")
 			}
 			converted := map[string]any{}
-			for name, property := range properties {
+			for _, name := range slices.Sorted(maps.Keys(properties)) {
+				property := properties[name]
 				if key == "properties" && direction == "input" && obj(property) != nil {
-					resolved, err := i.reference(obj(property), seen, 0)
+					resolved, err := i.reference(schemaReference, obj(property), seen, 0)
 					if err != nil {
-						return nil, err
+						return nil, fmt.Errorf("%s.%s: %w", key, name, err)
 					}
 					if flag(resolved["readOnly"]) {
 						continue
@@ -85,7 +88,7 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 		case "items", "additionalProperties", "additionalItems", "contains", "not", "if", "then", "else", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema":
 			v, err := i.schema(value, direction, seen, depth+1)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%s: %w", key, err)
 			}
 			out[key] = v
 		case "allOf", "anyOf", "oneOf", "prefixItems":
@@ -94,10 +97,10 @@ func (i *importer) schema(value any, direction string, seen map[string]bool, dep
 				return nil, errors.New("schema composition must be an array")
 			}
 			converted := []any{}
-			for _, v := range entries {
+			for index, v := range entries {
 				schema, err := i.schema(v, direction, seen, depth+1)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%s[%d]: %w", key, index, err)
 				}
 				if direction == "output" && (key == "oneOf" || key == "anyOf") {
 					ref := text(obj(v)["$ref"])
