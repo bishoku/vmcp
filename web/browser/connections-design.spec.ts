@@ -84,7 +84,9 @@ test('premium connection flow retains drill-down tracing and route details acros
     animations: 'disabled',
   })
   await flow.getByRole('button', { name: 'Clear tool highlight' }).click()
-  await flow.getByText('Connection details · 1 upstream route', { exact: true }).click()
+  await expect(flow.getByRole('status', { name: 'Highlighted tool path' })).toHaveCount(0)
+  await expect(flow.getByRole('button', { name: 'Research workspace', exact: true })).toBeVisible()
+  await flow.getByText('Connection details · 2 upstream routes', { exact: true }).click()
   await flow.getByRole('button', { name: 'View connection demo to alpha', exact: true }).click()
   const detail = page.getByRole('dialog', { name: 'demo → alpha', exact: true })
   await expect(detail.getByRole('region', { name: 'Selected capability mappings' })).toBeVisible()
