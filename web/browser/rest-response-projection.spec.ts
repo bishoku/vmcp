@@ -68,6 +68,7 @@ for (const fixture of [
       })
       const open = async () => {
         await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+        await page.locator('summary').filter({ hasText: 'REST operations' }).click()
         await page.getByRole('button', { name: 'Edit operation orders', exact: true }).click()
         const operation = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
         await operation.getByRole('tab', { name: 'Response', exact: true }).click()

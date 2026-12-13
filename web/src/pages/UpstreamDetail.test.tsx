@@ -491,8 +491,11 @@ test('edits the shared REST target quota without rewriting the upstream', async 
     .spyOn(api, 'saveRESTQuota')
     .mockResolvedValue({ ...quota, revision: 4, concurrent: 0 })
   open()
-  const input = await screen.findByLabelText('Concurrent calls per pod')
+  await screen.findByLabelText('Concurrent calls per pod')
   fireEvent.click(await screen.findByRole('button', { name: 'Edit upstream' }))
+  const input = screen.getByLabelText('Concurrent calls per pod')
+  expect(input.closest('details')?.open).toBe(false)
+  fireEvent.click(screen.getByText('REST target quota'))
   expect(screen.getByText(/Direct REST calls and composite steps/)).toBeTruthy()
   fireEvent.change(input, { target: { value: '' } })
   await waitFor(() =>

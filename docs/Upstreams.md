@@ -326,7 +326,7 @@ replacing imported constraints, required fields or scalar types. Closed objects
 sections remain available through the advanced JSON editor; constrained types
 are locked in the visual editor to avoid silently dropping imported rules.
 
-Open **Preview & test** for a saved, enabled operation. Complete the required
+Open **Details → Preview & test** for a saved, enabled operation. Complete the required
 fields and expand optional groups as needed. Use **Reset** on a field to omit it.
 Omitting a value is different from sending false, zero, an empty string or null.
 Use the inline JSON editor for complex fields or switch the whole request to
@@ -726,3 +726,13 @@ The API representation uses `"pathMode": "relative"` on that parameter. Send pla
 In **Edit REST operation → Response → Response format**, choose **Plain text** for endpoints that return diffs, logs or other UTF-8 text. For example, set a GET operation at `/reports/{id}/diff` to `"responseFormat": "text"` and leave the operation at `/reports/{id}` as JSON on the same upstream. Confirm the removal of any JSON response schema and selected fields when switching. The draft takes effect after saving the upstream.
 
 vMCP sends `Accept: text/plain` for the text operation and returns the full successful response in `structuredContent.result` as a single string. JSON-looking text and line endings are preserved. An empty 200 or 204 response yields an empty string. Invalid UTF-8 and responses larger than 1 MiB return a tool error. The default response format is JSON.
+
+### Inspect and edit saved upstreams
+
+On **Tools**, choose a tool name or **Details**. MCP details show stored schemas.
+**Discover from upstream** contacts the provider. The reload icon reads the stored
+snapshot. REST operations also have a **Preview & test** tab in Details.
+
+When editing, **Connection & identity** opens first. Expand other sections as
+needed. Modified sections retain drafts when collapsed. Save becomes available
+after changes, subject to permissions and validation.

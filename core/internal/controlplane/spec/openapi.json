@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.1.1",
+    "version": "3.1.2",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -3378,6 +3378,79 @@
             "$ref": "#/components/parameters/CSRF"
           }
         ]
+      }
+    },
+    "/api/v1/virtual-servers/{slug}/tools/{tool}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        },
+        {
+          "in": "path",
+          "name": "tool",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Virtual Servers"
+        ],
+        "operationId": "getSelectedTool",
+        "summary": "Read cached schemas for one selected tool by exposed name",
+        "description": "Requires read access to this virtual server. A missing upstream tool retains selection identity without schemas. Does not grant invocation access.",
+        "responses": {
+          "200": {
+            "description": "Selected source identity, server version and available schemas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "upstream",
+                    "original",
+                    "version",
+                    "missing"
+                  ],
+                  "properties": {
+                    "upstream": {
+                      "type": "string"
+                    },
+                    "original": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "missing": {
+                      "type": "boolean"
+                    },
+                    "inputSchema": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "outputSchema": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
       }
     },
     "/api/v1/virtual-servers/{slug}": {

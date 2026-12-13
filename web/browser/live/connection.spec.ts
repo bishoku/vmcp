@@ -47,6 +47,7 @@ test('fresh stack discovers a real upstream and verifies a credentialed MCP brow
   expect(key.ok(), await key.text()).toBe(true)
   const issued = await key.json()
   await page.goto('/virtual-servers/ui-smoke/connect')
+  await page.getByRole('button', { name: 'Admin sign-in' }).click()
   await page.getByLabel('Admin token').fill('demo-admin-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Connect a client' })).toBeVisible()
@@ -103,6 +104,7 @@ test('detail pages save real versioned upstream and virtual-server edits', async
     expect(server.ok(), await server.text()).toBe(true)
     serverCreated = true
     await page.goto('/virtual-servers')
+    await page.getByRole('button', { name: 'Admin sign-in' }).click()
     await page.getByLabel('Admin token').fill('demo-admin-token')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('link', { name: slug, exact: true }).click()
@@ -115,6 +117,14 @@ test('detail pages save real versioned upstream and virtual-server edits', async
       path: test.info().outputPath('virtual-server-detail.png'),
       fullPage: true,
     })
+    await page.getByRole('link', { name: 'Capabilities', exact: true }).click()
+    await page.getByRole('button', { name: 'Details sum', exact: true }).click()
+    const selected = page.getByRole('dialog', { name: 'sum', exact: true })
+    await expect(selected).toContainText('calculate')
+    await selected.getByRole('tab', { name: 'Input schema' }).click()
+    await selected.getByText('Schema JSON', { exact: true }).click()
+    await expect(selected.getByRole('button', { name: 'Copy schema JSON' })).toBeVisible()
+    await selected.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
     await page.getByRole('link', { name: slug, exact: true }).click()
     await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()

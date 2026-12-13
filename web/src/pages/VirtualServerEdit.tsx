@@ -1,15 +1,25 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import VirtualServerEditor from './VirtualServerEditor'
 import { serverPath } from '../connections/model'
 export default function VirtualServerEdit({ create = false }: { create?: boolean }) {
   const { slug = '' } = useParams()
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const source =
+    state?.slug === slug &&
+    ['capabilities', 'guidance', 'protection', 'connect', 'access', 'activity', 'changes'].includes(
+      state.fromView,
+    )
+      ? state.fromView
+      : 'overview'
+  const back = serverPath(slug, source)
   return (
     <VirtualServerEditor
+      sourceView={source}
       key={create ? 'new' : slug}
       initialSelection={create ? undefined : slug}
-      onSaved={(saved) => navigate(serverPath(saved))}
-      onCancel={() => navigate(create ? '/virtual-servers' : serverPath(slug))}
+      onSaved={(saved) => navigate(create ? serverPath(saved) : back)}
+      onCancel={() => navigate(create ? '/virtual-servers' : back)}
     />
   )
 }

@@ -1,4 +1,5 @@
 import { UpstreamTabs } from './UpstreamViews'
+import { CopyButton } from '../ui'
 import { useUpstreamView } from './upstream-view'
 import { useUpstreamEdit } from './upstream-edit-session'
 import { InvocationSecurityLink } from '../invocation/UpstreamSecurity'
@@ -209,6 +210,36 @@ export default function UpstreamDetailForm({
     setSaving?.(busy)
     return () => setSaving?.(false)
   }, [busy, setSaving])
+  const { operations, ...connection } = rest
+  const sectionValues = {
+    identity: [ownerTeam, kind, slug, name, url, fallbacks, enabled, transport],
+    security: [
+      connection,
+      replaced,
+      removed,
+      newName,
+      newValue,
+      headerReplacement,
+      caPem,
+      serverName,
+      clientCert,
+      clientKey,
+      authType,
+      tokenUrl,
+      clientId,
+      clientSecret,
+      scopes,
+      audience,
+    ],
+    context: [callerContext, requestHeaderMappings],
+    operations,
+    local,
+  }
+  const [initialSections] = useState(sectionValues)
+  const modified = (key: keyof typeof sectionValues) =>
+    editing &&
+    !!upstream &&
+    JSON.stringify(sectionValues[key]) !== JSON.stringify(initialSections[key])
   const unsaved = useUnsaved({
     ownerTeam,
     requestHeaderMappings,
@@ -239,6 +270,30 @@ export default function UpstreamDetailForm({
     scopes,
     audience,
   })
+  const dirty = unsaved.dirty || !!session?.dirty
+  const identityHeading = useRef<HTMLElement>(null)
+  const securityHeading = useRef<HTMLElement>(null)
+  const discoveryHeading = useRef<HTMLElement>(null)
+  const [discoveredAt, setDiscoveredAt] = useState(upstream?.lastRefreshAt)
+  const jump = (heading: typeof identityHeading, label: string) => (
+    <button
+      type="button"
+      className="text-accent-700 underline"
+      onClick={() => {
+        if (!editing && heading === discoveryHeading) {
+          go('tools')
+          return
+        }
+        const target = heading.current
+        const group = target?.closest('details')
+        if (group) group.open = true
+        target?.focus({ preventScroll: true })
+        target?.scrollIntoView?.({ block: 'start' })
+      }}
+    >
+      {label}
+    </button>
+  )
   const close = () => {
     if (!busy) onClose()
   }
@@ -464,9 +519,10 @@ export default function UpstreamDetailForm({
           {upstream && !editing && <UpstreamTabs />}
           {editing && (
             <EditorSaveBar
+              dirty={!!upstream && dirty}
               status={
                 upstream
-                  ? `Editing draft of saved version ${upstream.version}`
+                  ? `Editing draft of saved version ${upstream.version}${dirty ? '' : ' · No unsaved changes'}`
                   : 'New upstream draft'
               }
               detail={
@@ -486,6 +542,7 @@ export default function UpstreamDetailForm({
               busyLabel="Working…"
               disabled={
                 !editable ||
+                (!!upstream && !dirty) ||
                 !!session?.blocked ||
                 (!upstream && !access.can('create')) ||
                 (kind === 'rest' && restBlocked)
@@ -529,7 +586,10 @@ export default function UpstreamDetailForm({
                           ? 'Legacy SSE'
                           : 'Streamable HTTP'
                   }
-                  detail={editing ? 'Current draft transport' : 'Saved endpoint transport'}
+                  detail={jump(
+                    identityHeading,
+                    editing ? 'Current draft transport' : 'Saved endpoint transport',
+                  )}
                   icon={Cable}
                 />
                 <SummaryTile
@@ -548,13 +608,14 @@ export default function UpstreamDetailForm({
                           : 'None'
                         : 'OAuth 2.0'
                   }
-                  detail={
+                  detail={jump(
+                    securityHeading,
                     kind === 'rest'
                       ? 'Service authentication'
                       : authType === 'none'
                         ? `${existing.filter((h) => !removed.includes(h)).length} configured headers`
-                        : 'Client credentials grant'
-                  }
+                        : 'Client credentials grant',
+                  )}
                   icon={KeyRound}
                 />
                 <SummaryTile
@@ -584,7 +645,7 @@ export default function UpstreamDetailForm({
                         View REST operations ({rest.operations.length})
                       </button>
                     ) : upstream ? (
-                      'Last saved discovery count'
+                      jump(discoveryHeading, 'View discovered tools')
                     ) : (
                       'Available after saving & discovery'
                     )
@@ -605,10 +666,15 @@ export default function UpstreamDetailForm({
             )}
             <ConfigurationGroup
               title="Connection & identity"
+              key={String(editing)}
+              summaryRef={identityHeading}
+              modified={modified('identity')}
               description={
                 kind === 'local'
                   ? 'Tools hosted by VMCP'
-                  : url || 'Start with a name, type and endpoint URL'
+                  : upstream
+                    ? `${name} · ${kind.toUpperCase()} · ${enabled ? 'Enabled' : 'Disabled'}`
+                    : 'Start with a name, type and endpoint URL'
               }
               defaultOpen
             >
@@ -627,6 +693,14 @@ export default function UpstreamDetailForm({
                         : 'Saved endpoint and routing configuration'
                     }
                     icon={Cable}
+                    actions={
+                      upstream &&
+                      url &&
+                      /^https?:\/\/[^@?#*]+$/i.test(url) &&
+                      !url.includes('…') ? (
+                        <CopyButton value={url} label="Copy upstream URL" />
+                      ) : undefined
+                    }
                   >
                     <fieldset
                       disabled={!editable || busy}
@@ -930,7 +1004,10 @@ export default function UpstreamDetailForm({
               <>
                 <ConfigurationGroup
                   title="Authentication, TLS & headers"
-                  description="Authentication, TLS certificates and static request headers"
+                  summaryRef={securityHeading}
+                  modified={modified('security')}
+                  key={String(editing)}
+                  description={`${kind === 'rest' ? rest.auth.type : authType === 'none' ? 'No OAuth' : 'OAuth enabled'} · ${existing.filter((h) => !removed.includes(h)).length} headers${caPem ? ' · Custom CA' : ''}${clientCert ? ' · Client certificate' : ''}`}
                 >
                   <div className="layout-stack mt-4">
                     {kind === 'rest' && (
@@ -1287,7 +1364,12 @@ export default function UpstreamDetailForm({
                 <ConfigurationGroup
                   title="Per-call context"
                   description={`${requestHeaderMappings.length} HTTP header mappings · Caller metadata ${callerContext.enabled ? 'enabled' : 'disabled'}`}
-                  defaultOpen={callerContext.enabled || requestHeaderMappings.length > 0}
+                  key={'ctx' + String(editing)}
+                  modified={modified('context')}
+                  defaultOpen={
+                    (!editing || !upstream) &&
+                    (callerContext.enabled || requestHeaderMappings.length > 0)
+                  }
                 >
                   <fieldset
                     id="upstream-call-context"
@@ -1310,18 +1392,27 @@ export default function UpstreamDetailForm({
           </div>
           <div className={editing || active === 'tools' ? 'layout-stack' : 'hidden'}>
             {kind === 'local' && (
-              <LocalToolsEditor
-                value={local.tools}
-                disabled={!editable || busy || !access.can('connection.update')}
-                onChange={(tools) => setLocal({ tools })}
-              />
+              <ConfigurationGroup
+                plain={!editing || !upstream}
+                title="Local tools"
+                modified={modified('local')}
+                description={`${local.tools.length} tools`}
+              >
+                <LocalToolsEditor
+                  value={local.tools}
+                  disabled={!editable || busy || !access.can('connection.update')}
+                  onChange={(tools) => setLocal({ tools })}
+                />
+              </ConfigurationGroup>
             )}
             {kind === 'rest' && (
               <ConfigurationGroup
                 summaryRef={operationsHeading}
                 title="REST operations"
-                description={`${rest.operations.length} operations · Define requests and preview their MCP tools`}
-                defaultOpen
+                key={String(editing)}
+                modified={modified('operations')}
+                description={`${operations.length} operations · ${operations.filter((o) => o.enabled).length} enabled · ${operations.filter((o) => !o.enabled).length} disabled`}
+                defaultOpen={!editing || !upstream}
               >
                 <RESTUpstreamEditor
                   refresh={
@@ -1421,36 +1512,45 @@ export default function UpstreamDetailForm({
               </ServerPanel>
             )}
             {kind === 'mcp' && upstream && (
-              <UpstreamDiscovery
-                tools={tools}
-                catalog={catalog}
-                loading={discoveryLoading}
-                error={discoveryError}
-                discover={
-                  !editing && access.can('catalog.refresh')
-                    ? () =>
-                        run(async () => {
-                          try {
-                            setErr('')
-                            const result = await api.refreshTools(upstream.slug)
-                            await loadDiscovery()
-                            notify({ title: 'Discovery refreshed', description: upstream.name })
-                            if (result.orphanedSelections?.length)
-                              setErr(
-                                'Removed capabilities are still selected by: ' +
-                                  result.orphanedSelections
-                                    .map((item) => item.virtualServer + ':' + item.tool)
-                                    .join(', '),
-                              )
-                          } catch (error) {
-                            setErr(errMsg(error))
-                          }
-                        })
-                    : undefined
-                }
-                busy={busy}
-                reload={loadDiscovery}
-              />
+              <ConfigurationGroup
+                plain={!editing}
+                summaryRef={discoveryHeading}
+                title="Tool discovery"
+                description={`${upstream.toolCount} stored tools`}
+              >
+                <UpstreamDiscovery
+                  lastRefreshAt={discoveredAt}
+                  tools={tools}
+                  catalog={catalog}
+                  loading={discoveryLoading}
+                  error={discoveryError}
+                  discover={
+                    !editing && access.can('catalog.refresh')
+                      ? () =>
+                          run(async () => {
+                            try {
+                              setErr('')
+                              const result = await api.refreshTools(upstream.slug)
+                              await loadDiscovery()
+                              setDiscoveredAt(new Date().toISOString())
+                              notify({ title: 'Discovery refreshed', description: upstream.name })
+                              if (result.orphanedSelections?.length)
+                                setErr(
+                                  'Removed capabilities are still selected by: ' +
+                                    result.orphanedSelections
+                                      .map((item) => item.virtualServer + ':' + item.tool)
+                                      .join(', '),
+                                )
+                            } catch (error) {
+                              setErr(errMsg(error))
+                            }
+                          })
+                      : undefined
+                  }
+                  busy={busy}
+                  reload={loadDiscovery}
+                />
+              </ConfigurationGroup>
             )}
           </div>
         </div>

@@ -52,6 +52,8 @@ test.beforeEach(async ({ page }) => {
 test('virtual server card opens read-only details; Save and Cancel return to details', async ({
   page,
 }) => {
+  await expect(page).toHaveURL(/connections$/)
+  await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
   await expect(page.getByRole('article', { name: 'Demo', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Demo', exact: true }).click()
   await expect(page).toHaveURL(/virtual-servers\/demo\/overview$/)
@@ -375,4 +377,59 @@ test('cached tool details browse the filtered list and copy the exact schema', a
   await page.keyboard.press('Escape')
   await expect(link).toBeFocused()
   expect(reads).toBe(initial)
+})
+
+test('selected tool schemas are lazy, filtered and never mixed across aliases', async ({
+  page,
+}) => {
+  const first = originalServer.tools[0]
+  const saved = {
+    ...originalServer,
+    tools: [
+      first,
+      {
+        ...first,
+        tool: 'other',
+        exposedName: 'lookup_two',
+        alias: 'lookup_two',
+        approvalStatus: 'pending',
+      },
+    ],
+  }
+  await page.route('**/api/v1/virtual-servers/demo', (r) => r.fulfill({ json: saved }))
+  await page.route('**/api/v1/virtual-servers*', (r) => r.fulfill({ json: { items: [saved] } }))
+  let calls = 0
+  await page.route('**/api/v1/virtual-servers/demo/tools/*', (r) => {
+    calls++
+    const stale = r.request().url().endsWith('lookup_two')
+    return r.fulfill({
+      json: {
+        version: saved.version,
+        upstream: 'alpha',
+        original: stale ? 'reassigned' : 'lookup',
+        missing: false,
+        inputSchema: { type: 'object', properties: { customerId: { type: 'string' } } },
+      },
+    })
+  })
+  await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
+  await page.getByRole('link', { name: 'Demo', exact: true }).click()
+  await page.getByRole('link', { name: 'Capabilities', exact: true }).click()
+  const open = page.getByRole('button', { name: 'Details lookup', exact: true })
+  await expect(open).toBeVisible()
+  expect(calls).toBe(0)
+  await open.click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('tab', { name: 'Input schema' }).click()
+  await expect(modal).toContainText('customerId')
+  await modal.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(modal).toContainText('Selection changed')
+  await expect(modal).not.toContainText('customerId')
+  await expect(modal.getByRole('tab', { name: 'Input schema' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
+  expect(calls).toBe(2)
 })

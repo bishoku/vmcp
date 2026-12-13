@@ -228,10 +228,15 @@ function cleanPolicy(d: Draft): ToolPolicy {
 }
 
 export default function VirtualServerEditor({
+  sourceView = 'overview',
   initialSelection,
   onSaved,
   onCancel,
-}: SelectionProps & { onSaved?: (slug: string) => void; onCancel?: () => void }) {
+}: SelectionProps & {
+  sourceView?: string
+  onSaved?: (slug: string) => void
+  onCancel?: () => void
+}) {
   const { notify, available } = useNotifications()
 
   const [servers, setServers] = useState<VirtualServer[]>([])
@@ -279,6 +284,15 @@ export default function VirtualServerEditor({
   const validation = useFormValidation()
   const problems = validation.issues.map((issue) => issue.message)
   const compositionHeading = useRef<HTMLHeadingElement>(null)
+  const catalogHeading = useRef<HTMLDivElement>(null)
+  const identityHeading = useRef<HTMLElement>(null)
+  const jump = (target: HTMLElement | null) => {
+    if (!target) return
+    const group = target.closest('details')
+    if (group) group.open = true
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'start' })
+  }
   const [toolPage, setToolPage] = useState(0)
   const [toolQuery, setToolQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState('')
@@ -594,6 +608,18 @@ export default function VirtualServerEditor({
   })
   const start = toolErrors ? 0 : pageStart(toolPage, matches.length)
   const visible = toolErrors ? matches : matches.slice(start, start + pageSize)
+  const originalServer = servers.find((v) => v.slug === draft?.slug)
+  const baseline = originalServer && fromServer(originalServer)
+  const changed = (...keys: (keyof Draft)[]) =>
+    !!(
+      dirty &&
+      draft &&
+      baseline &&
+      keys.some((key) => JSON.stringify(draft[key]) !== JSON.stringify(baseline[key]))
+    )
+  const startSection = ['capabilities', 'guidance', 'protection'].includes(sourceView)
+    ? sourceView
+    : 'identity'
   const endpointPath =
     draft && !draft.isNew ? (servers.find((v) => v.slug === draft.slug)?.endpoint ?? '') : ''
   const endpoint = connectionEndpoint(endpointPath)
@@ -615,14 +641,15 @@ export default function VirtualServerEditor({
             </div>
             <Link
               className={btn}
-              to={initialSelection ? serverPath(initialSelection) : '/virtual-servers'}
+              to={initialSelection ? serverPath(initialSelection, sourceView) : '/virtual-servers'}
             >
               {initialSelection ? 'View saved configuration' : 'Back to virtual servers'}
             </Link>
           </header>
           {draft && (
             <EditorSaveBar
-              status={`${draft.isNew ? 'New unsaved draft' : `Editing draft of saved version ${draft.version}`}. ${dirty ? 'Unsaved changes' : 'No unsaved changes'}. Changes apply only after Save.`}
+              status={`${draft.isNew ? 'New unsaved draft' : `Editing draft of saved version ${draft.version}`}. ${dirty ? '' : 'No unsaved changes.'}`}
+              dirty={dirty}
               detail={
                 dupes.size
                   ? 'Resolve duplicate exposed tool names before saving.'
@@ -631,7 +658,12 @@ export default function VirtualServerEditor({
                     : 'Review capability selections and access protection before saving.'
               }
               busy={busy}
-              disabled={!canEdit || (draft.isNew && !access.can('create')) || dupes.size > 0}
+              disabled={
+                !canEdit ||
+                (!draft.isNew && !dirty) ||
+                (draft.isNew && !access.can('create')) ||
+                dupes.size > 0
+              }
               onSave={() => void save()}
               onCancel={() => {
                 if (onCancel) onCancel()
@@ -675,8 +707,7 @@ export default function VirtualServerEditor({
                         type="button"
                         className="text-accent-700 underline"
                         onClick={() => {
-                          compositionHeading.current?.focus({ preventScroll: true })
-                          compositionHeading.current?.scrollIntoView({ block: 'start' })
+                          jump(compositionHeading.current)
                         }}
                       >
                         Go to capability composition
@@ -687,7 +718,15 @@ export default function VirtualServerEditor({
                   <SummaryTile
                     label="Resources & prompts"
                     value={draft.catalog.length}
-                    detail="Resources, templates and prompt selections"
+                    detail={
+                      <button
+                        type="button"
+                        className="text-accent-700 underline"
+                        onClick={() => jump(catalogHeading.current)}
+                      >
+                        Resources, templates and prompt selections
+                      </button>
+                    }
                     icon={ListChecks}
                   />
                   <SummaryTile
@@ -695,13 +734,33 @@ export default function VirtualServerEditor({
                     value={
                       new Set([...draft.tools, ...draft.catalog].map((item) => item.upstream)).size
                     }
-                    detail="Sources composed into this draft"
+                    detail={
+                      <button
+                        type="button"
+                        className="text-accent-700 underline"
+                        onClick={() => jump(compositionHeading.current)}
+                      >
+                        Sources composed into this draft
+                      </button>
+                    }
                     icon={Layers}
                   />
                   <SummaryTile
                     label="Authentication"
                     value={draft.authRequired ? 'Required' : 'Anonymous'}
-                    detail="Draft client access requirement"
+                    detail={
+                      draft.isNew ? (
+                        'Draft client access requirement'
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-accent-700 underline"
+                          onClick={() => jump(identityHeading.current)}
+                        >
+                          Draft client access requirement
+                        </button>
+                      )
+                    }
                     icon={Fingerprint}
                   />
                 </div>
@@ -709,12 +768,26 @@ export default function VirtualServerEditor({
                   disabled={!canEdit || busy}
                   className="min-w-0 layout-stack border-0 p-0 m-0"
                 >
-                  <ServerPanel
+                  <ConfigurationGroup
                     title="Server identity"
-                    description="Name, stable identifier and client access settings"
-                    icon={Layers}
+                    region
+                    summaryRef={identityHeading}
+                    defaultOpen={draft.isNew || startSection === 'identity'}
+                    modified={changed(
+                      'project',
+                      'name',
+                      'description',
+                      'enabled',
+                      'omniEnabled',
+                      'authRequired',
+                    )}
+                    description={
+                      draft.isNew
+                        ? 'Name, stable identifier and client access settings'
+                        : `${draft.name} · ${draft.enabled ? 'Enabled' : 'Disabled'} · ${draft.authRequired ? 'Authenticated' : 'Anonymous'}`
+                    }
                   >
-                    <div className="space-y-4 panel-body">
+                    <div className="space-y-4">
                       <fieldset
                         disabled={!fieldAllowed('project')}
                         className="m-0 min-w-0 border-0 p-0"
@@ -831,261 +904,275 @@ export default function VirtualServerEditor({
                         </p>
                       )}
                     </div>
-                  </ServerPanel>
-
-                  <div>
-                    <h2
-                      ref={compositionHeading}
-                      tabIndex={-1}
-                      className="section-title scroll-mt-36"
-                    >
-                      Capability composition
-                    </h2>
-                    <p className="section-description mt-1 text-sm text-ink-muted">
-                      Select tools, resources, templates and prompts from stored upstream discovery.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
-                    {catalogError && (
-                      <ErrorBox title="Tool discovery" onRetry={load} busy={loading}>
-                        {catalogError}
-                      </ErrorBox>
-                    )}
-                    <ToolPicker
-                      onScope={setScope}
-                      upstreams={upstreams}
-                      catalog={catalog}
-                      shared={sharedTools}
-                      selected={draft.tools}
-                      disabled={!canEdit || busy}
-                      loading={loading || catalogLoading}
-                      onAdd={(tools, prefix) => {
-                        clearFilters()
-                        setToolPage(Math.floor(draft.tools.length / pageSize))
-                        addTools(tools, prefix)
-                      }}
-                    />
-
-                    <ServerPanel
-                      title={`Exposed tools (${draft.tools.length})`}
-                      description="Open a tool to edit its alias, description or policy. Drag the handle or use the keyboard to reorder."
-                      icon={ListChecks}
-                    >
-                      {!draft.isNew && selectedServer && (
-                        <ServerToolAccess
-                          key={draft.slug}
-                          server={selectedServer}
-                          canEdit={canEdit && !dirty && !loading && !readError}
-                          onReload={load}
-                        />
+                  </ConfigurationGroup>
+                  <ConfigurationGroup
+                    plain={draft.isNew}
+                    title="Capability composition"
+                    modified={changed('tools', 'catalog', 'policy', 'shortNames')}
+                    defaultOpen={startSection === 'capabilities'}
+                    description={`${draft.tools.length} tools · ${new Set([...draft.tools, ...draft.catalog].map((item) => item.upstream)).size} upstreams · ${draft.catalog.length} resources, templates and prompts`}
+                  >
+                    <div>
+                      <h2
+                        ref={compositionHeading}
+                        tabIndex={-1}
+                        className={
+                          draft.isNew ? 'section-title scroll-mt-36' : 'sr-only scroll-mt-36'
+                        }
+                      >
+                        Capability composition
+                      </h2>
+                      <p className="section-description mt-1 text-sm text-ink-muted">
+                        Select tools, resources, templates and prompts from stored upstream
+                        discovery.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
+                      {catalogError && (
+                        <ErrorBox title="Tool discovery" onRetry={load} busy={loading}>
+                          {catalogError}
+                        </ErrorBox>
                       )}
+                      <ToolPicker
+                        onScope={setScope}
+                        upstreams={upstreams}
+                        catalog={catalog}
+                        shared={sharedTools}
+                        selected={draft.tools}
+                        disabled={!canEdit || busy}
+                        loading={loading || catalogLoading}
+                        onAdd={(tools, prefix) => {
+                          clearFilters()
+                          setToolPage(Math.floor(draft.tools.length / pageSize))
+                          addTools(tools, prefix)
+                        }}
+                      />
 
-                      <div className="space-y-3 panel-body">
-                        {draft.tools.length > 0 && (
-                          <>
-                            <SearchField
-                              label="Search exposed tools"
-                              placeholder="Alias, original name, upstream or description"
-                              value={toolQuery}
-                              onChange={(v) => {
-                                resetPage()
-                                setToolQuery(v)
-                              }}
-                            />
-                            <div className="grid gap-2 sm:grid-cols-2">
-                              <Select
-                                aria-label="Exposed tool upstream"
-                                value={sourceFilter}
-                                onChange={(e) => {
-                                  resetPage()
-                                  setSourceFilter(e.target.value)
-                                }}
-                              >
-                                <option value="">All upstreams</option>
-                                {[
-                                  ...new Set([
-                                    ...draft.tools.map((t) => t.upstream),
-                                    ...(sourceFilter ? [sourceFilter] : []),
-                                  ]),
-                                ]
-                                  .sort()
-                                  .map((slug) => (
-                                    <option key={slug}>{slug}</option>
-                                  ))}
-                              </Select>
-                              <Select
-                                aria-label="Exposed tool filter"
-                                value={toolFilter}
-                                onChange={(e) => {
-                                  resetPage()
-                                  setToolFilter(e.target.value)
-                                }}
-                              >
-                                <option value="">All tools</option>
-                                <option value="attention">
-                                  Needs attention ({rows.filter((r) => r.attention).length})
-                                </option>
-                                <option value="duplicates">Duplicate names</option>
-                                {MODES.map(([value, label]) => (
-                                  <option key={value} value={value}>
-                                    Policy · {label}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                            {filtering && (
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                                <button className={btn} onClick={clearFilters}>
-                                  Clear tool filters
-                                </button>
-                                Clear filters to reorder tools.
-                              </div>
-                            )}
-                            {dupes.size > 0 && (
-                              <p role="alert" className="text-sm text-amber-700">
-                                Resolve duplicate exposed names before saving. Choose Duplicate
-                                names to find them.
-                              </p>
-                            )}
-                            {toolErrors ? (
-                              <p className="text-sm">
-                                Showing all tools to resolve validation errors.
-                              </p>
-                            ) : (
-                              <ListPage
-                                label="exposed tools"
-                                start={start}
-                                total={rows.length}
-                                matched={matches.length}
-                                onPage={(page) => {
-                                  setEditingTool('')
-                                  setToolPage(page)
-                                }}
-                              />
-                            )}
-                            {!matches.length && (
-                              <EmptyState
-                                compact
-                                title="No matching exposed tools"
-                                description="Clear filters or try a different name."
-                              />
-                            )}
-                          </>
-                        )}
-                        <div
-                          key={start}
-                          className="space-y-2 md:max-h-[min(38rem,65vh)] md:overflow-y-auto md:p-1"
-                        >
-                          <DndContext
-                            sensors={sensors}
-                            collisionDetection={closestCenter}
-                            onDragEnd={onDragEnd}
-                          >
-                            <SortableContext
-                              items={visible.map((r) => r.id)}
-                              strategy={verticalListSortingStrategy}
-                            >
-                              {visible.map(
-                                ({
-                                  t,
-                                  index,
-                                  id,
-                                  savedTool,
-                                  tool,
-                                  approval,
-                                  blocked,
-                                  mode,
-                                  upstreamDesc,
-                                  invalid,
-                                }) => {
-                                  const open =
-                                    invalid ||
-                                    (expanded[id] ?? (rows.length <= 3 || editingTool === id))
-                                  return (
-                                    <div key={id} className="min-w-0">
-                                      {blocked && (
-                                        <p className="text-sm text-amber-700">
-                                          {approvalLabel(approval)}. This tool is not available to
-                                          agents.{' '}
-                                          <Link
-                                            to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
-                                            className="underline"
-                                          >
-                                            View requests and decisions
-                                          </Link>
-                                        </p>
-                                      )}
-                                      {savedTool?.orphaned && (
-                                        <p className="break-all text-sm text-amber-700">
-                                          Missing upstream tool: {t.upstream}/{t.tool}. Remove it or
-                                          restore discovery before saving.
-                                        </p>
-                                      )}
-                                      <Row
-                                        index={index}
-                                        id={id}
-                                        t={t}
-                                        mode={mode}
-                                        inherited={!(id in draft.policy.tools)}
-                                        open={open}
-                                        toggle={() => {
-                                          if (open && editingTool === id) setEditingTool('')
-                                          setExpanded((prev) => ({ ...prev, [id]: !open }))
-                                        }}
-                                        filtered={filtering}
-                                        count={rows.length}
-                                        move={(to) => {
-                                          setDraft({
-                                            ...draft,
-                                            tools: arrayMove(draft.tools, index, to),
-                                          })
-                                          setToolPage(Math.floor(to / pageSize))
-                                        }}
-                                        readOnlyHint={tool?.annotations?.readOnlyHint === true}
-                                        onMode={(m) => {
-                                          setEditingTool(id)
-                                          setMode(id, m)
-                                        }}
-                                        dup={dupes.has(exposed(t))}
-                                        upstreamDesc={upstreamDesc}
-                                        drift={!!savedTool?.descriptionDrift}
-                                        onDescription={(d) => {
-                                          setEditingTool(id)
-                                          patchTool(id, { description: d })
-                                        }}
-                                        onAlias={(a) => {
-                                          setEditingTool(id)
-                                          patchTool(id, { alias: a })
-                                        }}
-                                        onRemove={() => removeTool(id)}
-                                      />
-                                    </div>
-                                  )
-                                },
-                              )}
-                            </SortableContext>
-                          </DndContext>
-                        </div>
-                        {draft.tools.length === 0 && (
-                          <EmptyState
-                            title="Add tools with the tool picker."
-                            description="Only selected tools are composed into this virtual server."
-                            compact
+                      <ServerPanel
+                        title={`Exposed tools (${draft.tools.length})`}
+                        description="Open a tool to edit its alias, description or policy. Drag the handle or use the keyboard to reorder."
+                        icon={ListChecks}
+                      >
+                        {!draft.isNew && selectedServer && (
+                          <ServerToolAccess
+                            key={draft.slug}
+                            server={selectedServer}
+                            canEdit={canEdit && !dirty && !loading && !readError}
+                            onReload={load}
                           />
                         )}
-                      </div>
-                    </ServerPanel>
-                  </div>
 
-                  <CatalogPicker
-                    upstreams={upstreams}
-                    value={draft.catalog}
-                    savedCatalog={servers.find((s) => s.slug === draft.slug)?.catalog}
-                    onChange={(catalog) => setDraft({ ...draft, catalog })}
-                  />
+                        <div className="space-y-3 panel-body">
+                          {draft.tools.length > 0 && (
+                            <>
+                              <SearchField
+                                label="Search exposed tools"
+                                placeholder="Alias, original name, upstream or description"
+                                value={toolQuery}
+                                onChange={(v) => {
+                                  resetPage()
+                                  setToolQuery(v)
+                                }}
+                              />
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                <Select
+                                  aria-label="Exposed tool upstream"
+                                  value={sourceFilter}
+                                  onChange={(e) => {
+                                    resetPage()
+                                    setSourceFilter(e.target.value)
+                                  }}
+                                >
+                                  <option value="">All upstreams</option>
+                                  {[
+                                    ...new Set([
+                                      ...draft.tools.map((t) => t.upstream),
+                                      ...(sourceFilter ? [sourceFilter] : []),
+                                    ]),
+                                  ]
+                                    .sort()
+                                    .map((slug) => (
+                                      <option key={slug}>{slug}</option>
+                                    ))}
+                                </Select>
+                                <Select
+                                  aria-label="Exposed tool filter"
+                                  value={toolFilter}
+                                  onChange={(e) => {
+                                    resetPage()
+                                    setToolFilter(e.target.value)
+                                  }}
+                                >
+                                  <option value="">All tools</option>
+                                  <option value="attention">
+                                    Needs attention ({rows.filter((r) => r.attention).length})
+                                  </option>
+                                  <option value="duplicates">Duplicate names</option>
+                                  {MODES.map(([value, label]) => (
+                                    <option key={value} value={value}>
+                                      Policy · {label}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                              {filtering && (
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                                  <button className={btn} onClick={clearFilters}>
+                                    Clear tool filters
+                                  </button>
+                                  Clear filters to reorder tools.
+                                </div>
+                              )}
+                              {dupes.size > 0 && (
+                                <p role="alert" className="text-sm text-amber-700">
+                                  Resolve duplicate exposed names before saving. Choose Duplicate
+                                  names to find them.
+                                </p>
+                              )}
+                              {toolErrors ? (
+                                <p className="text-sm">
+                                  Showing all tools to resolve validation errors.
+                                </p>
+                              ) : (
+                                <ListPage
+                                  label="exposed tools"
+                                  start={start}
+                                  total={rows.length}
+                                  matched={matches.length}
+                                  onPage={(page) => {
+                                    setEditingTool('')
+                                    setToolPage(page)
+                                  }}
+                                />
+                              )}
+                              {!matches.length && (
+                                <EmptyState
+                                  compact
+                                  title="No matching exposed tools"
+                                  description="Clear filters or try a different name."
+                                />
+                              )}
+                            </>
+                          )}
+                          <div
+                            key={start}
+                            className="space-y-2 md:max-h-[min(38rem,65vh)] md:overflow-y-auto md:p-1"
+                          >
+                            <DndContext
+                              sensors={sensors}
+                              collisionDetection={closestCenter}
+                              onDragEnd={onDragEnd}
+                            >
+                              <SortableContext
+                                items={visible.map((r) => r.id)}
+                                strategy={verticalListSortingStrategy}
+                              >
+                                {visible.map(
+                                  ({
+                                    t,
+                                    index,
+                                    id,
+                                    savedTool,
+                                    tool,
+                                    approval,
+                                    blocked,
+                                    mode,
+                                    upstreamDesc,
+                                    invalid,
+                                  }) => {
+                                    const open =
+                                      invalid ||
+                                      (expanded[id] ?? (rows.length <= 3 || editingTool === id))
+                                    return (
+                                      <div key={id} className="min-w-0">
+                                        {blocked && (
+                                          <p className="text-sm text-amber-700">
+                                            {approvalLabel(approval)}. This tool is not available to
+                                            agents.{' '}
+                                            <Link
+                                              to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
+                                              className="underline"
+                                            >
+                                              View requests and decisions
+                                            </Link>
+                                          </p>
+                                        )}
+                                        {savedTool?.orphaned && (
+                                          <p className="break-all text-sm text-amber-700">
+                                            Missing upstream tool: {t.upstream}/{t.tool}. Remove it
+                                            or restore discovery before saving.
+                                          </p>
+                                        )}
+                                        <Row
+                                          index={index}
+                                          id={id}
+                                          t={t}
+                                          mode={mode}
+                                          inherited={!(id in draft.policy.tools)}
+                                          open={open}
+                                          toggle={() => {
+                                            if (open && editingTool === id) setEditingTool('')
+                                            setExpanded((prev) => ({ ...prev, [id]: !open }))
+                                          }}
+                                          filtered={filtering}
+                                          count={rows.length}
+                                          move={(to) => {
+                                            setDraft({
+                                              ...draft,
+                                              tools: arrayMove(draft.tools, index, to),
+                                            })
+                                            setToolPage(Math.floor(to / pageSize))
+                                          }}
+                                          readOnlyHint={tool?.annotations?.readOnlyHint === true}
+                                          onMode={(m) => {
+                                            setEditingTool(id)
+                                            setMode(id, m)
+                                          }}
+                                          dup={dupes.has(exposed(t))}
+                                          upstreamDesc={upstreamDesc}
+                                          drift={!!savedTool?.descriptionDrift}
+                                          onDescription={(d) => {
+                                            setEditingTool(id)
+                                            patchTool(id, { description: d })
+                                          }}
+                                          onAlias={(a) => {
+                                            setEditingTool(id)
+                                            patchTool(id, { alias: a })
+                                          }}
+                                          onRemove={() => removeTool(id)}
+                                        />
+                                      </div>
+                                    )
+                                  },
+                                )}
+                              </SortableContext>
+                            </DndContext>
+                          </div>
+                          {draft.tools.length === 0 && (
+                            <EmptyState
+                              title="Add tools with the tool picker."
+                              description="Only selected tools are composed into this virtual server."
+                              compact
+                            />
+                          )}
+                        </div>
+                      </ServerPanel>
+                    </div>
+
+                    <div tabIndex={-1} className="scroll-mt-36" ref={catalogHeading}>
+                      <CatalogPicker
+                        upstreams={upstreams}
+                        value={draft.catalog}
+                        savedCatalog={servers.find((s) => s.slug === draft.slug)?.catalog}
+                        onChange={(catalog) => setDraft({ ...draft, catalog })}
+                      />
+                    </div>
+                  </ConfigurationGroup>
                   <ConfigurationGroup
                     title="Agent guidance"
-                    description="Instructions and descriptions presented to agents"
+                    defaultOpen={startSection === 'guidance'}
+                    modified={changed('guidance')}
+                    description={`${draft.guidance.instructions ? 'Instructions configured' : 'No instructions'} · ${draft.guidance.resources.length} resources · ${draft.guidance.prompts.length} prompts`}
                   >
                     <GuidanceEditor
                       value={draft.guidance}
@@ -1097,7 +1184,12 @@ export default function VirtualServerEditor({
 
                   <ConfigurationGroup
                     title="Access & protection"
-                    description="Client permissions, rate limits, tool policies and PII masking"
+                    defaultOpen={startSection === 'protection'}
+                    modified={
+                      changed('clientFeatures', 'rateLimit', 'pii') ||
+                      (dirty && baseline?.policy.default !== draft.policy.default)
+                    }
+                    description={`${draft.authRequired ? 'Agent key required' : 'Anonymous'} · ${draft.rateLimit ? draft.rateLimit + ' calls/min' : 'No rate limit'} · PII masking ${draft.pii.enabled ? 'on' : 'off'}`}
                   >
                     {' '}
                     <ServerPanel

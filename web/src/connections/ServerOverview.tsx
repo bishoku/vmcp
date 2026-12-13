@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import type { Upstream, VirtualServer } from '../api'
 import { capabilitiesOf, editorPath, serverPath, type Relationship } from './model'
-import { Pill } from '../ui'
+import { connectionEndpoint } from '../endpoint'
+import { CopyButton, Pill } from '../ui'
 
 export default function ServerOverview({
   server,
@@ -28,6 +29,7 @@ export default function ServerOverview({
 }) {
   const objects = capabilitiesOf(server)
   const sources = [...new Set(objects.map((o) => o.upstream))]
+  const endpoint = connectionEndpoint(server.endpoint)
   const missing = objects.filter((o) => o.missing).length
   const stats = [
     {
@@ -65,7 +67,14 @@ export default function ServerOverview({
         {stats.map(({ label, value, detail, icon, view }) => (
           <Link
             key={label}
-            to={serverPath(server.slug, view)}
+            to={
+              serverPath(server.slug, view) +
+              (label === 'Missing selections'
+                ? '?status=missing'
+                : label === 'Selected tools'
+                  ? '?kind=tool'
+                  : '')
+            }
             className="min-w-0 rounded-xl hover:ring-1 hover:ring-accent-500"
           >
             <SummaryTile label={label} value={value} detail={detail} icon={icon} />
@@ -188,8 +197,13 @@ export default function ServerOverview({
           <div className="min-w-0">
             <h2 className="panel-title">Gateway endpoint</h2>
             <p className="meta-copy mt-1 break-all font-mono text-xs text-ink-muted">
-              {server.endpoint}
+              {endpoint ?? server.endpoint}
             </p>
+            <CopyButton
+              value={endpoint ?? server.endpoint}
+              label={endpoint ? 'Copy endpoint' : 'Copy path'}
+              text={endpoint ? 'Copy endpoint' : 'Copy path'}
+            />
           </div>
         </div>
         <Link

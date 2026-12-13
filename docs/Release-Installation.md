@@ -93,7 +93,7 @@ running Helm. From the downloaded release directory, with `jq` available:
 ```bash
 set -euo pipefail
 # Set this independently to the release you intend to install.
-version=v3.1.1
+version=v3.1.2
 identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
 cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json

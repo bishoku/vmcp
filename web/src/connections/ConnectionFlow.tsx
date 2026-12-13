@@ -29,7 +29,10 @@ import {
 } from './flow'
 import type { Relationship } from './model'
 
+import type { Selection } from './explore'
 interface Props {
+  selection: Selection
+  apply: (s: Selection) => void
   servers: VirtualServer[]
   upstreams: Upstream[]
   keys: AgentKey[]
@@ -37,6 +40,7 @@ interface Props {
   relationships: Relationship[]
   onInspect?: (relationship: Relationship) => void
   loading?: boolean
+  partial?: boolean
   error?: string
 }
 interface DiagramNode {
@@ -94,15 +98,37 @@ export default function ConnectionFlow(props: Props) {
         props.keys,
         props.bindings,
         props.relationships,
+        props.partial,
       ),
-    [props.servers, props.upstreams, props.keys, props.bindings, props.relationships],
+    [
+      props.servers,
+      props.upstreams,
+      props.keys,
+      props.bindings,
+      props.relationships,
+      props.partial,
+    ],
   )
   const [scopes, setScopes] = useState<FlowScope[]>([])
   const [toolScopes, setToolScopes] = useState<ToolScope[]>([])
-  const [expanded, setExpanded] = useState<string>()
-  const [selected, setSelected] = useState<string>()
+  const { selection, apply } = props
+  const expanded = selection.server
+    ? nodeId('server', selection.server)
+    : selection.upstream
+      ? nodeId('upstream', selection.upstream)
+      : undefined
+  const selected = expanded ?? selection.source
   const [preview, setPreview] = useState<string>()
-  const [tool, setTool] = useState<ToolFocus>()
+  const alias = selection.alias
+    ? props.relationships
+        .flatMap((r) => r.capabilities)
+        .find((c) => c.kind === 'tool' && c.exposed === selection.alias)
+    : undefined
+  const tool: ToolFocus | undefined = alias
+    ? { server: selection.server, original: alias.original, upstream: alias.upstream }
+    : selection.upstream && selection.tool
+      ? { original: selection.tool, upstream: selection.upstream, server: selection.server }
+      : undefined
   const [previewTool, setPreviewTool] = useState<ToolFocus>()
   const [toolQuery, setToolQuery] = useState('')
   const [largeCanvas, setLargeCanvas] = useState(false)
@@ -158,7 +184,7 @@ export default function ConnectionFlow(props: Props) {
         id: alias,
         column: 2,
         label: c.exposed,
-        status: `${c.server} · ${c.missing ? 'missing' : c.policy}`,
+        status: `${c.server} · ${c.missing ? 'missing' : c.policy}${['pending', 'required', 'rejected', 'revoked'].includes(c.approvalStatus ?? '') ? ' · ' + c.approvalStatus : ''}`,
         tool: mapping,
         alias: true,
       })
@@ -302,39 +328,32 @@ export default function ConnectionFlow(props: Props) {
       }
     }
   const inspect = graph.nodes.find((n) => n.id === expanded)
-  const reset = () => {
+  const clearHighlight = () => {
+    setPreviewTool(undefined)
+    setPreview(undefined)
+  }
+  const change = (next: Selection) => {
+    clearHighlight()
     setScopes([])
     setToolScopes([])
-    setExpanded(undefined)
-    setSelected(undefined)
-    setPreview(undefined)
-    setPreviewTool(undefined)
-    setTool(undefined)
     setToolQuery('')
+    apply(next)
   }
-  const clearHighlight = () => {
-    setTool(undefined)
-    setPreviewTool(undefined)
-    setPreview(undefined)
-  }
+  const reset = () => change({})
   const expand = (n: DiagramNode) => {
-    clearHighlight()
     if (n.tool) {
-      setTool(n.tool)
+      change(
+        n.alias
+          ? { ...selection, server: n.tool.server, alias: n.label }
+          : { ...selection, upstream: n.tool.upstream, tool: n.tool.original },
+      )
       return
     }
     if (!n.base) return
-    setSelected(n.id)
-    if (n.base.column !== 0) {
-      const next =
-        n.id === expanded
-          ? scopes.slice(0, -1)
-          : [...scopes, { column: n.base.column, ids: [n.id], label: n.label }]
-      setScopes(next)
-      setExpanded(n.id === expanded ? undefined : n.id)
-      setToolScopes([])
-      setToolQuery('')
-    }
+    const [, slug] = JSON.parse(n.id)
+    if (n.base.column === 0) change({ ...selection, source: n.id })
+    if (n.base.column === 1) change({ ...selection, server: slug })
+    if (n.base.column === 2) change({ ...selection, upstream: slug })
   }
   const back = () => {
     clearHighlight()
@@ -342,36 +361,28 @@ export default function ConnectionFlow(props: Props) {
       setToolScopes(toolScopes.slice(0, -1))
       return
     }
-    if (expanded) {
-      const next = scopes.slice(0, -1),
-        previous = next.at(-1)
-      setExpanded(
-        previous && previous.column !== 0 && previous.ids.length === 1
-          ? previous.ids[0]
-          : undefined,
-      )
-      setScopes(next)
-      setSelected(undefined)
-      setToolQuery('')
+    if (scopes.length) {
+      setScopes(scopes.slice(0, -1))
       return
     }
-    setScopes(scopes.slice(0, -1))
-    setSelected(undefined)
+    if (selection.alias || selection.tool) {
+      change({ ...selection, tool: undefined, alias: undefined })
+      return
+    }
+    if (selection.server) {
+      change({ ...selection, server: undefined })
+      return
+    }
+    if (selection.upstream) {
+      change({ ...selection, upstream: undefined })
+      return
+    }
+    reset()
   }
-
   const exploreServer = (id: string) => {
-    if (!id) {
-      reset()
-      return
-    }
+    if (!id) return reset()
     const node = graph.nodes.find((n) => n.id === id)
-    if (!node) return
-    clearHighlight()
-    setScopes([{ column: node.column, ids: [node.id], label: node.label }])
-    setToolScopes([])
-    setToolQuery('')
-    setExpanded(node.id)
-    setSelected(node.id)
+    if (node) expand({ ...node, base: node })
   }
   const routes = props.relationships.filter(
     (r) =>
@@ -396,7 +407,10 @@ export default function ConnectionFlow(props: Props) {
             <h2 className="panel-title">{expanded ? 'Tool routing' : 'Configuration flow'}</h2>
             <p className="panel-description mt-1 text-xs text-ink-muted">
               {graph.nodes.length} nodes · {graph.edges.length} connections.{' '}
-              {scopes.length ? 'Focused neighborhood' : 'All configured connections'}.
+              {scopes.length || expanded || selection.source
+                ? 'Focused neighborhood'
+                : 'All configured connections'}
+              .
             </p>
           </div>
         </div>
@@ -471,10 +485,9 @@ export default function ConnectionFlow(props: Props) {
                 onClick={() => {
                   clearHighlight()
                   setScopes(scopes.slice(0, i + 1))
-                  setExpanded(s.column !== 0 && s.ids.length === 1 ? s.ids[0] : undefined)
+
                   setToolQuery('')
                   setToolScopes([])
-                  setSelected(undefined)
                 }}
               >
                 {s.label}
@@ -497,7 +510,7 @@ export default function ConnectionFlow(props: Props) {
             </span>
           ))}
         </nav>
-        {(scopes.length > 0 || expanded) && (
+        {(scopes.length > 0 || expanded || selection.source) && (
           <button
             className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted"
             onClick={back}
@@ -572,7 +585,10 @@ export default function ConnectionFlow(props: Props) {
             Tracing {tool.upstream} / {tool.original}
             {tool.server ? ` through ${tool.server}` : ' through all virtual servers'}
           </span>
-          <button className="text-accent-700 underline" onClick={clearHighlight}>
+          <button
+            className="text-accent-700 underline"
+            onClick={() => change({ ...selection, tool: undefined, alias: undefined })}
+          >
             Clear tool highlight
           </button>
         </div>
@@ -728,7 +744,6 @@ export default function ConnectionFlow(props: Props) {
                                 label: n.status,
                               },
                             ])
-                            setSelected(undefined)
                           } else
                             setToolScopes([
                               ...toolScopes,

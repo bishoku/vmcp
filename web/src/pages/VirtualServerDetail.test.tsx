@@ -96,7 +96,7 @@ test('overview presents composition and protection with capability navigation, w
     within(overview)
       .getByRole('link', { name: /Selected tools/ })
       .getAttribute('href'),
-  ).toBe('/virtual-servers/demo/capabilities')
+  ).toBe('/virtual-servers/demo/capabilities?kind=tool')
   expect(
     within(overview).getByRole('region', { name: 'Upstream composition' }).textContent,
   ).toContain('Alpha')

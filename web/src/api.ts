@@ -1409,6 +1409,21 @@ export const api = {
     ),
   patchVirtualServer: (slug: string, v: Record<string, unknown>, version?: number) =>
     request<VirtualServer>('PATCH', `/virtual-servers/${encodeURIComponent(slug)}`, v, version),
+  selectedTool: (slug: string, exposed: string, signal: AbortSignal) =>
+    request<{
+      upstream: string
+      original: string
+      version: number
+      missing: boolean
+      inputSchema?: unknown
+      outputSchema?: unknown
+    }>(
+      'GET',
+      `/virtual-servers/${encodeURIComponent(slug)}/tools/${encodeURIComponent(exposed)}`,
+      undefined,
+      undefined,
+      signal,
+    ),
   getVirtualServer: (slug: string, signal?: AbortSignal) =>
     request<VirtualServer>(
       'GET',

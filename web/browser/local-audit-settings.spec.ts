@@ -92,7 +92,13 @@ for (const family of ['upstreams', 'virtual-servers'])
           true,
         )
         if (writable) {
-          await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+          {
+            await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+            await page
+              .locator('summary')
+              .filter({ hasText: 'Audit payload capture and masking' })
+              .click()
+          }
           await expect(page.getByLabel('URL', { exact: true })).toBeDisabled()
           await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()
         }
@@ -147,8 +153,13 @@ for (const family of ['upstreams', 'virtual-servers'])
             : { server: { ...off, request: true } },
         rules: [{ name: 'local', pattern: 'LOCAL-[A-Z]+' }],
       })
-      if (family === 'upstreams')
+      if (family === 'upstreams') {
         await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+        await page
+          .locator('summary')
+          .filter({ hasText: 'Audit payload capture and masking' })
+          .click()
+      }
       await page.getByText('Test request / response audit payload', { exact: true }).click()
       await page.getByRole('button', { name: 'Preview audit payloads', exact: true }).click()
       await expect.poll(() => calls.filter((call) => call.path.endsWith('/preview')).length).toBe(2)

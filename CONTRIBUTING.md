@@ -115,3 +115,14 @@ The required **web** CI job checks the entire web tree before a build can format
 anything, then tests the formatting gates themselves. A developer can disable a
 local hook, so protected-branch CI is the enforcement boundary; do not bypass
 hooks or protected-branch requirements. Formatting does not replace lint/tests.
+
+### Web dialog layout
+
+Use the shared Modal header, canvas and footer. Keep tabs above content. Group
+related fields, descriptions and validation messages in white
+`surface-card panel-body` sections separated by `layout-stack`. Reserve `surface-inset` for
+secondary content such as code. Avoid nested cards and one card per field.
+See the certificate details in `web/src/pages/Certificates.tsx`. Simple
+confirmations and alerts can stay compact. Verify keyboard focus, return focus,
+long text and scrolling at 390 and 1440 pixels. Keep footer actions clear of
+the last field.

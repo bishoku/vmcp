@@ -12,12 +12,14 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
   const fields = selected?.length ? selected : op.responseFields
   return (
     <div className="layout-stack min-w-0 text-sm [overflow-wrap:anywhere]">
-      <p className="text-xs text-ink-muted">
-        {op.enabled ? 'Enabled' : 'Disabled'} · {op.readOnly ? 'Read-only' : 'Not marked read-only'}{' '}
-        · {formatLabel(op)}
-      </p>
-      {op.description && <p>{op.description}</p>}
-      <section className="surface-inset p-3 layout-stack">
+      <section className="surface-card panel-body">
+        <p className="text-xs text-ink-muted">
+          {op.enabled ? 'Enabled' : 'Disabled'} ·{' '}
+          {op.readOnly ? 'Read-only' : 'Not marked read-only'} · {formatLabel(op)}
+        </p>
+        {op.description && <p>{op.description}</p>}
+      </section>
+      <section className="surface-card panel-body layout-stack">
         <h3 className="font-semibold">HTTP request</h3>
         <code className="break-all">
           {op.method} {op.path}
@@ -27,7 +29,7 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
           Accept: {op.responseFormat === 'text' ? 'text/plain' : 'application/json'}
         </code>
       </section>
-      <section className="surface-inset p-3 layout-stack">
+      <section className="surface-card panel-body layout-stack">
         <h3 className="font-semibold">Agent inputs</h3>
         <p>{inputCounts(op)}</p>
         <ul className="divide-y divide-line [&>li]:py-2">
@@ -46,7 +48,7 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
             ))}
         </ul>
       </section>
-      <section className="surface-inset p-3 layout-stack">
+      <section className="surface-card panel-body layout-stack">
         <h3 className="font-semibold">Agent result</h3>
         <p>
           <code>result</code> · {formatLabel(op)} ·{' '}
@@ -54,21 +56,21 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
         </p>
         {!!fields?.length && <p>Selected fields: {fields.join(', ')}</p>}
       </section>
-      <details>
+      <details className="surface-card panel-body">
         <summary>Input schema</summary>
         <SchemaView label="Agent inputs" schema={tool.inputSchema} />
       </details>
       {op.responseSchema !== undefined && (
-        <details>
+        <details className="surface-card panel-body">
           <summary>HTTP response schema</summary>
           <SchemaView label="HTTP response" schema={op.responseSchema} />
         </details>
       )}
-      <details>
+      <details className="surface-card panel-body">
         <summary>Agent output schema</summary>
         <SchemaView label="Agent output" schema={tool.outputSchema} />
       </details>
-      <details>
+      <details className="surface-card panel-body">
         <summary className="cursor-pointer font-medium text-accent-700">
           Full MCP tool definition
         </summary>

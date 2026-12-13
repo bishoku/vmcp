@@ -2,6 +2,7 @@ import { Save } from 'lucide-react'
 import Button from '../Button'
 
 export default function EditorSaveBar({
+  dirty = false,
   status,
   detail,
   busy,
@@ -11,6 +12,7 @@ export default function EditorSaveBar({
   busyLabel = 'Saving…',
   saveLabel = 'Save',
 }: {
+  dirty?: boolean
   status: string
   detail: string
   busy: boolean
@@ -24,7 +26,7 @@ export default function EditorSaveBar({
     <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 surface-card panel-inset py-4 shadow-floating">
       <div className="min-w-0">
         <p role="status" className="text-xs font-medium">
-          {status}
+          {status} {dirty && <span className="text-amber-800"> · Unsaved changes</span>}
         </p>
         <p className="mt-1 text-xs text-ink-muted">{detail}</p>
       </div>

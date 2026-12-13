@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChevronRight, Layers3, Pencil } from 'lucide-react'
 import { TagBadge } from '../Badge'
-import { Pill } from '../ui'
+import { CopyButton, Pill } from '../ui'
 import { primary } from '../styles'
 export default function UpstreamHeader({
   slug,
@@ -36,6 +36,7 @@ export default function UpstreamHeader({
         </button>
         <ChevronRight aria-hidden="true" className="icon-inline" />
         <span className="break-all font-mono">{slug || 'new'}</span>
+        {slug && <CopyButton value={slug} label="Copy upstream slug" />}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div className="flex min-w-0 flex-[1_1_280px] items-start gap-4">

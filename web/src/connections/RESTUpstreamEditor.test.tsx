@@ -199,7 +199,8 @@ test('saved preview is explicit and execution requires confirmation', async () =
     .mockResolvedValue({ method: 'GET', url: 'https://example.com/orders', headers: {} })
   vi.spyOn(window, 'confirm').mockReturnValue(false)
   render(<Draft saved />)
-  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details lookup' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview & test' }))
   expect(request).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Preview request' }))
   await waitFor(() =>
@@ -218,7 +219,8 @@ test('saved test response generates a staged schema without the MCP envelope', a
       content: [],
     })
   render(<Draft saved />)
-  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details lookup' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview & test' }))
   fireEvent.click(screen.getByRole('button', { name: 'Preview request' }))
   await screen.findByText('Request preview')
   fireEvent.click(screen.getByRole('button', { name: 'Execute test request' }))
@@ -241,7 +243,8 @@ test('viewers cannot execute administrative REST tests', () => {
       />
     </RoleContext.Provider>,
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details lookup' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview & test' }))
   expect(screen.getByRole('button', { name: 'Execute test request' })).toHaveProperty(
     'disabled',
     true,
@@ -602,7 +605,8 @@ test('typed arguments preserve omitted values, nested arrays and local JSON, and
     .mockResolvedValue({ method: 'POST', headers: {}, url: 'https://example.com/orders' })
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   render(<RESTUpstreamEditor upstream={{ ...upstream, kind: 'rest', rest }} value={rest} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details lookup' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview & test' }))
   const panel = within(screen.getByRole('region', { name: 'Operation preview & test' }))
   const click = (name: string) => fireEvent.click(panel.getByRole('button', { name }))
   const set = (name: string, value: string) =>
@@ -659,7 +663,8 @@ test('a failed preview or invalid raw arguments never enable an old request', as
     .mockResolvedValueOnce({ method: 'GET', headers: {} })
     .mockRejectedValueOnce(Error('bad input'))
   render(<Draft saved />)
-  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details lookup' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview & test' }))
   const preview = screen.getByRole('button', { name: 'Preview request' })
   await waitFor(() => expect(preview).toHaveProperty('disabled', false))
   fireEvent.click(preview)

@@ -213,6 +213,7 @@ test('Sankey search clearing retains its drill-down independently of relationshi
   await expect(flow.getByRole('combobox', { name: 'Explore server', exact: true })).toHaveValue(
     '["upstream","alpha"]',
   )
+  await page.getByRole('button', { name: 'Relationship index', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Filter relationships', exact: true }).fill('workspace')
   await page.getByRole('button', { name: 'Clear relationship filters', exact: true }).click()
   await expect(flow.getByRole('combobox', { name: 'Explore server', exact: true })).toHaveValue(

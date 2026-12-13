@@ -266,3 +266,32 @@ func TestConfigurationBindingReplacementCannotCreateAnOrphan(t *testing.T) {
 		t.Fatal("omitted targets cleared without tenant permission", code, out)
 	}
 }
+
+func TestSelectedToolReadScope(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	a.expect(200, "POST", "/api/v1/upstreams/crm/refresh-tools", nil)
+	tools := []map[string]string{{"upstream": "crm", "tool": "echo", "alias": "say"}}
+	a.expect(200, "PATCH", "/api/v1/virtual-servers/chat", map[string]any{"tools": tools})
+	token, id := payloadReader(t, a)
+	configurationGrant(t, a, id, []string{"virtual_servers.read"}, "team", team, nil)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	path := "/api/v1/virtual-servers/chat/tools/"
+	code, _, out := a.do("GET", path+"say", nil, headers)
+	if code != 200 || out["upstream"] != "crm" || out["original"] != "echo" || out["inputSchema"] == nil || out["missing"] != false || out["headers"] != nil {
+		t.Fatal(code, out)
+	}
+	for _, url := range []string{path + "echo", path + "crm__echo", "/api/v1/upstreams/crm/tools"} {
+		code, _, out = a.do("GET", url, nil, headers)
+		if code != 403 && code != 404 {
+			t.Fatal(url, code, out)
+		}
+	}
+	a.expect(200, "POST", "/api/v1/projects", map[string]any{"slug": "other", "name": "Other", "ownerTeam": "after"})
+	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "outside", "name": "Outside", "project": "other", "tools": tools})
+	code, _, out = a.do("GET", "/api/v1/virtual-servers/outside/tools/say", nil, headers)
+	if code != 403 && code != 404 {
+		t.Fatal(code, out)
+	}
+	a.expect(200, "PATCH", "/api/v1/virtual-servers/chat", map[string]any{"tools": []any{}})
+	a.expect(404, "GET", path+"say", nil)
+}

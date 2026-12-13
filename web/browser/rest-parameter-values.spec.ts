@@ -63,6 +63,7 @@ for (const width of [390, 1440])
     })
     const open = async () => {
       await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+      await page.locator('summary').filter({ hasText: 'REST operations' }).click()
       await page.getByRole('button', { name: 'Edit operation sample', exact: true }).click()
       const operation = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
       await operation.getByRole('tab', { name: 'Parameters (2)', exact: true }).click()

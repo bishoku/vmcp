@@ -74,6 +74,10 @@ test('saved views deep-link without losing draft protection and activity filters
     'page',
   )
   await page.getByRole('link', { name: 'Edit configuration', exact: true }).click()
+  await expect(
+    page.locator('details[open] > summary').filter({ hasText: 'Capability composition' }),
+  ).toHaveCount(1)
+  await page.locator('summary').filter({ hasText: 'Server identity' }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Demo')
   await page.getByLabel('Name', { exact: true }).fill('Draft name')
   await expect(page.getByText(/Unsaved changes/)).toBeVisible()
@@ -84,6 +88,7 @@ test('saved views deep-link without losing draft protection and activity filters
   const accepted = answerConfirmation(page, true)
   await page.getByRole('link', { name: 'View saved configuration', exact: true }).click()
   await accepted
+  await expect(page).toHaveURL(/demo\/capabilities/)
   await page.getByRole('link', { name: 'Activity', exact: true }).click()
   await expect(page.getByText(/No stored events in this window/)).toBeVisible()
   await page.getByRole('link', { name: 'Open audit log', exact: true }).click()
@@ -404,4 +409,34 @@ test('capabilities access and connect share responsive detail-page panels', asyn
       animations: 'disabled',
     })
   }
+})
+
+test('selecting an original tool scopes the diagram, counts and direct paths without catalog reads', async ({
+  page,
+}) => {
+  const requests: string[] = []
+  page.on('request', (r) => {
+    if (/\/(tools|audit-events)(?:\?|$)/.test(r.url())) requests.push(r.url())
+  })
+  await login(page, 'viewer')
+  await expect(page.getByText('Configured relationships (3)')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Find a connection' }).fill('lookup')
+  await page.getByRole('button', { name: 'alpha / lookup', exact: true }).click()
+  await expect(page).toHaveURL(/upstream=alpha&tool=lookup/)
+  const table = page.getByRole('table', { name: 'Direct tool paths' })
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await expect(table).toContainText('deny')
+  await page
+    .getByRole('region', { name: 'Connection flow' })
+    .getByRole('button', { name: 'team-key', exact: true })
+    .click()
+  await expect(table.getByRole('row')).toHaveCount(2)
+  await expect(table).not.toContainText('team-jwt')
+  await page.goBack()
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: 'Clear selection' }).click()
+  await expect(page.getByText('Configured relationships (3)')).toBeVisible()
+  expect(requests).toEqual([])
 })

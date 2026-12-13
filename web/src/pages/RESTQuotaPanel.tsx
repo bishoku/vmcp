@@ -1,3 +1,4 @@
+import ConfigurationGroup from '../connections/ConfigurationGroup'
 import { useUpstreamView } from './upstream-view'
 import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
@@ -54,9 +55,8 @@ export default function RESTQuotaPanel({ slug }: { slug: string }) {
     },
   })
   if (!session?.editing && active !== 'configuration') return null
-  return (
-    <section className="surface-card space-y-3 p-5">
-      <h2 className="font-semibold">REST target quota</h2>
+  const body = (
+    <>
       <p className="text-sm text-ink-muted">
         Direct REST calls and composite steps share these limits across all operations and virtual
         servers using this upstream. Each step counts once. Set either limit to 0 to disable it.
@@ -129,6 +129,30 @@ export default function RESTQuotaPanel({ slug }: { slug: string }) {
           )}
         </>
       )}
-    </section>
+    </>
+  )
+  if (!session?.editing)
+    return (
+      <section className="surface-card space-y-3 p-5">
+        <h2 className="font-semibold">REST target quota</h2>
+        {body}
+      </section>
+    )
+  return (
+    <ConfigurationGroup
+      title="REST target quota"
+      modified={dirty}
+      description={
+        readError
+          ? 'Quota unavailable'
+          : !saved
+            ? 'Loading quota…'
+            : !valid
+              ? 'Check quota limits'
+              : `${perMinute ? perMinute + ' calls/min' : 'No minute limit'} · ${concurrent ? concurrent + ' concurrent per pod' : 'No concurrency limit'}`
+      }
+    >
+      {body}
+    </ConfigurationGroup>
   )
 }
