@@ -3,6 +3,7 @@ package restapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -313,5 +314,203 @@ components:
 	rejected, err := Import(strings.Replace(document, "a: Alpha", "a: 'https://example.org/external'", 1))
 	if err != nil || rejected.Operations[0].Operation != nil {
 		t.Fatal("external discriminator mapping accepted", err)
+	}
+}
+
+const annotationFixture = `openapi: 3.1.0
+components:
+  schemas:
+    State: {type: string, enum: [OPEN, CLOSED], description: Base, title: Base, example: SECRET}
+    Alias: {$ref: '#/components/schemas/State', default: SECRET, title: Alias}
+    ID: {type: integer, readOnly: true}
+    Request:
+      type: object
+      required: [id, count]
+      properties:
+        id: {$ref: '#/components/schemas/ID', example: SECRET}
+        count: {type: integer, minimum: 1}
+        state: {$ref: '#/components/schemas/Alias', description: Filter, summary: State, deprecated: true, default: OPEN}
+paths:
+  /a:
+    post:
+      parameters:
+        - {in: query, name: q, schema: {$ref: '#/components/schemas/State', examples: [SECRET]}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Request', xml: {name: SECRET}}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/State', description: Result, externalDocs: {url: SECRET}}}
+  /b:
+    get:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/State', title: Other, description: Payment}
+`
+
+func TestImportSchemaAnnotations(t *testing.T) {
+	r, err := Import(annotationFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []Operation
+	for _, o := range r.Operations {
+		if o.Operation == nil {
+			t.Fatal(o.Errors)
+		}
+		ops = append(ops, *o.Operation)
+	}
+	c, err := Compile("https://example.com", Config{Auth: Auth{Type: "none"}, TimeoutSeconds: 30, Operations: ops}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, encoded := range []string{string(raw(r)), string(raw(c.Tools))} {
+		if strings.Contains(encoded, "SECRET") || strings.Contains(encoded, `"default":`) {
+			t.Fatal(encoded)
+		}
+	}
+	var body map[string]any
+	if err := json.Unmarshal(ops[0].BodySchema, &body); err != nil {
+		t.Fatal(err)
+	}
+	p := obj(body["properties"])
+	if p["id"] != nil || string(raw(body["required"])) != `["count"]` {
+		t.Fatal(body)
+	}
+	if string(raw(p["state"])) != `{"deprecated":true,"description":"Filter","enum":["OPEN","CLOSED"],"summary":"State","title":"Alias","type":"string"}` {
+		t.Fatal(body)
+	}
+	if !strings.Contains(string(ops[0].Parameters[0].Schema), `"description":"Base"`) ||
+		!strings.Contains(string(ops[0].ResponseSchema), `"description":"Result"`) ||
+		!strings.Contains(string(ops[1].ResponseSchema), `"description":"Payment"`) {
+		t.Fatal(string(raw(ops)))
+	}
+	for _, tc := range []struct {
+		input string
+		valid bool
+	}{{`{"count":1}`, true}, {`{"count":0}`, false}, {`{"count":1,"state":"unknown"}`, false}} {
+		req, err := c.Build("https://example.com", ops[0].Name, json.RawMessage(tc.input), nil, Identity{})
+		if (err == nil) != tc.valid {
+			t.Fatalf("%s: %v", tc.input, err)
+		}
+		if tc.valid {
+			data, err := io.ReadAll(req.Body)
+			req.Body.Close()
+			if err != nil || strings.Contains(string(data), `"state"`) {
+				t.Fatalf("unexpected request body %s: %v", data, err)
+			}
+		}
+	}
+}
+
+func TestImportSchemaSiblingDiagnostic(t *testing.T) {
+	doc := strings.Replace(annotationFixture, "default: OPEN", "default: SECRET, pattern: SECRET, minLength: 2", 1)
+	for range 10 {
+		r, err := Import(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := r.Operations[0]
+		if first.Operation != nil || first.RepairDraft == nil || r.Operations[1].Operation == nil {
+			t.Fatal("expected one disabled repair draft and one selectable operation")
+		}
+		const want = `request body: properties.state: unsupported reference sibling "minLength" for #/components/schemas/Alias`
+		if strings.Contains(string(raw(r)), "SECRET") || !strings.Contains(strings.Join(first.Errors, " "), want) {
+			t.Fatal(first.Errors)
+		}
+	}
+}
+
+func TestReferenceAnnotationIsolationAndComposition(t *testing.T) {
+	var target map[string]any
+	if err := json.Unmarshal([]byte(`{
+  "type":"object","properties":{
+    "name":{"type":"string","minLength":2,"maxLength":10,"pattern":"a","format":"email"},
+    "scores":{"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,
+      "items":{"type":"number","minimum":1,"exclusiveMinimum":2,"maximum":9,"exclusiveMaximum":8}}},
+  "required":["name"],"additionalProperties":false,
+  "allOf":[{"not":{"const":null}}],"if":{"required":["scores"]},"then":{"required":["name"]},"else":true}`), &target); err != nil {
+		t.Fatal(err)
+	}
+	original := string(raw(target))
+	imp := importer{root: map[string]any{"Target": target}}
+	for _, key := range []string{"allOf", "anyOf", "oneOf"} {
+		for _, desc := range []string{"A", "B", "A"} {
+			ref := map[string]any{"$ref": "#/Target", "description": desc, "examples": []any{"SECRET"}}
+			v, err := imp.schema(map[string]any{key: []any{ref}}, "input", map[string]bool{}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := obj(array(obj(v)[key])[0])
+			if got["description"] != desc || string(raw(target)) != original {
+				t.Fatal(got, target)
+			}
+			delete(got, "description")
+			if string(raw(got)) != original {
+				t.Fatal(got)
+			}
+		}
+	}
+}
+
+func TestReferenceBoundaries(t *testing.T) {
+	root := map[string]any{
+		"State":   map[string]any{"type": "string"},
+		"Loop":    map[string]any{"$ref": "#/Loop", "default": "SECRET"},
+		"Private": map[string]any{"writeOnly": true},
+		"Bad":     map[string]any{"$schema": "unknown"},
+		"Dynamic": map[string]any{"$dynamicRef": "#x"},
+		"~2":      map[string]any{},
+		"array":   []any{map[string]any{}},
+	}
+	for n := range 34 {
+		root[fmt.Sprint(n)] = map[string]any{"$ref": fmt.Sprintf("#/%d", n+1), "default": "SECRET"}
+	}
+	imp := importer{root: root}
+	for _, ref := range []string{"http://user:SECRET@example.com", "https://example.com?key=SECRET", "file:///SECRET", "#/Loop", "#/missing", "#/Bad", "#/Dynamic", "#/Private", "#/~2", "#/array/00", "#/0"} {
+		_, err := imp.schema(map[string]any{"$ref": ref, "default": "SECRET"}, "output", map[string]bool{}, 0)
+		if err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	for _, key := range []string{"readOnly", "writeOnly", "pattern", "title", "deprecated", "description", "summary"} {
+		_, err := imp.schema(map[string]any{"$ref": "#/State", key: 42}, "input", map[string]bool{}, 0)
+		if err == nil {
+			t.Error(key)
+		}
+	}
+	ref := map[string]any{"$ref": "#/State", "default": "SECRET"}
+	for _, kind := range []referenceKind{objectReference, pathReference} {
+		if _, err := imp.reference(kind, ref, map[string]bool{}, 0); err == nil {
+			t.Error(kind)
+		}
+	}
+	for _, imp := range []importer{{root: root, nodes: 99999}, {root: root, bytes: 16 << 20}} {
+		if _, err := imp.schema(ref, "input", map[string]bool{}, 0); err == nil || !strings.Contains(err.Error(), "limit exceeded") {
+			t.Fatal(err)
+		}
+	}
+	for _, version := range []string{"swagger: '2.0'", "openapi: 3.0.3"} {
+		doc := version + `
+produces: [application/json]
+paths:
+  /state:
+    get:
+      responses:
+        '200':
+          schema: {$ref: '#/State', default: SECRET}
+          content:
+            application/json:
+              schema: {$ref: '#/State', default: SECRET}
+State: {type: string}`
+		r, err := Import(doc)
+		if err != nil || !strings.Contains(strings.Join(r.Operations[0].Errors, " "), "reference siblings") {
+			t.Fatal(version, err, r)
+		}
 	}
 }

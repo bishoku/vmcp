@@ -70,7 +70,7 @@ func (i *importer) operation(path, method string, pathItem, source map[string]an
 			if p == nil {
 				return out, errors.New("parameter must be an object")
 			}
-			p, err := i.reference(p, map[string]bool{}, 0)
+			p, err := i.reference(objectReference, p, map[string]bool{}, 0)
 			if err != nil {
 				return out, err
 			}
@@ -103,7 +103,7 @@ func (i *importer) operation(path, method string, pathItem, source map[string]an
 			}
 			schema, err := i.schema(p["schema"], "input", map[string]bool{}, 0)
 			if err != nil {
-				return out, err
+				return out, fmt.Errorf("request body: %w", err)
 			}
 			out.BodySchema = raw(schema)
 			if !flag(p["required"]) {
@@ -128,7 +128,7 @@ func (i *importer) operation(path, method string, pathItem, source map[string]an
 		}
 		schema, err := i.schema(sourceSchema, "input", map[string]bool{}, 0)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("%s parameter %q: %w", location, text(p["name"]), err)
 		}
 		if m := obj(schema); m != nil && m["description"] == nil && text(p["description"]) != "" {
 			m["description"] = text(p["description"])
@@ -136,7 +136,7 @@ func (i *importer) operation(path, method string, pathItem, source map[string]an
 		out.Parameters = append(out.Parameters, Parameter{Name: text(p["name"]), In: location, Required: location == "path" || flag(p["required"]), Schema: raw(schema)})
 	}
 	if !swagger && source["requestBody"] != nil {
-		body, err := i.reference(obj(source["requestBody"]), map[string]bool{}, 0)
+		body, err := i.reference(objectReference, obj(source["requestBody"]), map[string]bool{}, 0)
 		if err != nil {
 			return out, err
 		}
@@ -170,7 +170,7 @@ func (i *importer) operation(path, method string, pathItem, source map[string]an
 		if err != nil || code < 200 || code > 299 {
 			continue
 		}
-		response, err := i.reference(obj(responses[status]), map[string]bool{}, 0)
+		response, err := i.reference(objectReference, obj(responses[status]), map[string]bool{}, 0)
 		if err != nil {
 			return out, err
 		}

@@ -3,6 +3,7 @@ package restapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/url"
@@ -127,7 +128,7 @@ func Import(document string) (*ImportResult, error) {
 		if pathItem == nil {
 			return nil, errors.New("path items must be objects")
 		}
-		resolved, resolveErr := imp.reference(pathItem, map[string]bool{}, 0)
+		resolved, resolveErr := imp.reference(pathReference, pathItem, map[string]bool{}, 0)
 		if resolveErr == nil {
 			pathItem = resolved
 		}
@@ -258,9 +259,17 @@ func yamlValue(n *yaml.Node, depth int, count *int) (any, error) {
 	return nil, errors.New("unsupported YAML tag or value")
 }
 
-// reference resolves only document-local JSON Pointers. Siblings are conservatively
-// rejected rather than accidentally weakening a schema or merging conflicting Path Items.
-func (i *importer) reference(source map[string]any, seen map[string]bool, depth int) (map[string]any, error) {
+type referenceKind int
+
+const (
+	objectReference referenceKind = iota
+	pathReference
+	schemaReference
+)
+
+// Only 3.1 schemas use JSON Schema siblings. Path Items and Reference
+// Objects retain the existing conservative policy throughout a chain.
+func (i *importer) reference(kind referenceKind, source map[string]any, seen map[string]bool, depth int) (map[string]any, error) {
 	if depth > 32 {
 		return nil, errors.New("reference depth limit exceeded")
 	}
@@ -275,9 +284,12 @@ func (i *importer) reference(source map[string]any, seen map[string]bool, depth 
 	if seen[ref] {
 		return nil, errors.New("recursive references cannot be converted to inline REST schemas")
 	}
-	for k := range source {
-		if k != "$ref" && k != "description" && k != "summary" {
-			return nil, errors.New("reference siblings require manual schema review")
+	var annotations []string
+	if len(source) > 1 {
+		var err error
+		annotations, err = referenceAnnotations(source, ref, kind == schemaReference && !i.legacy)
+		if err != nil {
+			return nil, err
 		}
 	}
 	decoded, err := url.PathUnescape(ref[2:])
@@ -286,13 +298,18 @@ func (i *importer) reference(source map[string]any, seen map[string]bool, depth 
 	}
 	var current any = i.root
 	for _, part := range strings.Split(decoded, "/") {
+		for pos, c := range part {
+			if c == '~' && (pos+1 == len(part) || (part[pos+1] != '0' && part[pos+1] != '1')) {
+				return nil, errors.New("invalid local reference escape")
+			}
+		}
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		switch v := current.(type) {
 		case map[string]any:
 			current = v[part]
 		case []any:
 			n, err := strconv.Atoi(part)
-			if err != nil || n < 0 || n >= len(v) {
+			if err != nil || n < 0 || n >= len(v) || strconv.Itoa(n) != part {
 				return nil, errors.New("local reference not found")
 			}
 			current = v[n]
@@ -306,15 +323,48 @@ func (i *importer) reference(source map[string]any, seen map[string]bool, depth 
 	}
 	next := maps.Clone(seen)
 	next[ref] = true
-	resolved, err := i.reference(target, next, depth+1)
+	resolved, err := i.reference(kind, target, next, depth+1)
 	if err != nil {
 		return nil, err
 	}
-	resolved = maps.Clone(resolved)
-	for _, key := range []string{"description", "summary"} {
-		if v, ok := source[key]; ok {
-			resolved[key] = v
+	if len(annotations) > 0 {
+		resolved = maps.Clone(resolved)
+		for _, k := range annotations {
+			resolved[k] = source[k]
 		}
 	}
 	return resolved, nil
+}
+
+// Return only keys that can override display metadata on a private copy.
+// Values of discarded annotations never enter the resolved schema.
+func referenceAnnotations(source map[string]any, ref string, schema31 bool) ([]string, error) {
+	var keep []string
+	for _, k := range slices.Sorted(maps.Keys(source)) {
+		if k == "$ref" {
+			continue
+		}
+		if !schema31 {
+			if k != "description" && k != "summary" {
+				return nil, errors.New("reference siblings require manual schema review")
+			}
+		} else {
+			switch k {
+			case "example", "examples", "default", "xml", "externalDocs":
+				continue
+			case "description", "summary", "title":
+				if _, ok := source[k].(string); !ok {
+					return nil, fmt.Errorf("reference annotation %q must be a string", k)
+				}
+			case "deprecated":
+				if _, ok := source[k].(bool); !ok {
+					return nil, errors.New("reference annotation deprecated must be a boolean")
+				}
+			default:
+				return nil, fmt.Errorf("unsupported reference sibling %q for %s; manual schema review required", k, ref)
+			}
+		}
+		keep = append(keep, k)
+	}
+	return keep, nil
 }

@@ -265,8 +265,23 @@ and success responses without JSON content (except 204). JSON bodies use
 responses alone require manual configuration. Multiple success schemas become an
 `anyOf`. Optional request bodies receive an explicit warning because this REST
 adapter sends a JSON body on every call. OpenAPI 3.0 nullable types and boolean
-exclusive bounds are converted to inline JSON Schema; advanced reference siblings,
-schema identifiers and implicit discriminator subtypes require manual review.
+exclusive bounds are converted to inline JSON Schema. Schema identifiers and
+implicit discriminator subtypes require manual review.
+
+In OpenAPI 3.1 parameter, request and response **schemas**, a local `$ref`
+can appear alongside the following fields, including in nested schemas.
+
+| Fields beside `$ref` | Import behavior |
+| --- | --- |
+| `description`, `title`, `summary` (strings), `deprecated` (boolean) | The value nearest the use site wins for each field. The shared component stays unchanged. |
+| `default`, `example`, `examples`, `xml`, `externalDocs` | Removed as for inline schemas. vMCP leaves defaults to the upstream. |
+| Validation rules such as `minLength`, `pattern` or `required`, plus `readOnly`, `writeOnly` and other siblings | Review manually. These combinations can be valid OpenAPI 3.1 but the importer does not combine their rules. |
+
+For example, a property with `{"$ref":"#/components/schemas/State","default":"OPEN"}`
+keeps the referenced enum. If the property is optional and omitted, vMCP sends
+no value for it. For Swagger 2.0, OpenAPI 3.0 and references outside schemas
+(including Path Items), only `description` and `summary` are accepted beside
+`$ref`. All references must resolve to objects within the same document.
 
 For response `oneOf` and `anyOf`, OpenAPI `discriminator.propertyName` is
 displayed as a hint. Mappings must target explicitly listed local alternatives.
