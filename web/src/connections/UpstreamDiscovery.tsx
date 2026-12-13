@@ -11,7 +11,8 @@ import { useState } from 'react'
 import { Boxes, RefreshCw } from 'lucide-react'
 import type { Catalog, Tool } from '../api'
 import { btn } from '../styles'
-import { ErrorBox } from '../ui'
+import { ToolTabs, BrowseTools, SchemaView } from './ToolViews'
+import { ErrorBox, Modal } from '../ui'
 import { ServerPanel } from './ServerPanels'
 
 interface Props {
@@ -32,11 +33,18 @@ export default function UpstreamDiscovery({
   discover,
   busy,
 }: Props) {
+  const [current, setCurrent] = useState<Tool>()
+  const [tab, setTab] = useState('overview')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [limit, setLimit] = useState(50)
-  const rows = [
-    ...tools.map((t) => ({ kind: 'tool', name: t.name, description: t.description ?? '' })),
+  const rows: { kind: string; name: string; description: string; tool?: Tool }[] = [
+    ...tools.map((t) => ({
+      tool: t,
+      kind: 'tool',
+      name: t.name,
+      description: t.description ?? '',
+    })),
     ...(catalog?.resources ?? []).map((o) => ({
       kind: 'resource',
       name: String(o.uri ?? o.name ?? ''),
@@ -69,6 +77,8 @@ export default function UpstreamDiscovery({
     'Name / URI': (r) => r.name,
     Description: (r) => r.description,
   })
+  const ordered = sorting.rows.flatMap((row) => (row.tool ? [row.tool] : []))
+  const position = current ? ordered.indexOf(current) : -1
   return (
     <section aria-label="Upstream discovery" className="layout-stack">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -171,9 +181,26 @@ export default function UpstreamDiscovery({
                 <td className="panel-inset py-3">
                   <TagBadge label={r.kind} />
                 </td>
-                <td className="max-w-80 break-all panel-inset py-3 font-mono text-xs">{r.name}</td>
+                <td className="max-w-80 break-all panel-inset py-3 font-mono text-xs">
+                  {r.tool ? (
+                    <button
+                      type="button"
+                      className="text-left font-medium text-accent-700 hover:underline"
+                      onClick={() => {
+                        setCurrent(r.tool)
+                        setTab('overview')
+                      }}
+                    >
+                      {r.name}
+                    </button>
+                  ) : (
+                    r.name
+                  )}
+                </td>
                 <td className="max-w-md break-words panel-inset py-3 text-xs leading-relaxed text-ink-muted">
-                  {r.description || 'No description provided.'}
+                  <p className={r.kind === 'tool' ? 'line-clamp-2' : ''}>
+                    {r.description || 'No description provided.'}
+                  </p>
                   {r.kind === 'tool' && (
                     <div className="mt-2">
                       <ToolInvocationPolicy name={r.name} />
@@ -212,6 +239,64 @@ export default function UpstreamDiscovery({
           onLoad={() => setLimit((n) => n + 50)}
         />
       </ServerPanel>
+      {current && position >= 0 && (
+        <Modal
+          size="wide"
+          title={current.name}
+          onClose={() => setCurrent(undefined)}
+          footer={
+            <BrowseTools
+              position={position}
+              total={ordered.length}
+              move={(i) => setCurrent(ordered[i])}
+            />
+          }
+        >
+          <ToolTabs
+            active={tab}
+            select={setTab}
+            label="Tool details"
+            tabs={[
+              { id: 'overview', label: 'Overview' },
+              { id: 'input', label: 'Input schema' },
+              { id: 'output', label: 'Output schema' },
+            ]}
+          >
+            <div
+              key={JSON.stringify([current.name, tab])}
+              className="layout-stack pt-4 text-sm [overflow-wrap:anywhere]"
+            >
+              {tab === 'overview' ? (
+                <>
+                  <p className="text-xs text-ink-muted">
+                    Stored discovery{' '}
+                    {current.fetchedAt && ' · ' + new Date(current.fetchedAt).toLocaleString()}
+                    {error && ' · May be outdated'}
+                  </p>
+                  {current.title && <h3 className="font-semibold">{current.title}</h3>}
+                  <p className="whitespace-pre-wrap">
+                    {current.description || 'No description provided.'}
+                  </p>
+                  {current.annotations && (
+                    <div>
+                      <h3 className="font-semibold">Upstream hints</h3>
+                      <pre className="surface-inset whitespace-pre-wrap p-3 text-xs">
+                        {JSON.stringify(current.annotations, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                  <ToolInvocationPolicy name={current.name} />
+                </>
+              ) : (
+                <SchemaView
+                  label={tab === 'input' ? 'Input schema' : 'Output schema'}
+                  schema={tab === 'input' ? current.inputSchema : current.outputSchema}
+                />
+              )}
+            </div>
+          </ToolTabs>
+        </Modal>
+      )}
     </section>
   )
 }

@@ -3,6 +3,7 @@ import { parameterBehavior } from './rest-parameters'
 import RESTToolPreview from './RESTToolPreview'
 import { restToolPreview, schemaObject } from './rest-tool-preview'
 
+import { SchemaView } from './ToolViews'
 import { formatLabel, inputCounts } from './rest-operation-summary'
 export default function RESTOperationDetails({ operation: op }: { operation: RESTOperation }) {
   const tool = restToolPreview(op)
@@ -21,6 +22,7 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
         <code className="break-all">
           {op.method} {op.path}
         </code>
+        <p>Success · {op.successStatuses?.join(', ') || 'All 2xx'}</p>
         <code className="block">
           Accept: {op.responseFormat === 'text' ? 'text/plain' : 'application/json'}
         </code>
@@ -52,6 +54,20 @@ export default function RESTOperationDetails({ operation: op }: { operation: RES
         </p>
         {!!fields?.length && <p>Selected fields: {fields.join(', ')}</p>}
       </section>
+      <details>
+        <summary>Input schema</summary>
+        <SchemaView label="Agent inputs" schema={tool.inputSchema} />
+      </details>
+      {op.responseSchema !== undefined && (
+        <details>
+          <summary>HTTP response schema</summary>
+          <SchemaView label="HTTP response" schema={op.responseSchema} />
+        </details>
+      )}
+      <details>
+        <summary>Agent output schema</summary>
+        <SchemaView label="Agent output" schema={tool.outputSchema} />
+      </details>
       <details>
         <summary className="cursor-pointer font-medium text-accent-700">
           Full MCP tool definition

@@ -49,6 +49,10 @@ test('real upstream catalog policy survives save and supports tool-only removal'
     await expect(page.getByRole('button', { name: 'Edit upstream', exact: true })).toBeVisible()
 
     await page
+      .getByRole('navigation', { name: 'Upstream views' })
+      .getByRole('link', { name: 'Tools', exact: true })
+      .click()
+    await page
       .getByRole('region', { name: 'Upstream discovery' })
       .getByRole('button', { name: `View invocation policy for ${tool}` })
       .click()

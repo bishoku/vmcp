@@ -1,4 +1,4 @@
-import { returnedSummary } from './rest-operation-summary'
+import { inputCounts, returnedSummary } from './rest-operation-summary'
 import { restToolPreview } from './rest-tool-preview'
 import { importResolution } from './import-diagnostics'
 import Select from '../Select'
@@ -30,6 +30,7 @@ export default function RESTImportDialog({
   inline?: boolean
   onPreview?: (operation: RESTOperation | undefined) => void
 }) {
+  const [filename, setFilename] = useState('')
   const [document, setDocument] = useState(''),
     [result, setResult] = useState<RESTImportResult | null>(null)
   const [repair, setRepair] = useState<{ id: string; op: RESTOperation } | null>(null)
@@ -45,7 +46,11 @@ export default function RESTImportDialog({
   const close = async () => {
     if (!busy && (!document || (await confirm(discardConfirmation)))) onClose()
   }
-  const editDocument = (value: string) => {
+  const canReplace = () => !(selected.length || repair) || confirm(discardConfirmation)
+  const editDocument = (value: string, name = '') => {
+    setFilename(name)
+    setQuery('')
+    setFilter('all')
     setRepair(null)
     setDocument(value)
     setResult(null)
@@ -56,12 +61,24 @@ export default function RESTImportDialog({
   }
   const analyze = () =>
     run(async () => {
+      if ((selected.length || repair) && !(await canReplace())) return
+      setRepair(null)
       setError('')
       setResult(null)
       setSelected([])
       onPreview?.(undefined)
       try {
         if (size(document) > maxBytes) throw Error('Use a document of 5 MiB or less.')
+        if (/"format"\s*:\s*"vmcp\.rest-operations\.v1"/.test(document)) {
+          try {
+            if (JSON.parse(document)?.format === 'vmcp.rest-operations.v1') {
+              setError('Choose Import operations file for a vMCP operations file.')
+              return
+            }
+          } catch {
+            /* Leave document diagnostics to the importer. */
+          }
+        }
         setResult(await api.importREST(document))
       } catch (e) {
         setError(
@@ -89,7 +106,7 @@ export default function RESTImportDialog({
         }
         names.add(operation.name)
       }
-      return { ...candidate, operation, already, renamed }
+      return { ...candidate, operation, already, renamed, originalName: candidate.operation?.name }
     })
   }, [existing, result])
   const shown = candidates
@@ -127,6 +144,11 @@ export default function RESTImportDialog({
       onClose={() => void close()}
       footer={
         <div className="flex flex-wrap justify-end gap-3">
+          {result && (
+            <span className="mr-auto self-center text-xs break-all">
+              {filename || 'Pasted definition'} · {existing.length + selected.length}/200
+            </span>
+          )}
           <button className={btn} disabled={busy} onClick={() => void close()}>
             Cancel import
           </button>
@@ -163,12 +185,12 @@ export default function RESTImportDialog({
                   e.target.value = ''
                   if (!file) return
                   void run(async () => {
-                    setResult(null)
-                    setSelected([])
+                    if (!(await canReplace())) return
                     try {
                       if (file.size > maxBytes) throw Error('Use a file of 5 MiB or less.')
                       editDocument(
                         new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()),
+                        file.name,
                       )
                     } catch (err) {
                       setError(err instanceof Error ? err.message : 'Unable to read this file.')
@@ -187,7 +209,14 @@ export default function RESTImportDialog({
                 className={`${input} font-mono text-xs`}
                 rows={8}
                 value={document}
-                onChange={(e) => editDocument(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value
+                  if (!selected.length && !repair) editDocument(next)
+                  else
+                    void run(async () => {
+                      if (await canReplace()) editDocument(next)
+                    })
+                }}
               />
             </FormField>
             <button
@@ -243,6 +272,7 @@ export default function RESTImportDialog({
             <label className="text-xs">
               Operation availability
               <Select
+                disabled={!!repair}
                 aria-label="Filter import availability"
                 className={`${input} mt-2`}
                 value={filter}
@@ -258,6 +288,7 @@ export default function RESTImportDialog({
               </Select>
             </label>
             <SearchField
+              disabled={!!repair}
               label="Search import operations"
               value={query}
               onChange={(value) => {
@@ -269,7 +300,9 @@ export default function RESTImportDialog({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p role="status" className="text-xs text-ink-muted">
                 {shown.length} of {candidates.length} operations · {selected.length} selected ·{' '}
-                {Math.max(0, capacity - selected.length)} slots remaining
+                {Math.max(0, capacity - selected.length)} slots remaining ·{' '}
+                {selected.filter((id) => !shown.some((o) => o.id === id)).length} selected outside
+                filter
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -287,7 +320,7 @@ export default function RESTImportDialog({
                     setError('')
                   }}
                 >
-                  Select available results
+                  Select available results ({available.length})
                 </button>
                 <button className={btn} disabled={!selected.length} onClick={() => setSelected([])}>
                   Clear selection
@@ -340,7 +373,13 @@ export default function RESTImportDialog({
                     {candidate.operation && (
                       <p className="break-all font-mono text-xs text-ink-muted">
                         Tool: {candidate.operation.name}
-                        {candidate.renamed ? ' · renamed to preserve an existing tool' : ''}
+                        {candidate.renamed
+                          ? ' · renamed to preserve an existing tool (' +
+                            candidate.originalName +
+                            ' → ' +
+                            candidate.operation.name +
+                            ')'
+                          : ''}
                       </p>
                     )}
                     {candidate.already && (
@@ -349,7 +388,10 @@ export default function RESTImportDialog({
                       </p>
                     )}
                     {candidate.operation && (
-                      <p className="text-xs">{returnedSummary(candidate.operation)}</p>
+                      <p className="text-xs">
+                        {inputCounts(candidate.operation)} ·{' '}
+                        {returnedSummary(candidate.operation).split(' · ')[0]}
+                      </p>
                     )}
                     {(candidate.repairDraft || (candidate.operation && !candidate.errors.length)) &&
                       !candidate.already &&
@@ -518,9 +560,13 @@ function OperationPreview({ operation }: { operation: RESTOperation }) {
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer text-xs font-medium">Preview tool definition</summary>
       {open && (
-        <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-xs text-ink-muted">
-          {JSON.stringify(restToolPreview(operation), null, 2)}
-        </pre>
+        <>
+          <p className="text-sm">{operation.description}</p>
+          <p className="text-xs">{returnedSummary(operation)}</p>
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-xs text-ink-muted">
+            {JSON.stringify(restToolPreview(operation), null, 2)}
+          </pre>
+        </>
       )}
     </details>
   )

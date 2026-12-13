@@ -57,7 +57,7 @@ function Draft({ saved = false }: { saved?: boolean }) {
     </>
   )
 }
-const operation = () => screen.getByRole('dialog', { name: 'Edit REST operation' })
+const operation = () => screen.getByRole('dialog', { name: /^(Edit|Create) REST operation$/ })
 function edit() {
   fireEvent.click(screen.getByRole('button', { name: 'Edit operation lookup' }))
   return within(operation())
@@ -67,7 +67,7 @@ async function apply() {
     within(operation()).getByRole('button', { name: 'Apply operation to upstream draft' }),
   )
   await waitFor(() =>
-    expect(screen.queryByRole('dialog', { name: 'Edit REST operation' })).toBeNull(),
+    expect(screen.queryByRole('dialog', { name: /^(Edit|Create) REST operation$/ })).toBeNull(),
   )
 }
 test('operation edits are staged in modal; apply and cancel preserve credential handling', async () => {
@@ -94,7 +94,7 @@ test('nested order schema applies atomically through schema and operation drafts
   render(<Draft />)
   const editor = edit()
   fireEvent.change(editor.getByLabelText('HTTP method'), { target: { value: 'POST' } })
-  fireEvent.click(editor.getByRole('button', { name: 'Request & response schemas' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Request body' }))
   fireEvent.click(editor.getByRole('button', { name: 'Edit request body schema' }))
   const schema = within(screen.getByRole('dialog', { name: 'Request body schema' }))
   fireEvent.change(schema.getByLabelText('Request body example JSON'), {
@@ -114,7 +114,7 @@ test('parameter editing preserves constraints and updates the local MCP preview'
   render(<Draft />)
   const editor = edit()
   fireEvent.change(editor.getByLabelText('Operation path'), { target: { value: '/orders/{id}' } })
-  fireEvent.click(editor.getByRole('button', { name: 'Parameters (1)' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Parameters (1)' }))
   fireEvent.change(editor.getByLabelText('Parameter 1 type'), { target: { value: 'integer' } })
   fireEvent.click(editor.getByRole('button', { name: 'Add query parameter' }))
   fireEvent.change(editor.getByLabelText('Parameter 2 name'), { target: { value: 'expanded' } })
@@ -129,7 +129,7 @@ test('parameter editing preserves constraints and updates the local MCP preview'
 test('invalid advanced schema blocks Apply without changing the upstream draft', () => {
   render(<Draft />)
   const editor = edit()
-  fireEvent.click(editor.getByRole('button', { name: 'Advanced settings' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Advanced' }))
   fireEvent.change(editor.getByLabelText('Response schema'), { target: { value: '{' } })
   expect(editor.getByRole('button', { name: 'Apply operation to upstream draft' })).toHaveProperty(
     'disabled',
@@ -174,7 +174,7 @@ test('import opens a modal, shows blocked reasons and appends selected tools wit
 test('response schema and projection are applied together', async () => {
   render(<Draft />)
   const editor = edit()
-  fireEvent.click(editor.getByRole('button', { name: 'Request & response schemas' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Response' }))
   fireEvent.click(editor.getByRole('button', { name: 'Edit response schema' }))
   const schema = within(screen.getByRole('dialog', { name: 'Response schema' }))
   fireEvent.change(schema.getByLabelText('Response example JSON'), {
@@ -199,6 +199,7 @@ test('saved preview is explicit and execution requires confirmation', async () =
     .mockResolvedValue({ method: 'GET', url: 'https://example.com/orders', headers: {} })
   vi.spyOn(window, 'confirm').mockReturnValue(false)
   render(<Draft saved />)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
   expect(request).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Preview request' }))
   await waitFor(() =>
@@ -210,11 +211,16 @@ test('saved preview is explicit and execution requires confirmation', async () =
 })
 test('saved test response generates a staged schema without the MCP envelope', async () => {
   vi.spyOn(window, 'confirm').mockReturnValue(true)
-  vi.spyOn(api, 'restOperation').mockResolvedValue({
-    structuredContent: { result: { origin: '127.0.0.1' } },
-    content: [],
-  })
+  vi.spyOn(api, 'restOperation')
+    .mockResolvedValueOnce({ method: 'GET', headers: {} })
+    .mockResolvedValue({
+      structuredContent: { result: { origin: '127.0.0.1' } },
+      content: [],
+    })
   render(<Draft saved />)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview request' }))
+  await screen.findByText('Request preview')
   fireEvent.click(screen.getByRole('button', { name: 'Execute test request' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Use test response as schema' }))
   expect(
@@ -235,6 +241,7 @@ test('viewers cannot execute administrative REST tests', () => {
       />
     </RoleContext.Provider>,
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
   expect(screen.getByRole('button', { name: 'Execute test request' })).toHaveProperty(
     'disabled',
     true,
@@ -244,7 +251,7 @@ test('viewers cannot execute administrative REST tests', () => {
 test('combined request schema size is checked before the upstream draft is changed', async () => {
   render(<Draft />)
   const editor = edit()
-  fireEvent.click(editor.getByRole('button', { name: 'Advanced settings' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Advanced' }))
   fireEvent.change(editor.getByLabelText('Request parameters (JSON)'), {
     target: {
       value: JSON.stringify(
@@ -269,7 +276,7 @@ test('combined request schema size is checked before the upstream draft is chang
 test('fixed query parameters are omitted from MCP and optional defaults survive modal Apply', async () => {
   render(<Draft />)
   const editor = edit()
-  fireEvent.click(editor.getByRole('button', { name: 'Parameters (0)' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Parameters (0)' }))
   fireEvent.click(editor.getByRole('button', { name: 'Add query parameter' }))
   fireEvent.change(editor.getByLabelText('Parameter 1 name'), { target: { value: 'type' } })
   fireEvent.change(editor.getByLabelText('Parameter 1 type'), { target: { value: 'integer' } })
@@ -295,7 +302,7 @@ test('fixed query parameters are omitted from MCP and optional defaults survive 
 test('numeric default editing retains decimal keystrokes and rejects invalid text', async () => {
   render(<Draft />)
   const editor = edit()
-  fireEvent.click(editor.getByRole('button', { name: 'Parameters (0)' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Parameters (0)' }))
   fireEvent.click(editor.getByRole('button', { name: 'Add query parameter' }))
   fireEvent.change(editor.getByLabelText('Parameter 1 name'), { target: { value: 'amount' } })
   fireEvent.change(editor.getByLabelText('Parameter 1 type'), { target: { value: 'number' } })
@@ -342,6 +349,13 @@ test('operation files update matches, add new tools and retain local credentials
       },
     })
   upload()
+  expect(await screen.findByRole('button', { name: 'Apply to upstream draft' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Select new (1)' }))
+  expect(screen.getByLabelText('Update lookup')).toHaveProperty('checked', false)
+  fireEvent.click(screen.getByLabelText('Update lookup'))
   fireEvent.click(await screen.findByRole('button', { name: 'Apply to upstream draft' }))
   const value = JSON.parse(screen.getByTestId('rest-draft').textContent!)
   expect(value.auth).toEqual(config.auth)
@@ -409,7 +423,7 @@ test('optional repository-relative path survives applying and reopening the oper
   render(<Draft />)
   const editor = edit()
   fireEvent.change(editor.getByLabelText('Operation path'), { target: { value: '/browse/{path}' } })
-  fireEvent.click(editor.getByRole('button', { name: 'Parameters (1)' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Parameters (1)' }))
   fireEvent.change(editor.getByLabelText('Path mode for path'), { target: { value: 'relative' } })
   fireEvent.click(editor.getByLabelText('Parameter 1 required'))
   const schema = JSON.parse(editor.getByLabelText('MCP tool definition').textContent!).inputSchema
@@ -417,7 +431,7 @@ test('optional repository-relative path survives applying and reopening the oper
   expect(schema.properties.path.description).toContain('src/main')
   await apply()
   const reopened = edit()
-  fireEvent.click(reopened.getByRole('button', { name: 'Parameters (1)' }))
+  fireEvent.click(reopened.getByRole('tab', { name: 'Parameters (1)' }))
   expect(reopened.getByLabelText('Path mode for path')).toHaveProperty('value', 'relative')
   expect(reopened.getByLabelText('Parameter 1 required')).toHaveProperty('checked', false)
 })
@@ -428,7 +442,7 @@ test('plain text format survives Apply and advertises one string result', async 
   fireEvent.change(editor.getByLabelText('Response format'), { target: { value: 'text' } })
   const definition = JSON.parse(editor.getByLabelText('MCP tool definition').textContent!)
   expect(definition.outputSchema.properties.result).toEqual({ type: 'string' })
-  fireEvent.click(editor.getByRole('button', { name: 'Request & response schemas' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Response' }))
   expect(editor.queryByRole('button', { name: 'Edit response schema' })).toBeNull()
   await apply()
   expect(edit().getByLabelText('Response format')).toHaveProperty('value', 'text')
@@ -446,7 +460,7 @@ test('creates a POST with a JSON body and a text response and reopens its defini
   fireEvent.change(editor.getByLabelText('Parameter 1 description'), {
     target: { value: 'Report ID' },
   })
-  fireEvent.click(editor.getByRole('button', { name: 'Request & response schemas' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Request body' }))
   fireEvent.click(editor.getByRole('button', { name: 'Edit request body schema' }))
   const body = within(screen.getByRole('dialog', { name: 'Request body schema' }))
   fireEvent.change(body.getByLabelText('Request body example JSON'), {
@@ -472,11 +486,11 @@ test('root array argument is editable and must not shadow a path parameter', asy
   const editor = edit()
   fireEvent.change(editor.getByLabelText('HTTP method'), { target: { value: 'POST' } })
   fireEvent.change(editor.getByLabelText('Operation path'), { target: { value: '/orders/{id}' } })
-  fireEvent.click(editor.getByRole('button', { name: 'Advanced settings' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Advanced' }))
   fireEvent.change(editor.getByLabelText('Request body schema'), {
     target: { value: '{"type":"array","items":{"type":"integer"}}' },
   })
-  fireEvent.click(editor.getByRole('button', { name: 'Request & response schemas' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Request body' }))
   const field = editor.getByLabelText('Array argument name')
   fireEvent.change(field, { target: { value: 'id' } })
   fireEvent.click(editor.getByRole('button', { name: 'Apply operation to upstream draft' }))
@@ -497,7 +511,7 @@ test('parameter filters keep edits visible and adding clears filters', () => {
   render(<Draft />)
   const editor = edit()
   const add = () => fireEvent.click(editor.getByRole('button', { name: 'Add query parameter' }))
-  fireEvent.click(editor.getByRole('button', { name: 'Parameters (0)' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Parameters (0)' }))
   add()
   const filter = editor.getByLabelText('Filter parameters')
   fireEvent.change(filter, { target: { value: 'issues' } })
@@ -546,4 +560,155 @@ test('portable v1 preserves composed schemas and literal paths across export and
   expect(restored[0].responseSchema).toEqual(responseSchema)
   expect(restored[0].responseFieldPaths).toEqual([['a.b']])
   expect(encodeOperations(restored)).toBe(encoded)
+})
+
+test('typed arguments preserve omitted values, nested arrays and local JSON, and require a fresh preview per execution', async () => {
+  const op = {
+    ...config.operations[0],
+    method: 'POST' as const,
+    parameters: [
+      {
+        name: 'fixed',
+        in: 'query' as const,
+        required: false,
+        exposeToMcp: false,
+        defaultValue: 'internal',
+        schema: { type: 'string' },
+      },
+    ],
+    bodySchema: {
+      type: 'object',
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            required: ['count'],
+            properties: { count: { type: 'integer', minimum: 0 } },
+          },
+        },
+        state: { type: 'string', enum: ['OPEN', 'CLOSED'] },
+        flag: { type: 'boolean' },
+        note: { type: ['null', 'string'] },
+        custom: { anyOf: [{ type: 'number' }, { type: 'string' }] },
+      },
+    },
+  }
+  const rest = { ...config, operations: [op] }
+  const request = vi
+    .spyOn(api, 'restOperation')
+    .mockResolvedValue({ method: 'POST', headers: {}, url: 'https://example.com/orders' })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<RESTUpstreamEditor upstream={{ ...upstream, kind: 'rest', rest }} value={rest} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  const panel = within(screen.getByRole('region', { name: 'Operation preview & test' }))
+  const click = (name: string) => fireEvent.click(panel.getByRole('button', { name }))
+  const set = (name: string, value: string) =>
+    fireEvent.change(panel.getByLabelText(name), { target: { value } })
+  const execute = panel.getByRole('button', { name: 'Execute test request' })
+  const preview = panel.getByRole('button', { name: 'Preview request' })
+  expect(execute).toHaveProperty('disabled', true)
+  expect(preview).toHaveProperty('disabled', true)
+  expect(panel.queryByLabelText('fixed')).toBeNull()
+  click('Add items')
+  click('Add item')
+  set('count', '0')
+  fireEvent.click(panel.getByText(/Optional parameters/))
+  set('flag', '1')
+  set('custom', '42')
+  click('Send null')
+  await waitFor(() => expect(preview).toHaveProperty('disabled', false))
+  fireEvent.click(preview)
+  await panel.findByText('Request preview')
+  const data = { items: [{ count: 0 }], flag: false, note: null, custom: 42 }
+  expect(request).toHaveBeenLastCalledWith(
+    upstream.slug,
+    'preview',
+    'lookup',
+    data,
+    upstream.version,
+  )
+  set('state', '1')
+  expect(execute).toHaveProperty('disabled', true)
+  click('JSON')
+  expect(
+    JSON.parse((panel.getByLabelText('Tool arguments (JSON)') as HTMLTextAreaElement).value),
+  ).toEqual({ ...data, state: 'CLOSED' })
+  click('Form')
+  fireEvent.click(preview)
+  await panel.findByText('Request preview')
+  request.mockResolvedValueOnce({ structuredContent: { result: { ok: true } } })
+  fireEvent.click(execute)
+  await panel.findByText('Execution successful')
+  expect(request).toHaveBeenLastCalledWith(
+    upstream.slug,
+    'test',
+    'lookup',
+    { ...data, state: 'CLOSED' },
+    upstream.version,
+  )
+  expect(execute).toHaveProperty('disabled', true)
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
+test('a failed preview or invalid raw arguments never enable an old request', async () => {
+  const request = vi
+    .spyOn(api, 'restOperation')
+    .mockResolvedValueOnce({ method: 'GET', headers: {} })
+    .mockRejectedValueOnce(Error('bad input'))
+  render(<Draft saved />)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview or test saved lookup' }))
+  const preview = screen.getByRole('button', { name: 'Preview request' })
+  await waitFor(() => expect(preview).toHaveProperty('disabled', false))
+  fireEvent.click(preview)
+  await screen.findByText('Request preview')
+  fireEvent.click(preview)
+  await screen.findByText('bad input')
+  expect(screen.getByRole('button', { name: 'Execute test request' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'JSON' }))
+  fireEvent.change(screen.getByLabelText('Tool arguments (JSON)'), {
+    target: { value: '{"count":9007199254740993}' },
+  })
+  expect(preview).toHaveProperty('disabled', true)
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+test('operation files apply only selected changes and clear removed portable settings', async () => {
+  const old = {
+    ...config.operations[0],
+    responseSchema: { type: 'object', properties: { id: { type: 'string' } } },
+    responseFields: ['id'],
+    headers: { 'X-Key': 'retained' },
+  }
+  const untouched = { ...config.operations[0], name: 'other' }
+  const rest = { ...config, operations: [old, untouched] }
+  const change = vi.fn()
+  render(<RESTUpstreamEditor value={rest} upstream={null} onChange={change} />)
+  const incoming = [
+    { ...config.operations[0], description: 'Updated' },
+    { ...untouched, description: 'Ignore' },
+    ...['a', 'b'].map((name) => ({ ...config.operations[0], name })),
+  ]
+  fireEvent.change(screen.getByLabelText('Import operations file'), {
+    target: {
+      files: [{ size: 500, name: 'ops.json', text: async () => encodeOperations(incoming) }],
+    },
+  })
+  await screen.findByText(/Filtering removed/)
+  expect(screen.queryByText(/retained/)).toBeNull()
+  fireEvent.click(screen.getByLabelText('Update lookup'))
+  fireEvent.change(screen.getByLabelText('Search operation changes'), { target: { value: 'a' } })
+  fireEvent.click(screen.getByLabelText('Add a'))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to upstream draft' }))
+  const ops = change.mock.calls[0][0].operations
+  expect(ops.map((o: { name: string }) => o.name)).toEqual(['lookup', 'other', 'a'])
+  expect(ops[0].headers).toEqual(old.headers)
+  expect(ops[0].responseFields).toBeUndefined()
+  expect(ops[0].responseSchema).toBeUndefined()
+  expect(ops[1]).toBe(untouched)
 })

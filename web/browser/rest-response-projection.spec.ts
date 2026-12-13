@@ -70,9 +70,7 @@ for (const fixture of [
         await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
         await page.getByRole('button', { name: 'Edit operation orders', exact: true }).click()
         const operation = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
-        await operation
-          .getByRole('button', { name: 'Request & response schemas', exact: true })
-          .click()
+        await operation.getByRole('tab', { name: 'Response', exact: true }).click()
         await operation.getByRole('button', { name: 'Edit response schema', exact: true }).click()
         const schema = page.getByRole('dialog', { name: 'Response schema', exact: true })
         await schema.getByRole('button', { name: 'Returned fields', exact: true }).click()

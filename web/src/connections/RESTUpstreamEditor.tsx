@@ -3,14 +3,15 @@ import { FormContext } from '../form-validation'
 import ListPage from '../ListPage'
 import { pageSize, pageStart } from '../list-page'
 import { SearchField } from '../SearchControls'
-import { useImperativeHandle, useRef, type Ref } from 'react'
-import { ToolInvocationPolicy } from '../invocation/UpstreamSecurity'
+import RESTTest from './RESTTest'
+import { ToolTabs, BrowseTools } from './ToolViews'
 import { useConfigurationPermissions } from '../configuration-access'
+import { ToolInvocationPolicy } from '../invocation/UpstreamSecurity'
 import { useEffect, useMemo, useState } from 'react'
 import { parameterValueError, hasParameterDefault } from './rest-parameters'
 import { checkSchemas, schemaLimitError } from './schema-validation'
 import { responseSelectionError, restToolPreview, schemaObject } from './rest-tool-preview'
-import { inferSchema, mergeExample, objectSchema } from './schema-editor'
+import { inferSchema, mergeExample } from './schema-editor'
 import RESTDefinitionTransfer from './RESTDefinitionTransfer'
 import RESTImportDialog from './RESTImportDialog'
 import RESTOperationDetails from './RESTOperationDetails'
@@ -21,7 +22,7 @@ import MockUpstreamStatus from './MockUpstreamStatus'
 import { parseMockRules } from './mock-rules'
 import type { ReactNode } from 'react'
 import { Cable, KeyRound } from 'lucide-react'
-import { api, type RESTAuth, type RESTConfig, type RESTOperation, type Upstream } from '../api'
+import { type RESTAuth, type RESTConfig, type RESTOperation, type Upstream } from '../api'
 import { ServerPanel } from './ServerPanels'
 import { FormField } from '../FormField'
 import Select from '../Select'
@@ -29,7 +30,7 @@ import { Switch } from '../SelectionControls'
 import { ErrorBox, Modal } from '../ui'
 import { btn, input, primary } from '../styles'
 import { useConfirm } from '../confirmation'
-import { useOperation, useUnsaved } from '../interaction'
+import { useUnsaved } from '../interaction'
 
 const newOperation = (): RESTOperation => ({
   name: '',
@@ -40,7 +41,6 @@ const newOperation = (): RESTOperation => ({
   parameters: [],
   readOnly: false,
 })
-const json = (value: unknown) => (value === undefined ? '' : JSON.stringify(value, null, 2))
 
 export default function RESTUpstreamEditor({
   refresh,
@@ -56,6 +56,7 @@ export default function RESTUpstreamEditor({
   onInvalidChange?: (invalid: boolean) => void
 }) {
   const [quick, setQuick] = useState(false)
+  const [detached, setDetached] = useState(new Set<string>())
   const [preview, setPreview] = useState<RESTOperation | null>(null),
     [importing, setImporting] = useState(false),
     [query, setQuery] = useState(''),
@@ -63,7 +64,14 @@ export default function RESTUpstreamEditor({
     [method, setMethod] = useState(''),
     [status, setStatus] = useState(''),
     [classification, setClassification] = useState('')
-  const tester = useRef<((name: string) => void) | null>(null)
+  const [view, setView] = useState('details')
+  const [inputs, setInputs] = useState(new Map<string, unknown>())
+  const [summary, setSummary] = useState('')
+  const [returnTo, setReturnTo] = useState<RESTOperation | null>(null)
+  const inspect = (op: RESTOperation, tab = 'details') => {
+    setView(tab)
+    setPreview(op)
+  }
   const resetFilters = () => {
     setQuery('')
     setMethod('')
@@ -116,6 +124,10 @@ export default function RESTUpstreamEditor({
     )
       return
     setDraft(null)
+    if (returnTo) {
+      inspect(returnTo)
+      setReturnTo(null)
+    }
     setInvalid(false)
     setIssues([])
   }
@@ -141,7 +153,7 @@ export default function RESTUpstreamEditor({
       )
     if (draft.method === 'GET' && draft.bodySchema !== undefined)
       problems.push(
-        'GET requests cannot have a body schema. Remove it in Advanced settings or choose another method.',
+        'GET requests cannot have a body schema. Remove it in Request body or choose another method.',
       )
     const parameterNames = new Set<string>()
     for (const parameter of draft.parameters) {
@@ -211,15 +223,20 @@ export default function RESTUpstreamEditor({
         )
       if (problems.length) {
         setIssues(problems)
+        requestAnimationFrame(() => document.getElementById('operation-errors')?.focus())
         return
       }
       const operations =
         draftIndex === null
           ? [...value.operations, draft]
           : value.operations.map((o, i) => (i === draftIndex ? draft : o))
+      const prior = draftIndex === null ? undefined : value.operations[draftIndex].name
+      if (prior !== draft.name)
+        setDetached((prev) => new Set([...prev, draft.name, ...(prior ? [prior] : [])]))
       onChange({ ...value, operations })
       resetFilters()
       setPage(Math.floor((draftIndex ?? operations.length - 1) / pageSize))
+      setReturnTo(null)
       setDraft(null)
       setInvalid(false)
       setIssues([])
@@ -262,9 +279,18 @@ export default function RESTUpstreamEditor({
   const displayed = shown.filter(
     ({ i }, index) => invalidRows.has(i) || (index >= start && index < start + pageSize),
   )
-  const testable = new Set(
-    upstream?.rest?.operations.filter((op) => op.enabled).map((op) => op.name),
+  const associated = (op: RESTOperation) =>
+    op.enabled && !(onChange && changedNames.has(op.name) && detached.has(op.name))
+  const testable = new Set(upstream?.rest?.operations.filter(associated).map((op) => op.name))
+  const access = useConfigurationPermissions(
+    'upstreams',
+    upstream?.slug ?? '',
+    upstream ? ['rest.execute'] : [],
   )
+  const allowed = access.can('rest.execute')
+  const position = shown.findIndex(({ op }) => op === preview)
+  const saved = upstream?.rest?.operations.find((op) => associated(op) && op.name === preview?.name)
+  const inputKey = JSON.stringify([upstream?.slug, upstream?.version, saved?.name])
   const filtered = !!(query || method || status || classification)
   return (
     <section aria-label="REST to MCP workspace" className="layout-stack min-w-0">
@@ -273,9 +299,11 @@ export default function RESTUpstreamEditor({
         {!value.mock && (
           <RESTDefinitionTransfer
             operations={value.operations}
+            changedNames={changedNames}
             apply={
               onChange
-                ? (operations) => {
+                ? (operations, summary) => {
+                    setSummary(summary)
                     resetFilters()
                     onChange({ ...value, operations })
                   }
@@ -328,6 +356,20 @@ export default function RESTUpstreamEditor({
       </div>
       <div className="min-w-0">
         <section aria-label="REST operations" className="layout-stack min-w-0">
+          {summary && onChange && changedNames.size > 0 && (
+            <p role="status" className="text-sm">
+              {summary} · Save the upstream to publish changes.{' '}
+              <button
+                className={btn}
+                onClick={() => {
+                  resetFilters()
+                  setStatus('changed')
+                }}
+              >
+                Show changes
+              </button>
+            </p>
+          )}
           <p className="text-sm text-ink-muted">
             {value.operations.filter((op) => op.enabled).length} enabled ·{' '}
             {value.operations.filter((op) => !op.enabled).length} disabled
@@ -420,7 +462,7 @@ export default function RESTUpstreamEditor({
                   <button
                     aria-label={`${op.name || 'Untitled tool'} ${op.method} ${op.path}`}
                     className="min-w-0 flex-1 basis-64 text-left"
-                    onClick={() => setPreview(op)}
+                    onClick={() => inspect(op)}
                   >
                     <span className="block break-all text-sm font-semibold text-accent-700">
                       {op.name || 'Untitled tool'}
@@ -438,7 +480,7 @@ export default function RESTUpstreamEditor({
                     <button
                       className={btn}
                       aria-label={'Details ' + op.name}
-                      onClick={() => setPreview(op)}
+                      onClick={() => inspect(op)}
                     >
                       Details
                     </button>
@@ -446,7 +488,7 @@ export default function RESTUpstreamEditor({
                       <button
                         className={btn}
                         aria-label={'Preview or test saved ' + op.name}
-                        onClick={() => tester.current?.(op.name)}
+                        onClick={() => inspect(op, 'test')}
                       >
                         Preview &amp; test
                       </button>
@@ -474,6 +516,7 @@ export default function RESTUpstreamEditor({
                               tone: 'danger',
                             })
                           ) {
+                            setDetached((prev) => new Set([...prev, op.name]))
                             onChange({
                               ...value,
                               operations: value.operations.filter((_, j) => j !== i),
@@ -495,8 +538,8 @@ export default function RESTUpstreamEditor({
                     <strong className="text-amber-700">Unsaved change</strong>
                   )}
                   <span>{op.readOnly ? 'Read-only' : 'Not marked read-only'}</span>
-                  <span>{inputCounts(op)}</span>
-                  <span>{returnedSummary(op)}</span>
+                  <span>{inputCounts(op, true)}</span>
+                  <span>{returnedSummary(op).split(' · ')[0]}</span>
                   <span>
                     {formatLabel(op)}
                     {op.bodySchema !== undefined ? ' · JSON body' : ''}
@@ -511,35 +554,85 @@ export default function RESTUpstreamEditor({
                 {value.operations.length
                   ? 'No operations match these filters.'
                   : onChange
-                    ? 'Import OpenAPI / Swagger or add your first operation.'
+                    ? 'Add operation to define one request. Import OpenAPI / Swagger to generate tools from an API description.' +
+                      (value.mock ? '' : ' Import operations file to transfer vMCP definitions.')
                     : 'No operations configured.'}
               </p>
             )}
           </div>
         </section>
-        {preview && (
+        {preview && position >= 0 && (
           <Modal
             size="wide"
             title={`REST operation details · ${preview.name}`}
             footer={
-              onChange ? (
-                <button
-                  className={primary}
-                  onClick={() => {
-                    const i = value.operations.indexOf(preview)
-                    if (i >= 0) {
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <BrowseTools
+                  position={position}
+                  total={shown.length}
+                  move={(i) => inspect(shown[i].op, view)}
+                />
+                {onChange && (
+                  <button
+                    className={primary}
+                    onClick={() => {
+                      setReturnTo(preview)
                       setPreview(null)
-                      openOperation(i, preview)
-                    }
-                  }}
-                >
-                  Edit operation
-                </button>
-              ) : undefined
+                      openOperation(shown[position].i, preview)
+                    }}
+                  >
+                    Edit operation
+                  </button>
+                )}
+              </div>
             }
             onClose={() => setPreview(null)}
           >
-            <RESTOperationDetails operation={preview} />
+            <ToolTabs
+              label="Operation views"
+              active={view}
+              select={setView}
+              tabs={[
+                { id: 'details', label: 'Details' },
+                { id: 'test', label: 'Preview & test' },
+              ]}
+            >
+              {view === 'details' ? (
+                <div className="pt-4" key={preview.name}>
+                  <RESTOperationDetails operation={preview} />
+                </div>
+              ) : upstream && saved ? (
+                <RESTTest
+                  key={inputKey + allowed}
+                  allowed={allowed}
+                  upstream={upstream}
+                  operation={saved}
+                  changed={changedNames.has(preview.name)}
+                  value={inputs.has(inputKey) ? inputs.get(inputKey) : {}}
+                  change={(v) => setInputs((prev) => new Map(prev).set(inputKey, v))}
+                  onUseResponse={
+                    onChange && preview.responseFormat !== 'text'
+                      ? (result) => {
+                          const next = {
+                            ...preview,
+                            responseSchema: mergeExample(
+                              preview.responseSchema,
+                              inferSchema(result),
+                            ),
+                          }
+                          setPreview(null)
+                          setReturnTo(preview)
+                          openOperation(shown[position].i, next)
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                <p className="py-4 text-sm">
+                  Save and enable this operation before previewing a request.
+                </p>
+              )}
+            </ToolTabs>
           </Modal>
         )}
       </div>
@@ -557,6 +650,7 @@ export default function RESTUpstreamEditor({
           existing={value.operations}
           onClose={() => setImporting(false)}
           onApply={(operations) => {
+            setSummary(operations.length + ' added to draft')
             onChange({
               ...value,
               operations: [
@@ -585,7 +679,7 @@ export default function RESTUpstreamEditor({
       )}
       {draft && (
         <Modal
-          title={`${onChange ? 'Edit' : 'View'} REST operation`}
+          title={draftIndex === null ? 'Create REST operation' : 'Edit REST operation'}
           size="audit"
           busy={checking}
           onClose={() => void closeOperation()}
@@ -609,13 +703,15 @@ export default function RESTUpstreamEditor({
         >
           <div className="layout-stack">
             {!!issues.length && (
-              <ErrorBox title="Operation needs attention">
-                <ul className="space-y-1">
-                  {issues.map((issue, i) => (
-                    <li key={i}>{issue}</li>
-                  ))}
-                </ul>
-              </ErrorBox>
+              <div tabIndex={-1} id="operation-errors">
+                <ErrorBox title="Operation needs attention">
+                  <ul className="space-y-1">
+                    {issues.map((issue, i) => (
+                      <li key={i}>{issue}</li>
+                    ))}
+                  </ul>
+                </ErrorBox>
+              </div>
             )}
             <div className="layout-stack">
               <RESTOperationEditor
@@ -634,31 +730,6 @@ export default function RESTUpstreamEditor({
         </Modal>
       )}
       {upstream?.rest?.mock && <MockUpstreamStatus upstream={upstream} />}
-      {upstream && (
-        <RESTTest
-          tester={tester}
-          key={upstream.version}
-          upstream={upstream}
-          onUseResponse={
-            onChange
-              ? (name, result) => {
-                  const position = value.operations.findIndex((op) => op.name === name)
-                  if (position >= 0) {
-                    const op = value.operations[position]
-                    openOperation(position, {
-                      ...op,
-                      responseSchema: mergeExample(op.responseSchema, inferSchema(result)),
-                    })
-                  }
-                }
-              : undefined
-          }
-          changedNames={changedNames}
-          draftNames={value.operations
-            .filter((op) => op.responseFormat !== 'text')
-            .map((op) => op.name)}
-        />
-      )}
     </section>
   )
 }
@@ -857,231 +928,5 @@ export function RESTConnectionSettings({
         </fieldset>
       </ServerPanel>
     </>
-  )
-}
-
-function RESTTest({
-  tester,
-  upstream,
-  onUseResponse,
-  draftNames,
-  changedNames,
-}: {
-  upstream: Upstream
-  onUseResponse?: (name: string, value: unknown) => void
-  changedNames: Set<string>
-  tester: Ref<(name: string) => void>
-  draftNames: string[]
-}) {
-  const [operation, setOperation] = useState(
-    upstream.rest?.operations.find((o) => o.enabled)?.name ?? '',
-  )
-  const [sample, setSample] = useState<{ operation: string; value: unknown }>()
-  const [agentResult, setAgentResult] = useState<string>()
-  const savedOperation = upstream.rest?.operations.find((op) => op.name === operation)
-  const operationField = useRef<HTMLSelectElement>(null)
-  const [inputs, setInputs] = useState(() => new Map<string, string>())
-  const args = inputs.get(operation) ?? '{}'
-  const setArgs = (text: string) => {
-    setInputs((prev) => new Map(prev).set(operation, text))
-    clearResult()
-  }
-  const [result, setResult] = useState(''),
-    [error, setError] = useState('')
-  const { busy, run } = useOperation(),
-    confirm = useConfirm()
-  const access = useConfigurationPermissions('upstreams', upstream.slug, ['rest.execute'])
-  const canExecute = access.can('rest.execute')
-  const clearResult = () => {
-    setError('')
-    setAgentResult(undefined)
-    setResult('')
-    setSample(undefined)
-  }
-  const choose = (name: string) => {
-    if (busy || name === operation) return
-    setOperation(name)
-    clearResult()
-  }
-  useImperativeHandle(tester, () => (name) => {
-    choose(name)
-    operationField.current?.focus()
-    operationField.current?.scrollIntoView?.({ block: 'center' })
-  })
-  const perform = (action: 'preview' | 'test') =>
-    run(async () => {
-      clearResult()
-      try {
-        const parsed = JSON.parse(args)
-        if (
-          action === 'test' &&
-          !(await confirm({
-            title: 'Execute REST operation?',
-            description:
-              'This sends a real request using saved credentials and may change data in the REST service. It will not be retried or impersonate an agent.',
-            confirmLabel: 'Execute request',
-            tone: 'warning',
-          }))
-        )
-          return
-        const response = await api.restOperation(
-          upstream.slug,
-          action,
-          operation,
-          parsed,
-          upstream.version,
-        )
-        setResult(json(response))
-        const envelope = objectSchema(response),
-          structured = objectSchema(envelope.structuredContent)
-        if (action === 'test' && !envelope.isError && Object.hasOwn(structured, 'result')) {
-          setAgentResult(
-            savedOperation?.responseFormat === 'text' && typeof structured.result === 'string'
-              ? structured.result
-              : json(structured.result),
-          )
-        }
-        if (envelope.isError) {
-          const content = Array.isArray(envelope.content) ? envelope.content : []
-          const message = content
-            .map((item) => objectSchema(item).text)
-            .filter((text) => typeof text === 'string')
-            .join(' ')
-          setError(message || 'The saved REST operation returned an error.')
-        }
-        if (
-          action === 'test' &&
-          upstream.rest?.operations.find((op) => op.name === operation)?.responseFormat !==
-            'text' &&
-          !envelope.isError &&
-          Object.hasOwn(structured, 'result')
-        )
-          setSample({ operation, value: structured.result })
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Request failed')
-      }
-    })
-  return (
-    <ServerPanel
-      title="Operation preview & test"
-      description="Preview builds the request from the saved configuration. Only an explicitly confirmed test sends it to the upstream."
-      icon={Cable}
-    >
-      <div className="panel-body layout-stack">
-        <FormField name="rest.test.operation" label="Operation">
-          <Select
-            disabled={busy}
-            className={input}
-            ref={operationField}
-            value={operation}
-            onChange={(e) => choose(e.target.value)}
-          >
-            {upstream.rest?.operations
-              .filter((o) => o.enabled)
-              .map((o) => (
-                <option key={o.name}>{o.name}</option>
-              ))}
-          </Select>
-        </FormField>
-        {savedOperation && (
-          <p role="status" className="text-sm">
-            <code className="block break-all">
-              {savedOperation.method} {savedOperation.path}
-            </code>
-            {changedNames.has(operation) && 'This operation has unsaved changes. '}Preview and test
-            use the saved {formatLabel(savedOperation)} operation.
-          </p>
-        )}
-        <FormField name="rest.test.arguments" label="Tool arguments (JSON)">
-          <textarea
-            className={`${input} font-mono`}
-            rows={5}
-            disabled={busy}
-            value={args}
-            onChange={(e) => setArgs(e.target.value)}
-          />
-        </FormField>
-        <div className="flex flex-wrap gap-2">
-          <button
-            className={btn}
-            disabled={!canExecute || busy || !operation}
-            onClick={() => void perform('preview')}
-          >
-            Preview request
-          </button>
-          <button
-            className={btn}
-            disabled={
-              !canExecute ||
-              busy ||
-              !operation ||
-              !upstream.enabled ||
-              upstream.rest?.requireIdentity
-            }
-            onClick={() => void perform('test')}
-          >
-            Execute test request
-          </button>
-        </div>
-        <p className="text-xs text-ink-muted">
-          Preview and test require REST execution permission. Tests also require an enabled
-          upstream. Identity-required operations must be tested through an authenticated MCP client.
-        </p>
-        {sample && (
-          <>
-            <p className="text-xs text-ink-muted">
-              Generate from the saved operation’s returned result (including any saved field
-              projection). Existing schema rules are preserved. Edit the upstream to apply it to the
-              draft.
-            </p>
-            <button
-              className={btn}
-              disabled={!onUseResponse || busy || !draftNames.includes(sample.operation)}
-              onClick={() => {
-                try {
-                  onUseResponse?.(sample.operation, sample.value)
-                  setSample(undefined)
-                } catch (e) {
-                  setError((e as Error).message)
-                }
-              }}
-            >
-              Use test response as schema
-            </button>
-          </>
-        )}
-        {error && <ErrorBox>{error}</ErrorBox>}
-        {agentResult !== undefined && (
-          <section>
-            <h3>Agent result</h3>
-            <pre
-              aria-label="Agent result"
-              className="surface-inset whitespace-pre-wrap break-all p-3 text-xs"
-            >
-              {agentResult}
-            </pre>
-          </section>
-        )}
-        {result &&
-          (agentResult !== undefined || error ? (
-            <details>
-              <summary>Full MCP response</summary>
-              <pre
-                className="surface-inset whitespace-pre-wrap break-all p-3 text-xs"
-                aria-label="REST operation result"
-              >
-                {result}
-              </pre>
-            </details>
-          ) : (
-            <pre
-              className="surface-inset whitespace-pre-wrap break-all p-3 text-xs"
-              aria-label="REST operation result"
-            >
-              {result}
-            </pre>
-          ))}
-      </div>
-    </ServerPanel>
   )
 }

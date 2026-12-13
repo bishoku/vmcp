@@ -370,6 +370,10 @@ export interface UpstreamInput {
 
 export interface Tool {
   name: string
+  title?: string
+  inputSchema?: unknown
+  outputSchema?: unknown
+  fetchedAt?: string
   description?: string
   annotations?: { readOnlyHint?: boolean }
 }

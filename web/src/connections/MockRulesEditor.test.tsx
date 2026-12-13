@@ -25,9 +25,9 @@ function Draft() {
 test('mock operation drafts support dynamic rules without leaking them into MCP schema', async () => {
   render(<Draft />)
   fireEvent.click(screen.getByRole('button', { name: 'Add operation' }))
-  const editor = within(screen.getByRole('dialog', { name: 'Edit REST operation' }))
+  const editor = within(screen.getByRole('dialog', { name: /^(Edit|Create) REST operation$/ }))
   fireEvent.change(editor.getByLabelText('Tool name'), { target: { value: 'sample' } })
-  fireEvent.click(editor.getByRole('button', { name: 'Mock responses' }))
+  fireEvent.click(editor.getByRole('tab', { name: 'Mock responses' }))
   fireEvent.click(editor.getByRole('button', { name: 'Add dynamic response' }))
   fireEvent.click(editor.getByRole('button', { name: 'WireMock JSON' }))
   const rules = editor.getByLabelText('Mock response rules JSON') as HTMLTextAreaElement
@@ -47,7 +47,7 @@ test('mock operation drafts support dynamic rules without leaking them into MCP 
   fireEvent.change(rules, { target: { value: valid } })
   fireEvent.click(editor.getByRole('button', { name: 'Apply operation to upstream draft' }))
   await waitFor(() =>
-    expect(screen.queryByRole('dialog', { name: 'Edit REST operation' })).toBeNull(),
+    expect(screen.queryByRole('dialog', { name: /^(Edit|Create) REST operation$/ })).toBeNull(),
   )
   expect(
     JSON.parse(screen.getByTestId('draft').textContent!).operations[0].mockRules[1].response
@@ -136,7 +136,7 @@ test('quick mock generates nested request schema and opens a review without appl
   })
   fireEvent.click(screen.getByRole('button', { name: 'Review operation' }))
   expect(JSON.parse(screen.getByTestId('draft').textContent!).operations).toHaveLength(0)
-  const editor = within(screen.getByRole('dialog', { name: 'Edit REST operation' }))
+  const editor = within(screen.getByRole('dialog', { name: /^(Edit|Create) REST operation$/ }))
   expect(editor.getByLabelText('Tool name')).toHaveProperty('value', 'createOrder')
   fireEvent.click(editor.getByRole('button', { name: 'Apply operation to upstream draft' }))
   await waitFor(() =>
