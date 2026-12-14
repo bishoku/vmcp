@@ -48,12 +48,7 @@ func (t *Tx) UpstreamInvocationSecurity(ctx context.Context, slug string) (Upstr
 	if err != nil {
 		return UpstreamInvocationSecurity{}, err
 	}
-	fields := []string{}
-	if caller != nil && caller.Enabled {
-		for _, field := range caller.Fields {
-			fields = append(fields, field.Name)
-		}
-	}
+	fields := caller.IdentityFields()
 	policy := settings.Upstreams[id]
 	policy.HideCredentials()
 	return UpstreamInvocationSecurity{

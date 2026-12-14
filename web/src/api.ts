@@ -202,6 +202,10 @@ export interface RequestHeaderMapping {
 
 export interface CallerContextConfig {
   enabled: boolean
+  namespaces: CallerNamespace[]
+}
+
+export interface CallerNamespace {
   metaKey: string
   fields: { name: string; header?: string; bearer?: boolean; required?: boolean }[]
 }

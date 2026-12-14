@@ -35,8 +35,10 @@ func (s *Server) restOperation(w http.ResponseWriter, r *http.Request) error {
 			return apierror.Validation([]apierror.FieldError{storeRestError(err.Error())})
 		}
 		if c := conn.CallerContext; c != nil && c.Enabled {
-			for _, f := range c.Fields {
-				preview.Headers[f.Header] = "[caller context: " + f.Name + "]"
+			for _, g := range c.Namespaces {
+				for _, f := range g.Fields {
+					preview.Headers[f.Header] = "[caller context: " + g.MetaKey + "." + f.Name + "]"
+				}
 			}
 		}
 		for _, rule := range conn.RequestHeaderMappings {

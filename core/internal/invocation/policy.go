@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/bishoku/vmcp/core/internal/callercontext"
 )
 
 type StepUp struct {
@@ -118,7 +120,13 @@ func validateServices(services map[string]Service) error {
 	return nil
 }
 
-func (s Settings) Validate() error {
+func (s Settings) Validate() error { return s.validate(false) }
+
+// ValidateStored allows old policies to be opened for repair. Dispatch still
+// requires a qualified key and never guesses the namespace of a legacy field.
+func (s Settings) ValidateStored() error { return s.validate(true) }
+
+func (s Settings) validate(legacy bool) error {
 	if len(s.Upstreams) > 10000 {
 		return errors.New("too many invocation policies")
 	}
@@ -144,8 +152,9 @@ func (s Settings) Validate() error {
 				}
 				seen := map[string]bool{}
 				for _, field := range r.Identity.Fields {
-					if !contextFieldPattern.MatchString(field) || seen[field] {
-						return errors.New("invalid or duplicate caller context field")
+					_, _, qualified := callercontext.SplitIdentityField(field)
+					if (!qualified && !(legacy && contextFieldPattern.MatchString(field))) || seen[field] {
+						return errors.New("invalid or duplicate caller context field (expected namespace.field)")
 					}
 					seen[field] = true
 				}

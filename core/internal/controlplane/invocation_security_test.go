@@ -53,11 +53,11 @@ func TestInvocationIdentityConfigurationAndPortableExport(t *testing.T) {
 	}
 	_, doc := a.expect(200, "GET", "/api/v1/invocation-security", nil)
 	doc["services"] = map[string]any{"session": map[string]any{"url": "https://session.test/check", "approvalOrigin": "https://session.test", "token": "external-session-secret"}}
-	identity := map[string]any{"source": "caller_context", "service": "session", "fields": []string{"customerId", "sessionId"}}
+	identity := map[string]any{"source": "caller_context", "service": "session", "fields": []string{"app/customer.customerId", "app/customer.sessionId"}}
 	doc["upstreams"] = map[string]any{id: map[string]any{"identity": identity, "tools": map[string]any{"transfer": map[string]any{"stepUp": map[string]any{"acceptedAcrValues": []string{"2"}, "maxAgeSeconds": 60}}}}}
 	_, saved := a.expect(200, "PUT", "/api/v1/invocation-security", doc)
 	a.expect(409, "DELETE", "/api/v1/upstreams/customers?force=true", nil)
-	identity["fields"] = []string{"notConfigured"}
+	identity["fields"] = []string{"app/customer.notConfigured"}
 	doc["revision"] = saved["revision"]
 	a.expect(422, "PUT", "/api/v1/invocation-security", doc)
 	_, exported := a.expect(200, "GET", "/api/v1/export", nil)

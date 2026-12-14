@@ -62,7 +62,7 @@ paths:
                   operationId: 6b3debc7-f21e-45ac-900d-9acc65efb9c5
                   identitySource: caller_context
                   application: {mode: agent-key, credentialId: application-key}
-                  callerContext: {customerId: alice, sessionId: opaque-session-reference}
+                  callerContext: {demo/customer.customerId: alice, demo/customer.sessionId: opaque-session-reference}
                   requirements:
                     approval: false
                     stepUp: {acceptedAcrValues: ['2'], maxAgeSeconds: 300}
@@ -170,7 +170,7 @@ components:
         callerContext:
           type: object
           additionalProperties: {type: string}
-          description: Selected untrusted session references sent only to the identity service. Never log these values.
+          description: Selected untrusted session references keyed by namespace.field sent only to the identity service. Never log these values.
         requirements:
           type: object
           additionalProperties: false

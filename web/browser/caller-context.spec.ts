@@ -57,25 +57,48 @@ for (const kind of ['rest', 'mcp'] as const)
         await page.getByLabel('Bearer prefix for field 1', { exact: true }).check()
       }
       await page.getByLabel('Require context field 1', { exact: true }).check()
+      await page.getByRole('button', { name: 'Add namespace' }).click()
+      const second = page.getByRole('group', { name: 'Namespace 2' })
+      await second.getByLabel('Metadata namespace 2').fill('acme/organization')
+      await second.getByRole('button', { name: 'Add context field' }).click()
+      await second.getByLabel('Context field 1', { exact: true }).fill('token')
+      if (kind === 'rest') await second.getByLabel('Context header 1').fill('X-Org')
       expect(writes).toHaveLength(0)
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(() => writes.length).toBe(1)
       expect(writes[0]).toMatchObject({
         callerContext: {
           enabled: true,
-          metaKey: 'com.bank/caller-context',
-          fields: [
+          namespaces: [
             {
-              name: 'token',
-              required: true,
-              ...(kind === 'rest' ? { header: 'Authorization', bearer: true } : {}),
+              metaKey: 'com.bank/caller-context',
+              fields: [
+                {
+                  name: 'token',
+                  required: true,
+                  ...(kind === 'rest' ? { header: 'Authorization', bearer: true } : {}),
+                },
+              ],
+            },
+            {
+              metaKey: 'acme/organization',
+              fields: [{ name: 'token', ...(kind === 'rest' ? { header: 'X-Org' } : {}) }],
             },
           ],
         },
       })
       await page.reload()
-      await expect(page.getByLabel('Context field 1', { exact: true })).toHaveValue('token')
-      await expect(page.getByLabel('Context field 1', { exact: true })).toBeDisabled()
+      await expect(second.getByLabel('Metadata namespace 2')).toHaveValue('acme/organization')
+      await expect(
+        page
+          .getByRole('group', { name: 'Namespace 1' })
+          .getByLabel('Context field 1', { exact: true }),
+      ).toHaveValue('token')
+      await expect(
+        page
+          .getByRole('group', { name: 'Namespace 1' })
+          .getByLabel('Context field 1', { exact: true }),
+      ).toBeDisabled()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )

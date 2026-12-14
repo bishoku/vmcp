@@ -558,10 +558,15 @@ Example upstream configuration (REST):
 {
   "callerContext": {
     "enabled": true,
-    "metaKey": "com.bank/caller-context",
-    "fields": [
-      {"name": "token", "header": "X-Bank-User-Token", "required": true},
-      {"name": "chatSessionId", "header": "X-Chat-Session-Id"}
+    "namespaces": [
+      {
+        "metaKey": "com.bank/caller-context",
+        "fields": [{"name": "token", "header": "X-Bank-User-Token", "required": true}]
+      },
+      {
+        "metaKey": "com.bank/chat",
+        "fields": [{"name": "chatSessionId", "header": "X-Chat-Session-Id"}]
+      }
     ]
   }
 }
@@ -575,7 +580,9 @@ The agent sends:
   "arguments": {},
   "_meta": {
     "com.bank/caller-context": {
-      "token": "example-upstream-token",
+      "token": "example-upstream-token"
+    },
+    "com.bank/chat": {
       "chatSessionId": "chat-456"
     }
   }
@@ -599,10 +606,15 @@ upstream. Missing optional or empty optional values are omitted; missing/empty
 required fields and invalid supplied values reject the call before dispatch.
 Fields must be strings, at most 8 KiB (including an optional Bearer prefix), without
 CR, LF or NUL; total incoming metadata is limited to 32 KiB when enabled. At most 16
-fields may be configured. Values are request-scoped, not cached on a session or
+fields may be configured across all groups. Each namespace must be unique.
+Field names can repeat across groups. REST header targets must be unique across
+all groups. The global switch retains the configured groups when turned off.
+The namespace `vmcp/internal` is reserved. Values are request-scoped, not cached on a session or
 shared HTTP client. Chat session IDs are distinct from MCP session IDs.
 
 API create, PUT, PATCH, and declarative apply/export support `callerContext`.
+Older single-group inputs with `metaKey` and `fields` are still accepted.
+Responses and exports use `namespaces`. Do not mix the two forms.
 Omission preserves saved settings; `{}` clears them. The entire supplied block
 replaces previous rules. The editor stores mapping rules, never runtime tokens.
 REST preview shows mapping placeholders. REST execution tests cannot supply caller

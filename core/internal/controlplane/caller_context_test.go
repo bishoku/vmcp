@@ -27,7 +27,7 @@ func TestCallerContextConfigurationLifecycle(t *testing.T) {
 	a.expect(200, "POST", "/api/v1/apply?dryRun=true", doc)
 	a.expect(200, "POST", "/api/v1/apply", doc)
 	_, out = a.expect(200, "GET", "/api/v1/upstreams/context-rest", nil)
-	if out["callerContext"].(map[string]any)["metaKey"] != "bank/context" {
+	if out["callerContext"].(map[string]any)["namespaces"].([]any)[0].(map[string]any)["metaKey"] != "bank/context" {
 		t.Fatal("apply lost context")
 	}
 	_, out = a.expect(200, "PATCH", "/api/v1/upstreams/context-rest", map[string]any{"callerContext": map[string]any{}})

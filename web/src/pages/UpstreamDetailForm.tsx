@@ -141,8 +141,7 @@ export default function UpstreamDetailForm({
 
   const [callerContext, setCallerContext] = useState<CallerContextConfig>({
     enabled: upstream?.callerContext?.enabled ?? false,
-    metaKey: upstream?.callerContext?.metaKey || 'com.bank/caller-context',
-    fields: upstream?.callerContext?.fields ?? [],
+    namespaces: upstream?.callerContext?.namespaces ?? [],
   })
   const [requestHeaderMappings, setRequestHeaderMappings] = useState<RequestHeaderMapping[]>(
     upstream?.requestHeaderMappings ?? [],
@@ -398,8 +397,7 @@ export default function UpstreamDetailForm({
                     requestHeaderMappings: upstream.requestHeaderMappings ?? [],
                     callerContext: {
                       enabled: upstream.callerContext?.enabled ?? false,
-                      metaKey: upstream.callerContext?.metaKey || 'com.bank/caller-context',
-                      fields: upstream.callerContext?.fields ?? [],
+                      namespaces: upstream?.callerContext?.namespaces ?? [],
                     },
                     name: upstream.name,
                     url: upstream.url,

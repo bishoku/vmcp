@@ -89,10 +89,10 @@ func TestRESTSnapshotReuseInvalidation(t *testing.T) {
 		t.Fatal("metadata invalidated schemas")
 	}
 	beforeContext := same
-	in.CallerContext = &callercontext.Config{Enabled: true, MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token", Header: "X-Token"}}}
+	in.CallerContext = &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token", Header: "X-Token"}}}}}
 	save()
 	same = load(beforeContext)
-	if same.Upstreams[id].CallerContext == nil || same.Upstreams[id].CallerContext.MetaKey != "bank/context" {
+	if same.Upstreams[id].CallerContext == nil || same.Upstreams[id].CallerContext.Namespaces[0].MetaKey != "bank/context" {
 		t.Fatal("context missing from runtime snapshot")
 	}
 	if same.Revision <= beforeContext.Revision {

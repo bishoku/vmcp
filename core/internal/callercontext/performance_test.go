@@ -28,7 +28,7 @@ func fixture(kind, scenario string) forwardingFixture {
 	metadata := scenario == "metadata" || scenario == "combined" || scenario == "near_limit" || scenario == "many_unknown_fields"
 	headers := scenario == "headers" || scenario == "combined" || scenario == "near_limit"
 	if metadata {
-		f.config = &callercontext.Config{Enabled: true, MetaKey: "bank/context"}
+		f.config = &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: "bank/context"}}}
 		values := map[string]string{"token": strings.Repeat("a", 2048), "session": "12345678-1234-1234-1234-123456789012"}
 		if scenario == "near_limit" {
 			values = map[string]string{}
@@ -41,7 +41,7 @@ func fixture(kind, scenario string) forwardingFixture {
 			if kind == "rest" {
 				field.Header = "X-Meta-" + name
 			}
-			f.config.Fields = append(f.config.Fields, field)
+			f.config.Namespaces[0].Fields = append(f.config.Namespaces[0].Fields, field)
 		}
 		if scenario == "many_unknown_fields" {
 			for i := 0; i < 2400; i++ {

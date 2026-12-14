@@ -188,13 +188,16 @@ have separate application sessions. Select:
   "identity": {
     "source": "caller_context",
     "service": "corporate",
-    "fields": ["customerId", "sessionId"]
+    "fields": ["demo/customer.customerId", "demo/customer.sessionId"]
   }
 }
 ```
 
-Enable the existing upstream `callerContext` configuration with these fields and
-its metadata namespace. Only the selected fields reach the verification service.
+Configure `customerId` and `sessionId` under `demo/customer` on the upstream.
+The verifier receives the full keys above in the flat `callerContext` object.
+Use the last dot to separate the field name from the namespace.
+Update older policies and verifiers using bare names together before upgrading.
+Unqualified selections fail closed until corrected. Only the selected fields reach the verification service.
 They are untrusted input until the service verifies the session and customer
 binding. The service can use its application backend/session store or an identity
 provider; vMCP does not assume these fields are OAuth claims and never accepts a

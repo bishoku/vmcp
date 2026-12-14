@@ -53,7 +53,7 @@ func TestParallelRESTTargetIsolation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			up := config.Upstream{ID: name, Slug: name, Kind: "rest", URL: srv.URL, REST: compiled,
-				CallerContext:         &callercontext.Config{Enabled: true, MetaKey: name + "/context", Fields: []callercontext.Field{{Name: "token", Required: true, Header: "Authorization", Bearer: true}}},
+				CallerContext:         &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: name + "/context", Fields: []callercontext.Field{{Name: "token", Required: true, Header: "Authorization", Bearer: true}}}}},
 				RequestHeaderMappings: []callercontext.HeaderMapping{{Source: "X-" + name, Target: "X-Selected", Required: true}}}
 			target, err := prepareTarget(up, meta, incoming)
 			if err != nil {

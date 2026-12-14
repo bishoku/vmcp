@@ -61,7 +61,7 @@ const upstream: UpstreamInvocationSecurity = {
   upstreamId: 'payments',
   sharedServices: ['shared'],
   tools: ['transfer'],
-  callerContextFields: ['sessionId'],
+  callerContextFields: ['app/customer.sessionId'],
   policy: {
     identity: { source: 'oauth_subject' },
     stepUp: { acceptedAcrValues: ['mfa', 'hardware'], maxAgeSeconds: 300 },

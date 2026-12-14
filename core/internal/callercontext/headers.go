@@ -49,9 +49,11 @@ func ValidateHeaderMappings(rules []HeaderMapping, static []map[string]string, c
 			}
 		}
 		if kind == "rest" && caller != nil && caller.Enabled {
-			for _, field := range caller.Fields {
-				if strings.EqualFold(field.Header, rule.Target) {
-					return fmt.Errorf("target header %s conflicts with caller context", rule.Target)
+			for _, group := range caller.Namespaces {
+				for _, field := range group.Fields {
+					if strings.EqualFold(field.Header, rule.Target) {
+						return fmt.Errorf("target header %s conflicts with caller context", rule.Target)
+					}
 				}
 			}
 		}

@@ -212,7 +212,7 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	var verified *invocation.Identity
 	if req.IdentitySource == "caller_context" {
-		customer, ok := s.callerCustomer(req.CallerContext)
+		customer, ok := s.verifiedContextCustomer(req.CallerContext)
 		if !ok {
 			reply(w, invocation.Decision{Status: "denied"})
 			return
@@ -223,11 +223,11 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 			if s.challenges == nil {
 				s.challenges = map[string]string{}
 			}
-			if previous, exists := s.challenges[req.OperationID]; (exists && previous != req.CallerContext["sessionId"]) || (!exists && len(s.challenges) >= 10000) {
+			if previous, exists := s.challenges[req.OperationID]; (exists && previous != req.CallerContext["demo/customer.sessionId"]) || (!exists && len(s.challenges) >= 10000) {
 				reply(w, invocation.Decision{Status: "denied"})
 				return
 			}
-			s.challenges[req.OperationID] = req.CallerContext["sessionId"]
+			s.challenges[req.OperationID] = req.CallerContext["demo/customer.sessionId"]
 			reply(w, invocation.Decision{Status: "step_up_required", ApprovalID: req.OperationID, ExpiresAt: time.Now().Add(5 * time.Minute), URL: s.Origin + "/session.html?challenge=" + url.QueryEscape(req.OperationID)})
 			return
 		}
@@ -295,7 +295,7 @@ func (s *Server) approval(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		user = e.Request.User
 		if e.Request.IdentitySource == "caller_context" {
-			if customer, ok := s.callerCustomer(e.Request.CallerContext); ok {
+			if customer, ok := s.verifiedContextCustomer(e.Request.CallerContext); ok {
 				user = &customer.User
 			} else {
 				user = nil

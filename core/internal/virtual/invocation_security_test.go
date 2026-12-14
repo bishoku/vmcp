@@ -48,7 +48,7 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	for _, appMode := range []string{"agent-key", "oauth"} {
 		t.Run(appMode, func(t *testing.T) {
-			for _, scenario := range []string{"valid", "prepared", "missing", "forged", "weak", "changed_at_consume"} {
+			for _, scenario := range []string{"valid", "prepared", "multiple", "legacy", "missing", "forged", "weak", "changed_at_consume"} {
 				t.Run(scenario, func(t *testing.T) {
 					calls, reservations := 0, 0
 					server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,10 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 						if req.Identity.Subject != "chat-application" || req.Identity.Mode != appMode {
 							t.Error("application identity changed")
 						}
-						if req.CallerContext["sessionId"] != "customer-session" || len(req.CallerContext) != 2 {
+						if scenario == "multiple" && (req.CallerContext["com.acme/user.sessionId"] != "second" || req.CallerContext["app/customer.customerId"] != "") {
+							t.Error("wrong namespace selected")
+						}
+						if req.CallerContext["app/customer.sessionId"] != "customer-session" || len(req.CallerContext) != 2 {
 							t.Error("wrong context disclosure")
 						}
 						if req.Phase == "check" && req.User != nil {
@@ -90,9 +93,18 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 					defer server.Close()
 					cert, _ := x509.ParseCertificate(server.TLS.Certificates[0].Certificate[0])
 					svc := invocation.Service{URL: server.URL, ApprovalOrigin: server.URL, Token: "test", CAPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))}
-					rule := invocation.Rule{Identity: &invocation.IdentityPolicy{Source: "caller_context", Service: "session", Fields: []string{"customerId", "sessionId"}}, StepUp: &invocation.StepUp{AcceptedACR: []string{"mfa"}, MaxAge: 60}}
-					snap := &config.Snapshot{InvocationSecurity: invocation.Settings{Upstreams: map[string]invocation.UpstreamPolicy{"up": {Rule: rule, Services: map[string]invocation.Service{"session": svc}}}}, Upstreams: map[string]config.Upstream{"up": {CallerContext: &callercontext.Config{Enabled: true, MetaKey: "app/customer", Fields: []callercontext.Field{{Name: "customerId", Required: true}, {Name: "sessionId", Required: true}}}}}}
+					rule := invocation.Rule{Identity: &invocation.IdentityPolicy{Source: "caller_context", Service: "session", Fields: []string{"app/customer.customerId", "app/customer.sessionId"}}, StepUp: &invocation.StepUp{AcceptedACR: []string{"mfa"}, MaxAge: 60}}
+					snap := &config.Snapshot{InvocationSecurity: invocation.Settings{Upstreams: map[string]invocation.UpstreamPolicy{"up": {Rule: rule, Services: map[string]invocation.Service{"session": svc}}}}, Upstreams: map[string]config.Upstream{"up": {CallerContext: &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: "app/customer", Fields: []callercontext.Field{{Name: "customerId", Required: true}, {Name: "sessionId", Required: true}}}}}}}}
 					meta := []byte(`{"io.vmcp/operationId":"6b3debc7-f21e-45ac-900d-9acc65efb9c5","app/customer":{"customerId":"alice","sessionId":"customer-session","mfa":"true"}}`)
+					if scenario == "multiple" {
+						rule.Identity.Fields = []string{"app/customer.sessionId", "com.acme/user.sessionId"}
+						cc := snap.Upstreams["up"].CallerContext
+						cc.Namespaces = append(cc.Namespaces, callercontext.Namespace{MetaKey: "com.acme/user", Fields: []callercontext.Field{{Name: "sessionId"}}})
+						meta = []byte(`{"io.vmcp/operationId":"6b3debc7-f21e-45ac-900d-9acc65efb9c5","app/customer":{"customerId":"alice","sessionId":"customer-session"},"com.acme/user":{"sessionId":"second"}}`)
+					}
+					if scenario == "legacy" {
+						rule.Identity.Fields = []string{"sessionId"}
+					}
 					if scenario == "missing" || scenario == "forged" {
 						meta = []byte(`{"io.vmcp/operationId":"6b3debc7-f21e-45ac-900d-9acc65efb9c5","app/customer":{"customerId":"alice","mfa":"true"}}`)
 					}
@@ -109,11 +121,11 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 					}
 					_, decisionErr := h.decideInvocation(ctx, msg, snap, config.VirtualServer{}, Owner{Mode: appMode, Subject: "chat-application"}, "up", "tool", []byte(`{}`), meta, target)
 					allowed := decisionErr == nil
-					valid := scenario == "valid" || scenario == "prepared"
+					valid := scenario == "valid" || scenario == "prepared" || scenario == "multiple"
 					if allowed != valid {
 						t.Fatalf("allowed=%v", allowed)
 					}
-					if (scenario == "missing" || scenario == "forged") && (calls != 0 || reservations != 0) {
+					if (scenario == "missing" || scenario == "forged" || scenario == "legacy") && (calls != 0 || reservations != 0) {
 						t.Fatal("invalid context reached service")
 					}
 					if scenario == "weak" && reservations != 0 {
