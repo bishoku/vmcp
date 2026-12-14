@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.1.3",
+    "version": "3.1.4",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -10613,6 +10613,23 @@
         ],
         "additionalProperties": false
       },
+      "UpstreamMetadata": {
+        "type": "object",
+        "description": "Readable string values by selected REST upstream slug (including composite dependencies). Included in exports. Omission preserves bindings for retained targets. Supply the entire map to replace, or {} to clear. Up to 32 KiB per target.",
+        "additionalProperties": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        }
+      },
       "VirtualServerInput": {
         "type": "object",
         "required": [
@@ -10627,6 +10644,9 @@
           "project": {
             "type": "string",
             "description": "Project slug; default on create. Omission preserves existing project. Transfers require platform admin."
+          },
+          "upstreamMetadata": {
+            "$ref": "#/components/schemas/UpstreamMetadata"
           },
           "guidance": {
             "$ref": "#/components/schemas/Guidance"
@@ -10694,6 +10714,9 @@
           "project": {
             "type": "string",
             "description": "Project slug; default on create. Omission preserves existing project. Transfers require platform admin."
+          },
+          "upstreamMetadata": {
+            "$ref": "#/components/schemas/UpstreamMetadata"
           },
           "guidance": {
             "$ref": "#/components/schemas/Guidance"
@@ -10771,6 +10794,9 @@
             "type": "string",
             "description": "Project slug; default on create. Omission preserves existing project. Transfers require platform admin."
           },
+          "upstreamMetadata": {
+            "$ref": "#/components/schemas/UpstreamMetadata"
+          },
           "guidance": {
             "$ref": "#/components/schemas/GuidancePatch"
           },
@@ -10847,6 +10873,9 @@
             "type": "boolean",
             "readOnly": true,
             "description": "Whether authored guidance exists. Full guidance is returned by the individual GET; omitted from inventory lists."
+          },
+          "upstreamMetadata": {
+            "$ref": "#/components/schemas/UpstreamMetadata"
           },
           "guidance": {
             "$ref": "#/components/schemas/Guidance"
@@ -13223,7 +13252,7 @@
       "CallerContextConfig": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Call-scoped metadata forwarding rules. Omission preserves settings; an empty object clears them. Values are supplied per call, not stored in this configuration. Tokens are validated by the upstream.",
+        "description": "Call-scoped metadata forwarding rules. Omission preserves settings; an empty object clears them. Client values are supplied per call. REST virtual server values are configured separately. Tokens are validated by the upstream.",
         "properties": {
           "enabled": {
             "type": "boolean",
@@ -13232,7 +13261,7 @@
           "namespaces": {
             "type": "array",
             "maxItems": 16,
-            "description": "Unique namespaces with at most 16 fields combined. vmcp/internal is reserved.",
+            "description": "Unique namespaces with at most 16 fields combined. REST vmcp/internal fields come only from virtual server upstreamMetadata. This namespace cannot be used with MCP upstreams.",
             "items": {
               "type": "object",
               "additionalProperties": false,

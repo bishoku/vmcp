@@ -609,7 +609,11 @@ CR, LF or NUL; total incoming metadata is limited to 32 KiB when enabled. At mos
 fields may be configured across all groups. Each namespace must be unique.
 Field names can repeat across groups. REST header targets must be unique across
 all groups. The global switch retains the configured groups when turned off.
-The namespace `vmcp/internal` is reserved. Values are request-scoped, not cached on a session or
+For REST only, the reserved namespace `vmcp/internal` reads
+[virtual server values](Virtual-Servers.md#upstream-metadata) for the current target.
+Clients cannot override or supply those fields. They are excluded from identity
+verification. Other namespaces continue to read caller metadata. Outbound
+headers are request-scoped and never cached on a session or
 shared HTTP client. Chat session IDs are distinct from MCP session IDs.
 
 API create, PUT, PATCH, and declarative apply/export support `callerContext`.

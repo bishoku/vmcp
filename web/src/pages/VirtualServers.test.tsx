@@ -355,3 +355,16 @@ test('prefixes both new matches until a manual alias resolves the collision', as
     'custom',
   ])
 })
+
+test('saves readable metadata before the upstream mapping exists', async () => {
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { slug: 'alpha', kind: 'rest', name: 'Alpha' },
+  ] as Upstream[])
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  fireEvent.click(screen.getByText('Add metadata value'))
+  fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'channelCode' } })
+  fireEvent.change(screen.getByLabelText('Metadata value'), { target: { value: 'MOBILE' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
+})

@@ -548,7 +548,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 
 	span.SetAttributes(attribute.String("vmcp.upstream", up.Slug))
-	target, contextErr := prepareTarget(up, p.Meta, incoming)
+	target, contextErr := prepareTarget(vs, up, p.Meta, incoming)
 	if contextErr != nil {
 		if !finish("error", contextErr.Error()) {
 			http.Error(w, "audit outcome unavailable", 503)

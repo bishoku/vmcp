@@ -264,6 +264,12 @@ func (t *Tx) SaveComposite(ctx context.Context, d CompositeDefinition, match *in
 	if err != nil {
 		return zero, err
 	}
+	if match != nil {
+		t.metadataUpstreams = append(t.metadataUpstreams, d.Slug)
+		if err := t.pruneMetadata(ctx); err != nil {
+			return zero, err
+		}
+	}
 	// Materialize only selected manifest entries for the existing server editor.
 	selected := map[string]bool{}
 	for _, tool := range d.Tools {

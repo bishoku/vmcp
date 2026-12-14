@@ -137,11 +137,9 @@ func TestNamespaceIsolation(t *testing.T) {
 		t.Fatal("duplicate target")
 	}
 	c.Namespaces[1].Fields[0].Header = "X-Org"
-	for _, key := range []string{"vmcp/internal", "com.acme/user"} {
-		c.Namespaces[1].MetaKey = key
-		if c.Validate("rest", nil, false) == nil {
-			t.Fatal(key)
-		}
+	c.Namespaces[1].MetaKey = "com.acme/user"
+	if c.Validate("rest", nil, false) == nil {
+		t.Fatal("accepted duplicate namespace")
 	}
 	c.Namespaces[1].MetaKey = "acme/org"
 	for i := 0; i < 15; i++ {
@@ -165,5 +163,35 @@ func TestLegacyNamespaceInput(t *testing.T) {
 		if json.Unmarshal([]byte(bad), &c) == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestVirtualServerNamespace(t *testing.T) {
+	c := Config{Enabled: true, Namespaces: []Namespace{
+		{MetaKey: Internal, Fields: []Field{{Name: "token", Header: "Authorization", Bearer: true, Required: true}, {Name: "channel", Header: "X-Channel"}}},
+		{MetaKey: "bank/user", Fields: []Field{{Name: "token", Header: "X-User", Required: true}}},
+	}}
+	if c.Validate("rest", nil, false) != nil || c.Validate("rest", nil, true) == nil {
+		t.Fatal("invalid auth handling")
+	}
+	if err := (&Config{Enabled: true, Namespaces: []Namespace{{MetaKey: Internal, Fields: []Field{{Name: "token"}}}}}).Validate("mcp", nil, false); err == nil {
+		t.Fatal("internal accepted for MCP")
+	}
+	if got := c.IdentityFields(); len(got) != 1 || got[0] != "bank/user.token" {
+		t.Fatal(got)
+	}
+	raw := json.RawMessage(`{"vmcp/internal":{"token":"override","channel":"fake"},"bank/user":{"token":"user"}}`)
+	if _, _, err := c.Prepare(raw, "rest"); err == nil {
+		t.Fatal("caller filled required internal field")
+	}
+	meta, h, err := c.PrepareTarget(raw, "rest", map[string]string{"token": "private", "unused": "hidden"})
+	if err != nil || string(meta) != `{"bank/user":{"token":"user"}}` || h.Get("X-User") != "user" || h.Get("Authorization") != "Bearer private" || len(h) != 2 {
+		t.Fatal("internal value escaped its mapping")
+	}
+	if _, _, err := c.PrepareTarget(nil, "rest", map[string]string{"token": "private"}); err == nil {
+		t.Fatal("internal value satisfied caller identity")
+	}
+	if err := ApplyInternal(c.InternalFields(), map[string]string{"token": strings.Repeat("a", 8192)}, nil); err == nil {
+		t.Fatal("header overflow")
 	}
 }

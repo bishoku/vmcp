@@ -112,6 +112,9 @@ func (t *Tx) putUpstream(ctx context.Context, slug string, in UpstreamInput, ifM
 			static = append(static, op.Headers)
 		}
 	}
+	if len(contextConfig.InternalFields()) > 0 {
+		t.metadataUpstreams = append(t.metadataUpstreams, slug)
+	}
 	if err := contextConfig.Validate(kind, static, managed); err != nil {
 		return nil, "", apierror.Validation([]apierror.FieldError{vf("/callerContext", err.Error())})
 	}

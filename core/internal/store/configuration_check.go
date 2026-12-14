@@ -434,7 +434,7 @@ func (t *Tx) checkConfigurationResource(ctx context.Context, c configurationPoli
 			fields[field] = "connection.update"
 		}
 	} else {
-		fields = map[string]string{"slug": "", "name": "", "description": "", "guidance": "", "tools": "", "catalog": "", "project": "", "enabled": "publication.update", "omnienabled": "publication.update", "authrequired": "policy.update", "pii": "policy.update", "policy": "policy.update", "ratelimitperminute": "policy.update", "clientfeatures": "client_features.update"}
+		fields = map[string]string{"slug": "", "name": "", "description": "", "guidance": "", "upstreammetadata": "", "tools": "", "catalog": "", "project": "", "enabled": "publication.update", "omnienabled": "publication.update", "authrequired": "policy.update", "pii": "policy.update", "policy": "policy.update", "ratelimitperminute": "policy.update", "clientfeatures": "client_features.update"}
 	}
 	// Multiple connection fields share one decision. Full replacements also
 	// check omitted fields because their defaults may change protected values.

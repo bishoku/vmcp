@@ -494,6 +494,9 @@ func (t *Tx) PatchUpstream(ctx context.Context, slug string, p UpstreamPatch, if
 		if p.Enabled == nil || !reflect.DeepEqual(p, UpstreamPatch{Enabled: p.Enabled}) {
 			return nil, invalidPlugin("only enabled can be patched on a composite upstream")
 		}
+		if *p.Enabled {
+			t.metadataUpstreams = append(t.metadataUpstreams, slug)
+		}
 		tag, err := t.q.Exec(ctx, `UPDATE upstreams SET enabled=$2,version=version+1,updated_at=now() WHERE id=$1 AND ($3::bigint IS NULL OR version=$3)`, cur.id, *p.Enabled, ifMatch)
 		if err != nil {
 			return nil, err
@@ -643,6 +646,9 @@ func (t *Tx) DeleteUpstream(ctx context.Context, slug string, force bool, ifMatc
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "composite_target_fk" {
 		return apierror.InUse("remove composite dependency bindings before deleting this upstream")
+	}
+	if err == nil && force {
+		return t.pruneMetadata(ctx)
 	}
 	return err
 }

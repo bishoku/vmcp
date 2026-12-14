@@ -32,6 +32,9 @@ func TestCallerContextThroughVirtualMCP(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if kind == "rest" {
 					calls.Add(1)
+					if r.Header.Get("X-Channel") != "APP" {
+						t.Error("missing VS channel")
+					}
 					session := r.Header.Get("X-Chat-Session")
 					token := r.Header.Get("Authorization")
 					if token == "Bearer rejected" {
@@ -79,10 +82,11 @@ func TestCallerContextThroughVirtualMCP(t *testing.T) {
 				}
 				up.Kind = "rest"
 				up.REST = cfg
+				cc.Namespaces = append(cc.Namespaces, callercontext.Namespace{MetaKey: callercontext.Internal, Fields: []callercontext.Field{{Name: "channelCode", Header: "X-Channel", Required: true}}})
 			}
 			snap := r.handler.Snap.(staticSnap).s
 			snap.Upstreams[up.ID] = up
-			snap.VirtualServers["support"] = config.VirtualServer{Slug: "support", Tools: []config.VirtualTool{{UpstreamID: up.ID, UpstreamName: "echo", Tool: tool}}}
+			snap.VirtualServers["support"] = config.VirtualServer{Slug: "support", UpstreamMetadata: callercontext.Metadata{up.ID: {"channelCode": "APP"}}, Tools: []config.VirtualTool{{UpstreamID: up.ID, UpstreamName: "echo", Tool: tool}}}
 			sid := r.initialize(t)
 			v := snap.VirtualServers["support"]
 			v.OmniEnabled = true

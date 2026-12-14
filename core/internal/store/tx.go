@@ -37,7 +37,8 @@ type Store struct {
 
 // Tx runs queries either inside a transaction (Do) or directly on the pool (Reader).
 type Tx struct {
-	history *historyWrite
+	metadataServers, metadataUpstreams []string
+	history                            *historyWrite
 	// Optional fact staged by background discovery only when its catalog changes.
 	mutation    *audit.Event
 	wireMockURL string
@@ -79,6 +80,9 @@ func (s *Store) Do(ctx context.Context, fn func(*Tx) error) error {
 		handle.history = &historyWrite{request: req, before: map[historyTarget]historyState{}}
 	}
 	if err := fn(handle); err != nil {
+		return err
+	}
+	if err := handle.CheckVirtualMetadata(ctx); err != nil {
 		return err
 	}
 	if err := handle.flushHistory(ctx); err != nil {

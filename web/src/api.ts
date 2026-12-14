@@ -671,6 +671,7 @@ export interface Guidance {
 export interface VirtualServer {
   project?: string
   ownerTeam?: string
+  upstreamMetadata?: UpstreamMetadata
   guidance?: Guidance
   hasGuidance?: boolean
   version: number
@@ -1444,6 +1445,7 @@ export const api = {
     slug: string,
     v: {
       project?: string
+      upstreamMetadata?: UpstreamMetadata
       guidance?: Guidance
       name: string
       description?: string
@@ -1544,3 +1546,5 @@ export const api = {
     }>('GET', `/audit-events?${p}`, undefined, undefined, signal)
   },
 }
+
+export type UpstreamMetadata = Record<string, Record<string, string>>

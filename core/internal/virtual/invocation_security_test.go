@@ -113,7 +113,7 @@ func TestCallerContextUsesVerifiedCustomerNotApplication(t *testing.T) {
 					ctx := context.WithValue(context.Background(), assuranceKey{}, invocation.Identity{Mode: appMode, Subject: "chat-application", ACR: "mfa", AuthTime: time.Now().Unix()})
 					var target *targetContext
 					if scenario == "prepared" {
-						prepared, err := prepareTarget(snap.Upstreams["up"], meta, nil)
+						prepared, err := prepareTarget(config.VirtualServer{}, snap.Upstreams["up"], meta, nil)
 						if err != nil {
 							t.Fatal(err)
 						}

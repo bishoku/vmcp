@@ -1,3 +1,4 @@
+import { metadataRows } from '../connections/metadata-values'
 import { RecentChanges } from './History'
 import { History as HistoryIcon } from 'lucide-react'
 import ServerToolAccess from '../ownership/ServerToolAccess'
@@ -290,6 +291,26 @@ function SavedContent({
   }, [server.slug, server.hasGuidance, retry])
   if (error) return <ErrorBox onRetry={() => setRetry((r) => r + 1)}>{error}</ErrorBox>
   if (!full) return <LoadingState label="Loading agent guidance…" />
-  if (view === 'capabilities') return <ServerCapabilities server={full} upstreams={upstreams} />
+  if (view === 'capabilities')
+    return (
+      <>
+        <ServerCapabilities server={full} upstreams={upstreams} />
+        {full.upstreamMetadata && (
+          <details className="surface-card">
+            <summary className="panel-header">Upstream metadata</summary>
+            <dl className="panel-body space-y-3">
+              {metadataRows(full.upstreamMetadata).map((row) => (
+                <div key={row.target + '/' + row.name}>
+                  <dt>
+                    {row.target} / {row.name}
+                  </dt>
+                  <dd className="font-mono whitespace-pre-wrap break-all">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        )}
+      </>
+    )
   return <GuidanceEditor value={full.guidance} tools={full.tools} upstreams={upstreams} />
 }

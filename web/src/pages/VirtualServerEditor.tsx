@@ -1,3 +1,10 @@
+import MetadataEditor from '../connections/UpstreamMetadata'
+import {
+  metadataRows,
+  metadataValues,
+  metadataError,
+  type MetadataRow,
+} from '../connections/metadata-values'
 import RegexEditor from '../RegexEditor'
 import {
   useConfigurationPermissions,
@@ -93,6 +100,7 @@ const slugify = (s: string) =>
 interface Draft {
   shortNames?: string[]
   project: string
+  metadata: MetadataRow[]
   guidance: Guidance
   version?: number
   isNew: boolean
@@ -122,6 +130,7 @@ const DETECTORS = [
 
 const blank: Draft = {
   project: 'default',
+  metadata: [],
   guidance: normalizeGuidance(),
   isNew: true,
   slug: '',
@@ -139,6 +148,7 @@ const blank: Draft = {
 }
 const fromServer = (v: VirtualServer): Draft => ({
   project: v.project ?? 'default',
+  metadata: metadataRows(v.upstreamMetadata),
   guidance: normalizeGuidance(v.guidance),
   isNew: false,
   version: v.version,
@@ -466,6 +476,7 @@ export default function VirtualServerEditor({
       if (!draft || !canEdit) return
       if (
         !validation.check({
+          upstreamMetadata: metadataError(draft.metadata),
           name: requiredText(draft.name, 'Name', 120),
           slug: slugError(draft.slug),
           description:
@@ -489,6 +500,7 @@ export default function VirtualServerEditor({
           tools: draft.tools,
           catalog: draft.catalog,
           clientFeatures: draft.clientFeatures,
+          upstreamMetadata: metadataValues(draft.metadata),
           guidance: draft.guidance,
         }
         const original = servers.find((server) => server.slug === draft.slug)
@@ -506,6 +518,7 @@ export default function VirtualServerEditor({
             tools: fromServer(original).tools,
             catalog: fromServer(original).catalog,
             clientFeatures: fromServer(original).clientFeatures,
+            upstreamMetadata: original.upstreamMetadata ?? {},
             guidance: normalizeGuidance(original.guidance),
           }
           await api.patchVirtualServer(
@@ -1167,6 +1180,18 @@ export default function VirtualServerEditor({
                         onChange={(catalog) => setDraft({ ...draft, catalog })}
                       />
                     </div>
+                  </ConfigurationGroup>
+                  <ConfigurationGroup
+                    title="Upstream metadata"
+                    description={`${draft.metadata.length} values · REST tool calls`}
+                    modified={changed('metadata')}
+                  >
+                    <MetadataEditor
+                      rows={draft.metadata}
+                      tools={draft.tools}
+                      upstreams={upstreams}
+                      onChange={(metadata) => setDraft({ ...draft, metadata })}
+                    />
                   </ConfigurationGroup>
                   <ConfigurationGroup
                     title="Agent guidance"

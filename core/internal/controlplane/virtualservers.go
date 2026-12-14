@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
+	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/pii"
 	"github.com/bishoku/vmcp/core/internal/policy"
@@ -11,6 +12,8 @@ import (
 )
 
 type virtualServerWire struct {
+	UpstreamMetadata callercontext.Metadata `json:"upstreamMetadata,omitempty"`
+
 	OmniEnabled    *bool                    `json:"omniEnabled"`
 	Project        *string                  `json:"project"`
 	Guidance       *config.Guidance         `json:"guidance"`
@@ -28,7 +31,7 @@ type virtualServerWire struct {
 }
 
 func (w *virtualServerWire) input() (store.VirtualServerInput, []apierror.FieldError) {
-	in := store.VirtualServerInput{OmniEnabled: w.OmniEnabled, Project: w.Project, Guidance: w.Guidance, Enabled: true, AuthRequired: true, Tools: w.Tools, Catalog: w.Catalog}
+	in := store.VirtualServerInput{OmniEnabled: w.OmniEnabled, Project: w.Project, UpstreamMetadata: w.UpstreamMetadata, Guidance: w.Guidance, Enabled: true, AuthRequired: true, Tools: w.Tools, Catalog: w.Catalog}
 	if w.ClientFeatures != nil {
 		in.ClientFeatures = *w.ClientFeatures
 	}
@@ -58,6 +61,8 @@ func (w *virtualServerWire) input() (store.VirtualServerInput, []apierror.FieldE
 }
 
 type virtualServerPatchWire struct {
+	UpstreamMetadata callercontext.Metadata `json:"upstreamMetadata,omitempty"`
+
 	OmniEnabled    *bool                     `json:"omniEnabled"`
 	Project        *string                   `json:"project"`
 	Guidance       *config.GuidancePatch     `json:"guidance"`
@@ -184,7 +189,7 @@ func (s *Server) patchVirtualServer(w http.ResponseWriter, r *http.Request) erro
 	err = s.Store.Do(r.Context(), func(tx *store.Tx) error {
 		var err error
 		v, err = tx.PatchVirtualServer(r.Context(), slug, store.VirtualServerPatch{OmniEnabled: body.OmniEnabled, Project: body.Project,
-			Guidance: body.Guidance, Name: body.Name, Description: body.Description, Enabled: body.Enabled, AuthRequired: body.AuthRequired, PII: body.PII, Policy: body.Policy, RateLimitSet: body.RateLimit.Set, RateLimit: body.RateLimit.Value, Tools: body.Tools, Catalog: body.Catalog, ClientFeatures: body.ClientFeatures,
+			UpstreamMetadata: body.UpstreamMetadata, Guidance: body.Guidance, Name: body.Name, Description: body.Description, Enabled: body.Enabled, AuthRequired: body.AuthRequired, PII: body.PII, Policy: body.Policy, RateLimitSet: body.RateLimit.Set, RateLimit: body.RateLimit.Value, Tools: body.Tools, Catalog: body.Catalog, ClientFeatures: body.ClientFeatures,
 		}, ifMatch)
 		return err
 	})

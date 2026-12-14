@@ -89,7 +89,7 @@ func (h *Handler) callComposite(ctx context.Context, s *config.Snapshot, vs conf
 				}
 				*redactions += n
 			}
-			bound, err := prepareTarget(up, meta, headers)
+			bound, err := prepareTarget(vs, up, meta, headers)
 			if err != nil {
 				return nil, composite.ErrRejected
 			}
