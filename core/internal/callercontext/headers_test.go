@@ -24,7 +24,7 @@ func TestHeaderMappingValidation(t *testing.T) {
 	if ValidateHeaderMappings([]HeaderMapping{rule}, []map[string]string{{"x-customer": "static"}}, nil, "mcp") == nil {
 		t.Fatal("static collision accepted")
 	}
-	if ValidateHeaderMappings([]HeaderMapping{rule}, nil, &Config{Enabled: true, Fields: []Field{{Header: "x-customer"}}}, "rest") == nil {
+	if ValidateHeaderMappings([]HeaderMapping{rule}, nil, &Config{Enabled: true, Namespaces: []Namespace{{Fields: []Field{{Header: "x-customer"}}}}}, "rest") == nil {
 		t.Fatal("context collision accepted")
 	}
 	if ValidateHeaderMappings(make([]HeaderMapping, 17), nil, nil, "mcp") == nil {

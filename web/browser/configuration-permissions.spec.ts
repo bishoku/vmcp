@@ -294,7 +294,7 @@ test('scoped create selects an allowed owner and omits forbidden default fields'
     auth: { type: 'none' },
     tls: { caPem: '', serverName: '', clientCertPem: '' },
     requestHeaderMappings: [],
-    callerContext: { enabled: false, metaKey: 'com.bank/caller-context', fields: [] },
+    callerContext: { enabled: false, namespaces: [] },
     fallbackUrls: [],
     transport: 'streamable_http',
     kind: 'mcp',

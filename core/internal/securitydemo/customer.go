@@ -86,3 +86,7 @@ func customerAssurance(step *invocation.StepUp, c *customerSession) bool {
 	user.Mode = "oauth"
 	return step.Satisfied(user, time.Now())
 }
+
+func (s *Server) verifiedContextCustomer(values map[string]string) (*customerSession, bool) {
+	return s.callerCustomer(map[string]string{"customerId": values["demo/customer.customerId"], "sessionId": values["demo/customer.sessionId"]})
+}

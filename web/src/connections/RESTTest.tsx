@@ -64,7 +64,8 @@ export default function RESTTest({
   const requiresClient =
     upstream.rest?.requireIdentity ||
     upstream.requestHeaderMappings?.some((m) => m.required) ||
-    (upstream.callerContext?.enabled && upstream.callerContext.fields.some((f) => f.required))
+    (upstream.callerContext?.enabled &&
+      upstream.callerContext.namespaces?.some((group) => group.fields.some((f) => f.required)))
   const reason = !allowed
     ? 'REST execution permission required.'
     : !upstream.enabled

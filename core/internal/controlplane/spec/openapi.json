@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.1.2",
+    "version": "3.1.3",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -7687,7 +7687,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Required only for caller_context; selected upstream caller context field names."
+                "description": "Required only for caller_context; qualified caller context keys (namespace.field)."
               }
             }
           },
@@ -13229,41 +13229,91 @@
             "type": "boolean",
             "default": false
           },
-          "metaKey": {
-            "type": "string",
-            "maxLength": 256,
-            "description": "Namespaced metadata key, such as com.bank/caller-context."
-          },
-          "fields": {
+          "namespaces": {
             "type": "array",
             "maxItems": 16,
+            "description": "Unique namespaces with at most 16 fields combined. vmcp/internal is reserved.",
             "items": {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "name"
+                "metaKey",
+                "fields"
               ],
               "properties": {
-                "name": {
+                "metaKey": {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                  "maxLength": 256
                 },
-                "header": {
-                  "type": "string",
-                  "maxLength": 128,
-                  "description": "Target HTTP header for REST upstreams only."
-                },
-                "bearer": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Prefix the value with Bearer for an Authorization target."
-                },
-                "required": {
-                  "type": "boolean",
-                  "default": false
+                "fields": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "$ref": "#/components/schemas/CallerContextField"
+                  }
                 }
               }
             }
+          },
+          "metaKey": {
+            "type": "string",
+            "maxLength": 256,
+            "deprecated": true,
+            "writeOnly": true,
+            "description": "Legacy single namespace input."
+          },
+          "fields": {
+            "type": "array",
+            "deprecated": true,
+            "writeOnly": true,
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/CallerContextField"
+            }
+          }
+        },
+        "not": {
+          "required": [
+            "namespaces"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "metaKey"
+              ]
+            },
+            {
+              "required": [
+                "fields"
+              ]
+            }
+          ]
+        }
+      },
+      "CallerContextField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "header": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Target HTTP header for REST upstreams only."
+          },
+          "bearer": {
+            "type": "boolean",
+            "default": false,
+            "description": "Prefix the value with Bearer for an Authorization target."
+          },
+          "required": {
+            "type": "boolean",
+            "default": false
           }
         }
       }

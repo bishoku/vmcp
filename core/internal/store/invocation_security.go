@@ -38,7 +38,7 @@ func loadInvocationSecurity(ctx context.Context, q dbtx, box *secrets.Box) (invo
 	if s.Upstreams == nil {
 		s.Upstreams = map[string]invocation.UpstreamPolicy{}
 	}
-	return s, s.Validate()
+	return s, s.ValidateStored()
 }
 func (t *Tx) InvocationSecurity(ctx context.Context) (invocation.Settings, error) {
 	return loadInvocationSecurity(ctx, t.q, t.box)
@@ -60,7 +60,9 @@ func (t *Tx) SaveInvocationSecurity(ctx context.Context, s invocation.Settings) 
 			return err
 		}
 	}
-	if err = s.Validate(); err != nil {
+	// Allow repairing one upstream while another still has legacy selections.
+	// Changed policies must match the qualified fields in validateInvocationContext.
+	if err = s.ValidateStored(); err != nil {
 		return apierror.New(422, "invalid_invocation_security", "Invalid invocation security", err.Error())
 	}
 	changed := make([]string, 0)
@@ -129,6 +131,7 @@ func (t *Tx) validateInvocationContext(ctx context.Context, id string, policy in
 	for _, rule := range policy.Tools {
 		rules = append(rules, rule)
 	}
+	allowed := caller.IdentityFields()
 	for _, rule := range rules {
 		if rule.Identity == nil || rule.Identity.Source != "caller_context" {
 			continue
@@ -137,7 +140,7 @@ func (t *Tx) validateInvocationContext(ctx context.Context, id string, policy in
 			return apierror.New(422, "invalid_identity_context", "Invalid identity context", "Enable caller context on the upstream first")
 		}
 		for _, field := range rule.Identity.Fields {
-			if !slices.ContainsFunc(caller.Fields, func(f callercontext.Field) bool { return f.Name == field }) {
+			if !slices.Contains(allowed, field) {
 				return apierror.New(422, "invalid_identity_context", "Invalid identity context", "Identity fields must be selected by the upstream caller context configuration")
 			}
 		}

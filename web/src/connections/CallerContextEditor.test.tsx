@@ -7,8 +7,7 @@ afterEach(cleanup)
 function Draft({ kind = 'rest' }: { kind?: 'rest' | 'mcp' }) {
   const [value, setValue] = useState<CallerContextConfig>({
     enabled: false,
-    metaKey: 'bank/context',
-    fields: [],
+    namespaces: [{ metaKey: 'bank/context', fields: [] }],
   })
   return (
     <>
@@ -29,11 +28,15 @@ test('configures REST metadata headers and persists field options in draft', () 
   fireEvent.click(screen.getByLabelText('Require context field 1'))
   expect(JSON.parse(screen.getByTestId('config').textContent!)).toEqual({
     enabled: true,
-    metaKey: 'bank/context',
-    fields: [{ name: 'token', header: 'Authorization', bearer: true, required: true }],
+    namespaces: [
+      {
+        metaKey: 'bank/context',
+        fields: [{ name: 'token', header: 'Authorization', bearer: true, required: true }],
+      },
+    ],
   })
   fireEvent.click(screen.getByText('Remove context field 1'))
-  expect(JSON.parse(screen.getByTestId('config').textContent!).fields).toEqual([])
+  expect(JSON.parse(screen.getByTestId('config').textContent!).namespaces[0].fields).toEqual([])
 })
 test('MCP has metadata field selection without HTTP mapping', () => {
   render(<Draft kind="mcp" />)
@@ -48,10 +51,27 @@ test('read-only settings cannot be changed', () => {
       kind="rest"
       value={{
         enabled: true,
-        metaKey: 'bank/context',
-        fields: [{ name: 'token', header: 'Authorization' }],
+        namespaces: [
+          { metaKey: 'bank/context', fields: [{ name: 'token', header: 'Authorization' }] },
+        ],
       }}
     />,
   )
   expect(screen.getByLabelText('Metadata namespace').closest('fieldset')?.disabled).toBe(true)
+})
+
+test('groups survive the global switch and can be removed independently', () => {
+  render(<Draft />)
+  const toggle = screen.getByLabelText('Forward caller context')
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByText('Add namespace'))
+  fireEvent.change(screen.getByLabelText('Metadata namespace 2'), {
+    target: { value: 'com.acme/user' },
+  })
+  fireEvent.click(toggle)
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByText('Remove namespace 1'))
+  expect(JSON.parse(screen.getByTestId('config').textContent!).namespaces).toEqual([
+    { metaKey: 'com.acme/user', fields: [] },
+  ])
 })

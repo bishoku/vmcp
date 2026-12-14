@@ -124,7 +124,7 @@ func TestDuplexReplayAndRepliesAcrossNodes(t *testing.T) {
 	up := snap.Upstreams["u-gh"]
 	up.URL = physical.URL
 	up.RequestHeaderMappings = []callercontext.HeaderMapping{{Source: "X-Request-Context", Target: "X-Upstream-Context", Required: true}}
-	up.CallerContext = &callercontext.Config{Enabled: true, MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token"}}}
+	up.CallerContext = &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token"}}}}}
 	snap.Upstreams["u-gh"] = up
 	rig.handler.Delivery = broker
 	rig.handler.Sessions.Store = PGSessionStore{Pool: pool}

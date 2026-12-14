@@ -66,13 +66,13 @@ func TestCallerContextThroughVirtualMCP(t *testing.T) {
 			// Close upstream sessions before stopping the legacy SSE fixture.
 			defer srv.Close()
 			defer r.handler.Sessions.Close()
-			cc := &callercontext.Config{Enabled: true, MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token", Required: true}, {Name: "session", Required: true}}}
+			cc := &callercontext.Config{Enabled: true, Namespaces: []callercontext.Namespace{{MetaKey: "bank/context", Fields: []callercontext.Field{{Name: "token", Required: true}, {Name: "session", Required: true}}}}}
 			up := config.Upstream{ID: "u-context", Slug: "context", URL: srv.URL, Kind: "mcp", Transport: kind, CallerContext: cc}
 			tool := mcp.Tool{Name: "context__echo", InputSchema: json.RawMessage(`{"type":"object"}`)}
 			if kind == "rest" {
-				cc.Fields[0].Header = "Authorization"
-				cc.Fields[0].Bearer = true
-				cc.Fields[1].Header = "X-Chat-Session"
+				cc.Namespaces[0].Fields[0].Header = "Authorization"
+				cc.Namespaces[0].Fields[0].Bearer = true
+				cc.Namespaces[0].Fields[1].Header = "X-Chat-Session"
 				cfg, err := restapi.Compile(srv.URL, restapi.Config{Auth: restapi.Auth{Type: "none"}, AllowInsecureHTTP: true, TimeoutSeconds: 5, Operations: []restapi.Operation{{Name: "echo", Enabled: true, Method: "GET", Path: "/"}}}, nil)
 				if err != nil {
 					t.Fatal(err)

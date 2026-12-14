@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
+
+	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/invocation"
 	"github.com/bishoku/vmcp/core/internal/mcp"
@@ -109,8 +111,9 @@ func (h *Handler) decideInvocation(ctx context.Context, msg *mcp.Message, snap *
 		}
 		req.CallerContext = map[string]string{}
 		for _, field := range rule.Identity.Fields {
-			value := namespaces[up.CallerContext.MetaKey][field]
-			if value == "" {
+			ns, name, valid := callercontext.SplitIdentityField(field)
+			value := namespaces[ns][name]
+			if !valid || value == "" {
 				return invocation.Rule{}, deny(403, "required identity context missing", nil)
 			}
 			req.CallerContext[field] = value

@@ -98,7 +98,7 @@ def seed(secret,ca,directory):
     scopes=request('GET','/access/scopes?kind=upstream')['items']
     context_id=next(s['id'] for s in scopes if s['slug']=='security-context')
     if context_id not in settings['upstreams']:
-        settings['upstreams'][context_id]={'identity':{'source':'caller_context','service':'demo','fields':['customerId','sessionId']},'tools':{
+        settings['upstreams'][context_id]={'identity':{'source':'caller_context','service':'demo','fields':['demo/customer.customerId','demo/customer.sessionId']},'tools':{
             'step_up':{'stepUp':{'acceptedAcrValues':['2'],'maxAgeSeconds':60}},
             'delete_records':{'approvalServices':['demo'],'shareFields':['dataset','count']},
             'export_records':{'stepUp':{'acceptedAcrValues':['2'],'maxAgeSeconds':60},'approvalServices':['demo'],'shareFields':['dataset','count']}}}
