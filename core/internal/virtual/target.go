@@ -18,8 +18,8 @@ type targetContext struct {
 	headers http.Header
 }
 
-func prepareTarget(up config.Upstream, meta json.RawMessage, incoming http.Header) (targetContext, error) {
-	selected, headers, err := up.CallerContext.Prepare(meta, up.Kind)
+func prepareTarget(vs config.VirtualServer, up config.Upstream, meta json.RawMessage, incoming http.Header) (targetContext, error) {
+	selected, headers, err := up.CallerContext.PrepareTarget(meta, up.Kind, vs.UpstreamMetadata[up.ID])
 	if err != nil {
 		return targetContext{}, err
 	}

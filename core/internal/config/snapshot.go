@@ -128,16 +128,17 @@ func (u Upstream) WithPrecomputedFingerprint() Upstream {
 
 // VirtualServer is an agent-facing endpoint exposing a filtered set of upstream tools.
 type VirtualServer struct {
-	AuditDomain    audit.AccessDomain
-	OmniEnabled    bool
-	Description    string
-	Project        string
-	Guidance       Guidance
-	Instructions   string
-	Slug           string
-	Name           string
-	ClientFeatures ClientFeatures
-	AuthRequired   bool
+	UpstreamMetadata callercontext.Metadata `json:"-"`
+	AuditDomain      audit.AccessDomain
+	OmniEnabled      bool
+	Description      string
+	Project          string
+	Guidance         Guidance
+	Instructions     string
+	Slug             string
+	Name             string
+	ClientFeatures   ClientFeatures
+	AuthRequired     bool
 	// RateLimit is calls per minute across all callers; 0 = unlimited.
 	RateLimit int
 	// PII is nil when masking is off.

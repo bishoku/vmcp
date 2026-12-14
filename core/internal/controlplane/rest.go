@@ -37,7 +37,11 @@ func (s *Server) restOperation(w http.ResponseWriter, r *http.Request) error {
 		if c := conn.CallerContext; c != nil && c.Enabled {
 			for _, g := range c.Namespaces {
 				for _, f := range g.Fields {
-					preview.Headers[f.Header] = "[caller context: " + g.MetaKey + "." + f.Name + "]"
+					if g.MetaKey == callercontext.Internal {
+						preview.Headers[f.Header] = "[virtual server: " + f.Name + "]"
+					} else {
+						preview.Headers[f.Header] = "[caller context: " + g.MetaKey + "." + f.Name + "]"
+					}
 				}
 			}
 		}
@@ -62,6 +66,9 @@ func (s *Server) restOperation(w http.ResponseWriter, r *http.Request) error {
 	}
 	if match == nil || *match != conn.Version {
 		return apierror.PreconditionFailed()
+	}
+	if err := callercontext.ApplyInternal(conn.CallerContext.InternalFields(), nil, nil); err != nil {
+		return apierror.Validation([]apierror.FieldError{storeRestError("Test required virtual server metadata through a virtual server tool call")})
 	}
 	if _, _, err := conn.CallerContext.Prepare(nil, "rest"); err != nil {
 		return apierror.Validation([]apierror.FieldError{storeRestError("Required caller context must be tested through a tool call with _meta")})

@@ -61,6 +61,11 @@ export default function RESTTest({
     }
   }, [])
 
+  const requiresServer =
+    upstream.callerContext?.enabled &&
+    upstream.callerContext.namespaces?.some(
+      (g) => g.metaKey === 'vmcp/internal' && g.fields.some((f) => f.required),
+    )
   const requiresClient =
     upstream.rest?.requireIdentity ||
     upstream.requestHeaderMappings?.some((m) => m.required) ||
@@ -70,9 +75,11 @@ export default function RESTTest({
     ? 'REST execution permission required.'
     : !upstream.enabled
       ? 'Enable the upstream before execution.'
-      : requiresClient
-        ? 'Required identity or caller information must be supplied through an authenticated MCP client.'
-        : ''
+      : requiresServer
+        ? 'Test required virtual server metadata through a virtual server tool call.'
+        : requiresClient
+          ? 'Required identity or caller information must be supplied through an authenticated MCP client.'
+          : ''
   const ready = !!preview && !reason && !invalid && preview.arguments === JSON.stringify(args)
   const perform = (action: 'preview' | 'test') =>
     run(async () => {

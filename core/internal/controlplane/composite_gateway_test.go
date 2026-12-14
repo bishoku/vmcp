@@ -61,6 +61,9 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 	a := setup(t)
 	orders, payments := make(chan struct{}), make(chan struct{})
 	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Channel") != "APP" {
+			t.Error("missing composite metadata")
+		}
 		if failures.serve(r) {
 			return
 		}
@@ -124,7 +127,7 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 			"responseSchema": map[string]string{"type": typ}})
 		bindings = append(bindings, store.CompositeBinding{Dependency: name, Upstream: "source", Operation: name})
 	}
-	provider := map[string]any{"slug": "source", "name": "Source", "kind": "rest", "url": source.URL, "rest": map[string]any{"operations": ops}}
+	provider := map[string]any{"callerContext": internalMapping("channelCode", "X-Channel"), "slug": "source", "name": "Source", "kind": "rest", "url": source.URL, "rest": map[string]any{"operations": ops}}
 	if !systemRoots {
 		provider["tls"] = map[string]any{"caPem": ca.caPEM}
 	}
@@ -144,7 +147,7 @@ func exerciseComposite(t *testing.T, systemRoots bool) {
 	enable := func(on bool) { a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": on}, 200) }
 	enable(true)
 	a.want("POST", "/api/v1/virtual-servers", map[string]any{
-		"slug": "public", "name": "Public", "authRequired": false,
+		"slug": "public", "name": "Public", "upstreamMetadata": map[string]any{"source": map[string]string{"channelCode": "APP"}}, "authRequired": false,
 		"tools": []map[string]string{
 			{"upstream": "summary", "tool": "account", "alias": "customer"},
 			{"upstream": "summary", "tool": "overview", "alias": "overview"},

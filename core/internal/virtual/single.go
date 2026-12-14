@@ -137,7 +137,7 @@ func (h *Handler) callSingle(ctx context.Context, snap *config.Snapshot, vs conf
 	if len(input) > maxGuestMessage {
 		return nil, denied
 	}
-	target, err := prepareTarget(up, meta, incoming)
+	target, err := prepareTarget(vs, up, meta, incoming)
 	if err != nil {
 		return nil, denied
 	}

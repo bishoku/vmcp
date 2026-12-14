@@ -183,7 +183,7 @@ var historyQueries = map[string]string{
 	"role-assignment":  `SELECT id,id::text slug,role_ids,principal_kind,issuer,principal_id,mapping_id,scope_kind,scope_id,owner_team_id,capture_scopes,enabled FROM authorization_assignments WHERE id::text=$1`,
 	"identity-mapping": `SELECT id,name slug,name,description,issuer,principal_kind,conditions AS "!conditions",enabled FROM authorization_mappings WHERE id::text=$1`,
 	"plugin":           `SELECT id,name slug,name,version,enabled,scope,team_id,settings->'memoryMiB' AS "memoryMiB",settings->'calls' calls,settings->'parallel' AS "parallel",settings->'timeoutMs' AS "timeoutMs",settings->'bytes' bytes,settings->'pool' pool FROM plugin_versions WHERE id::text=$1`,
-	"virtual-server": `SELECT id,slug,name,description,enabled,auth_required,project_id,omni_enabled,rate_limit_per_minute,client_features,pii_config AS "!pii",tool_policy AS "!policy",guidance AS "!guidance",
+	"virtual-server": `SELECT id,slug,name,description,enabled,auth_required,project_id,omni_enabled,rate_limit_per_minute,client_features,pii_config AS "!pii",tool_policy AS "!policy",guidance AS "!guidance",upstream_metadata AS "!upstreamMetadata",
  (SELECT jsonb_agg(jsonb_build_object('upstream',upstream_id,'tool',tool_name,'alias',alias,'description',description,'position',position) ORDER BY position) FROM virtual_server_tools WHERE virtual_server_id=v.id) tools,
  (SELECT jsonb_agg(jsonb_build_object('upstream',upstream_id,'name',CASE WHEN kind='prompt' THEN name ELSE encode(sha256(convert_to(name,'UTF8')),'hex') END,'kind',kind,'alias',alias,'description',description,'position',position) ORDER BY position) FROM virtual_catalog WHERE virtual_server_id=v.id) catalog
  FROM virtual_servers v WHERE slug=$1`,

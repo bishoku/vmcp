@@ -18,8 +18,11 @@ export default function CallerContextEditor({
       <div>
         <h2 className="panel-title">Caller context</h2>
         <p className="mt-1 text-xs text-ink-muted">
-          Forward selected fields from each tool call’s _meta. The upstream validates tokens; vMCP
-          does not verify these values.
+          Forward selected fields from each tool call’s _meta.{' '}
+          {kind === 'rest'
+            ? 'Use vmcp/internal for values configured on each virtual server.'
+            : 'The vmcp/internal namespace is reserved.'}{' '}
+          The upstream validates tokens.
         </p>
       </div>
       <fieldset disabled={!onChange} className="min-w-0 space-y-4">
@@ -81,9 +84,8 @@ export default function CallerContextEditor({
               {kind === 'mcp'
                 ? 'Selected fields retain this namespace in the upstream tool call.'
                 : 'Header names must not conflict with static headers or managed authentication. Bearer prefix is only supported for Authorization.'}{' '}
-              Use up to 16 fields across all namespaces. vmcp/internal is reserved. Missing optional
-              fields are omitted. Use string values up to 8 KiB per field; total metadata is limited
-              to 32 KiB.
+              Use up to 16 fields across all namespaces. Missing optional fields are omitted. Use
+              string values up to 8 KiB per field; total metadata is limited to 32 KiB.
             </p>
           </>
         )}
@@ -117,6 +119,12 @@ function NamespaceEditor({
           onChange={(e) => update({ metaKey: e.target.value })}
         />
       </label>
+      {kind === 'rest' && value.metaKey === 'vmcp/internal' && (
+        <p className="text-xs text-ink-muted">
+          Values come from the virtual server. Clients cannot override them. Configure required
+          values on every active server first.
+        </p>
+      )}
       {value.fields.map((field, index) => (
         <div key={index} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
           <label className="text-xs">

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
+	"github.com/bishoku/vmcp/core/internal/callercontext"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/pii"
 	"github.com/bishoku/vmcp/core/internal/policy"
@@ -40,6 +41,8 @@ type ResolvedSelection struct {
 
 // VirtualServer is the API read model.
 type VirtualServer struct {
+	UpstreamMetadata callercontext.Metadata `json:"upstreamMetadata,omitempty"`
+
 	OmniEnabled    bool                       `json:"omniEnabled"`
 	Project        string                     `json:"project"`
 	OwnerTeam      string                     `json:"ownerTeam"`
@@ -64,23 +67,25 @@ type VirtualServer struct {
 
 // VirtualServerInput is the writable part of a virtual server.
 type VirtualServerInput struct {
-	OmniEnabled    *bool
-	Project        *string
-	Guidance       *config.Guidance
-	Name           string
-	Description    string
-	Enabled        bool
-	AuthRequired   bool
-	ClientFeatures config.ClientFeatures
-	PII            pii.Config
-	Policy         policy.Config
-	RateLimit      *int
-	Tools          []ToolSelection
-	Catalog        []CatalogSelection
+	UpstreamMetadata callercontext.Metadata
+	OmniEnabled      *bool
+	Project          *string
+	Guidance         *config.Guidance
+	Name             string
+	Description      string
+	Enabled          bool
+	AuthRequired     bool
+	ClientFeatures   config.ClientFeatures
+	PII              pii.Config
+	Policy           policy.Config
+	RateLimit        *int
+	Tools            []ToolSelection
+	Catalog          []CatalogSelection
 }
 
 // VirtualServerPatch is a JSON merge patch; a non-nil Tools replaces the list.
 type VirtualServerPatch struct {
+	UpstreamMetadata  callercontext.Metadata
 	OmniEnabled       *bool
 	Project           *string
 	Guidance          *config.GuidancePatch
@@ -102,13 +107,13 @@ type vsRow struct {
 }
 
 const vsSelect = `
-	SELECT v.omni_enabled, v.id::text, v.slug, v.name, v.description, v.enabled, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.version, v.created_at, v.updated_at, v.guidance, (SELECT slug FROM projects WHERE id=v.project_id), COALESCE((SELECT t.slug FROM projects p JOIN teams t ON t.id=p.owner_team_id WHERE p.id=v.project_id),'')
+	SELECT v.omni_enabled, v.id::text, v.slug, v.name, v.description, v.enabled, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.version, v.created_at, v.updated_at, v.guidance, COALESCE((SELECT jsonb_object_agg(u.slug,m.value) FROM jsonb_each(v.upstream_metadata) m JOIN upstreams u ON u.id=m.key::uuid AND u.tenant_id=v.tenant_id),'{}'), (SELECT slug FROM projects WHERE id=v.project_id), COALESCE((SELECT t.slug FROM projects p JOIN teams t ON t.id=p.owner_team_id WHERE p.id=v.project_id),'')
 	FROM virtual_servers v WHERE v.tenant_id = ` + tenantSQL
 
 func scanVS(row scanner) (*vsRow, error) {
 	var r vsRow
 	var piiRaw, polRaw, features, guidance []byte
-	if err := row.Scan(&r.OmniEnabled, &r.id, &r.Slug, &r.Name, &r.Description, &r.Enabled, &r.AuthRequired, &piiRaw, &polRaw, &features, &r.RateLimit, &r.Version, &r.CreatedAt, &r.UpdatedAt, &guidance, &r.Project, &r.OwnerTeam); err != nil {
+	if err := row.Scan(&r.OmniEnabled, &r.id, &r.Slug, &r.Name, &r.Description, &r.Enabled, &r.AuthRequired, &piiRaw, &polRaw, &features, &r.RateLimit, &r.Version, &r.CreatedAt, &r.UpdatedAt, &guidance, &r.UpstreamMetadata, &r.Project, &r.OwnerTeam); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(piiRaw, &r.PII); err != nil {
@@ -250,7 +255,7 @@ func (t *Tx) ListVirtualServers(ctx context.Context, after string, limit int, en
 }
 
 // validateSelections checks every selection against the database and reports all problems.
-func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]apierror.FieldError, error) {
+func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection, targets map[string]string) ([]apierror.FieldError, error) {
 	var errs []apierror.FieldError
 	if len(sels) == 0 {
 		return nil, nil
@@ -262,7 +267,8 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 	// Resolve only requested pairs. A missing upstream and a missing tool
 	// produce different field errors, so preserve both with left joins.
 	rows, err := t.q.Query(ctx, `
- SELECT u.id IS NOT NULL,ut.name IS NOT NULL
+ SELECT u.id IS NOT NULL,ut.name IS NOT NULL,
+ (SELECT jsonb_object_agg(edge.slug,edge.id) FROM (`+restTargets+`) edge)
  FROM unnest($1::text[],$2::text[]) WITH ORDINALITY AS s(slug,name,pos)
  LEFT JOIN upstreams u ON u.slug=s.slug AND u.tenant_id=`+tenantSQL+`
  LEFT JOIN upstream_tools ut ON ut.upstream_id=u.id AND ut.name=s.name
@@ -281,7 +287,8 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 			}
 			return nil, errors.New("missing tool selection result")
 		}
-		if err := rows.Scan(&known, &hasTool); err != nil {
+		var rest map[string]string
+		if err := rows.Scan(&known, &hasTool, &rest); err != nil {
 			return nil, err
 		}
 		p := fmt.Sprintf("/tools/%d", i)
@@ -308,6 +315,9 @@ func (t *Tx) validateSelections(ctx context.Context, sels []ToolSelection) ([]ap
 		if first, dup := selected[key]; dup {
 			errs = append(errs, vf(p+"/tool", fmt.Sprintf("already selected at /tools/%d", first)))
 			continue
+		}
+		for slug, id := range rest {
+			targets[slug] = id
 		}
 		selected[key] = i
 		exposed[name] = i
@@ -377,7 +387,8 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 	in.PII = normalizePII(in.PII)
 	in.Policy = policy.Normalize(in.Policy)
 	errs := append(SlugErrors("/slug", slug), ValidateVirtualServerInput(in)...)
-	selErrs, err := t.validateSelections(ctx, in.Tools)
+	targets := map[string]string{}
+	selErrs, err := t.validateSelections(ctx, in.Tools, targets)
 	if err != nil {
 		return "", err
 	}
@@ -397,6 +408,13 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 	if cur == nil {
 		cur, err = t.getVS(ctx, slug, true)
 	}
+	metadata, bindErr := bindMetadata(in.UpstreamMetadata, cur, targets)
+	if bindErr != nil {
+		return "", bindErr
+	}
+	if in.Enabled && len(targets) > 0 {
+		t.metadataServers = append(t.metadataServers, slug)
+	}
 	var nf *apierror.Error
 	if errors.As(err, &nf) && nf.Code == apierror.CodeNotFound {
 		if ifMatch != nil {
@@ -413,9 +431,9 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 		guidanceJSON, _ := json.Marshal(normalized)
 		var id string
 		if err := t.q.QueryRow(ctx, `
-			INSERT INTO virtual_servers (tenant_id, slug, name, description, enabled, auth_required, pii_config, tool_policy, rate_limit_per_minute,client_features,guidance,omni_enabled)
-			VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6, $7, $8,$9,$10,$11) RETURNING id::text`,
-			slug, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, in.OmniEnabled != nil && *in.OmniEnabled).Scan(&id); err != nil {
+			INSERT INTO virtual_servers (tenant_id, slug, name, description, enabled, auth_required, pii_config, tool_policy, rate_limit_per_minute,client_features,guidance,omni_enabled,upstream_metadata)
+			VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6, $7, $8,$9,$10,$11,$12) RETURNING id::text`,
+			slug, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, in.OmniEnabled != nil && *in.OmniEnabled, metadata).Scan(&id); err != nil {
 			return "", mapWriteErr(err, "virtual server", slug)
 		}
 		if err := t.writeSelections(ctx, id, in.Tools); err != nil {
@@ -449,12 +467,12 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 	}
 	normalized := in.Guidance.Normalized()
 	guidanceJSON, _ := json.Marshal(normalized)
-	if *in.OmniEnabled == cur.OmniEnabled && jsonEqual(guidanceJSON, mustJSON(cur.Guidance)) && in.ClientFeatures == cur.ClientFeatures && in.Name == cur.Name && in.Description == cur.Description && in.Enabled == cur.Enabled && in.AuthRequired == cur.AuthRequired && reflect.DeepEqual(in.PII, cur.PII) && reflect.DeepEqual(in.Policy, cur.Policy) && equalInt(in.RateLimit, cur.RateLimit) && sameSelections(cur.Tools, in.Tools) && sameCatalogSelections(cur.Catalog, in.Catalog) {
+	if (in.UpstreamMetadata == nil || reflect.DeepEqual(in.UpstreamMetadata, cur.UpstreamMetadata)) && *in.OmniEnabled == cur.OmniEnabled && jsonEqual(guidanceJSON, mustJSON(cur.Guidance)) && in.ClientFeatures == cur.ClientFeatures && in.Name == cur.Name && in.Description == cur.Description && in.Enabled == cur.Enabled && in.AuthRequired == cur.AuthRequired && reflect.DeepEqual(in.PII, cur.PII) && reflect.DeepEqual(in.Policy, cur.Policy) && equalInt(in.RateLimit, cur.RateLimit) && sameSelections(cur.Tools, in.Tools) && sameCatalogSelections(cur.Catalog, in.Catalog) {
 		return Unchanged, nil
 	}
 	if _, err := t.q.Exec(ctx, `
-		UPDATE virtual_servers SET name=$2, description=$3, enabled=$4, auth_required=$5, pii_config=$6, tool_policy=$7, rate_limit_per_minute=$8,client_features=$9, guidance=$10, omni_enabled=$11, version = version + 1, updated_at = now()
-		WHERE id = $1::uuid`, cur.id, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, *in.OmniEnabled); err != nil {
+		UPDATE virtual_servers SET name=$2, description=$3, enabled=$4, auth_required=$5, pii_config=$6, tool_policy=$7, rate_limit_per_minute=$8,client_features=$9, guidance=$10, omni_enabled=$11,upstream_metadata=$12, version = version + 1, updated_at = now()
+		WHERE id = $1::uuid`, cur.id, in.Name, in.Description, in.Enabled, in.AuthRequired, piiJSON, polJSON, in.RateLimit, featuresJSON, guidanceJSON, *in.OmniEnabled, metadata); err != nil {
 		return "", err
 	}
 	if !sameSelections(cur.Tools, in.Tools) {
@@ -478,7 +496,7 @@ func (t *Tx) PatchVirtualServer(ctx context.Context, slug string, p VirtualServe
 	if err != nil {
 		return nil, err
 	}
-	in := VirtualServerInput{OmniEnabled: p.OmniEnabled, Project: p.Project, Guidance: cur.Guidance, ClientFeatures: cur.ClientFeatures, Name: cur.Name, Description: cur.Description, Enabled: cur.Enabled, AuthRequired: cur.AuthRequired, PII: cur.PII, Policy: cur.Policy, RateLimit: cur.RateLimit}
+	in := VirtualServerInput{UpstreamMetadata: p.UpstreamMetadata, OmniEnabled: p.OmniEnabled, Project: p.Project, Guidance: cur.Guidance, ClientFeatures: cur.ClientFeatures, Name: cur.Name, Description: cur.Description, Enabled: cur.Enabled, AuthRequired: cur.AuthRequired, PII: cur.PII, Policy: cur.Policy, RateLimit: cur.RateLimit}
 	if p.RateLimitSet {
 		in.RateLimit = p.RateLimit
 	}

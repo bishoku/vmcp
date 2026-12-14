@@ -10,12 +10,60 @@ connect to it like to any MCP server.
 | `slug`, `name`, `description` | Identification |
 | `enabled` | Disabled servers are not served |
 | `authRequired` | Default `true`. Callers need a permitted [agent key](Agent-Keys-and-Authentication.md) or a valid token matching an authorized [OAuth binding](OAuth-for-Agents.md) |
+| `upstreamMetadata` | [Readable values by REST upstream](#upstream-metadata) |
 | `tools` | Ordered selections: `{upstream, tool, alias?, description?}` |
 | `catalog` | Resource/template/prompt selections: `{upstream, kind, name, alias?, description?}`; [routing rules](MCP_CATALOGS.md) |
 | `clientFeatures` | Opt-in sampling, roots and form elicitation permissions; [limits and host consent](MCP_CLIENT_FEATURES.md) |
 | `policy` | [Tool policy](Tool-Policies.md) |
 | `pii` | [PII masking](PII-Masking.md) |
 | `rateLimitPerMinute` | [Rate limit](Rate-Limits.md) |
+
+## Upstream metadata
+
+Two virtual servers can call one REST operation with different headers. In the
+server editor, select the tools, open **Upstream metadata** and enter a REST
+upstream slug, field name and value. A composite tool uses the slug of its REST
+dependency. You can enter values before the upstream mapping exists.
+
+**Anyone who can read the virtual server or its configuration export can read
+these values.** They are stored as plain configuration. Only enter tokens if
+everyone with that access is allowed to copy and use them. Check who controls
+the upstream endpoint, mappings and published operations before sharing a value.
+
+For example, save this on one server and use `SUPPORT` on another.
+
+```json
+{"upstreamMetadata":{"orders":{"channelCode":"MOBILE"}}}
+```
+
+Configure Caller context once on the `orders` upstream.
+
+```json
+{
+  "callerContext": {
+    "enabled": true,
+    "namespaces": [{
+      "metaKey": "vmcp/internal",
+      "fields": [{"name": "channelCode", "header": "X-Channel-Code", "required": true}]
+    }]
+  }
+}
+```
+
+Every orders operation now receives the server's channel. Other upstreams never
+inherit it. Clients cannot override it using `_meta`. Unmapped values stay
+inactive until a matching rule is enabled. For Authorization, supply the raw
+token with Bearer enabled or the entire header value with Bearer disabled.
+
+- Configure required values on all enabled servers before enabling a mapping.
+  Alternatively, save the mapping as optional first. Required values are checked
+  again at dispatch. Test with a tool call through the virtual server.
+- PUT, PATCH and apply preserve omitted metadata on retained targets. Supplying
+  the map replaces all values. Use `{}` to clear it. Removing the final tool
+  using a target drops its binding. Reusing an upstream slug cannot recover it.
+- Each target accepts up to 16 string fields, 8 KiB per value including any
+  Bearer prefix and 32 KiB per encoded map. Field names use letters, digits,
+  underscores or hyphens. The client metadata limit applies separately.
 
 ## Naming
 

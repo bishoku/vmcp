@@ -174,11 +174,11 @@ func TestOmniMaskingUnionAndOptions(t *testing.T) {
 func TestCallerSessionMetadataNeverCaptured(t *testing.T) {
 	s := DefaultSettings()
 	s.Scopes["virtual"] = Capture{Request: true}
-	p, err := PreviewPayload(s, "virtual", "request", "", "", []byte(`{"arguments":{"count":5},"_meta":{"app/customer":{"customerId":"alice","sessionId":"opaque-secret"}},"callerContext":{"handle":"other-secret"}}`))
+	p, err := PreviewPayload(s, "virtual", "request", "", "", []byte(`{"arguments":{"count":5},"_meta":{"app/customer":{"customerId":"alice","sessionId":"opaque-secret"}},"callerContext":{"handle":"other-secret"},"upstreamMetadata":{"orders":{"pat":"vs-secret"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(p.Content, []byte("opaque-secret")) || bytes.Contains(p.Content, []byte("other-secret")) || !bytes.Contains(p.Content, []byte("count")) {
+	if bytes.Contains(p.Content, []byte("opaque-secret")) || bytes.Contains(p.Content, []byte("other-secret")) || bytes.Contains(p.Content, []byte("vs-secret")) || !bytes.Contains(p.Content, []byte("count")) {
 		t.Fatal("caller context retained or arguments lost")
 	}
 }

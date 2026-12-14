@@ -110,7 +110,7 @@ func (c *Config) Validate(kind string, static []map[string]string, managedAuth b
 	keys, headers := map[string]bool{}, map[string]bool{}
 	count := 0
 	for _, g := range c.Namespaces {
-		if !validNamespace(g.MetaKey) || keys[g.MetaKey] {
+		if (!validNamespace(g.MetaKey) && !(kind == "rest" && g.MetaKey == Internal)) || keys[g.MetaKey] {
 			return errors.New("invalid, reserved or duplicate metadata namespace")
 		}
 		keys[g.MetaKey] = true
@@ -163,6 +163,10 @@ func (c *Config) Validate(kind string, static []map[string]string, managedAuth b
 // Prepare selects string fields from configured namespaces. Unknown metadata is omitted.
 // Errors never contain caller-provided values.
 func (c *Config) Prepare(raw json.RawMessage, kind string) (json.RawMessage, http.Header, error) {
+	return c.PrepareTarget(raw, kind, nil)
+}
+
+func (c *Config) PrepareTarget(raw json.RawMessage, kind string, internal map[string]string) (json.RawMessage, http.Header, error) {
 	if c == nil || !c.Enabled {
 		return nil, nil, nil
 	}
@@ -177,7 +181,13 @@ func (c *Config) Prepare(raw json.RawMessage, kind string) (json.RawMessage, htt
 	headers := http.Header{}
 	for _, g := range c.Namespaces {
 		if g.MetaKey == Internal {
-			return nil, nil, errors.New("reserved metadata namespace")
+			if kind != "rest" {
+				return nil, nil, errors.New("reserved metadata namespace")
+			}
+			if err := ApplyInternal(g.Fields, internal, headers); err != nil {
+				return nil, nil, err
+			}
+			continue
 		}
 		var values map[string]json.RawMessage
 		if value, ok := meta[g.MetaKey]; ok {

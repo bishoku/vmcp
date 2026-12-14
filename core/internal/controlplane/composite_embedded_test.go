@@ -195,7 +195,7 @@ func testEmbeddedGateway(t *testing.T, a *api, s *snapshot.Syncer, blocked *inte
 	}
 	// A different server gets its own instance memory. It must become ready
 	// using the resident verified package even with artifact reads blocked.
-	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "extra", "name": "Extra", "authRequired": false, "tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "extra_account"}}}, 201)
+	a.want("POST", "/api/v1/virtual-servers", map[string]any{"slug": "extra", "name": "Extra", "upstreamMetadata": map[string]any{"source": map[string]string{"channelCode": "APP"}}, "authRequired": false, "tools": []map[string]string{{"upstream": "summary", "tool": "account", "alias": "extra_account"}}}, 201)
 	wait(3)
 	awaitEmbedded(t, 10*time.Second, func() bool {
 		st := embedded.Report(small, other)

@@ -233,7 +233,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 	}
 
 	rows, err = tx.Query(ctx, `
-		SELECT v.omni_enabled, v.description, p.slug, v.id::text, v.slug, v.name, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.guidance, COALESCE(p.owner_team_id::text,'')
+		SELECT v.omni_enabled, v.description, p.slug, v.id::text, v.slug, v.name, v.auth_required, v.pii_config, v.tool_policy,v.client_features, v.rate_limit_per_minute, v.guidance,v.upstream_metadata, COALESCE(p.owner_team_id::text,'')
 		FROM virtual_servers v JOIN tenants t ON t.id = v.tenant_id JOIN projects p ON p.id=v.project_id
 		WHERE t.slug = $1 AND v.enabled`, DefaultTenantSlug)
 	if err != nil {
@@ -248,7 +248,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 		var owner string
 		var piiRaw, polRaw, features, guidance []byte
 		var rl *int
-		if err := rows.Scan(&v.OmniEnabled, &v.Description, &v.Project, &id, &v.Slug, &v.Name, &v.AuthRequired, &piiRaw, &polRaw, &features, &rl, &guidance, &owner); err != nil {
+		if err := rows.Scan(&v.OmniEnabled, &v.Description, &v.Project, &id, &v.Slug, &v.Name, &v.AuthRequired, &piiRaw, &polRaw, &features, &rl, &guidance, &v.UpstreamMetadata, &owner); err != nil {
 			rows.Close()
 			return nil, err
 		}

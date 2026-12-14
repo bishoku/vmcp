@@ -69,6 +69,8 @@ type exportTLS struct {
 }
 
 type exportVirtualServer struct {
+	UpstreamMetadata callercontext.Metadata `json:"upstreamMetadata"`
+
 	OmniEnabled    bool                     `json:"omniEnabled"`
 	Project        string                   `json:"project"`
 	Guidance       *config.Guidance         `json:"guidance"`
@@ -143,7 +145,7 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		for _, v := range vss {
-			ev := exportVirtualServer{OmniEnabled: v.OmniEnabled, Project: v.Project, Guidance: v.Guidance, ClientFeatures: v.ClientFeatures, Slug: v.Slug, Name: v.Name, Description: v.Description, Enabled: v.Enabled, AuthRequired: v.AuthRequired, PII: v.PII, Policy: v.Policy, RateLimit: v.RateLimit, Tools: []store.ToolSelection{}}
+			ev := exportVirtualServer{OmniEnabled: v.OmniEnabled, Project: v.Project, UpstreamMetadata: v.UpstreamMetadata, Guidance: v.Guidance, ClientFeatures: v.ClientFeatures, Slug: v.Slug, Name: v.Name, Description: v.Description, Enabled: v.Enabled, AuthRequired: v.AuthRequired, PII: v.PII, Policy: v.Policy, RateLimit: v.RateLimit, Tools: []store.ToolSelection{}}
 			for _, t := range v.Tools {
 				ev.Tools = append(ev.Tools, t.ToolSelection)
 			}
@@ -444,6 +446,9 @@ func (s *Server) applyConfig(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if dryRun {
+			if err := tx.CheckVirtualMetadata(ctx); err != nil {
+				return err
+			}
 			return errDryRun
 		}
 		return nil
