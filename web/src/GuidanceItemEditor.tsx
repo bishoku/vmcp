@@ -30,13 +30,9 @@ export default function GuidanceItem({
   const [preview, setPreview] = useState(false)
   const [args, setArgs] = useState<Record<string, string>>({})
   const confirm = useConfirm()
+  const dirty = !readOnly && JSON.stringify(value) !== JSON.stringify(item.value)
   const close = async () => {
-    if (
-      !readOnly &&
-      JSON.stringify(value) !== JSON.stringify(item.value) &&
-      !(await confirm(discardConfirmation))
-    )
-      return
+    if (dirty && !(await confirm(discardConfirmation))) return
     onClose()
   }
   const patch = (update: Partial<GuidanceResource & GuidancePrompt>) =>
@@ -76,6 +72,7 @@ export default function GuidanceItem({
     (!prompt || prompt.messages.length > 0)
   return (
     <Modal
+      hasUnsavedChanges={dirty}
       title={`${readOnly ? 'View' : item.index < 0 ? 'Add' : 'Edit'} ${item.kind}`}
       size="wide"
       onClose={() => void close()}

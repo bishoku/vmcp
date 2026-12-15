@@ -1,121 +1,253 @@
-import { metadataError, type MetadataRow } from './metadata-values'
-import { useId } from 'react'
+import { useState } from 'react'
+import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import type { Upstream, ToolSelection } from '../api'
-import { btn, input } from '../styles'
+import Button from '../Button'
+import Select from '../Select'
+import { useConfirm } from '../confirmation'
+import { input } from '../styles'
+import { CopyButton } from '../ui'
+import { metadataError, type MetadataRow } from './metadata-values'
 
+function MetadataValue({ value, onChange }: { value: string; onChange?: (value: string) => void }) {
+  const [visible, setVisible] = useState(false)
+  const label = visible ? 'Hide metadata value' : 'Show metadata value'
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <input
+        type={visible ? 'text' : 'password'}
+        aria-label="Metadata value"
+        autoComplete="new-password"
+        spellCheck={false}
+        className={`${input} min-w-0 flex-1`}
+        value={value}
+        readOnly={!onChange}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+      <Button
+        variant="ghost"
+        iconOnly
+        aria-label={label}
+        title={label}
+        onClick={() => setVisible(!visible)}
+      >
+        {visible ? (
+          <EyeOff className="icon-control" aria-hidden="true" />
+        ) : (
+          <Eye className="icon-control" aria-hidden="true" />
+        )}
+      </Button>
+      <CopyButton value={value} label="Copy metadata value" iconOnly />
+    </div>
+  )
+}
+
+const manual = ':manual'
 export default function MetadataEditor({
   rows,
-  tools,
+  tools = [],
   upstreams,
   onChange,
 }: {
   rows: MetadataRow[]
-  tools: ToolSelection[]
+  tools?: ToolSelection[]
   upstreams: Upstream[]
-  onChange: (rows: MetadataRow[]) => void
+  onChange?: (rows: MetadataRow[]) => void
 }) {
-  const id = useId()
-  const targets = [...new Set(tools.map((t) => t.upstream))].filter((slug) => {
-    const u = upstreams.find((x) => x.slug === slug)
-    return !u || u.kind === 'rest'
+  const confirm = useConfirm()
+  const [selection, setSelection] = useState('')
+  const [slug, setSlug] = useState('')
+  const groups = new Map<string, MetadataRow[]>()
+  for (const row of rows) {
+    const group = groups.get(row.target) ?? []
+    group.push(row)
+    groups.set(row.target, group)
+  }
+  const targets = [...new Set(tools.map((t) => t.upstream))].filter((target) => {
+    const upstream = upstreams.find((u) => u.slug === target)
+    return !groups.has(target) && (!upstream || upstream.kind === 'rest')
   })
+  const hasDependencies = tools.some((tool) => {
+    const upstream = upstreams.find((u) => u.slug === tool.upstream)
+    return !upstream || upstream.kind === 'composite_rest'
+  })
+  const selected =
+    (hasDependencies && selection === manual) || targets.includes(selection)
+      ? selection
+      : targets.length === 1
+        ? targets[0]
+        : ''
+  const target = selected === manual ? slug.trim() : selected
   const fields = (target: string) => {
     const c = upstreams.find((u) => u.slug === target)?.callerContext
     return c?.enabled
       ? (c.namespaces?.find((g) => g.metaKey === 'vmcp/internal')?.fields ?? [])
       : []
   }
-  const add = (target: string, name = '') => onChange([...rows, { target, name, value: '' }])
+  const add = (target: string, name = '') => {
+    const blank = name && rows.find((row) => row.target === target && !row.name && !row.value)
+    if (blank) onChange?.(rows.map((row) => (row === blank ? { ...row, name } : row)))
+    else onChange?.([...rows, { target, name, value: '' }])
+  }
+  const error = metadataError(rows)
   return (
-    <div className="panel-body space-y-4">
-      <p className="text-sm text-ink-muted">
-        Set values for a selected REST upstream or a composite tool’s REST dependency. Only fields
-        mapped under vmcp/internal are sent. Anyone who can read this virtual server or its
-        configuration export can read these values.
+    <div className={onChange ? 'space-y-4' : 'panel-body space-y-4'}>
+      <p className="text-xs text-ink-muted">
+        Only fields mapped under <code>vmcp/internal</code> are sent. Masking is visual only. Anyone
+        with access to this virtual server or its configuration export can read the values.
       </p>
-      <datalist id={id}>
-        {targets.map((target) => (
-          <option key={target} value={target} />
-        ))}
-      </datalist>
-      {rows.map((row, i) => {
-        const update = (change: Partial<MetadataRow>) =>
-          onChange(rows.map((item, j) => (i === j ? { ...item, ...change } : item)))
-        const field = fields(row.target).find((f) => f.name === row.name)
+      {onChange && !targets.length && !hasDependencies && !rows.length && (
+        <p className="text-sm text-ink-muted">Select a REST or composite tool to add metadata.</p>
+      )}
+      {onChange && (targets.length > 0 || hasDependencies) && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0 flex-[1_1_14rem] text-xs">
+            REST upstream
+            <Select
+              aria-label="REST upstream"
+              value={selected}
+              className={`${input} mt-1`}
+              onChange={(e) => setSelection(e.target.value)}
+            >
+              <option disabled value="">
+                Select an upstream
+              </option>
+              {targets.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+              {hasDependencies && <option value={manual}>Enter dependency slug…</option>}
+            </Select>
+          </label>
+          {selected === manual && (
+            <label className="min-w-0 flex-[1_1_12rem] text-xs">
+              REST dependency slug
+              <input
+                className={`${input} mt-1`}
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+              />
+            </label>
+          )}
+          <Button
+            disabled={!target || groups.has(target)}
+            onClick={() => {
+              add(target)
+              setSelection('')
+              setSlug('')
+            }}
+          >
+            <Plus aria-hidden="true" className="icon-control" />
+            Add upstream
+          </Button>
+        </div>
+      )}
+      {[...groups].map(([target, group]) => {
+        const mappings = fields(target)
+        const suggestions = mappings.filter((f) => !group.some((row) => row.name === f.name))
         return (
-          <div className="space-y-2" key={i}>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_2fr_auto] items-end">
-              <label className="text-xs min-w-0">
-                REST upstream
-                <input
-                  list={id}
-                  className={`${input} mt-2 w-full`}
-                  value={row.target}
-                  onChange={(e) => update({ target: e.target.value })}
-                  placeholder="Upstream slug"
-                />
-              </label>
-              <label className="text-xs min-w-0">
-                Field name
-                <input
-                  className={`${input} mt-2 w-full`}
-                  value={row.name}
-                  onChange={(e) => update({ name: e.target.value })}
-                  placeholder="channelCode"
-                />
-              </label>
-              <label className="text-xs min-w-0">
-                Metadata value
-                <input
-                  autoComplete="off"
-                  className={`${input} mt-2 w-full`}
-                  value={row.value}
-                  onChange={(e) => update({ value: e.target.value })}
-                />
-              </label>
-              <button
-                type="button"
-                className={btn}
-                onClick={() => onChange(rows.filter((_, j) => i !== j))}
-              >
-                Remove value
-              </button>
+          <section
+            key={target}
+            aria-label={`Metadata for ${target}`}
+            className="@container rounded-xl border border-line bg-surface"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+              <h3 className="min-w-0 break-all text-sm font-semibold">{target}</h3>
+              {onChange && (
+                <Button variant="ghost" disabled={group.length >= 16} onClick={() => add(target)}>
+                  <Plus aria-hidden="true" className="icon-control" /> Add field
+                </Button>
+              )}
             </div>
-            <p className="text-xs text-ink-muted">
-              {field
-                ? `${field.header}${field.bearer ? ' · Bearer prefix added' : ''} · ${field.required ? 'Required' : 'Optional'}`
-                : 'No visible active mapping. You can save this value before configuring the upstream.'}
-            </p>
-          </div>
+            <div className="space-y-2 p-3">
+              {group.map((row, i) => {
+                const update = (patch: Partial<MetadataRow>) =>
+                  onChange?.(rows.map((item) => (item === row ? { ...item, ...patch } : item)))
+                const field = mappings.find((f) => f.name === row.name)
+                const heading = i === 0 ? 'mb-1 block' : 'mb-1 block @min-[32rem]:sr-only'
+                return (
+                  <div
+                    key={`${group.length}-${i}`}
+                    className="grid gap-x-3 gap-y-1 text-xs @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+                  >
+                    <label className="min-w-0">
+                      <span className={heading}>Field name</span>
+                      <input
+                        className={input}
+                        placeholder="channelCode"
+                        readOnly={!onChange}
+                        value={row.name}
+                        onChange={(e) => update({ name: e.target.value })}
+                      />
+                    </label>
+                    <div className="min-w-0">
+                      <span className={heading}>Metadata value</span>
+                      <div className="flex items-center gap-1">
+                        <div className="min-w-0 flex-1">
+                          <MetadataValue
+                            value={row.value}
+                            onChange={onChange ? (value) => update({ value }) : undefined}
+                          />
+                        </div>
+                        {onChange && (
+                          <Button
+                            iconOnly
+                            variant="ghost"
+                            aria-label="Remove value"
+                            title="Remove value"
+                            onClick={async () => {
+                              if (
+                                await confirm({
+                                  title: 'Remove metadata value?',
+                                  description: `Remove “${row.name || 'Field ' + (i + 1)}” from “${target}” in this draft?`,
+                                  confirmLabel: 'Remove value',
+                                })
+                              ) {
+                                onChange(rows.filter((item) => item !== row))
+                              }
+                            }}
+                          >
+                            <Trash2 className="icon-control" aria-hidden="true" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {mappings.length > 0 && (
+                      <p className="col-span-full break-all text-ink-muted">
+                        {field
+                          ? `${field.header}${field.bearer ? ' · Bearer prefix added' : ''} · ${field.required ? 'Required' : 'Optional'}`
+                          : 'No visible active mapping.'}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+              {onChange && !mappings.length && (
+                <p className="text-xs text-ink-muted">
+                  No visible active mapping. You can save fields before configuring the upstream.
+                </p>
+              )}
+              {onChange && suggestions.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {suggestions.map((f) => (
+                    <Button
+                      key={f.name}
+                      disabled={group.length >= 16}
+                      onClick={() => add(target, f.name)}
+                    >
+                      Add {f.name}
+                      {f.required ? ' (required)' : ''}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         )
       })}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={btn}
-          onClick={() => add(targets.length === 1 ? targets[0] : '')}
-        >
-          Add metadata value
-        </button>
-        {targets.flatMap((target) =>
-          fields(target)
-            .filter((f) => !rows.some((row) => row.target === target && row.name === f.name))
-            .map((f) => (
-              <button
-                key={target + '/' + f.name}
-                className={btn}
-                type="button"
-                onClick={() => add(target, f.name)}
-              >
-                Add {target} / {f.name}
-                {f.required ? ' (required)' : ''}
-              </button>
-            )),
-        )}
-      </div>
-      {metadataError(rows) && (
+      {onChange && error && (
         <p role="alert" className="text-sm">
-          {metadataError(rows)}
+          {error}
         </p>
       )}
     </div>

@@ -1,3 +1,4 @@
+import MetadataEditor from '../connections/UpstreamMetadata'
 import { metadataRows } from '../connections/metadata-values'
 import { RecentChanges } from './History'
 import { History as HistoryIcon } from 'lucide-react'
@@ -298,16 +299,7 @@ function SavedContent({
         {full.upstreamMetadata && (
           <details className="surface-card">
             <summary className="panel-header">Upstream metadata</summary>
-            <dl className="panel-body space-y-3">
-              {metadataRows(full.upstreamMetadata).map((row) => (
-                <div key={row.target + '/' + row.name}>
-                  <dt>
-                    {row.target} / {row.name}
-                  </dt>
-                  <dd className="font-mono whitespace-pre-wrap break-all">{row.value}</dd>
-                </div>
-              ))}
-            </dl>
+            <MetadataEditor rows={metadataRows(full.upstreamMetadata)} upstreams={upstreams} />
           </details>
         )}
       </>

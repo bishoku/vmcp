@@ -138,6 +138,10 @@ group('agent_keys', {
   ],
 })
 group('identity_bindings', {
+  'audit_correlation.update': [
+    'Change binding audit correlation',
+    'Choose which client metadata identifies conversations for all callers matching this identity binding.',
+  ],
   'rules.update': [
     'Change identity matching rules',
     'Change the identity claims used to match a binding.',

@@ -147,7 +147,12 @@ test('settings token filters details and creation share responsive management pa
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await expect(form.getByRole('combobox', { name: 'Scope', exact: true })).toHaveValue('read')
-  await form.getByLabel('Name', { exact: true }).fill('release-agent')
+  const tokenName = form.getByLabel('Name', { exact: true })
+  await tokenName.pressSequentially('ci-pipeline')
+  await expect(tokenName).toHaveValue('ci-pipeline')
+  await tokenName.clear()
+  await tokenName.pressSequentially('release_agent')
+  await expect(tokenName).toHaveValue('release-agent')
   await page.screenshot({
     path: test.info().outputPath('admin-token-create.png'),
     animations: 'disabled',

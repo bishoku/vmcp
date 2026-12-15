@@ -24,8 +24,9 @@ export default function GuidanceTextField({
   const [draft, setDraft] = useState<string | null>(null)
   const [view, setView] = useState(false)
   const confirm = useConfirm()
+  const dirty = draft !== value && !!onChange
   const close = async () => {
-    if (draft !== value && onChange && !(await confirm(discardConfirmation))) return
+    if (dirty && !(await confirm(discardConfirmation))) return
     setDraft(null)
   }
   const count = descriptionLength(draft ?? value)
@@ -58,6 +59,7 @@ export default function GuidanceTextField({
       </FormField>
       {draft !== null && (
         <Modal
+          hasUnsavedChanges={dirty}
           title={label}
           size="wide"
           description={

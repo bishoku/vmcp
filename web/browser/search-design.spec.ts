@@ -154,7 +154,7 @@ test('Escape and reset clear modal search without dismissing the modal or changi
     search = dialog.getByRole('searchbox', { name: 'Search virtual servers', exact: true })
   await search.fill('nomatch')
   await expect(dialog.getByRole('status', { name: 'servers result count' })).toHaveText(
-    '0 of 56 servers',
+    '0 of 56 servers · 2 selected',
   )
   await search.press('Escape')
   await expect(search).toHaveValue('')

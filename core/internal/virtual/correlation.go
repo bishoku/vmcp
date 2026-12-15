@@ -6,14 +6,20 @@ import (
 	"github.com/bishoku/vmcp/core/internal/correlation"
 )
 
-// Only the verified immutable agent-key ID selects a mapping. Metadata never selects its own profile.
+// Only the verified immutable credential ID selects a mapping. Metadata never selects its own profile.
 func callerCorrelation(snap *config.Snapshot, owner Owner, meta json.RawMessage) correlation.IDs {
-	if owner.Mode != "agent-key" {
-		return correlation.IDs{}
-	}
-	for _, key := range snap.AgentKeys {
-		if key.ID == owner.CredentialID {
-			return key.AuditCorrelation.Extract(meta, owner.CredentialID)
+	switch owner.Mode {
+	case "oauth":
+		for _, binding := range snap.Bindings {
+			if binding.ID == owner.CredentialID {
+				return binding.AuditCorrelation.Extract(meta, owner.CredentialID)
+			}
+		}
+	case "agent-key":
+		for _, key := range snap.AgentKeys {
+			if key.ID == owner.CredentialID {
+				return key.AuditCorrelation.Extract(meta, owner.CredentialID)
+			}
 		}
 	}
 	return correlation.IDs{}

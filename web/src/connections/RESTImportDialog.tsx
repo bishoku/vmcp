@@ -139,6 +139,7 @@ export default function RESTImportDialog({
   }
   return (
     <ImportContainer
+      dirty={!!document}
       inline={inline}
       busy={busy}
       onClose={() => void close()}
@@ -513,6 +514,7 @@ export default function RESTImportDialog({
 }
 
 function ImportContainer({
+  dirty,
   inline,
   busy,
   onClose,
@@ -520,6 +522,7 @@ function ImportContainer({
   children,
 }: {
   inline: boolean
+  dirty: boolean
   busy: boolean
   onClose: () => void
   footer: ReactNode
@@ -530,6 +533,7 @@ function ImportContainer({
   if (!inline)
     return (
       <Modal
+        hasUnsavedChanges={dirty}
         title="Import OpenAPI / Swagger"
         size="wide"
         busy={busy}

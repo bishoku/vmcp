@@ -7,22 +7,24 @@ import (
 	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/correlation"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
 // bindingWire is the JSON body of binding create/put (and an apply entry).
 type bindingWire struct {
-	Slug           string             `json:"slug"`
-	Description    *string            `json:"description"`
-	Conditions     []config.Condition `json:"conditions"`
-	VirtualServers []string           `json:"virtualServers"`
-	IPAllowlist    []string           `json:"ipAllowlist"`
-	RateLimit      *int               `json:"rateLimitPerMinute"`
-	Enabled        *bool              `json:"enabled"`
+	AuditCorrelation *correlation.Config `json:"auditCorrelation"`
+	Slug             string              `json:"slug"`
+	Description      *string             `json:"description"`
+	Conditions       []config.Condition  `json:"conditions"`
+	VirtualServers   []string            `json:"virtualServers"`
+	IPAllowlist      []string            `json:"ipAllowlist"`
+	RateLimit        *int                `json:"rateLimitPerMinute"`
+	Enabled          *bool               `json:"enabled"`
 }
 
 func (b *bindingWire) input() store.BindingInput {
-	in := store.BindingInput{Conditions: b.Conditions, VirtualServers: b.VirtualServers, IPAllowlist: b.IPAllowlist, RateLimit: b.RateLimit, Enabled: true}
+	in := store.BindingInput{AuditCorrelation: b.AuditCorrelation, Conditions: b.Conditions, VirtualServers: b.VirtualServers, IPAllowlist: b.IPAllowlist, RateLimit: b.RateLimit, Enabled: true}
 	if b.Description != nil {
 		in.Description = *b.Description
 	}
@@ -33,12 +35,13 @@ func (b *bindingWire) input() store.BindingInput {
 }
 
 type bindingPatchWire struct {
-	Description    *string             `json:"description"`
-	Conditions     *[]config.Condition `json:"conditions"`
-	VirtualServers *[]string           `json:"virtualServers"`
-	IPAllowlist    *[]string           `json:"ipAllowlist"`
-	RateLimit      optionalInt         `json:"rateLimitPerMinute"`
-	Enabled        *bool               `json:"enabled"`
+	AuditCorrelation *correlation.Config `json:"auditCorrelation"`
+	Description      *string             `json:"description"`
+	Conditions       *[]config.Condition `json:"conditions"`
+	VirtualServers   *[]string           `json:"virtualServers"`
+	IPAllowlist      *[]string           `json:"ipAllowlist"`
+	RateLimit        optionalInt         `json:"rateLimitPerMinute"`
+	Enabled          *bool               `json:"enabled"`
 }
 
 func (s *Server) listBindings(w http.ResponseWriter, r *http.Request) error {
@@ -138,7 +141,8 @@ func (s *Server) patchBinding(w http.ResponseWriter, r *http.Request) error {
 	if err := s.Store.Do(r.Context(), func(tx *store.Tx) error {
 		var err error
 		b, err = tx.PatchBinding(r.Context(), slug, store.BindingPatch{
-			Description: body.Description, Conditions: body.Conditions, VirtualServers: body.VirtualServers, IPAllowlist: body.IPAllowlist,
+			AuditCorrelation: body.AuditCorrelation,
+			Description:      body.Description, Conditions: body.Conditions, VirtualServers: body.VirtualServers, IPAllowlist: body.IPAllowlist,
 			RateLimitSet: body.RateLimit.Set, RateLimit: body.RateLimit.Value, Enabled: body.Enabled,
 		}, ifMatch)
 		if err != nil {

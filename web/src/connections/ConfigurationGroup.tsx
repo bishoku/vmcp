@@ -7,6 +7,7 @@ export default function ConfigurationGroup({
   children,
   region = false,
   plain = false,
+  compact = false,
   modified = false,
   defaultOpen = false,
   summaryRef,
@@ -16,6 +17,7 @@ export default function ConfigurationGroup({
   children: ReactNode
   region?: boolean
   plain?: boolean
+  compact?: boolean
   modified?: boolean
   defaultOpen?: boolean
   summaryRef?: Ref<HTMLElement>
@@ -31,11 +33,15 @@ export default function ConfigurationGroup({
     >
       <summary
         ref={summaryRef}
-        className="scroll-mt-32 cursor-pointer panel-header marker:text-accent-700"
+        className={`scroll-mt-32 cursor-pointer marker:text-accent-700 ${compact ? 'panel-inset py-3' : 'panel-header'}`}
       >
         <span className="ml-2 font-semibold text-sm">{title}</span>
         {modified && <span className="ml-2 text-xs font-medium text-amber-800">Modified</span>}
-        <span className="mt-1 block text-xs text-ink-muted">{description}</span>
+        <span
+          className={`text-xs text-ink-muted ${compact ? 'sr-only sm:not-sr-only sm:ml-2 sm:inline-block' : 'mt-1 block'}`}
+        >
+          {description}
+        </span>
       </summary>
       <div
         role={region ? 'region' : undefined}

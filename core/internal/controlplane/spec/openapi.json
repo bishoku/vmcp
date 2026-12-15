@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.1.4",
+    "version": "3.1.5",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -11362,6 +11362,10 @@
         ],
         "additionalProperties": false,
         "properties": {
+          "auditCorrelation": {
+            "$ref": "#/components/schemas/AuditCorrelation",
+            "description": "Omission preserves the mapping on update and apply. An empty object disables extraction. Conversation groups are scoped to the binding, across all matching subjects."
+          },
           "slug": {
             "$ref": "#/components/schemas/Slug"
           },
@@ -11407,6 +11411,10 @@
       "IdentityBinding": {
         "type": "object",
         "properties": {
+          "auditCorrelation": {
+            "$ref": "#/components/schemas/AuditCorrelation",
+            "description": "Omission preserves the mapping on update and apply. An empty object disables extraction. Conversation groups are scoped to the binding, across all matching subjects."
+          },
           "slug": {
             "$ref": "#/components/schemas/Slug"
           },
@@ -11472,6 +11480,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "auditCorrelation": {
+            "$ref": "#/components/schemas/AuditCorrelation",
+            "description": "Omission preserves the mapping on update and apply. An empty object disables extraction. Conversation groups are scoped to the binding, across all matching subjects."
+          },
           "description": {
             "type": "string",
             "maxLength": 1000

@@ -139,6 +139,7 @@ export default function RuleEditor({
   }
   return (
     <Modal
+      hasUnsavedChanges={dirty}
       title={tool ? `Invocation policy for ${tool}` : 'Upstream default invocation policy'}
       description={
         tool

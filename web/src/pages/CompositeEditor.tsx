@@ -1,3 +1,4 @@
+import { slugFromName } from '../form-validation'
 import { UpstreamTabs } from './UpstreamViews'
 import { useUpstreamView } from './upstream-view'
 import { useState, useEffect, useRef } from 'react'
@@ -111,6 +112,7 @@ export function CompositeEditor({
     saved?.enabled ?? false,
     () => saved?.definition.slug,
   )
+  const [customSlug, setCustomSlug] = useState(false)
   const [manualTeam, setManualTeam] = useState('')
   const [d, set, reset, , dirty] = useDraft<Definition>(
     saved?.definition ?? { slug: '', name: '', pluginId: '', tools: [] },
@@ -308,22 +310,31 @@ export function CompositeEditor({
             icon={Cable}
           >
             <div className="panel-body grid items-start gap-5 sm:grid-cols-2">
-              <FormField name="slug" label="Identifier" required>
-                <input
-                  className={input}
-                  required
-                  disabled={!!saved}
-                  value={d.slug}
-                  onChange={(e) => set({ ...d, slug: e.target.value })}
-                />
-              </FormField>
               <FormField name="name" label="Name" required>
                 <input
                   className={input}
                   required
                   maxLength={120}
                   value={d.name}
-                  onChange={(e) => set({ ...d, name: e.target.value })}
+                  onChange={(e) =>
+                    set({
+                      ...d,
+                      name: e.target.value,
+                      ...(!saved && !customSlug && { slug: slugFromName(e.target.value) }),
+                    })
+                  }
+                />
+              </FormField>
+              <FormField name="slug" label="Identifier" required>
+                <input
+                  className={input}
+                  required
+                  disabled={!!saved}
+                  value={d.slug}
+                  onChange={(e) => {
+                    setCustomSlug(e.target.value !== '')
+                    set({ ...d, slug: e.target.value })
+                  }}
                 />
               </FormField>
               <FormField name="description" className="sm:col-span-2" label="Description">

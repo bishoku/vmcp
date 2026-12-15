@@ -3,8 +3,8 @@ import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
 import { server, upstream } from '../src/connections/fixtures'
 
-async function login(page: Page, path: string, many = false) {
-  const upstreams = [{ ...upstream }]
+async function login(page: Page, path: string, many = false, rest = false) {
+  const upstreams = [rest ? { ...upstream, kind: 'rest' as const } : { ...upstream }]
   const servers = [{ ...server }]
   const writes: { path: string; body: Record<string, unknown>; version?: string }[] = []
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
@@ -98,6 +98,13 @@ test('virtual server creation exposes composed panels and saves explicit selecti
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveAttribute('aria-invalid', 'true')
   expect(writes).toHaveLength(0)
+  const slug = page.getByLabel('Slug', { exact: true })
+  await page.getByLabel('Name', { exact: true }).fill('Support desk')
+  await expect(slug).toHaveValue('support-desk')
+  await slug.fill('manual-slug')
+  await page.getByLabel('Name', { exact: true }).fill('New desk')
+  await expect(slug).toHaveValue('manual-slug')
+  await slug.clear()
   await page.getByLabel('Name', { exact: true }).fill('Support workspace')
   await expect(page.getByLabel('Slug', { exact: true })).toHaveValue('support-workspace')
   await page
@@ -168,8 +175,22 @@ test('new upstream protects pending headers and saves connection settings withou
 }) => {
   const writes = await login(page, '/upstreams/new')
   await expect(page.getByRole('heading', { name: 'New upstream', exact: true })).toBeVisible()
-  await page.getByLabel('Slug', { exact: true }).fill('knowledge')
-  await page.getByLabel('Name', { exact: true }).fill('Knowledge MCP')
+  const name = page.getByLabel('Name', { exact: true })
+  const slug = page.getByLabel('Slug', { exact: true })
+  await expect(page.locator('input').filter({ visible: true }).first()).toHaveAccessibleName('Name')
+  await name.fill('Knowledge / MCP!')
+  await expect(slug).toHaveValue('knowledge-mcp')
+  await name.fill('a'.repeat(62) + ' / MCP')
+  await expect(slug).toHaveValue('a'.repeat(62))
+  await slug.fill('custom')
+  await name.fill('Knowledge Base')
+  await expect(slug).toHaveValue('custom')
+  await slug.clear()
+  await name.fill('Knowledge')
+  await expect(slug).toHaveValue('knowledge')
+  await slug.fill('knowledge-api')
+  await name.fill('Knowledge MCP')
+  await expect(slug).toHaveValue('knowledge-api')
   await page.getByLabel('URL', { exact: true }).fill('https://knowledge.example/mcp')
   await page.screenshot({
     path: test.info().outputPath('upstream-create.png'),
@@ -193,7 +214,7 @@ test('new upstream protects pending headers and saves connection settings withou
   })
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeInViewport()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page).toHaveURL(/upstreams\/knowledge$/)
+  await expect(page).toHaveURL(/upstreams\/knowledge-api$/)
   await expect(page.getByRole('button', { name: 'Edit upstream', exact: true })).toBeVisible()
   expect(writes).toHaveLength(1)
   expect(writes[0].body.headers).toEqual({ 'X-Workspace': 'support' })
@@ -377,16 +398,53 @@ for (const width of [390, 1440])
     expect(writes).toHaveLength(0)
   })
 
-test('add REST metadata before a mapping exists on mobile', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  const writes = await login(page, '/virtual-servers/demo/edit')
-  await page.locator('summary').filter({ hasText: 'Upstream metadata' }).click()
-  await page.getByRole('button', { name: 'Add metadata value' }).click()
-  await page.getByLabel('REST upstream', { exact: true }).fill('alpha')
-  await page.getByLabel('Field name', { exact: true }).fill('channelCode')
-  await page.getByLabel('Metadata value', { exact: true }).fill('MOBILE')
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0].body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
-})
+for (const width of [390, 1440])
+  test(`group REST metadata and confirm removal at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value: string) => {
+            document.body.dataset.copied = value
+          },
+        },
+      })
+    })
+    const writes = await login(page, '/virtual-servers/demo/edit', false, true)
+    const summary = page.locator('summary').filter({ hasText: 'Upstream metadata' })
+    await summary.click()
+    const picker = page.getByLabel('REST upstream', { exact: true })
+    await expect(picker).toHaveClass(/vmcp-select/)
+    await picker.selectOption('alpha')
+    await page.getByRole('button', { name: 'Add upstream', exact: true }).click()
+    const group = page.getByRole('region', { name: 'Metadata for alpha' })
+    const names = group.getByLabel('Field name', { exact: true })
+    const values = group.getByLabel('Metadata value', { exact: true })
+    await names.fill('channelCode')
+    await values.fill('MOBILE')
+    await group.getByRole('button', { name: 'Add field', exact: true }).click()
+    await names.last().fill('pat')
+    await values.last().fill('example-token')
+    await expect(values.first()).toHaveAttribute('type', 'password')
+    await group.getByRole('button', { name: 'Copy metadata value' }).last().click()
+    await expect(page.locator('body')).toHaveAttribute('data-copied', 'example-token')
+    await expect(values.last()).toHaveAttribute('type', 'password')
+    await group.getByRole('button', { name: 'Show metadata value' }).first().click()
+    await expect(values.first()).toHaveAttribute('type', 'text')
+    await expect(values.last()).toHaveAttribute('type', 'password')
+    await group.getByRole('button', { name: 'Hide metadata value' }).click()
+    await summary.locator('..').screenshot({ path: test.info().outputPath('metadata.png') })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    const remove = group.getByRole('button', { name: 'Remove value' }).last()
+    await remove.click()
+    const dialog = page.getByRole('dialog', { name: 'Remove metadata value?' })
+    await expect(dialog).not.toContainText('example-token')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(values.last()).toHaveValue('example-token')
+    await remove.click()
+    await dialog.getByRole('button', { name: 'Remove value' }).click()
+    await expect(values).toHaveCount(1)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0].body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
+  })

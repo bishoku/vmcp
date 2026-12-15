@@ -316,6 +316,7 @@ function ServiceEditor({
   }
   return (
     <Modal
+      hasUnsavedChanges={dirty}
       title={name ? 'Edit verification service' : 'Add verification service'}
       size="wide"
       onClose={() => void close()}

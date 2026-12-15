@@ -82,6 +82,7 @@ export default function QuickMockOperation({
   }
   return (
     <Modal
+      hasUnsavedChanges={dirty}
       title="Quick mock operation"
       size="wide"
       onClose={() => void close()}

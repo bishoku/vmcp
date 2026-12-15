@@ -5,7 +5,7 @@ import { api, type Project, type Team } from '../api'
 import Button from '../Button'
 import Select from '../Select'
 import { FormErrors, FormField, FormScope, FormGroup } from '../FormField'
-import { requiredText, slugError, useFormValidation } from '../form-validation'
+import { requiredText, slugError, slugFromName, useFormValidation } from '../form-validation'
 import { useOperation, useUnsaved } from '../interaction'
 import { useConfirm } from '../confirmation'
 import { btn, input, primary } from '../styles'
@@ -25,6 +25,7 @@ export default function OwnershipEditor({
   onSaved: (title: string) => Promise<void>
 }) {
   const [draft, setDraft] = useState(selection)
+  const [customSlug, setCustomSlug] = useState(false)
   const [baseline, setBaseline] = useState(selection)
   const [editing, setEditing] = useState(selection.value.version === 0)
   const validation = useFormValidation(),
@@ -131,6 +132,7 @@ export default function OwnershipEditor({
   }
   return (
     <Modal
+      hasUnsavedChanges={unsaved.dirty}
       title={isNew ? `New ${name}` : editing ? `Edit ${name}` : value.name}
       size="wide"
       busy={busy}
@@ -193,12 +195,15 @@ export default function OwnershipEditor({
                     disabled={!canSave}
                     className={input}
                     value={value.name}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const name = event.target.value
+                      const suggest = isNew && !customSlug
+                      if (suggest) validation.clear('slug')
                       setDraft({
                         ...draft,
-                        value: { ...value, name: event.target.value },
+                        value: { ...value, name, ...(suggest && { slug: slugFromName(name) }) },
                       } as OwnershipSelection)
-                    }
+                    }}
                   />
                 </FormField>
                 <FormField
@@ -207,7 +212,7 @@ export default function OwnershipEditor({
                   required
                   hint={
                     isNew
-                      ? 'A stable identifier: lowercase letters, numbers and hyphens.'
+                      ? 'Suggested from the name. Use up to 63 lowercase letters, numbers or hyphens.'
                       : 'Identifiers cannot be changed after creation.'
                   }
                 >
@@ -215,12 +220,13 @@ export default function OwnershipEditor({
                     className={input}
                     disabled={!isNew}
                     value={value.slug}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      setCustomSlug(event.target.value !== '')
                       setDraft({
                         ...draft,
                         value: { ...value, slug: event.target.value },
                       } as OwnershipSelection)
-                    }
+                    }}
                   />
                 </FormField>
               </div>

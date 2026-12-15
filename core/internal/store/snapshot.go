@@ -410,7 +410,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 
 func loadBindings(ctx context.Context, tx pgx.Tx, snap *config.Snapshot, vsSlugs map[string]string) error {
 	rows, err := tx.Query(ctx, `
-		SELECT b.id::text, b.slug, b.conditions, b.ip_allowlist, b.rate_limit_per_minute
+		SELECT b.id::text, b.slug, b.conditions, b.ip_allowlist, b.rate_limit_per_minute, b.audit_correlation
 		FROM identity_bindings b JOIN tenants t ON t.id = b.tenant_id
 		WHERE t.slug = $1 AND b.enabled ORDER BY b.slug`, DefaultTenantSlug)
 	if err != nil {
@@ -423,7 +423,7 @@ func loadBindings(ctx context.Context, tx pgx.Tx, snap *config.Snapshot, vsSlugs
 		var ips []string
 		var rl *int
 		b := config.Binding{Servers: map[string]bool{}}
-		if err := rows.Scan(&id, &b.Slug, &raw, &ips, &rl); err != nil {
+		if err := rows.Scan(&id, &b.Slug, &raw, &ips, &rl, &b.AuditCorrelation); err != nil {
 			rows.Close()
 			return err
 		}

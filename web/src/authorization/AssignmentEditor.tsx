@@ -247,6 +247,7 @@ export default function AssignmentEditor({
     )
   return (
     <Modal
+      hasUnsavedChanges={e.unsaved.dirty}
       title={base ? 'Edit role assignment' : 'Grant access'}
       description="Assign roles to an identity and choose where their permissions apply."
       size="wide"

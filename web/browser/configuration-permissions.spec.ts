@@ -4,6 +4,7 @@ import { upstream, server, key, binding } from '../src/connections/fixtures'
 async function routes(
   page: Page,
   profile: 'metadata' | 'credentials' | 'bindings' | 'create' | 'vseditor' = 'metadata',
+  bindingPermission?: string,
 ) {
   const dataCalls: { method: string; path: string; body?: Record<string, unknown> }[] = []
   let revoked = false,
@@ -81,9 +82,11 @@ async function routes(
             if (!['/identity-bindings', '/identity-bindings/team-jwt'].includes(target))
               return false
             if (check.permission)
-              return ['identity_bindings.read', 'identity_bindings.update'].includes(
-                check.permission,
-              )
+              return [
+                'identity_bindings.read',
+                'identity_bindings.update',
+                bindingPermission,
+              ].includes(check.permission)
             return (
               check.method === 'GET' ||
               (check.method === 'PATCH' &&
@@ -332,6 +335,8 @@ test('identity binding metadata does not grant rule, constraint or target editin
   await page.getByRole('button', { name: 'Edit binding', exact: true }).click()
   await expect(page.getByLabel('Description', { exact: true })).toBeEnabled()
   await expect(page.getByLabel('Claim 1', { exact: true })).toBeDisabled()
+  await expect(page.getByLabel('Conversation ID path', { exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Use Antigravity mapping' })).toBeDisabled()
   await expect(page.getByLabel('IP allowlist', { exact: true })).toBeDisabled()
   await expect(page.getByRole('switch', { name: 'Enabled', exact: true })).toBeDisabled()
   await expect(page.getByRole('checkbox', { name: 'Demo', exact: true })).toBeDisabled()
@@ -433,3 +438,22 @@ test('session discovery rechecks a rejected edit and clears the stale draft', as
   expect(writes).toBe(1)
   expect(summaries).toBe(2)
 })
+
+for (const grant of ['rules', 'constraints']) {
+  test(`binding activation and claim edits are independent with ${grant} permission`, async ({
+    page,
+  }) => {
+    await routes(page, 'bindings', `identity_bindings.${grant}.update`)
+    await page.goto('/identities')
+    await page.getByRole('button', { name: 'team-jwt', exact: true }).click()
+    await page.getByRole('button', { name: 'Edit binding', exact: true }).click()
+    await expect(page.getByLabel('Description', { exact: true })).toBeEnabled()
+    await expect(page.getByRole('switch', { name: 'Enabled', exact: true })).toBeEnabled({
+      enabled: grant === 'constraints',
+    })
+    await expect(page.getByLabel('Claim 1', { exact: true })).toBeEnabled({
+      enabled: grant === 'rules',
+    })
+    await expect(page.getByLabel('Conversation ID path', { exact: true })).toBeDisabled()
+  })
+}

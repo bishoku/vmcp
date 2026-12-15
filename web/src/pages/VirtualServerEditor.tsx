@@ -28,7 +28,13 @@ import ListPage from '../ListPage'
 import { pageStart, pageSize } from '../list-page'
 import { SearchField } from '../SearchControls'
 import { FormField, FormScope, FormErrors, FormGroup } from '../FormField'
-import { useFormValidation, requiredText, slugError, rateError } from '../form-validation'
+import {
+  useFormValidation,
+  requiredText,
+  slugError,
+  slugFromName,
+  rateError,
+} from '../form-validation'
 import { useNotifications } from '../notifications'
 import { EmptyState, LoadingState } from '../Feedback'
 import { Link } from 'react-router-dom'
@@ -90,12 +96,6 @@ import { ServerPanel, SummaryTile } from '../connections/ServerPanels'
 import EditorSaveBar from '../connections/EditorSaveBar'
 
 const key = (s: ToolSelection) => `${s.upstream}\u0000${s.tool}`
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
 
 interface Draft {
   shortNames?: string[]
@@ -253,6 +253,7 @@ export default function VirtualServerEditor({
   const [upstreams, setUpstreams] = useState<Upstream[]>([])
   const [sharedTools, setSharedTools] = useState<import('../api').ToolCatalogEntry[]>([])
   const [catalog, setCatalog] = useState<Record<string, Tool[]>>({})
+  const [customSlug, setCustomSlug] = useState(false)
   const [draft, setDraft, resetDraft, openDraft, dirty] = useDraft<Draft | null>(
     initialSelection ? null : blank,
     (d) => (d ? (d.isNew ? 'new' : d.slug) : null),
@@ -825,11 +826,12 @@ export default function VirtualServerEditor({
                             className={clsx(input, 'mt-1')}
                             value={draft.name}
                             onChange={(e) => {
-                              if (draft.isNew) validation.clear('slug')
+                              const suggest = draft.isNew && !customSlug
+                              if (suggest) validation.clear('slug')
                               setDraft({
                                 ...draft,
                                 name: e.target.value,
-                                ...(draft.isNew && { slug: slugify(e.target.value) }),
+                                ...(suggest && { slug: slugFromName(e.target.value) }),
                               })
                             }}
                           />
@@ -844,7 +846,10 @@ export default function VirtualServerEditor({
                             className={clsx(input, 'mt-1')}
                             disabled={!draft.isNew}
                             value={draft.slug}
-                            onChange={(e) => setDraft({ ...draft, slug: e.target.value })}
+                            onChange={(e) => {
+                              setCustomSlug(e.target.value !== '')
+                              setDraft({ ...draft, slug: e.target.value })
+                            }}
                           />
                         </FormField>
                         <Switch

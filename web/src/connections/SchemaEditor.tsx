@@ -533,16 +533,16 @@ function SchemaWorkspace({
     setErrors([])
     setStatus('')
   }
+  const isDirty = () =>
+    empty ||
+    !!pending() ||
+    !!example ||
+    !!rawError ||
+    JSON.stringify(draft) !== JSON.stringify(initial) ||
+    JSON.stringify(fields) !== JSON.stringify(effectivePaths(initialFields, initialPaths))
   const close = async () => {
     if (busy) return
-    const dirty =
-      empty ||
-      pending() ||
-      example ||
-      rawError ||
-      JSON.stringify(draft) !== JSON.stringify(initial) ||
-      JSON.stringify(fields) !== JSON.stringify(effectivePaths(initialFields, initialPaths))
-    if (!dirty || (await confirm(discardConfirmation))) onClose()
+    if (!isDirty() || (await confirm(discardConfirmation))) onClose()
   }
   const generate = async () => {
     setErrors([])
@@ -644,6 +644,7 @@ function SchemaWorkspace({
   }
   return (
     <Modal
+      hasUnsavedChanges={isDirty}
       title={`${label} schema`}
       size="audit"
       busy={busy}

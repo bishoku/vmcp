@@ -121,9 +121,10 @@ function DescriptionEditor({
   const id = useId()
   const count = descriptionLength(draft)
   const invalid = count > DESCRIPTION_LIMIT
+  const dirty = draft !== value
   const close = async () => {
     if (confirming) return
-    if (draft !== value) {
+    if (dirty) {
       setConfirming(true)
       try {
         if (!(await confirm(discardConfirmation))) return
@@ -135,6 +136,7 @@ function DescriptionEditor({
   }
   return (
     <Modal
+      hasUnsavedChanges={dirty}
       title="Capability description"
       description={identity}
       size="wide"

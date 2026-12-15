@@ -131,3 +131,51 @@ test('filtering server choices retains missing saved grants', async () => {
     expect(api.patchBinding).toHaveBeenCalledWith('team-jwt', {}, binding.version),
   )
 })
+
+test('binding correlation is optional on create and supports the shared preset', async () => {
+  vi.spyOn(api, 'createBinding').mockResolvedValue(binding)
+  open()
+  await screen.findByRole('button', { name: 'team-jwt' })
+  fireEvent.click(screen.getByRole('button', { name: 'New binding' }))
+  const summary = screen.getByText('Audit correlation')
+  expect(summary.closest('details')?.open).toBe(false)
+  fireEvent.click(summary)
+  fireEvent.click(screen.getByRole('button', { name: 'Use Antigravity mapping' }))
+  fireEvent.change(screen.getByLabelText('Turn ID path'), { target: { value: '/turn' } })
+  fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-agent' } })
+  fireEvent.change(screen.getByLabelText('Claim 1'), { target: { value: 'azp' } })
+  fireEvent.change(screen.getByLabelText('Value 1'), { target: { value: 'client' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() =>
+    expect(api.createBinding).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auditCorrelation: {
+          conversationId: '/antigravity.google~1conversation_id',
+          rootConversationId: '/antigravity.google~1root_conversation_id',
+          turnId: '/turn',
+        },
+      }),
+    ),
+  )
+})
+
+test('binding correlation can be inspected and explicitly cleared', async () => {
+  vi.mocked(api.listBindings).mockResolvedValue([
+    { ...binding, auditCorrelation: { conversationId: '/client/id' } },
+  ])
+  open(false, 'team-jwt')
+  await screen.findByText(/client\/id/)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit binding' }))
+  expect((screen.getByLabelText('Conversation ID path') as HTMLInputElement).value).toBe(
+    '/client/id',
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Disable correlation' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(api.patchBinding).toHaveBeenCalledWith(
+      binding.slug,
+      expect.objectContaining({ auditCorrelation: {} }),
+      binding.version,
+    ),
+  )
+})
