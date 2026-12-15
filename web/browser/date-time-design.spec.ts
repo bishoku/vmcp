@@ -43,6 +43,9 @@ async function openKey(page: Page) {
   await page.goto('/agent-keys')
   await page.getByRole('button', { name: 'team-key', exact: true }).click()
   await page.getByRole('button', { name: 'Edit key', exact: true }).click()
+  const limits = page.locator('details').filter({ hasText: 'Restrictions & lifetime' })
+  await expect(limits).toHaveJSProperty('open', false)
+  await limits.locator('summary').click()
 }
 
 test('calendar navigation, cancellation and Escape preserve exact saved expiry until an explicit edit', async ({

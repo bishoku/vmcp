@@ -43,6 +43,7 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
     if (request.method() === 'PATCH' && path.endsWith('/identity-bindings/team-jwt')) {
       expect(request.headers()['if-match']).toBe(`"${bindings[0].version}"`)
       const changes = request.postDataJSON()
+      expect(changes.auditCorrelation).toEqual({ conversationId: '/client/chat' })
       expect(changes.conditions[0]).toEqual({ claim: 'azp', op: 'exists' })
       bindings = [{ ...bindings[0], ...changes, version: bindings[0].version + 1 }, bindings[1]]
       return route.fulfill({ json: bindings[0] })
@@ -134,6 +135,13 @@ test('identity list inspection editing and claim evaluation preserve semantics',
   })
   await dialog.getByRole('button', { name: 'Edit binding' }).click()
   dialog = page.getByRole('dialog', { name: 'Edit team-jwt', exact: true })
+  const name = dialog.getByLabel('Name', { exact: true })
+  await expect(name).toHaveValue('team-jwt')
+  await expect(name).not.toBeEditable()
+  await expect(
+    dialog.locator('details').filter({ hasText: 'Access restrictions' }),
+  ).toHaveJSProperty('open', false)
+  await dialog.getByLabel('Conversation ID path', { exact: true }).fill('/client/chat')
   await dialog.getByLabel('Operator 1').selectOption('exists')
   await expect(dialog.getByLabel('Value 1')).toBeDisabled()
   await page.screenshot({

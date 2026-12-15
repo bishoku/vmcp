@@ -161,7 +161,7 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request) error {
 		}
 		for _, b := range bs {
 			enabled, desc := b.Enabled, b.Description
-			doc.Bindings = append(doc.Bindings, bindingWire{Slug: b.Slug, Description: &desc, Conditions: b.Conditions,
+			doc.Bindings = append(doc.Bindings, bindingWire{AuditCorrelation: &b.AuditCorrelation, Slug: b.Slug, Description: &desc, Conditions: b.Conditions,
 				VirtualServers: b.VirtualServers, IPAllowlist: b.IPAllowlist, RateLimit: b.RateLimit, Enabled: &enabled})
 		}
 		revision, err := rd.Revision(r.Context())

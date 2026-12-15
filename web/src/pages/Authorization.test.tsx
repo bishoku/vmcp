@@ -494,6 +494,23 @@ test('explains that permission roles do not establish administrator identity', a
   expect(screen.queryByText('Platform admin')).toBeNull()
 })
 
+test('role creation suggests an identifier until it is edited and resumes after clearing it', async () => {
+  render(view())
+  await loaded()
+  fireEvent.click(screen.getByRole('button', { name: 'Create role' }))
+  const form = within(screen.getByRole('dialog', { name: 'Create role' }))
+  const identifier = form.getByLabelText('Role identifier')
+  expect(form.getAllByRole('textbox')[0]).toBe(form.getByLabelText('Role name'))
+  fill('Role name', 'Audit / Read Only')
+  expect(identifier).toHaveProperty('value', 'audit-read-only')
+  fill('Role identifier', 'custom-role')
+  fill('Role name', 'Support Lead')
+  expect(identifier).toHaveProperty('value', 'custom-role')
+  fill('Role identifier', '')
+  fill('Role name', 'Support Manager')
+  expect(identifier).toHaveProperty('value', 'support-manager')
+})
+
 test('role permissions explain capabilities and search descriptions without discarding selections', async () => {
   const create = vi.spyOn(api, 'createAccessRole').mockResolvedValue({ ...fixture.roles[2] })
   render(view())
@@ -502,8 +519,11 @@ test('role permissions explain capabilities and search descriptions without disc
   const dialog = screen.getByRole('dialog', { name: 'Create role' })
   expect(within(dialog).getByRole('region', { name: 'Role details' })).toBeTruthy()
   expect(within(dialog).getByRole('region', { name: 'Permissions' })).toBeTruthy()
-  fill('Role identifier', 'request-reviewer')
   fill('Role name', 'Request reviewer')
+  expect(within(dialog).getByLabelText('Role identifier')).toHaveProperty(
+    'value',
+    'request-reviewer',
+  )
   const request = within(dialog).getByRole('checkbox', { name: 'Read captured requests' })
   const hint = document.getElementById(request.getAttribute('aria-describedby')!)!
   expect(hint.textContent).toContain('audit.payloads.request.read')
@@ -522,6 +542,7 @@ test('role permissions explain capabilities and search descriptions without disc
   )
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save role' }))
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+  expect(create.mock.calls[0][0].slug).toBe('request-reviewer')
   expect(create.mock.calls[0][0].permissions).toEqual(['audit.payloads.request.read'])
 })
 

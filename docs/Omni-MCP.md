@@ -337,6 +337,6 @@ institution-specific held-out relevance still requires separate validation.
 
 `invoke_tool` preserves outer `params._meta` through the virtual call boundary.
 Existing upstream Caller context selection still controls what is forwarded.
-Optional agent-key metadata mappings correlate discovery and invocation audit
+Optional agent key and identity binding metadata mappings correlate discovery and invocation audit
 records across transient execution sessions. See [Conversation audit correlation](Audit-Conversation-Correlation.md)
 for configuration, limits, permissions and migration requirements.

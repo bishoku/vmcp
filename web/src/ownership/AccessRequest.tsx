@@ -108,6 +108,7 @@ export default function AccessRequest({
   const close = () => unsaved.guard(onClose)
   return (
     <Modal
+      hasUnsavedChanges={unsaved.dirty}
       title="Request tool access"
       size="wide"
       busy={busy}

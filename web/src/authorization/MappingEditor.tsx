@@ -112,6 +112,7 @@ export default function MappingEditor({
     )
   return (
     <Modal
+      hasUnsavedChanges={e.unsaved.dirty}
       title={base ? 'Edit claim mapping' : 'Create claim mapping'}
       description="Match verified identity claims before assigning a role. Every condition must match."
       size="wide"

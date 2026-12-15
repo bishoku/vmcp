@@ -4,7 +4,7 @@ import Button from '../Button'
 import { Checkbox } from '../SelectionControls'
 import { input } from '../styles'
 import { Modal } from '../ui'
-import { slugError } from '../form-validation'
+import { slugError, slugFromName } from '../form-validation'
 import type { AccessRole, RoleInput } from './client'
 import { AccessError, AccessSection, Field, TextInput } from './common'
 import { useEditor, type AccessData } from './state'
@@ -24,6 +24,7 @@ export default function RoleEditor({
   onSaved: () => void
   onDenied: () => void
 }) {
+  const [customSlug, setCustomSlug] = useState(false)
   const [base, setBase] = useState(role),
     [query, setQuery] = useState(''),
     formId = useId()
@@ -88,6 +89,7 @@ export default function RoleEditor({
   }
   return (
     <Modal
+      hasUnsavedChanges={e.unsaved.dirty}
       title={builtin ? 'Builtin role' : base ? 'Edit role' : copy ? 'Copy role' : 'Create role'}
       description="Define what this role can do. Assignments determine who receives it and where it applies."
       size="wide"
@@ -147,20 +149,29 @@ export default function RoleEditor({
         >
           <fieldset disabled={builtin} className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Role identifier">
-                <TextInput
-                  required
-                  readOnly={!!base}
-                  value={e.draft.slug ?? ''}
-                  onChange={(slug) => e.setDraft({ ...e.draft, slug })}
-                />
-              </Field>
               <Field label="Role name">
                 <TextInput
                   required
                   maxLength={200}
                   value={e.draft.name}
-                  onChange={(name) => e.setDraft({ ...e.draft, name })}
+                  onChange={(name) =>
+                    e.setDraft({
+                      ...e.draft,
+                      name,
+                      ...(!base && !copy && !customSlug && { slug: slugFromName(name) }),
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Role identifier">
+                <TextInput
+                  required
+                  readOnly={!!base}
+                  value={e.draft.slug ?? ''}
+                  onChange={(slug) => {
+                    setCustomSlug(slug !== '')
+                    e.setDraft({ ...e.draft, slug })
+                  }}
                 />
               </Field>
             </div>

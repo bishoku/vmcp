@@ -479,6 +479,7 @@ export interface Condition {
   value?: string
 }
 export interface IdentityBinding {
+  auditCorrelation?: AuditCorrelation
   version: number
   slug: string
   description: string

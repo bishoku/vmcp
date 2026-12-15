@@ -50,6 +50,15 @@ for (const kind of ['rest', 'mcp'] as const)
       await page.locator('summary').filter({ hasText: 'Per-call context' }).click()
       await page.getByLabel('Forward caller context', { exact: true }).check()
       await page.getByLabel('Metadata namespace', { exact: true }).fill('com.bank/caller-context')
+      const panel = page.getByRole('region', { name: 'Caller context' })
+      const spacing = await panel.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top -
+          el.previousElementSibling!.getBoundingClientRect().bottom,
+      )
+      expect(spacing).toBeGreaterThan(0)
+      await panel.getByRole('button', { name: 'Configure fields (0)' }).click()
+      const modal = page.getByRole('dialog', { name: 'Configure context fields' })
       await page.getByRole('button', { name: 'Add context field', exact: true }).click()
       await page.getByLabel('Context field 1', { exact: true }).fill('token')
       if (kind === 'rest') {
@@ -57,12 +66,38 @@ for (const kind of ['rest', 'mcp'] as const)
         await page.getByLabel('Bearer prefix for field 1', { exact: true }).check()
       }
       await page.getByLabel('Require context field 1', { exact: true }).check()
+      await modal.getByRole('button', { name: 'Add context field' }).click()
+      const nextField = modal.getByLabel('Context field 2', { exact: true })
+      await nextField.fill('channelCode')
+      if (kind === 'rest') await modal.getByLabel('Context header 2').fill('X-Channel')
+      const removeField = modal.getByRole('button', { name: 'Remove context field 2' })
+      if (width === 1440) {
+        const field = (await nextField.boundingBox())!
+        const action = (await removeField.boundingBox())!
+        expect(Math.abs(field.y + field.height / 2 - action.y - action.height / 2)).toBeLessThan(5)
+      }
+      expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await modal.screenshot({ path: test.info().outputPath('context.png') })
+      await removeField.click()
+      await page.getByRole('button', { name: 'Cancel', exact: true }).last().click()
+      await expect(nextField).toHaveValue('channelCode')
+      await removeField.click()
+      await page.getByRole('button', { name: 'Remove field', exact: true }).click()
+      await expect(nextField).toHaveCount(0)
+      await modal.getByRole('button', { name: 'Use fields' }).click()
+      await panel.getByRole('button', { name: 'Remove namespace 1' }).click()
+      await expect(page.getByText('Remove namespace?', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(panel.getByText('token', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Add namespace' }).click()
       const second = page.getByRole('group', { name: 'Namespace 2' })
       await second.getByLabel('Metadata namespace 2').fill('acme/organization')
-      await second.getByRole('button', { name: 'Add context field' }).click()
-      await second.getByLabel('Context field 1', { exact: true }).fill('token')
-      if (kind === 'rest') await second.getByLabel('Context header 1').fill('X-Org')
+      await second.getByRole('button', { name: 'Configure fields (0)' }).click()
+      await modal.getByRole('button', { name: 'Add context field' }).click()
+      await modal.getByLabel('Context field 1', { exact: true }).fill('token')
+      if (kind === 'rest') await modal.getByLabel('Context header 1').fill('X-Org')
+      await modal.getByRole('button', { name: 'Use fields' }).click()
+      await panel.screenshot({ path: test.info().outputPath('summary.png') })
       expect(writes).toHaveLength(0)
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(() => writes.length).toBe(1)
@@ -89,16 +124,11 @@ for (const kind of ['rest', 'mcp'] as const)
       })
       await page.reload()
       await expect(second.getByLabel('Metadata namespace 2')).toHaveValue('acme/organization')
-      await expect(
-        page
-          .getByRole('group', { name: 'Namespace 1' })
-          .getByLabel('Context field 1', { exact: true }),
-      ).toHaveValue('token')
-      await expect(
-        page
-          .getByRole('group', { name: 'Namespace 1' })
-          .getByLabel('Context field 1', { exact: true }),
-      ).toBeDisabled()
+      const first = page.getByRole('group', { name: 'Namespace 1' })
+      await expect(first.getByText('token', { exact: true })).toBeVisible()
+      await expect(first.getByRole('button', { name: /Configure fields/ })).toHaveCount(0)
+      if (kind === 'rest')
+        await expect(first.getByText('Authorization', { exact: true })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )

@@ -1,3 +1,4 @@
+import AuditCorrelationEditor from '../connections/AuditCorrelationEditor'
 import {
   useConfigurationPermissions,
   useConfigurationRows,
@@ -7,6 +8,8 @@ import {
   configurationCreate,
 } from '../configuration-access'
 import Button from '../Button'
+import { Checkbox } from '../SelectionControls'
+import ConfigurationGroup from '../connections/ConfigurationGroup'
 import { filterItem } from '../search-filters'
 import { SearchField, ActiveFilters, ResultCount } from '../SearchControls'
 import DateTimeField from '../DateTimeField'
@@ -15,7 +18,7 @@ import Select from '../Select'
 import { DataTable, LoadMore, RowActions } from '../DataTable'
 import { useTableSort } from '../table-sorting'
 import { FormField, FormGroup, FormScope, FormErrors } from '../FormField'
-import { useFormValidation, slugError, rateError, dateError } from '../form-validation'
+import { useFormValidation, slugInput, slugError, rateError, dateError } from '../form-validation'
 import { useNotifications } from '../notifications'
 import { EmptyState, LoadingState } from '../Feedback'
 import { useConfirm } from '../confirmation'
@@ -50,13 +53,6 @@ import { keyState } from '../connections/model'
 import { fmt } from '../format'
 import { ErrorBox, Modal, Pill, SecretModal } from '../ui'
 
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-
 interface Draft {
   auditCorrelation: AuditCorrelation
   version?: number
@@ -83,7 +79,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [limit, setLimit] = useState(50)
-  const [draft, setDraft, resetDraft] = useDraft<Draft | null>(null, (d) =>
+  const [draft, setDraft, resetDraft, , dirty] = useDraft<Draft | null>(null, (d) =>
     d ? (d.isNew ? 'new' : d.slug) : null,
   )
   const creationAccess = useConfigurationPermissions('agent_keys', '', ['create'])
@@ -555,6 +551,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
             <Modal
               size="wide"
               readOnly={editing && !canEdit}
+              hasUnsavedChanges={dirty}
               busy={busy}
               title={draft.isNew ? 'New agent key' : editing ? `Edit ${draft.slug}` : draft.slug}
               onClose={() => setDraft(null)}
@@ -640,80 +637,6 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
                       ? 'Issue a credential with explicit virtual-server grants. The secret will be shown once.'
                       : 'Edit grants and restrictions. Changes take effect only after Save.'}
                   </p>
-                  <fieldset
-                    className="m-0 min-w-0 border-0 p-0"
-                    disabled={!fieldAllowed('auditCorrelation')}
-                  >
-                    <ServerPanel
-                      headingLevel={3}
-                      title="Audit correlation"
-                      description="Optional client metadata mapping; does not grant access or change upstream forwarding"
-                      icon={Layers3}
-                    >
-                      <div className="space-y-4 panel-body">
-                        <p className="text-xs text-ink-muted">
-                          Paths are JSON Pointers relative to params._meta. Use ~1 for a slash in a
-                          metadata key. Empty paths disable extraction. Missing or invalid metadata
-                          never blocks a tool call. IDs are stored as searchable audit metadata even
-                          when payload capture is off; use non-sensitive identifiers.
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            className={btn}
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                auditCorrelation: {
-                                  conversationId: '/antigravity.google~1conversation_id',
-                                  rootConversationId: '/antigravity.google~1root_conversation_id',
-                                },
-                              })
-                            }
-                          >
-                            Use Antigravity mapping
-                          </button>
-                          <button
-                            type="button"
-                            className={btn}
-                            onClick={() => setDraft({ ...draft, auditCorrelation: {} })}
-                          >
-                            Disable correlation
-                          </button>
-                        </div>
-                        {(['conversationId', 'rootConversationId', 'turnId'] as const).map(
-                          (field) => (
-                            <FormField
-                              key={field}
-                              name={`auditCorrelation.${field}`}
-                              label={
-                                field === 'conversationId'
-                                  ? 'Conversation ID path'
-                                  : field === 'rootConversationId'
-                                    ? 'Root conversation ID path'
-                                    : 'Turn ID path'
-                              }
-                            >
-                              <input
-                                maxLength={512}
-                                className={`${input} mt-2`}
-                                value={draft.auditCorrelation[field] ?? ''}
-                                onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    auditCorrelation: {
-                                      ...draft.auditCorrelation,
-                                      [field]: e.target.value,
-                                    },
-                                  })
-                                }
-                              />
-                            </FormField>
-                          ),
-                        )}
-                      </div>
-                    </ServerPanel>
-                  </fieldset>
                   <FormErrors validation={validation} />
                   <StaleRecovery
                     message={problems.join('; ')}
@@ -730,97 +653,107 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
                       validation.reset()
                     }}
                   />
-                  <div className="grid items-start layout-grid md:grid-cols-2">
-                    <div className="layout-stack">
-                      <ServerPanel
-                        headingLevel={3}
-                        title="Key details"
-                        description="Name and purpose of this credential"
-                        icon={KeyRound}
+                  <div className="layout-stack">
+                    <ServerPanel
+                      headingLevel={3}
+                      title="Key details"
+                      description="Name and purpose of this credential"
+                      icon={KeyRound}
+                    >
+                      <div
+                        className={`grid items-start layout-grid panel-body sm:[&>div>div:first-child]:min-h-6 ${draft.isNew ? 'sm:grid-cols-2' : ''}`}
                       >
-                        <div className="space-y-4 panel-body">
-                          {draft.isNew && (
-                            <FormField
-                              name="slug"
-                              label="Name"
-                              required
-                              hint="Stable identifier: lowercase letters, numbers and hyphens, up to 63 characters."
-                            >
-                              <input
-                                className={`${input} mt-2`}
-                                value={draft.slug}
-                                onChange={(e) =>
-                                  setDraft({ ...draft, slug: slugify(e.target.value) })
-                                }
-                                placeholder="support-agent"
-                              />
-                            </FormField>
-                          )}
+                        {draft.isNew && (
                           <FormField
-                            name="description"
-                            label="Description"
-                            hint="Optional. Explain the purpose in up to 1,000 characters."
+                            name="slug"
+                            label="Name"
+                            required
+                            hint="Use up to 63 lowercase letters, numbers or hyphens. Underscores become hyphens."
                           >
                             <input
                               className={`${input} mt-2`}
-                              value={draft.description}
-                              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                              value={draft.slug}
+                              onChange={(e) =>
+                                setDraft({ ...draft, slug: slugInput(e.target.value) })
+                              }
+                              placeholder="support-agent"
+                            />
+                          </FormField>
+                        )}
+                        <FormField
+                          name="description"
+                          label="Description"
+                          hint="Optional. Explain the purpose in up to 1,000 characters."
+                        >
+                          <input
+                            className={`${input} mt-2`}
+                            value={draft.description}
+                            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                          />
+                        </FormField>
+                      </div>
+                    </ServerPanel>
+                    <ServerPanel
+                      headingLevel={3}
+                      title="Virtual servers"
+                      description="Grant only the endpoints this agent needs"
+                      icon={Layers3}
+                    >
+                      <FormGroup name="virtualServers" label="Virtual server grants">
+                        <fieldset
+                          className="m-0 min-w-0 border-0 p-0"
+                          disabled={draft.isNew ? !canEdit : !fieldAllowed('virtualServers')}
+                        >
+                          <ServerGrantPicker
+                            twoColumns
+                            actions={
+                              draft.isNew && (
+                                <Checkbox
+                                  className="w-full sm:w-auto"
+                                  label="Tool catalog discovery only"
+                                  checked={draft.discoveryOnly}
+                                  onChange={(e) =>
+                                    setDraft({ ...draft, discoveryOnly: e.target.checked })
+                                  }
+                                />
+                              )
+                            }
+                            servers={servers}
+                            selected={draft.virtualServers}
+                            toggle={toggle}
+                            allowed={canTarget}
+                          />
+                        </fieldset>
+                      </FormGroup>
+                    </ServerPanel>
+                    <ConfigurationGroup
+                      compact
+                      title="Restrictions & lifetime"
+                      description={
+                        [
+                          draft.ips.trim() && 'IP allowlist',
+                          draft.rateLimit && 'Rate limit',
+                          draft.expiresAt && 'Expiry',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Optional IP, rate and expiry controls'
+                      }
+                    >
+                      <div className="grid items-start layout-grid sm:grid-cols-2">
+                        <div className="sm:row-span-2">
+                          <FormField
+                            name="ipAllowlist"
+                            label="IP allowlist"
+                            hint="Optional. One IP address or CIDR per line; empty allows any IP."
+                          >
+                            <textarea
+                              className={`${input} mt-2 font-mono`}
+                              rows={3}
+                              value={draft.ips}
+                              onChange={(e) => setDraft({ ...draft, ips: e.target.value })}
                             />
                           </FormField>
                         </div>
-                      </ServerPanel>
-                      <ServerPanel
-                        headingLevel={3}
-                        title="Virtual servers"
-                        description="Grant only the endpoints this agent needs"
-                        icon={Layers3}
-                      >
-                        {draft.isNew && (
-                          <label className="mb-3 flex items-center gap-2 text-sm">
-                            <input
-                              type="checkbox"
-                              checked={draft.discoveryOnly}
-                              onChange={(e) =>
-                                setDraft({ ...draft, discoveryOnly: e.target.checked })
-                              }
-                            />
-                            Tool catalog discovery only
-                          </label>
-                        )}
-                        <FormGroup name="virtualServers" label="Virtual server grants">
-                          <fieldset
-                            className="m-0 min-w-0 border-0 p-0"
-                            disabled={draft.isNew ? !canEdit : !fieldAllowed('virtualServers')}
-                          >
-                            <ServerGrantPicker
-                              servers={servers}
-                              selected={draft.virtualServers}
-                              toggle={toggle}
-                              allowed={canTarget}
-                            />
-                          </fieldset>
-                        </FormGroup>
-                      </ServerPanel>
-                    </div>
-                    <ServerPanel
-                      headingLevel={3}
-                      title="Restrictions & lifetime"
-                      description="Optional network, rate and expiry controls"
-                      icon={ShieldCheck}
-                    >
-                      <div className="space-y-4 panel-body">
-                        <FormField
-                          name="ipAllowlist"
-                          label="IP allowlist"
-                          hint="Optional. One IP address or CIDR per line; empty allows any IP."
-                        >
-                          <textarea
-                            className={`${input} mt-2 font-mono`}
-                            rows={3}
-                            value={draft.ips}
-                            onChange={(e) => setDraft({ ...draft, ips: e.target.value })}
-                          />
-                        </FormField>
                         <FormField
                           name="rateLimitPerMinute"
                           label="Rate limit"
@@ -844,9 +777,14 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
                           }
                         />
                       </div>
-                    </ServerPanel>
+                    </ConfigurationGroup>
+                    <AuditCorrelationEditor
+                      value={draft.auditCorrelation}
+                      defaultOpen={!draft.isNew}
+                      disabled={!fieldAllowed('auditCorrelation')}
+                      onChange={(auditCorrelation) => setDraft({ ...draft, auditCorrelation })}
+                    />
                   </div>
-
                   <div className="mt-6 flex justify-end gap-2 border-t border-line pt-4">
                     <button className={btn} onClick={() => setDraft(null)}>
                       Cancel

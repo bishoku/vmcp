@@ -1,3 +1,8 @@
+import { useState } from 'react'
+import MappingModal from './MappingModal'
+import { Settings2, Trash2 } from 'lucide-react'
+import Button from '../Button'
+import { useConfirm } from '../confirmation'
 import type { CallerContextConfig, CallerNamespace } from '../api'
 import { Switch } from '../SelectionControls'
 import { btn, input } from '../styles'
@@ -46,13 +51,15 @@ export default function CallerContextEditor({
                 key={i}
                 role="group"
                 aria-label={`Namespace ${i + 1}`}
-                className="space-y-3 rounded-lg border border-line p-3"
+                className="@container space-y-3 rounded-lg border border-line p-3"
               >
                 <NamespaceEditor
                   kind={kind}
                   value={group}
                   position={i}
-                  limit={total >= 16}
+                  remove={() => update({ namespaces: value.namespaces.filter((_, j) => j !== i) })}
+                  editable={!!onChange}
+                  limit={16 - total + group.fields.length}
                   update={(patch) =>
                     update({
                       namespaces: value.namespaces.map((entry, j) =>
@@ -61,13 +68,6 @@ export default function CallerContextEditor({
                     })
                   }
                 />
-                <button
-                  type="button"
-                  className={btn}
-                  onClick={() => update({ namespaces: value.namespaces.filter((_, j) => j !== i) })}
-                >
-                  Remove namespace {i + 1}
-                </button>
               </div>
             ))}
             <button
@@ -98,112 +98,115 @@ function NamespaceEditor({
   kind,
   value,
   position,
+  editable,
   limit,
+  remove,
   update,
 }: {
   kind: 'rest' | 'mcp'
   value: CallerNamespace
   position: number
-  limit: boolean
+  editable: boolean
+  limit: number
+  remove: () => void
   update: (patch: Partial<CallerNamespace>) => void
 }) {
+  const [editing, setEditing] = useState(false)
+  const confirm = useConfirm()
+  const rest = kind === 'rest'
+  const namespace = value.metaKey || `Namespace ${position + 1}`
+  const count = value.fields.length
   return (
     <>
-      <label className="block text-xs">
-        Metadata namespace
-        <input
-          aria-label={position === 0 ? 'Metadata namespace' : `Metadata namespace ${position + 1}`}
-          className={`${input} mt-2 w-full`}
-          value={value.metaKey}
-          placeholder="com.bank/caller-context"
-          onChange={(e) => update({ metaKey: e.target.value })}
-        />
-      </label>
-      {kind === 'rest' && value.metaKey === 'vmcp/internal' && (
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-[1_1_14rem] text-xs">
+          Metadata namespace
+          <input
+            aria-label={
+              position === 0 ? 'Metadata namespace' : `Metadata namespace ${position + 1}`
+            }
+            className={`${input} mt-1`}
+            value={value.metaKey}
+            placeholder="com.bank/caller-context"
+            onChange={(e) => update({ metaKey: e.target.value })}
+          />
+        </label>
+        {editable && (
+          <div className="ml-auto flex items-center gap-2">
+            <Button onClick={() => setEditing(true)}>
+              <Settings2 aria-hidden="true" className="icon-control" />
+              Configure fields ({count})
+            </Button>
+            <Button
+              variant="ghost"
+              iconOnly
+              title="Remove namespace"
+              aria-label={`Remove namespace ${position + 1}`}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: 'Remove namespace?',
+                    description: `Remove “${namespace}”${count ? ` and its ${count} ${count === 1 ? 'field' : 'fields'}` : ''} from this draft?`,
+                    confirmLabel: 'Remove namespace',
+                  })
+                )
+                  remove()
+              }}
+            >
+              <Trash2 aria-hidden="true" className="icon-control" />
+            </Button>
+          </div>
+        )}
+      </div>
+      {rest && value.metaKey === 'vmcp/internal' && (
         <p className="text-xs text-ink-muted">
           Values come from the virtual server. Clients cannot override them. Configure required
           values on every active server first.
         </p>
       )}
-      {value.fields.map((field, index) => (
-        <div key={index} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
-          <label className="text-xs">
-            Source field
-            <input
-              aria-label={`Context field ${index + 1}`}
-              className={`${input} mt-2 w-full`}
-              value={field.name}
-              onChange={(e) =>
-                update({
-                  fields: value.fields.map((f, i) =>
-                    i === index ? { ...f, name: e.target.value } : f,
-                  ),
-                })
-              }
-            />
-          </label>
-          {kind === 'rest' && (
-            <label className="text-xs">
-              Target HTTP header
-              <input
-                aria-label={`Context header ${index + 1}`}
-                className={`${input} mt-2 w-full`}
-                value={field.header ?? ''}
-                onChange={(e) =>
-                  update({
-                    fields: value.fields.map((f, i) =>
-                      i === index ? { ...f, header: e.target.value } : f,
-                    ),
-                  })
-                }
-              />
-            </label>
-          )}
-          <Switch
-            label={`Require context field ${index + 1}`}
-            checked={!!field.required}
-            onChange={(e) =>
-              update({
-                fields: value.fields.map((f, i) =>
-                  i === index ? { ...f, required: e.target.checked } : f,
-                ),
-              })
-            }
-          />
-          {kind === 'rest' && (
-            <Switch
-              label={`Bearer prefix for field ${index + 1}`}
-              checked={!!field.bearer}
-              onChange={(e) =>
-                update({
-                  fields: value.fields.map((f, i) =>
-                    i === index ? { ...f, bearer: e.target.checked } : f,
-                  ),
-                })
-              }
-            />
-          )}
-          <button
-            type="button"
-            className={`${btn} justify-self-start`}
-            onClick={() => update({ fields: value.fields.filter((_, i) => i !== index) })}
-          >
-            Remove context field {index + 1}
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        className={btn}
-        disabled={limit}
-        onClick={() =>
-          update({
-            fields: [...value.fields, { name: '', ...(kind === 'rest' ? { header: '' } : {}) }],
-          })
-        }
-      >
-        Add context field
-      </button>
+      {count > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {value.fields.map((field, i) => (
+            <li
+              key={i}
+              className="flex min-w-0 flex-wrap items-center gap-x-2 rounded-md bg-canvas px-2 py-1 text-xs"
+            >
+              <code className="break-all">{field.name}</code>
+              {rest && (
+                <>
+                  <span aria-label="maps to">→</span>
+                  <code className="break-all">{field.header}</code>
+                </>
+              )}
+              {field.required && <span className="text-ink-muted">Required</span>}
+              {field.bearer && <span className="text-ink-muted">Bearer</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing && editable && (
+        <MappingModal
+          kind={kind}
+          namespace={namespace}
+          limit={limit}
+          rows={value.fields.map(({ name, header, ...options }) => ({
+            source: name,
+            target: header ?? '',
+            ...options,
+          }))}
+          onClose={() => setEditing(false)}
+          onApply={(rows) => {
+            update({
+              fields: rows.map(({ source, target, ...options }) => ({
+                name: source,
+                ...(rest ? { header: target } : {}),
+                ...options,
+              })),
+            })
+            setEditing(false)
+          }}
+        />
+      )}
     </>
   )
 }

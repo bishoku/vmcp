@@ -14,41 +14,45 @@ import (
 	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/correlation"
 )
 
 // Binding is the API read model of an identity binding.
 type Binding struct {
-	Slug           string             `json:"slug"`
-	Description    string             `json:"description"`
-	Conditions     []config.Condition `json:"conditions"`
-	VirtualServers []string           `json:"virtualServers"`
-	IPAllowlist    []string           `json:"ipAllowlist"`
-	RateLimit      *int               `json:"rateLimitPerMinute"`
-	Enabled        bool               `json:"enabled"`
-	Version        int64              `json:"version"`
-	CreatedAt      time.Time          `json:"createdAt"`
-	UpdatedAt      time.Time          `json:"updatedAt"`
+	AuditCorrelation correlation.Config `json:"auditCorrelation"`
+	Slug             string             `json:"slug"`
+	Description      string             `json:"description"`
+	Conditions       []config.Condition `json:"conditions"`
+	VirtualServers   []string           `json:"virtualServers"`
+	IPAllowlist      []string           `json:"ipAllowlist"`
+	RateLimit        *int               `json:"rateLimitPerMinute"`
+	Enabled          bool               `json:"enabled"`
+	Version          int64              `json:"version"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	UpdatedAt        time.Time          `json:"updatedAt"`
 }
 
 // BindingInput is the writable part of a binding.
 type BindingInput struct {
-	Description    string
-	Conditions     []config.Condition
-	VirtualServers []string
-	IPAllowlist    []string
-	RateLimit      *int
-	Enabled        bool
+	AuditCorrelation *correlation.Config // Omission preserves the mapping on replace and apply.
+	Description      string
+	Conditions       []config.Condition
+	VirtualServers   []string
+	IPAllowlist      []string
+	RateLimit        *int
+	Enabled          bool
 }
 
 // BindingPatch is a JSON merge patch.
 type BindingPatch struct {
-	Description    *string
-	Conditions     *[]config.Condition
-	VirtualServers *[]string
-	IPAllowlist    *[]string
-	RateLimitSet   bool
-	RateLimit      *int
-	Enabled        *bool
+	AuditCorrelation *correlation.Config
+	Description      *string
+	Conditions       *[]config.Condition
+	VirtualServers   *[]string
+	IPAllowlist      *[]string
+	RateLimitSet     bool
+	RateLimit        *int
+	Enabled          *bool
 }
 
 type bindingRow struct {
@@ -58,13 +62,13 @@ type bindingRow struct {
 
 const bindingSelect = `
 	SELECT b.id::text, b.slug, b.description, b.conditions, b.ip_allowlist, b.rate_limit_per_minute, b.enabled,
-	       b.version, b.created_at, b.updated_at
+	       b.version, b.created_at, b.updated_at, b.audit_correlation
 	FROM identity_bindings b WHERE b.tenant_id = ` + tenantSQL
 
 func scanBinding(row scanner) (*bindingRow, error) {
 	var r bindingRow
 	var raw []byte
-	if err := row.Scan(&r.id, &r.Slug, &r.Description, &raw, &r.IPAllowlist, &r.RateLimit, &r.Enabled, &r.Version, &r.CreatedAt, &r.UpdatedAt); err != nil {
+	if err := row.Scan(&r.id, &r.Slug, &r.Description, &raw, &r.IPAllowlist, &r.RateLimit, &r.Enabled, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.AuditCorrelation); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(raw, &r.Conditions); err != nil {
@@ -190,6 +194,11 @@ func (t *Tx) ListBindings(ctx context.Context, after string, limit int) ([]Bindi
 
 func validateBindingInput(in *BindingInput) []apierror.FieldError {
 	var errs []apierror.FieldError
+	if in.AuditCorrelation != nil {
+		if err := in.AuditCorrelation.Validate(); err != nil {
+			errs = append(errs, vf("/auditCorrelation", err.Error()))
+		}
+	}
 	if len(in.Description) > 1000 {
 		errs = append(errs, vf("/description", "must be at most 1000 characters"))
 	}
@@ -253,6 +262,10 @@ func (t *Tx) PutBinding(ctx context.Context, slug string, in BindingInput, ifMat
 	if len(errs) > 0 {
 		return nil, "", apierror.Validation(errs)
 	}
+	var mapping correlation.Config
+	if in.AuditCorrelation != nil {
+		mapping = *in.AuditCorrelation
+	}
 	raw, _ := json.Marshal(in.Conditions)
 	cur, err := t.getBinding(ctx, slug, true)
 	var nf *apierror.Error
@@ -262,9 +275,9 @@ func (t *Tx) PutBinding(ctx context.Context, slug string, in BindingInput, ifMat
 		}
 		var id string
 		if err := t.q.QueryRow(ctx, `
-			INSERT INTO identity_bindings (tenant_id, slug, description, conditions, ip_allowlist, rate_limit_per_minute, enabled)
-			VALUES (`+tenantSQL+`, $1, $2, $3::jsonb, $4, $5, $6) RETURNING id::text`,
-			slug, in.Description, string(raw), in.IPAllowlist, in.RateLimit, in.Enabled).Scan(&id); err != nil {
+			INSERT INTO identity_bindings (tenant_id, slug, description, conditions, ip_allowlist, rate_limit_per_minute, enabled, audit_correlation)
+			VALUES (`+tenantSQL+`, $1, $2, $3::jsonb, $4, $5, $6, $7) RETURNING id::text`,
+			slug, in.Description, string(raw), in.IPAllowlist, in.RateLimit, in.Enabled, mapping).Scan(&id); err != nil {
 			return nil, "", mapWriteErr(err, "identity binding", slug)
 		}
 		if ferrs, err := t.writeBindingServers(ctx, id, in.VirtualServers); err != nil {
@@ -284,9 +297,12 @@ func (t *Tx) PutBinding(ctx context.Context, slug string, in BindingInput, ifMat
 	if ifMatch != nil && *ifMatch != cur.Version {
 		return nil, "", apierror.PreconditionFailed()
 	}
+	if in.AuditCorrelation == nil {
+		mapping = cur.AuditCorrelation
+	}
 	wantServers := slices.Compact(slices.Sorted(slices.Values(in.VirtualServers)))
 	serversSame := slices.Equal(wantServers, cur.VirtualServers)
-	if serversSame && in.Description == cur.Description && slices.Equal(in.Conditions, cur.Conditions) &&
+	if mapping == cur.AuditCorrelation && serversSame && in.Description == cur.Description && slices.Equal(in.Conditions, cur.Conditions) &&
 		slices.Equal(in.IPAllowlist, cur.IPAllowlist) && equalInt(in.RateLimit, cur.RateLimit) && in.Enabled == cur.Enabled {
 		return &cur.Binding, Unchanged, nil
 	}
@@ -298,9 +314,9 @@ func (t *Tx) PutBinding(ctx context.Context, slug string, in BindingInput, ifMat
 		}
 	}
 	if _, err := t.q.Exec(ctx, `
-		UPDATE identity_bindings SET description=$2, conditions=$3::jsonb, ip_allowlist=$4, rate_limit_per_minute=$5, enabled=$6,
+		UPDATE identity_bindings SET description=$2, conditions=$3::jsonb, ip_allowlist=$4, rate_limit_per_minute=$5, enabled=$6, audit_correlation=$7,
 		       version = version + 1, updated_at = now()
-		WHERE id = $1::uuid`, cur.id, in.Description, string(raw), in.IPAllowlist, in.RateLimit, in.Enabled); err != nil {
+		WHERE id = $1::uuid`, cur.id, in.Description, string(raw), in.IPAllowlist, in.RateLimit, in.Enabled, mapping); err != nil {
 		return nil, "", err
 	}
 	b, err := t.GetBinding(ctx, slug)
@@ -315,7 +331,7 @@ func (t *Tx) PatchBinding(ctx context.Context, slug string, p BindingPatch, ifMa
 	if err != nil {
 		return nil, err
 	}
-	in := BindingInput{Description: cur.Description, Conditions: cur.Conditions, VirtualServers: cur.VirtualServers,
+	in := BindingInput{AuditCorrelation: p.AuditCorrelation, Description: cur.Description, Conditions: cur.Conditions, VirtualServers: cur.VirtualServers,
 		IPAllowlist: cur.IPAllowlist, RateLimit: cur.RateLimit, Enabled: cur.Enabled}
 	if p.Description != nil {
 		in.Description = *p.Description

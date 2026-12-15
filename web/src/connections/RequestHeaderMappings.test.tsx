@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import ConfirmationProvider from '../ConfirmationProvider'
 import RequestHeaderMappings from './RequestHeaderMappings'
 import type { RequestHeaderMapping } from '../api'
 beforeEach(() => {
@@ -19,13 +20,13 @@ afterEach(() => {
 function Draft() {
   const [rules, setRules] = useState<RequestHeaderMapping[]>([])
   return (
-    <>
+    <ConfirmationProvider>
       <RequestHeaderMappings value={rules} onChange={setRules} />
       <output data-testid="rules">{JSON.stringify(rules)}</output>
-    </>
+    </ConfirmationProvider>
   )
 }
-test('modal applies mappings only to draft and cancellation discards changes', () => {
+test('modal applies mappings only to draft and cancellation discards changes', async () => {
   render(<Draft />)
   fireEvent.click(screen.getByText('Configure mappings'))
   fireEvent.click(screen.getByText('Add header mapping'))
@@ -39,7 +40,10 @@ test('modal applies mappings only to draft and cancellation discards changes', (
     { source: 'X-Agent-Token', target: 'X-User-Token', required: true },
   ])
   fireEvent.click(screen.getByText('Configure mappings'))
-  fireEvent.click(screen.getByText('Remove mapping 1'))
+  fireEvent.click(screen.getByLabelText('Remove mapping 1'))
+  expect(screen.getByText('Remove mapping?')).toBeTruthy()
+  fireEvent.click(screen.getByTestId('confirm-action'))
+  await waitFor(() => expect(screen.queryByLabelText('Source header 1')).toBeNull())
   fireEvent.click(screen.getByText('Cancel'))
   expect(JSON.parse(screen.getByTestId('rules').textContent!)).toHaveLength(1)
 })

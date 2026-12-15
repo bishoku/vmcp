@@ -170,11 +170,16 @@ for (const kind of ['team', 'project']) {
     for (const label of labels) {
       const field = dialog.getByLabel(label, { exact: true })
       await field.click()
-      for (const key of 'chat-ops') {
+      if (label === 'Identifier') {
+        await expect(field).toHaveValue('chat-ops')
+        await field.selectText()
+      }
+      const typed = label === 'Identifier' ? 'custom-id' : 'chat-ops'
+      for (const key of typed) {
         await page.keyboard.press(key)
         await expect(field).toBeFocused()
       }
-      await expect(field).toHaveValue('chat-ops')
+      await expect(field).toHaveValue(typed)
     }
     expect(requests).toHaveLength(0)
   })
@@ -196,7 +201,14 @@ for (const width of [390, 1440])
     const team = page.getByRole('dialog', { name: 'New team', exact: true })
     await expectCenteredModal(page, 'New team')
     await team.locator('.surface-card').getByLabel('Name', { exact: true }).fill('Chat owners')
-    await team.getByLabel('Identifier', { exact: true }).fill('chat-owners')
+    const teamId = team.getByLabel('Identifier', { exact: true })
+    await expect(teamId).toHaveValue('chat-owners')
+    await teamId.fill('manual-id')
+    await team.getByLabel('Name', { exact: true }).fill('Updated name')
+    await expect(teamId).toHaveValue('manual-id')
+    await teamId.clear()
+    await team.getByLabel('Name', { exact: true }).fill('Chat owners')
+    await expect(teamId).toHaveValue('chat-owners')
     await team.getByLabel('OIDC issuer', { exact: true }).fill('https://idp.example')
     await team.getByLabel('Group claim value', { exact: true }).fill('customer-chat-owners')
     await team.getByRole('button', { name: 'Save team', exact: true }).click()
@@ -207,7 +219,14 @@ for (const width of [390, 1440])
     const project = page.getByRole('dialog', { name: 'New project', exact: true })
     await expectCenteredModal(page, 'New project')
     await project.locator('.surface-card').getByLabel('Name', { exact: true }).fill('Customer chat')
-    await project.getByLabel('Identifier', { exact: true }).fill('customer-chat')
+    const projectId = project.getByLabel('Identifier', { exact: true })
+    await expect(projectId).toHaveValue('customer-chat')
+    await projectId.fill('manual-id')
+    await project.getByLabel('Name', { exact: true }).fill('Updated name')
+    await expect(projectId).toHaveValue('manual-id')
+    await projectId.clear()
+    await project.getByLabel('Name', { exact: true }).fill('Customer chat')
+    await expect(projectId).toHaveValue('customer-chat')
     // Newly created teams appear without a page reload.
     await project.getByLabel('Owner team', { exact: true }).selectOption('chat-owners')
     await page.screenshot({
@@ -296,7 +315,11 @@ test('validation, failed saves and dirty dismissal retain entered values', async
   // before typing into another field so it cannot redirect Playwright's input.
   await expect(dialog.getByLabel('Identifier', { exact: true })).toBeFocused()
   await dialog.getByLabel('Name', { exact: true }).fill('My team')
-  await dialog.getByLabel('Identifier', { exact: true }).fill('my-team')
+  await expect(dialog.getByLabel('Identifier', { exact: true })).toHaveValue('my-team')
+  await expect(dialog.getByLabel('Identifier', { exact: true })).not.toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
   await dialog.getByLabel('OIDC issuer').fill('https://idp.example')
   await dialog.getByLabel('Group claim value').fill('my-group')
   state.failSave = true

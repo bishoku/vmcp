@@ -21,7 +21,13 @@ import { Switch } from '../SelectionControls'
 import Select from '../Select'
 import { FormField, FormScope, FormErrors } from '../FormField'
 import LocalToolsEditor from '../connections/LocalToolsEditor'
-import { useFormValidation, slugError, requiredText, urlError } from '../form-validation'
+import {
+  useFormValidation,
+  slugError,
+  slugFromName,
+  requiredText,
+  urlError,
+} from '../form-validation'
 import { useNotifications } from '../notifications'
 import { EmptyState } from '../Feedback'
 import { source, useSources } from '../requests'
@@ -125,6 +131,7 @@ export default function UpstreamDetailForm({
     return access.can(upstream ? 'update' : 'create')
   }
 
+  const [customSlug, setCustomSlug] = useState(false)
   const [slug, setSlug] = useState(upstream?.slug ?? '')
   const [kind, setKind] = useState<'mcp' | 'rest' | 'local'>(upstream?.kind ?? 'mcp')
   const [local, setLocal] = useState(upstream?.local ?? { tools: [] })
@@ -704,27 +711,49 @@ export default function UpstreamDetailForm({
                       disabled={!editable || busy}
                       className="min-w-0 space-y-4 border-0 panel-body m-0"
                     >
+                      <div className={clsx(!upstream && 'grid items-start gap-4 sm:grid-cols-2')}>
+                        <FormField
+                          name="name"
+                          label="Name"
+                          hint="Display name, up to 120 characters. New upstreams use the slug if left empty."
+                        >
+                          <input
+                            className={clsx(input, 'mt-1')}
+                            value={name}
+                            onChange={(e) => {
+                              setName(e.target.value)
+                              if (!upstream && !customSlug) {
+                                validation.clear('slug')
+                                setSlug(slugFromName(e.target.value))
+                              }
+                            }}
+                          />
+                        </FormField>
+                        {!upstream && (
+                          <FormField
+                            name="slug"
+                            label="Slug"
+                            required
+                            hint="Suggested from the name. Use up to 63 lowercase letters, numbers or hyphens. Cannot be changed after creation."
+                          >
+                            <input
+                              className={clsx(input, 'mt-1')}
+                              value={slug}
+                              onChange={(e) => {
+                                setCustomSlug(e.target.value !== '')
+                                setSlug(e.target.value)
+                              }}
+                              placeholder="github"
+                            />
+                          </FormField>
+                        )}
+                      </div>
                       <fieldset
                         disabled={!fieldAllowed('ownerTeam')}
                         className="m-0 min-w-0 border-0 p-0"
                       >
                         <TeamSelect value={ownerTeam} onChange={setOwnerTeam} />
                       </fieldset>
-                      {!upstream && (
-                        <FormField
-                          name="slug"
-                          label="Slug"
-                          required
-                          hint="Stable identifier: lowercase letters, numbers and hyphens, up to 63 characters."
-                        >
-                          <input
-                            className={clsx(input, 'mt-1')}
-                            value={slug}
-                            onChange={(e) => setSlug(e.target.value)}
-                            placeholder="github"
-                          />
-                        </FormField>
-                      )}
                       <FormField
                         name="kind"
                         label="Upstream type"
@@ -758,17 +787,6 @@ export default function UpstreamDetailForm({
                             {!mockProvider.enabled ? ' · not configured' : ''}
                           </option>
                         </Select>
-                      </FormField>
-                      <FormField
-                        name="name"
-                        label="Name"
-                        hint="Display name, up to 120 characters. New upstreams use the slug if left empty."
-                      >
-                        <input
-                          className={clsx(input, 'mt-1')}
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                        />
                       </FormField>
                       {kind !== 'local' && (
                         <FormField
@@ -1372,7 +1390,7 @@ export default function UpstreamDetailForm({
                   <fieldset
                     id="upstream-call-context"
                     disabled={!editable || busy || !access.can('connection.update')}
-                    className="m-0 min-w-0 border-0 p-0"
+                    className="layout-stack m-0 min-w-0 border-0 p-0"
                   >
                     <RequestHeaderMappings
                       value={requestHeaderMappings}

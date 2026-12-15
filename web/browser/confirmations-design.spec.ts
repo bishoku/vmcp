@@ -115,6 +115,43 @@ test('in-use upstream requires a second explicit force confirmation', async ({ p
   expect(deletes.at(-1)).toEqual({ path: '/api/v1/upstreams/alpha?force=true', version: '"2"' })
 })
 
+for (const [path, button, title] of [
+  ['/agent-keys', 'New key', 'New agent key'],
+  ['/identities', 'New binding', 'New identity binding'],
+  ['/settings/tokens', 'New token', 'New admin token'],
+]) {
+  test(`${title} stays visible while dismissal asks for confirmation`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await login(page, path)
+    await page.getByRole('button', { name: button, exact: true }).click()
+    const form = page.getByRole('dialog', { name: title, exact: true })
+    const name = form.getByLabel('Name', { exact: true })
+    await name.fill('manual-test')
+    const frame = await form.locator('.surface-dialog').elementHandle()
+    const closing = await frame!.evaluateHandle((el) => {
+      const records: string[] = []
+      new MutationObserver(() => records.push('closing')).observe(el, {
+        attributes: true,
+        attributeFilter: ['data-motion-closing'],
+      })
+      return records
+    })
+    for (const dismiss of [
+      () => page.keyboard.press('Escape'),
+      () => form.getByRole('button', { name: 'Close', exact: true }).click(),
+      () => form.click({ position: { x: 5, y: 5 } }),
+      () => form.getByRole('button', { name: 'Cancel', exact: true }).click(),
+    ]) {
+      await dismiss()
+      await expect(page.getByTestId('cancel-action')).toBeFocused()
+      expect(await frame!.evaluate((el) => el.isConnected)).toBe(true)
+      expect(await closing.jsonValue()).toEqual([])
+      await page.getByTestId('cancel-action').click()
+      await expect(name).toHaveValue('manual-test')
+    }
+  })
+}
+
 test('discard confirmation preserves modal draft on Escape and explicitly closes on acceptance', async ({
   page,
 }) => {

@@ -132,6 +132,35 @@ test('upstream local and server validation focus fields, keep drafts and never c
   })
 })
 
+for (const [path, button, example] of [
+  ['/agent-keys', 'New key', 'support-agent'],
+  ['/identities', 'New binding', 'billing-agent'],
+])
+  test(`${path} accepts a name typed one character at a time`, async ({ page }) => {
+    const writes = await setup(page)
+    await page.goto(path)
+    await page.getByRole('button', { name: button, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    const name = dialog.getByLabel('Name', { exact: true })
+    const prefix = example.split('-')[0] + '-'
+    await name.pressSequentially(prefix)
+    await expect(name).toHaveValue(prefix)
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(name).toHaveAttribute('aria-invalid', 'true')
+    await name.pressSequentially('agent')
+    await expect(name).toHaveValue(example)
+    await name.clear()
+    const underscored = example.replace('-', '_')
+    await name.pressSequentially(underscored)
+    await expect(name).toHaveValue(example)
+    await name.clear()
+    await name.fill(underscored)
+    await expect(name).toHaveValue(example)
+    await name.fill(example)
+    await expect(name).toHaveValue(example)
+    expect(writes).toHaveLength(0)
+  })
+
 test('modal validation matches indexed server errors and has one content scroller', async ({
   page,
 }) => {
@@ -143,7 +172,10 @@ test('modal validation matches indexed server errors and has one content scrolle
   await expect(dialog.getByLabel('Name', { exact: true })).toBeFocused()
   expect(writes).toHaveLength(0)
   await dialog.getByLabel('Name', { exact: true }).fill('research-agent')
+  const restrictions = dialog.locator('summary').filter({ hasText: 'Restrictions & lifetime' })
+  await restrictions.click()
   await dialog.getByLabel('Rate limit', { exact: true }).fill('0')
+  await restrictions.click()
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog.getByLabel('Rate limit', { exact: true })).toBeFocused()
   expect(writes).toHaveLength(0)
@@ -210,6 +242,13 @@ test('identity conditional requirements follow the selected operator before any 
     'aria-required',
     'true',
   )
+  const summary = dialog.locator('summary').filter({ hasText: 'Access restrictions' })
+  await summary.click()
+  const rate = dialog.getByLabel('Rate limit', { exact: true })
+  await rate.fill('0')
+  await summary.click()
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(rate).toBeFocused()
   expect(writes).toHaveLength(0)
 })
 

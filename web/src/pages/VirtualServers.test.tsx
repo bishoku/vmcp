@@ -362,9 +362,48 @@ test('saves readable metadata before the upstream mapping exists', async () => {
   ] as Upstream[])
   await open()
   fireEvent.click(screen.getByText('Upstream metadata'))
-  fireEvent.click(screen.getByText('Add metadata value'))
+  fireEvent.click(screen.getByRole('button', { name: 'Add upstream' }))
   fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'channelCode' } })
   fireEvent.change(screen.getByLabelText('Metadata value'), { target: { value: 'MOBILE' } })
   const [, body] = await save()
   expect(body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
+})
+
+test('keeps matching field names on separate targets and uses mapped field suggestions', async () => {
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    tools: [server.tools[0], { ...server.tools[1], upstream: 'beta' }],
+  })
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    {
+      slug: 'alpha',
+      name: 'Alpha',
+      kind: 'rest',
+      callerContext: {
+        enabled: true,
+        namespaces: [
+          {
+            metaKey: 'vmcp/internal',
+            fields: [{ name: 'channelCode', header: 'X-Channel', required: true }],
+          },
+        ],
+      },
+    },
+    { slug: 'beta', name: 'Beta', kind: 'rest' },
+  ] as Upstream[])
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  fireEvent.change(screen.getByLabelText('REST upstream'), { target: { value: 'alpha' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add upstream' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add channelCode (required)' }))
+  fireEvent.change(screen.getByLabelText('Metadata value'), { target: { value: 'WEB' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add upstream' }))
+  expect(screen.queryByLabelText('REST upstream')).toBeNull()
+  fireEvent.change(screen.getAllByLabelText('Field name')[1], { target: { value: 'channelCode' } })
+  fireEvent.change(screen.getAllByLabelText('Metadata value')[1], { target: { value: 'APP' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata).toEqual({
+    alpha: { channelCode: 'WEB' },
+    beta: { channelCode: 'APP' },
+  })
 })

@@ -1,3 +1,5 @@
+import ConfigurationGroup from '../connections/ConfigurationGroup'
+import AuditCorrelationEditor from '../connections/AuditCorrelationEditor'
 import {
   useConfigurationPermissions,
   useConfigurationRows,
@@ -15,7 +17,13 @@ import Select from '../Select'
 import { DataTable, LoadMore, RowActions } from '../DataTable'
 import { useTableSort } from '../table-sorting'
 import { FormField, FormGroup, FormScope, FormErrors } from '../FormField'
-import { useFormValidation, requiredText, slugError, rateError } from '../form-validation'
+import {
+  useFormValidation,
+  requiredText,
+  slugInput,
+  slugError,
+  rateError,
+} from '../form-validation'
 import { useNotifications } from '../notifications'
 import { EmptyState, LoadingState } from '../Feedback'
 import { useConfirm } from '../confirmation'
@@ -40,6 +48,7 @@ import {
 import {
   api,
   ApiError,
+  type AuditCorrelation,
   type BindingEvaluation,
   type Condition,
   type IdentityBinding,
@@ -54,14 +63,8 @@ import {
 import { ServerPanel, SummaryTile } from '../connections/ServerPanels'
 import { ErrorBox, Modal, Pill } from '../ui'
 
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-
 interface Draft {
+  auditCorrelation: AuditCorrelation
   version?: number
   slug: string
   isNew: boolean
@@ -73,7 +76,11 @@ interface Draft {
   enabled: boolean
 }
 
+const conditionGrid =
+  'grid grid-cols-[minmax(0,1fr)_2.5rem] items-start gap-2 @min-[38rem]:grid-cols-[minmax(0,2fr)_8.5rem_minmax(0,1fr)_2.5rem] @min-[38rem]:gap-x-3'
+
 const blank: Draft = {
+  auditCorrelation: {},
   slug: '',
   isNew: true,
   description: '',
@@ -95,7 +102,7 @@ export default function Identities({ initialSelection }: SelectionProps) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [limit, setLimit] = useState(50)
-  const [draft, setDraft, resetDraft] = useDraft<Draft | null>(null, (d) =>
+  const [draft, setDraft, resetDraft, , dirty] = useDraft<Draft | null>(null, (d) =>
     d ? (d.isNew ? 'new' : d.slug) : null,
   )
   const creationAccess = useConfigurationPermissions('identity_bindings', '', ['create'])
@@ -110,6 +117,7 @@ export default function Identities({ initialSelection }: SelectionProps) {
       'access.update',
       'constraints.update',
       'rules.update',
+      'audit_correlation.update',
       'evaluate',
     ],
     draft?.isNew ? { virtualServers: draft.virtualServers } : undefined,
@@ -131,11 +139,11 @@ export default function Identities({ initialSelection }: SelectionProps) {
     access.can(
       field === 'virtualServers'
         ? 'access.update'
-        : ['ipAllowlist', 'rateLimitPerMinute', 'expiresAt'].includes(field)
+        : ['ipAllowlist', 'rateLimitPerMinute', 'enabled'].includes(field)
           ? 'constraints.update'
-          : field === 'auditCorrelation'
+          : field.startsWith('auditCorrelation')
             ? 'audit_correlation.update'
-            : field.startsWith('conditions') || field === 'enabled'
+            : field.startsWith('conditions')
               ? 'rules.update'
               : draft?.isNew
                 ? 'create'
@@ -168,6 +176,7 @@ export default function Identities({ initialSelection }: SelectionProps) {
       b
         ? {
             version: b.version,
+            auditCorrelation: b.auditCorrelation ?? {},
             slug: b.slug,
             isNew: false,
             description: b.description,
@@ -208,6 +217,7 @@ export default function Identities({ initialSelection }: SelectionProps) {
       )
         return
       const body = {
+        auditCorrelation: draft.auditCorrelation,
         description: draft.description,
         conditions: draft.conditions.map((c) =>
           c.op === 'exists' ? { claim: c.claim, op: c.op } : c,
@@ -224,8 +234,9 @@ export default function Identities({ initialSelection }: SelectionProps) {
             ...configurationCreate(
               body,
               {
+                auditCorrelation: 'audit_correlation.update',
                 conditions: 'rules.update',
-                enabled: 'rules.update',
+                enabled: 'constraints.update',
                 ipAllowlist: 'constraints.update',
                 rateLimitPerMinute: 'constraints.update',
               },
@@ -235,10 +246,10 @@ export default function Identities({ initialSelection }: SelectionProps) {
         else
           await api.patchBinding(
             draft.slug,
-            configurationPatch(
-              body,
-              items.find((item) => item.slug === draft.slug) as unknown as Record<string, unknown>,
-            ),
+            configurationPatch(body, {
+              auditCorrelation: {},
+              ...items.find((item) => item.slug === draft.slug),
+            }),
             draft.version,
           )
         notify({
@@ -678,6 +689,7 @@ export default function Identities({ initialSelection }: SelectionProps) {
               title={
                 draft.isNew ? 'New identity binding' : editing ? `Edit ${draft.slug}` : draft.slug
               }
+              hasUnsavedChanges={dirty}
               onClose={() => setDraft(null)}
             >
               {!editing && !draft.isNew ? (
@@ -746,6 +758,12 @@ export default function Identities({ initialSelection }: SelectionProps) {
                       rate={draft.rateLimit ? Number(draft.rateLimit) : null}
                     />
                   </div>
+                  <p className="break-all text-xs text-ink-muted">
+                    Audit correlation:{' '}
+                    {Object.values(draft.auditCorrelation).some(Boolean)
+                      ? JSON.stringify(draft.auditCorrelation)
+                      : 'Disabled'}
+                  </p>
                   <p className="text-xs text-ink-muted">
                     Verified JWT claims, binding precedence, IP restrictions and server policies
                     affect runtime authorization. This configuration is not an active session.
@@ -774,113 +792,146 @@ export default function Identities({ initialSelection }: SelectionProps) {
                       validation.reset()
                     }}
                   />
-                  <div className="grid items-start layout-grid md:grid-cols-2">
-                    <div className="layout-stack">
-                      <ServerPanel
-                        headingLevel={3}
-                        title="Binding details"
-                        description="Purpose and enabled state of this mapping"
-                        icon={Fingerprint}
-                      >
-                        <div className="space-y-4 panel-body">
-                          {draft.isNew && (
-                            <FormField
-                              name="slug"
-                              label="Name"
-                              required
-                              hint="Stable identifier: lowercase letters, numbers and hyphens, up to 63 characters."
-                            >
-                              <input
-                                className={`${input} mt-2`}
-                                value={draft.slug}
-                                onChange={(e) =>
-                                  setDraft({ ...draft, slug: slugify(e.target.value) })
-                                }
-                                placeholder="billing-agents"
-                              />
-                            </FormField>
-                          )}
+                  <div className="layout-stack">
+                    <ServerPanel
+                      headingLevel={3}
+                      title="Binding details"
+                      description="Purpose and enabled state of this mapping"
+                      icon={Fingerprint}
+                      actions={
+                        <Switch
+                          variant="plain"
+                          label="Enabled"
+                          field="enabled"
+                          checked={draft.enabled}
+                          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                        />
+                      }
+                    >
+                      <div className="grid items-start layout-grid panel-body sm:grid-cols-2 sm:[&>div>div:first-child]:min-h-6">
+                        {draft.isNew ? (
                           <FormField
-                            name="description"
-                            label="Description"
-                            hint="Optional. Explain the purpose in up to 1,000 characters."
+                            name="slug"
+                            label="Name"
+                            required
+                            hint="Use up to 63 lowercase letters, numbers or hyphens. Underscores become hyphens."
                           >
                             <input
                               className={`${input} mt-2`}
-                              value={draft.description}
-                              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                              value={draft.slug}
+                              onChange={(e) =>
+                                setDraft({ ...draft, slug: slugInput(e.target.value) })
+                              }
+                              placeholder="billing-agents"
                             />
                           </FormField>
-                          <Switch
-                            label="Enabled"
-                            field="enabled"
-                            checked={draft.enabled}
-                            onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                        ) : (
+                          <FormField
+                            name="slug"
+                            label="Name"
+                            hint="The name cannot be changed after creation."
+                          >
+                            <input className={input} value={draft.slug} readOnly />
+                          </FormField>
+                        )}
+                        <FormField
+                          name="description"
+                          label="Description"
+                          hint="Optional. Explain the purpose in up to 1,000 characters."
+                        >
+                          <input
+                            className={`${input} mt-2`}
+                            value={draft.description}
+                            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                           />
-                        </div>
-                      </ServerPanel>
+                        </FormField>
+                      </div>
+                    </ServerPanel>
+                    <ServerPanel
+                      headingLevel={3}
+                      title="Virtual servers"
+                      description="Explicit access grants for matching identities"
+                      icon={Layers3}
+                    >
+                      <FormGroup name="virtualServers" label="Virtual server grants">
+                        <fieldset
+                          className="m-0 min-w-0 border-0 p-0"
+                          disabled={draft.isNew ? !canEdit : !fieldAllowed('virtualServers')}
+                        >
+                          <ServerGrantPicker
+                            twoColumns
+                            servers={servers}
+                            selected={draft.virtualServers}
+                            toggle={toggle}
+                            allowed={canTarget}
+                          />
+                        </fieldset>
+                      </FormGroup>
+                    </ServerPanel>
+                    <fieldset
+                      className="m-0 min-w-0 border-0 p-0"
+                      disabled={!access.can('rules.update')}
+                    >
                       <ServerPanel
                         headingLevel={3}
-                        title="Virtual servers"
-                        description="Explicit access grants for matching identities"
-                        icon={Layers3}
-                      >
-                        <FormGroup name="virtualServers" label="Virtual server grants">
-                          <fieldset
-                            className="m-0 min-w-0 border-0 p-0"
-                            disabled={draft.isNew ? !canEdit : !fieldAllowed('virtualServers')}
+                        title="Claim conditions"
+                        icon={ListFilter}
+                        description="All conditions must match the verified token."
+                        actions={
+                          <Button
+                            disabled={draft.conditions.length >= 20}
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                conditions: [
+                                  ...draft.conditions,
+                                  { claim: '', op: 'equals', value: '' },
+                                ],
+                              })
+                            }
                           >
-                            <ServerGrantPicker
-                              servers={servers}
-                              selected={draft.virtualServers}
-                              toggle={toggle}
-                              allowed={canTarget}
-                            />
-                          </fieldset>
-                        </FormGroup>
-                      </ServerPanel>
-                    </div>
-                    <div className="layout-stack">
-                      <fieldset
-                        className="m-0 min-w-0 border-0 p-0"
-                        disabled={!access.can('rules.update')}
+                            <Plus aria-hidden="true" className="icon-control" />
+                            Add condition
+                          </Button>
+                        }
                       >
-                        <ServerPanel
-                          headingLevel={3}
-                          title="Claim conditions"
-                          description="All conditions must match a verified token"
-                          icon={ListFilter}
-                        >
-                          <div className="space-y-3 panel-body">
+                        <div className="panel-body @container">
+                          <div
+                            aria-hidden="true"
+                            className={`${conditionGrid} hidden @min-[38rem]:grid mb-2 field-label`}
+                          >
+                            <span>Claim</span>
+                            <span>Operator</span>
+                            <span>Value</span>
+                          </div>
+                          <div className="space-y-3">
                             {draft.conditions.map((c, i) => (
-                              <div key={i} className="space-y-2 surface-inset p-3">
-                                <p className="text-[11px] font-medium text-ink-muted">
-                                  Condition {i + 1}
-                                </p>
+                              <div key={i} className={conditionGrid}>
                                 <FormField
                                   name={`conditions.${i}.claim`}
                                   label={`Claim ${i + 1}`}
                                   required
-                                  hint="Verified claim name or dotted path, up to 200 characters."
+                                  className="@min-[38rem]:[&>div:first-child]:sr-only"
                                 >
                                   <input
                                     className={`${input} font-mono text-xs`}
                                     aria-label={`Claim ${i + 1}`}
-                                    placeholder="claim, e.g. azp or realm_access.roles"
+                                    title={c.claim || undefined}
+                                    placeholder="azp or realm_access.roles"
                                     value={c.claim}
                                     onChange={(e) => setCond(i, { claim: e.target.value })}
                                   />
                                 </FormField>
-                                <div className="flex gap-2">
+                                <div className="col-span-full grid grid-cols-2 gap-2 @min-[38rem]:contents [&_.badge-small]:hidden!">
                                   <FormField
                                     name={`conditions.${i}.op`}
                                     label={`Operator ${i + 1}`}
                                     required
-                                    className="flex-1"
+                                    className="@min-[38rem]:[&>div:first-child]:sr-only"
                                   >
                                     <Select
                                       aria-label={`Operator ${i + 1}`}
-                                      className={`${input} min-w-0 flex-1 text-xs`}
+                                      className={`${input} min-w-0 text-xs`}
                                       value={c.op}
                                       onChange={(e) =>
                                         setCond(i, { op: e.target.value as Condition['op'] })
@@ -891,96 +942,94 @@ export default function Identities({ initialSelection }: SelectionProps) {
                                       <option value="exists">exists</option>
                                     </Select>
                                   </FormField>
-                                  <button
-                                    aria-label={`Remove condition ${i + 1}`}
-                                    className={`${btn} action-danger-outline action-icon`}
-                                    disabled={draft.conditions.length === 1}
-                                    onClick={() => {
-                                      validation.clear('conditions')
-                                      setDraft({
-                                        ...draft,
-                                        conditions: draft.conditions.filter((_, j) => j !== i),
-                                      })
-                                    }}
+                                  <FormField
+                                    name={`conditions.${i}.value`}
+                                    label={`Value ${i + 1}`}
+                                    required={c.op !== 'exists'}
+                                    className="@min-[38rem]:[&>div:first-child]:sr-only"
                                   >
-                                    <X aria-hidden="true" className="icon-control" />
-                                  </button>
+                                    <input
+                                      className={`${input} text-xs`}
+                                      aria-label={`Value ${i + 1}`}
+                                      placeholder={
+                                        c.op === 'exists' ? 'No value needed' : 'Value to match'
+                                      }
+                                      disabled={c.op === 'exists'}
+                                      value={c.op === 'exists' ? '' : (c.value ?? '')}
+                                      onChange={(e) => setCond(i, { value: e.target.value })}
+                                    />
+                                  </FormField>
                                 </div>
-                                <FormField
-                                  name={`conditions.${i}.value`}
-                                  label={`Value ${i + 1}`}
-                                  required={c.op !== 'exists'}
-                                  hint={
-                                    c.op === 'exists'
-                                      ? 'No value is needed for exists.'
-                                      : 'Value to match, up to 500 characters.'
-                                  }
+                                <button
+                                  aria-label={`Remove condition ${i + 1}`}
+                                  title="Remove condition"
+                                  className={`${btn} action-danger-outline action-icon col-start-2 row-start-1 mt-8 @min-[38rem]:col-start-4 @min-[38rem]:mt-0`}
+                                  disabled={draft.conditions.length === 1}
+                                  onClick={() => {
+                                    validation.clear('conditions')
+                                    setDraft({
+                                      ...draft,
+                                      conditions: draft.conditions.filter((_, j) => j !== i),
+                                    })
+                                  }}
                                 >
-                                  <input
-                                    className={`${input} text-xs`}
-                                    aria-label={`Value ${i + 1}`}
-                                    placeholder={c.op === 'exists' ? 'No value needed' : 'value'}
-                                    disabled={c.op === 'exists'}
-                                    value={c.op === 'exists' ? '' : (c.value ?? '')}
-                                    onChange={(e) => setCond(i, { value: e.target.value })}
-                                  />
-                                </FormField>
+                                  <X aria-hidden="true" className="icon-control" />
+                                </button>
                               </div>
                             ))}
-                            <button
-                              className={btn}
-                              onClick={() =>
-                                setDraft({
-                                  ...draft,
-                                  conditions: [
-                                    ...draft.conditions,
-                                    { claim: '', op: 'equals', value: '' },
-                                  ],
-                                })
-                              }
-                            >
-                              + Condition
-                            </button>
                           </div>
-                        </ServerPanel>
-                      </fieldset>
-                      <ServerPanel
-                        title="Access restrictions"
-                        description="Optional network and rate controls"
-                        icon={ShieldCheck}
-                      >
-                        <div className="space-y-4 panel-body">
-                          <FormField
-                            name="ipAllowlist"
-                            label="IP allowlist"
-                            hint="Optional. One IP address or CIDR per line; empty allows any IP."
-                          >
-                            <textarea
-                              className={`${input} mt-2 font-mono`}
-                              rows={3}
-                              value={draft.ips}
-                              onChange={(e) => setDraft({ ...draft, ips: e.target.value })}
-                            />
-                          </FormField>
-                          <FormField
-                            name="rateLimitPerMinute"
-                            label="Rate limit"
-                            help="Server and credential limits can both apply. Empty means this configuration does not add a rate limit."
-                            hint="Optional. 1–1,000,000 calls per minute; empty means unlimited."
-                          >
-                            <input
-                              type="number"
-                              min={1}
-                              className={`${input} mt-2`}
-                              value={draft.rateLimit}
-                              onChange={(e) => setDraft({ ...draft, rateLimit: e.target.value })}
-                            />
-                          </FormField>
+                          <p className="supporting-copy mt-3 text-ink-muted">
+                            Use dotted paths for nested claims (max 200 characters). Values are
+                            required unless you select exists (max 500 characters).
+                          </p>
                         </div>
                       </ServerPanel>
-                    </div>
+                    </fieldset>
+                    <ConfigurationGroup
+                      compact
+                      title="Access restrictions"
+                      description={
+                        [draft.ips.trim() && 'IP allowlist', draft.rateLimit && 'Rate limit']
+                          .filter(Boolean)
+                          .join(' · ') || 'Optional network and rate controls'
+                      }
+                    >
+                      <div className="grid items-start layout-grid sm:grid-cols-2">
+                        <FormField
+                          name="ipAllowlist"
+                          label="IP allowlist"
+                          hint="Optional. One IP address or CIDR per line; empty allows any IP."
+                        >
+                          <textarea
+                            className={`${input} mt-2 font-mono`}
+                            rows={3}
+                            value={draft.ips}
+                            onChange={(e) => setDraft({ ...draft, ips: e.target.value })}
+                          />
+                        </FormField>
+                        <FormField
+                          name="rateLimitPerMinute"
+                          label="Rate limit"
+                          help="Server and credential limits can both apply. Empty means this configuration does not add a rate limit."
+                          hint="Optional. 1–1,000,000 calls per minute; empty means unlimited."
+                        >
+                          <input
+                            type="number"
+                            min={1}
+                            className={`${input} mt-2`}
+                            value={draft.rateLimit}
+                            onChange={(e) => setDraft({ ...draft, rateLimit: e.target.value })}
+                          />
+                        </FormField>
+                      </div>
+                    </ConfigurationGroup>
+                    <AuditCorrelationEditor
+                      value={draft.auditCorrelation}
+                      defaultOpen={!draft.isNew}
+                      disabled={!fieldAllowed('auditCorrelation')}
+                      onChange={(auditCorrelation) => setDraft({ ...draft, auditCorrelation })}
+                    />
                   </div>
-
                   <div className="mt-6 flex justify-end gap-2 border-t border-line pt-4">
                     <button className={btn} onClick={() => setDraft(null)}>
                       Cancel

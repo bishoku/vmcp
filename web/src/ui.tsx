@@ -62,6 +62,7 @@ export function Modal({
   title,
   children,
   onClose,
+  hasUnsavedChanges = false,
   variant = 'modal',
   busy = false,
   readOnly = false,
@@ -75,6 +76,8 @@ export function Modal({
   title: string
   children: ReactNode
   onClose?: () => void
+  /** Skip the exit animation when closing first opens a confirmation. */
+  hasUnsavedChanges?: boolean | (() => boolean)
   variant?: 'modal' | 'drawer'
   busy?: boolean
   readOnly?: boolean
@@ -86,7 +89,12 @@ export function Modal({
   footer?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const dismiss = useMotionDismiss(ref, onClose, variant === 'drawer' ? 'drawer' : 'dialog')
+  const animatedDismiss = useMotionDismiss(ref, onClose, variant === 'drawer' ? 'drawer' : 'dialog')
+  const dismiss = () => {
+    const dirty = typeof hasUnsavedChanges === 'function' ? hasUnsavedChanges() : hasUnsavedChanges
+    if (dirty) onClose?.()
+    else animatedDismiss()
+  }
   const titleId = useId()
   const descriptionId = useId()
   const Icon =
@@ -242,10 +250,12 @@ export function CopyButton({
   value,
   label = 'Copy',
   text = 'Copy',
+  iconOnly = false,
 }: {
   value: string | null
   label?: string
   text?: string
+  iconOnly?: boolean
 }) {
   const { notify, available } = useNotifications()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -262,8 +272,11 @@ export function CopyButton({
     <span>
       <Button
         aria-label={label}
+        title={iconOnly ? label : undefined}
+        variant={iconOnly ? 'ghost' : 'secondary'}
+        iconOnly={iconOnly}
         loading={copying}
-        loadingLabel="Copying…"
+        loadingLabel={iconOnly ? undefined : 'Copying…'}
         disabled={!value}
         onClick={async () => {
           if (copying) return
@@ -295,7 +308,7 @@ export function CopyButton({
         ) : (
           <Copy aria-hidden="true" className="icon-control" />
         )}
-        {copied === value && value ? 'Copied' : text}
+        {!iconOnly && (copied === value && value ? 'Copied' : text)}
       </Button>
       <span role={available ? undefined : 'status'} className="sr-only">
         {!available && copied === value && value ? `${label} succeeded` : ''}

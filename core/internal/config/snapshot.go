@@ -77,12 +77,13 @@ type Condition struct {
 
 // Binding authorizes holders of an IdP token whose claims match to use some virtual servers.
 type Binding struct {
-	ID         string
-	Slug       string
-	Conditions []Condition
-	Allowed    []netip.Prefix // empty = any address
-	Servers    map[string]bool
-	RateLimit  int // calls per minute; 0 = unlimited
+	AuditCorrelation correlation.Config
+	ID               string
+	Slug             string
+	Conditions       []Condition
+	Allowed          []netip.Prefix // empty = any address
+	Servers          map[string]bool
+	RateLimit        int // calls per minute; 0 = unlimited
 }
 
 // Principal is the name used in audit, sessions and rate limits for a token holder.

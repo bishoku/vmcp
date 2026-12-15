@@ -19,7 +19,7 @@ import Select from '../Select'
 import { DataTable, LoadMore, RowActions } from '../DataTable'
 import { useTableSort } from '../table-sorting'
 import { FormField, FormScope, FormErrors } from '../FormField'
-import { useFormValidation, slugError, dateError } from '../form-validation'
+import { useFormValidation, slugError, slugInput, dateError } from '../form-validation'
 import { useNotifications } from '../notifications'
 import { EmptyState, LoadingState } from '../Feedback'
 import { useConfirm } from '../confirmation'
@@ -48,13 +48,6 @@ import { btn, input, primary } from '../styles'
 import { fmt } from '../format'
 import { DetailRow, ServerPanel, SummaryTile } from '../connections/ServerPanels'
 import { ErrorBox, Modal, Pill, SecretModal } from '../ui'
-
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
 
 const tokenState = (token: AdminToken) =>
   token.revokedAt || token.status === 'revoked'
@@ -300,7 +293,7 @@ function Tokens({ role }: Props) {
   const [status, setStatus] = useState('')
   const [limit, setLimit] = useState(50)
   const [selected, setSelected] = useState<AdminToken | null>(null)
-  const [form, setForm, resetForm] = useDraft<{
+  const [form, setForm, resetForm, , dirty] = useDraft<{
     slug: string
     description: string
     scope: 'admin' | 'read'
@@ -710,7 +703,13 @@ function Tokens({ role }: Props) {
             </Modal>
           )}
           {form && (
-            <Modal size="wide" busy={busy} title="New admin token" onClose={() => setForm(null)}>
+            <Modal
+              size="wide"
+              busy={busy}
+              title="New admin token"
+              hasUnsavedChanges={dirty}
+              onClose={() => setForm(null)}
+            >
               <FormErrors validation={validation} />
               <p className="mb-5 text-sm text-ink-muted">
                 Create a control-plane credential. The secret will be shown once after creation.
@@ -727,12 +726,12 @@ function Tokens({ role }: Props) {
                       name="slug"
                       label="Name"
                       required
-                      hint="Stable identifier: lowercase letters, numbers and hyphens, up to 63 characters."
+                      hint="Use up to 63 lowercase letters, numbers or hyphens. Underscores become hyphens."
                     >
                       <input
                         className={`${input} mt-2`}
                         value={form.slug}
-                        onChange={(e) => setForm({ ...form, slug: slugify(e.target.value) })}
+                        onChange={(e) => setForm({ ...form, slug: slugInput(e.target.value) })}
                         placeholder="ci-pipeline"
                       />
                     </FormField>

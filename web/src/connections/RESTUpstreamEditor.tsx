@@ -85,7 +85,8 @@ export default function RESTUpstreamEditor({
   const [invalid, setInvalid] = useState(false),
     [issues, setIssues] = useState<string[]>([]),
     [checking, setChecking] = useState(false)
-  useUnsaved(draft && (invalid || JSON.stringify(draft) !== initial) ? { draft, invalid } : null)
+  const operationDirty = !!draft && (invalid || JSON.stringify(draft) !== initial)
+  useUnsaved(operationDirty ? { draft, invalid } : null)
   const confirm = useConfirm()
   useEffect(() => {
     onInvalidChange?.(!!draft || importing || quick)
@@ -112,8 +113,7 @@ export default function RESTUpstreamEditor({
   const closeOperation = async () => {
     if (checking) return
     if (
-      draft &&
-      (invalid || JSON.stringify(draft) !== initial) &&
+      operationDirty &&
       !(await confirm({
         title: 'Discard operation changes?',
         description:
@@ -673,6 +673,7 @@ export default function RESTUpstreamEditor({
           title={draftIndex === null ? 'Create REST operation' : 'Edit REST operation'}
           size="audit"
           busy={checking}
+          hasUnsavedChanges={operationDirty}
           onClose={() => void closeOperation()}
           description="Apply changes to the upstream draft. Save the upstream afterward to publish them."
           footer={

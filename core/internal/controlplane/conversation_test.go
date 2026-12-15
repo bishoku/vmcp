@@ -102,3 +102,70 @@ func TestConversationSummaryDoesNotBroadenAuditVisibility(t *testing.T) {
 		t.Fatalf("drilldown leaked records: %+v %v", events, err)
 	}
 }
+
+func TestBindingCorrelationConfiguration(t *testing.T) {
+	a := setup(t)
+	const path = "/api/v1/identity-bindings"
+	const item = path + "/billing"
+	mapping := map[string]string{"conversationId": "/chat/id", "turnId": "/turn"}
+	body := map[string]any{"slug": "billing", "conditions": []map[string]string{{"claim": "azp", "op": "equals", "value": "client"}}, "virtualServers": []string{}, "auditCorrelation": mapping}
+	check := func(out map[string]any) {
+		t.Helper()
+		got := out["auditCorrelation"].(map[string]any)
+		if got["conversationId"] != "/chat/id" || got["turnId"] != "/turn" {
+			t.Fatal(out)
+		}
+	}
+	_, out := a.expect(201, "POST", path, body)
+	check(out)
+	a.expect(422, "PATCH", item, map[string]any{"auditCorrelation": map[string]string{"turnId": "bad"}})
+	_, out = a.expect(200, "PATCH", item, map[string]any{"description": "edited"})
+	check(out)
+	delete(body, "auditCorrelation")
+	_, out = a.expect(200, "PUT", item, body)
+	check(out)
+	_, doc := a.expect(200, "GET", "/api/v1/export", nil)
+	entry := doc["bindings"].([]any)[0].(map[string]any)
+	check(entry)
+	delete(entry, "auditCorrelation")
+	entry["description"] = "legacy apply"
+	a.expect(200, "POST", "/api/v1/apply", doc)
+	_, out = a.expect(200, "GET", item, nil)
+	check(out)
+	snap, err := store.LoadSnapshot(t.Context(), a.pool, nil)
+	if err != nil || len(snap.Bindings) != 1 || snap.Bindings[0].AuditCorrelation.ConversationID != "/chat/id" {
+		t.Fatal("binding snapshot", err)
+	}
+	entry["auditCorrelation"] = map[string]string{}
+	a.expect(200, "POST", "/api/v1/apply?dryRun=true", doc)
+	_, out = a.expect(200, "GET", item, nil)
+	check(out)
+	a.expect(200, "POST", "/api/v1/apply", doc)
+	_, out = a.expect(200, "GET", item, nil)
+	if len(out["auditCorrelation"].(map[string]any)) != 0 {
+		t.Fatal("explicit clear failed", out)
+	}
+	_, out = a.expect(200, "PATCH", item, map[string]any{"auditCorrelation": mapping})
+	check(out)
+}
+
+func TestBindingCorrelationPermission(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	token, id := payloadReader(t, a)
+	a.expect(201, "POST", "/api/v1/identity-bindings", map[string]any{"slug": "bound", "conditions": []map[string]string{{"claim": "groups", "op": "contains", "value": "dev"}}, "virtualServers": []string{"chat"}})
+	configurationGrant(t, a, id, []string{"identity_bindings.read", "identity_bindings.update"}, "team", team, nil)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	patch := func(want int) {
+		t.Helper()
+		code, _, out := a.do("PATCH", "/api/v1/identity-bindings/bound", map[string]any{"auditCorrelation": map[string]string{"turnId": "/turn"}}, headers)
+		if code != want {
+			t.Fatal(code, out)
+		}
+	}
+	patch(403)
+	if _, err := a.pool.Exec(t.Context(), `INSERT INTO authorization_role_permissions(role_id, permission_id)
+ SELECT id, 'identity_bindings.audit_correlation.update' FROM authorization_roles WHERE slug='config-test'`); err != nil {
+		t.Fatal(err)
+	}
+	patch(200)
+}

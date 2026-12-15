@@ -52,7 +52,9 @@ func TestLegacyAuthorizationMigration(t *testing.T) {
 	}
 	var count int
 	// The archived v2 catalog predates the v3 permission consolidation.
-	legacy := authz.Catalog()
+	legacy := slices.DeleteFunc(authz.Catalog(), func(p authz.Permission) bool {
+		return p.ID == "identity_bindings.audit_correlation.update"
+	})
 	// The v2 catalog advertised broader scopes before v3 revision 4.
 	for i, p := range legacy {
 		switch p.ID {

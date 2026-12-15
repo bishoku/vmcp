@@ -78,6 +78,16 @@ export const requiredText = (value: string, label: string, max?: number) =>
     : max && value.length > max
       ? `Use ${max} characters or fewer.`
       : undefined
+// Keep a trailing separator while the user types the next word.
+export const slugInput = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-/, '')
+    .slice(0, 63)
+
+export const slugFromName = (s: string) => slugInput(s).replace(/-$/, '')
+
 export const slugError = (value: string) =>
   !value
     ? 'Enter a stable identifier.'

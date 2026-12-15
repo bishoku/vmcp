@@ -30,7 +30,7 @@ func buildCatalog() []Permission {
 	add("virtual_servers", "create", []string{"tenant", "team", "project", "unmanaged"})
 	add("virtual_servers", "read update delete publication.update policy.update client_features.update", server)
 	add("agent_keys", "read create update delete access.update rotate revoke constraints.update audit_correlation.update", server)
-	add("identity_bindings", "read create update delete rules.update access.update constraints.update evaluate", server)
+	add("identity_bindings", "read create update delete rules.update access.update constraints.update audit_correlation.update evaluate", server)
 	add("control_tokens", "read create update delete access.update rotate revoke constraints.update", tenant)
 	add("tool_catalog", "read", server)
 	add("tool_grants", "request", server)
