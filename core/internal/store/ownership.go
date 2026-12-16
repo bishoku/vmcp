@@ -111,6 +111,7 @@ func (t *Tx) CheckTeamLogin(ctx context.Context, issuer string, groups []string)
 }
 
 type Team struct {
+	ETag      string `json:"etag,omitempty"`
 	CanManage bool   `json:"canManage"`
 	Slug      string `json:"slug"`
 	Name      string `json:"name"`
@@ -119,6 +120,7 @@ type Team struct {
 	Version   int64  `json:"version"`
 }
 type Project struct {
+	ETag      string `json:"etag,omitempty"`
 	Slug      string `json:"slug"`
 	Name      string `json:"name"`
 	OwnerTeam string `json:"ownerTeam"`
@@ -135,7 +137,7 @@ func (t *Tx) ListTeams(ctx context.Context) ([]Team, error) {
 		manage = args.ownerPredicate(ctx, "id")
 	}
 
-	q := `SELECT slug,name,issuer,group_value,version,` + manage + ` FROM teams WHERE ` + predicate + ` ORDER BY slug`
+	q := `SELECT id::text,slug,name,issuer,group_value,version,` + manage + ` FROM teams WHERE ` + predicate + ` ORDER BY slug`
 	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -143,10 +145,12 @@ func (t *Tx) ListTeams(ctx context.Context) ([]Team, error) {
 	defer rows.Close()
 	out := []Team{}
 	for rows.Next() {
+		var id string
 		var v Team
-		if err := rows.Scan(&v.Slug, &v.Name, &v.Issuer, &v.Group, &v.Version, &v.CanManage); err != nil {
+		if err := rows.Scan(&id, &v.Slug, &v.Name, &v.Issuer, &v.Group, &v.Version, &v.CanManage); err != nil {
 			return nil, err
 		}
+		v.ETag = ownershipTag(id, v.Version)
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -161,11 +165,12 @@ func (t *Tx) PutTeam(ctx context.Context, v Team) error {
 	t.watch(ctx, "team", v.Slug)
 	t.auditTarget("team", v.Slug)
 	var version int64
-	err := t.q.QueryRow(ctx, `SELECT version FROM teams WHERE slug=$1`, v.Slug).Scan(&version)
+	var recordID string
+	err := t.q.QueryRow(ctx, `SELECT id::text,version FROM teams WHERE slug=$1`, v.Slug).Scan(&recordID, &version)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err == nil && version != v.Version {
+	if version != v.Version || (v.ETag != "" && (recordID == "" || v.ETag != ownershipTag(recordID, version))) {
 		return apierror.PreconditionFailed()
 	}
 	_, err = t.q.Exec(ctx, `INSERT INTO teams(slug,name,issuer,group_value) VALUES($1,$2,$3,$4) ON CONFLICT(slug) DO UPDATE SET name=$2,issuer=$3,group_value=$4,version=teams.version+1`, v.Slug, v.Name, v.Issuer, v.Group)
@@ -173,7 +178,7 @@ func (t *Tx) PutTeam(ctx context.Context, v Team) error {
 }
 func (t *Tx) ListProjects(ctx context.Context) ([]Project, error) {
 	var args queryArgs
-	q := `SELECT p.slug,p.name,COALESCE(t.slug,''),p.version FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE ` + args.projectConfigurationPredicate(ctx) + ` ORDER BY p.slug`
+	q := `SELECT p.id::text,p.slug,p.name,COALESCE(t.slug,''),p.version FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE ` + args.projectConfigurationPredicate(ctx) + ` ORDER BY p.slug`
 	rows, err := t.q.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -181,10 +186,12 @@ func (t *Tx) ListProjects(ctx context.Context) ([]Project, error) {
 	defer rows.Close()
 	out := []Project{}
 	for rows.Next() {
+		var id string
 		var v Project
-		if err := rows.Scan(&v.Slug, &v.Name, &v.OwnerTeam, &v.Version); err != nil {
+		if err := rows.Scan(&id, &v.Slug, &v.Name, &v.OwnerTeam, &v.Version); err != nil {
 			return nil, err
 		}
+		v.ETag = ownershipTag(id, v.Version)
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -208,12 +215,13 @@ func (t *Tx) PutProject(ctx context.Context, v Project) error {
 		teamID = &id
 	}
 	var version int64
+	var recordID string
 	var owner string
-	err := t.q.QueryRow(ctx, `SELECT p.version,COALESCE(t.slug,'') FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE p.slug=$1`, v.Slug).Scan(&version, &owner)
+	err := t.q.QueryRow(ctx, `SELECT p.id::text,p.version,COALESCE(t.slug,'') FROM projects p LEFT JOIN teams t ON t.id=p.owner_team_id WHERE p.slug=$1`, v.Slug).Scan(&recordID, &version, &owner)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err == nil && version != v.Version {
+	if version != v.Version || (v.ETag != "" && (recordID == "" || v.ETag != ownershipTag(recordID, version))) {
 		return apierror.PreconditionFailed()
 	}
 	if err == nil && owner != v.OwnerTeam { // ownership changes invalidate explicit cross-team grants
@@ -476,6 +484,7 @@ func (t *Tx) ApplyGovernance(ctx context.Context, teams []Team, projects []Proje
 		if ok && old.Name == v.Name && old.Issuer == v.Issuer && old.Group == v.Group {
 			continue
 		}
+		v.ETag = "" // Declarative apply reconciles by slug across installations.
 		v.Version = old.Version
 		if err := t.PutTeam(ctx, v); err != nil {
 			return err
@@ -494,6 +503,7 @@ func (t *Tx) ApplyGovernance(ctx context.Context, teams []Team, projects []Proje
 		if ok && old.Name == v.Name && old.OwnerTeam == v.OwnerTeam {
 			continue
 		}
+		v.ETag = "" // Declarative apply reconciles by slug across installations.
 		v.Version = old.Version
 		if err := t.PutProject(ctx, v); err != nil {
 			return err
