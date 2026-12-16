@@ -45,6 +45,7 @@ const metadataKeys: (keyof AuditEvent)[] = [
   'payloadRedactions',
 ]
 const permissionKeys: (keyof Omit<AuditCapabilities, 'authorizationRevision'>)[] = [
+  'canPlaceLegalHold',
   'canReadMetadata',
   'canReadIdentities',
   'canReadDetails',

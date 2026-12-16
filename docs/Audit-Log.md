@@ -42,6 +42,20 @@ admission and outcome for each, that is eight records. The conditional risk
 lookup adds a pair when it runs. Strict can also record nested provider attempts.
 Counts depend on policy, visibility and which operations actually ran.
 
+### Place a legal hold
+
+In **Audit Log**, select **Search**, open **Details**, and expand **Technical
+context & raw events**. Under **Stored records**, choose **Place legal hold**
+on the relevant event. Enter a reason (up to 1,000 characters) and confirm.
+Use a case reference and avoid sensitive data. Administrators and users with
+tenant permission `audit.legal_hold.manage` can place holds on records they
+can read. Payload access is not required.
+
+A hold protects the record and retained evidence sharing its operation or
+request ID from automatic cleanup. It cannot restore deleted evidence.
+Repeating the action keeps the first reason. Only a database administrator
+can release a hold.
+
 ## Choose the guarantee
 
 Both planes default to `VMCP_AUDIT_MODE=relax`. Operations can succeed before

@@ -241,6 +241,10 @@ group('audit', {
     'Change audit durability',
     'Change audit persistence and durability settings.',
   ],
+  'legal_hold.manage': [
+    'Manage legal holds',
+    'Place legal holds on visible audit records. Only a database administrator can release them.',
+  ],
   'retention.update': ['Change audit retention', 'Change how long audit records are retained.'],
   'capture.update': [
     'Change payload capture',

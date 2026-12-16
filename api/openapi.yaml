@@ -1069,6 +1069,57 @@ paths:
         "403": *a2
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /api/v1/audit-events/{event}/legal-hold:
+    post:
+      tags: [Audit]
+      operationId: placeAuditLegalHold
+      summary: Protect an existing audit event from retention cleanup
+      description: >-
+        Requires tenant audit.legal_hold.manage and visibility of the event.
+        Protects retained evidence sharing the operation or request ID.
+        Repeating a request preserves the original reason. Only a database
+        administrator can release a hold.
+      parameters:
+        - in: path
+          name: event
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "201":
+          description: Hold placed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created]
+                properties:
+                  created: { type: boolean, enum: [true] }
+        "200":
+          description: Event already has a direct hold
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created]
+                properties:
+                  created: { type: boolean, enum: [false] }
+        "400": { description: Invalid event UUID }
+        "401": { description: Authentication required }
+        "403": { description: Missing tenant permission }
+        "404": { description: Event unavailable or not visible }
+        "412": { description: Authorization changed }
+        "422": { description: Invalid reason or request body }
+        "503": { description: Audit or authorization unavailable }
   /api/v1/audit-events/{event}/payload:
     get:
       tags:
@@ -6453,6 +6504,7 @@ components:
       type: object
       required: [ canReadMetadata, canReadIdentities, canReadDetails, canReadPayload, canReadRequestPayload, canReadResponsePayload, authorizationRevision ]
       properties:
+        canPlaceLegalHold: { type: boolean }
         canReadMetadata: { type: boolean }
         canReadIdentities: { type: boolean }
         canReadDetails: { type: boolean }

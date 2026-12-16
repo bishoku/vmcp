@@ -45,7 +45,7 @@ func buildCatalog() []Permission {
 	add("config", "export validate apply prune", tenant)
 	audit := []string{"tenant", "team", "project", "upstream", "virtual_server", "unmanaged"}
 	add("audit", "events.read identities.read details.read settings.read redaction.local.update redaction.preview", audit)
-	add("audit", "status.read durability.update retention.update capture.update redaction.global.update export_policy.update diagnostics.update diagnostics.denied.read legacy.events.read legacy.payloads.read legacy.payloads.unclassified.read", tenant)
+	add("audit", "status.read durability.update retention.update legal_hold.manage capture.update redaction.global.update export_policy.update diagnostics.update diagnostics.denied.read legacy.events.read legacy.payloads.read legacy.payloads.unclassified.read", tenant)
 	add("audit.payloads", "request.read response.read", audit)
 	for i := range out {
 		if strings.HasPrefix(out[i].ID, "audit.payloads.") {

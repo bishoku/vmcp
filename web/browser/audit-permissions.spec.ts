@@ -74,6 +74,9 @@ for (const width of [390, 1440])
       await expect(
         dialog.getByRole('region', { name: 'Request payload', exact: true }),
       ).toBeVisible()
+      await expect(
+        dialog.getByRole('button', { name: 'Place legal hold', includeHidden: true }),
+      ).toHaveCount(0)
       expect(fetched).toHaveLength(0)
       for (const value of ['private-identity', 'private-ip', 'private-reason', 'private-target'])
         await expect(dialog).not.toContainText(value)
@@ -187,3 +190,84 @@ for (const width of [390, 1440])
     expect(payloads).toHaveLength(1)
     expect(forbidden).toHaveLength(0)
   })
+
+test('place a hold on the selected record without payload access', async ({ page }) => {
+  const eventId = 'db750233-0d93-4420-a420-4de482048e80'
+  const writes: unknown[] = []
+  await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
+  await page.route('**/api/v1/**', (r) => {
+    const path = new URL(r.request().url()).pathname
+    if (path.endsWith('/configuration-access'))
+      return r.fulfill({
+        json: {
+          authorizationRevision: 1,
+          allowed: r
+            .request()
+            .postDataJSON()
+            .checks.map(() => false),
+        },
+      })
+    if (path.endsWith('/me')) return r.fulfill({ json: { name: 'Reviewer', role: 'viewer' } })
+    if (path.endsWith('/audit-settings')) return r.fulfill({ json: auditSettings })
+    if (path.endsWith('/audit-events'))
+      return r.fulfill({
+        json: {
+          items: [
+            {
+              id: 1,
+              eventId,
+              operationId: 'operation',
+              direction: 'request',
+              stage: 'admission',
+              status: 'started',
+              time: '2026-11-04T10:00:00Z',
+              method: 'tools/call',
+              tool: 'lookup',
+              virtualServer: 'chat',
+              scope: 'virtual',
+              payloadState: 'disabled',
+              capabilities: {
+                canReadMetadata: true,
+                canPlaceLegalHold: true,
+                authorizationRevision: 1,
+              },
+            },
+          ],
+          capabilities: { canFilterIdentities: false },
+        },
+      })
+    if (
+      path === '/api/v1/audit-events/' + eventId + '/legal-hold' &&
+      r.request().method() === 'POST'
+    ) {
+      writes.push(r.request().postDataJSON())
+      return r.fulfill({
+        status: writes.length === 1 ? 201 : 200,
+        json: { created: writes.length === 1 },
+      })
+    }
+    return r.fulfill({ json: { items: [] } })
+  })
+  await page.goto('/audit')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await page.getByText(/Technical context & raw events/).click()
+  const place = page.getByRole('button', { name: 'Place legal hold', exact: true })
+  await place.click()
+  const modal = page.getByRole('dialog', { name: 'Place legal hold' })
+  const reason = modal.getByLabel('Reason')
+  const submit = modal.getByRole('button', { name: 'Place legal hold' })
+  await reason.fill('   ')
+  await expect(submit).toBeDisabled()
+  await modal.getByRole('button', { name: 'Cancel' }).click()
+  expect(writes).toHaveLength(0)
+  for (const message of ['Legal hold placed', 'A legal hold already exists']) {
+    await place.click()
+    await expect(reason).toHaveValue('')
+    await reason.fill(' case 42 ')
+    await submit.click()
+    await expect(modal).toHaveCount(0)
+    await expect(page.getByText(message, { exact: true })).toBeVisible()
+  }
+  expect(writes).toEqual([{ reason: 'case 42' }, { reason: 'case 42' }])
+})

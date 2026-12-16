@@ -9,6 +9,7 @@ import { fmt } from '../format'
 import { DetailRow, ServerPanel } from './ServerPanels'
 import { auditOperationSummary } from './audit-operations'
 
+import PlaceLegalHold from './PlaceLegalHold'
 import AuditTimeline from './AuditTimeline'
 import { timeline, operationLabel, elapsed } from './audit-timeline'
 
@@ -322,6 +323,13 @@ function AuthorizedAuditDetails({
                 title={`${record.stage || 'event'} · ${fmt(record.time)}`}
                 description={record.eventId || `Record ${record.id}`}
                 icon={FileClock}
+                actions={
+                  record.eventId &&
+                  record.capabilities?.canPlaceLegalHold &&
+                  record.capabilities.canReadMetadata ? (
+                    <PlaceLegalHold eventId={record.eventId} />
+                  ) : undefined
+                }
               >
                 <dl className="divide-y divide-line panel-inset">
                   <DetailRow label="Status">

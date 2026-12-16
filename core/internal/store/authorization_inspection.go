@@ -96,13 +96,13 @@ func (s *Store) EvaluateAuthorization(ctx context.Context, in AuthorizationEvalu
 			}
 			allowed := false
 			switch in.Permission {
-			case "audit.events.read", "audit.identities.read", "audit.details.read":
+			case "audit.events.read", "audit.identities.read", "audit.details.read", "audit.legal_hold.manage":
 				allowed = p.CanReadAuditPermission(in.Principal, e, in.Permission)
 			case "audit.payloads.request.read", "audit.payloads.response.read":
 				direction := strings.TrimSuffix(strings.TrimPrefix(in.Permission, "audit.payloads."), ".read")
 				allowed = e.Direction == direction && p.CanReadPayload(in.Principal, e)
 			default:
-				return roleValidation("/permission", "event simulation supports metadata, identity, details and directional payload read permissions")
+				return roleValidation("/permission", "event simulation supports metadata, identity, details, legal hold and directional payload permissions")
 			}
 			reason := "audit_policy_denied"
 			if allowed {
