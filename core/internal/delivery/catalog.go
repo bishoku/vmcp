@@ -6,9 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
-	"github.com/jackc/pgx/v5"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 type changes uint8
@@ -269,6 +271,7 @@ func nullableID(id string) any {
 }
 
 func (s *Store) Run(ctx context.Context) {
+	var publication, cleanup logdiag.Dependency
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -277,13 +280,13 @@ func (s *Store) Run(ctx context.Context) {
 			return
 		case <-tick.C:
 			bounded, cancel := context.WithTimeout(ctx, time.Second)
-			if err := s.publish(bounded); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "catalog publication will retry", "err", err)
+			if err := s.publish(bounded); ctx.Err() == nil {
+				publication.Observe(ctx, slog.Default(), slog.LevelWarn, "catalog publication", err, "retry", true)
 			}
 			cancel()
 			bounded, cancel = context.WithTimeout(ctx, time.Second)
-			if err := s.Purge(bounded); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "delivery cleanup failed", "err", err)
+			if err := s.Purge(bounded); ctx.Err() == nil {
+				cleanup.Observe(ctx, slog.Default(), slog.LevelWarn, "delivery cleanup", err)
 			}
 			cancel()
 		}

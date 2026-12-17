@@ -1,9 +1,12 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +115,25 @@ func TestStrictQuotaDeniesDuringRedisOutage(t *testing.T) {
 	ok, retry, err := f.Allow(context.Background(), "principal", 10)
 	if ok || err != nil || retry <= 0 || !f.Degraded.Load() || f.Failures.Load() != 1 {
 		t.Fatalf("strict quota escaped: %v %v %v", ok, retry, err)
+	}
+}
+
+func TestQuotaLogsFallbackAndRecovery(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		var out bytes.Buffer
+		f := &FailOpen{Primary: failing{}, Fallback: NewLocal(), Strict: strict, Log: slog.New(slog.NewJSONHandler(&out, nil))}
+		for range 3 {
+			_, _, _ = f.Allow(t.Context(), "private-quota-key", 10)
+		}
+		f.Primary = NewLocal()
+		_, _, _ = f.Allow(t.Context(), "private-quota-key", 10)
+		got := out.String()
+		want := "per_node"
+		if strict {
+			want = "deny"
+		}
+		if strings.Count(got, "quota check failed") != 1 || strings.Count(got, "quota check recovered") != 1 || !strings.Contains(got, want) || strings.Contains(got, "private-quota-key") {
+			t.Fatal(got)
+		}
 	}
 }

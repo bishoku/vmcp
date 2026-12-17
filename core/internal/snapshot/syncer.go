@@ -4,10 +4,6 @@ package snapshot
 import (
 	"context"
 	"errors"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -15,14 +11,20 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
 const notifyChannel = "vmcp_config"
+const reconnectDelay = 2 * time.Second
 
 // Syncer serves the latest good snapshot and refreshes it when the revision changes.
 // Failed refreshes preserve data, but authorization fails closed when confirmation expires.
@@ -49,6 +51,8 @@ type Syncer struct {
 	current             atomic.Pointer[state]
 	wake                chan struct{}
 	reconnects          atomic.Int64
+	refreshLog          logdiag.Dependency
+	listenerLog         logdiag.Dependency
 	refreshNanos        atomic.Int64
 	ListenerURL         string // direct PostgreSQL URL; never transaction pooling
 }
@@ -200,7 +204,13 @@ func (s *Syncer) expire() {
 	}
 }
 
-func (s *Syncer) confirm(ctx context.Context, next *state) bool {
+func (s *Syncer) confirm(ctx context.Context, next *state) (ok bool) {
+	// Emit recovery after releasing the authorization fence.
+	defer func() {
+		if ok {
+			s.refreshLog.Observe(ctx, s.Log, slog.LevelWarn, "snapshot refresh", nil)
+		}
+	}()
 	if s.OnAuthorizationLost == nil {
 		s.current.Store(next)
 		return true
@@ -261,9 +271,9 @@ func (s *Syncer) loop(ctx context.Context) {
 	}
 }
 
-func (s *Syncer) refresh(ctx context.Context) {
+func (s *Syncer) refresh(parent context.Context) {
 	// Bound pool acquisition/query/decryption work as well as authorization age.
-	ctx, cancel := context.WithTimeout(ctx, min(s.maxAge(), 5*time.Second))
+	ctx, cancel := context.WithTimeout(parent, min(s.maxAge(), 5*time.Second))
 	defer cancel()
 	started := s.clock()
 	defer func() { s.refreshNanos.Store(s.clock().Sub(started).Nanoseconds()) }()
@@ -285,8 +295,8 @@ func (s *Syncer) refresh(ctx context.Context) {
 				s.fenceMu.Unlock()
 			}
 		}
-		if ctx.Err() == nil {
-			s.Log.WarnContext(ctx, "snapshot refresh failed; confirmation not renewed", "err", err)
+		if parent.Err() == nil {
+			s.refreshLog.Observe(ctx, s.Log, slog.LevelWarn, "snapshot refresh", err, "observed_revision", observed, "max_stale_ms", s.maxAge().Milliseconds())
 		}
 	}
 	if err != nil {
@@ -359,31 +369,36 @@ func (s *Syncer) refresh(ctx context.Context) {
 // listen wakes the refresh loop on NOTIFY, reconnecting on failure.
 func (s *Syncer) listen(ctx context.Context) {
 	for ctx.Err() == nil {
-		if err := s.listenOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		started := time.Now()
+		stage, err := s.listenOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			s.reconnects.Add(1)
-			s.Log.WarnContext(ctx, "config listener lost; falling back to polling", "err", err)
+			s.listenerLog.Observe(ctx, s.Log, slog.LevelWarn, "PostgreSQL configuration listener", err,
+				"stage", stage, "channel", notifyChannel, "fallback", "polling",
+				"poll_interval_ms", s.PollInterval.Milliseconds(), "retry_in_ms", reconnectDelay.Milliseconds(),
+				"attempt_ms", time.Since(started).Milliseconds())
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Second):
+		case <-time.After(reconnectDelay):
 		}
 	}
 }
 
-func (s *Syncer) listenOnce(ctx context.Context) error {
+func (s *Syncer) listenOnce(ctx context.Context) (string, error) {
 	url := s.ListenerURL
 	if url == "" {
 		url = s.Pool.Config().ConnConfig.ConnString()
 	}
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
-		return err
+		return "parse_config", err
 	}
 	cfg.ConnectTimeout = 5 * time.Second
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return err
+		return "connect", err
 	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -392,13 +407,14 @@ func (s *Syncer) listenOnce(ctx context.Context) error {
 	}()
 
 	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
-		return err
+		return "listen", err
 	}
+	s.listenerLog.Observe(ctx, s.Log, slog.LevelWarn, "PostgreSQL configuration listener", nil)
 	// Catch changes that happened while we were not listening.
 	s.trigger()
 	for {
 		if _, err := conn.WaitForNotification(ctx); err != nil {
-			return err
+			return "wait_for_notification", err
 		}
 		s.trigger()
 	}
