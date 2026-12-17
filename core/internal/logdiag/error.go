@@ -65,8 +65,15 @@ func Text(s string) string {
 	})
 	s = auth.ReplaceAllString(s, "$1 "+masked)
 	s = standalone.ReplaceAllString(s, masked)
-	if loc := sensitive.FindStringIndex(s); loc != nil {
-		s = s[:loc[1]] + masked
+	// go-oidc uses this literal prefix before a nested transport error.
+	// Skip only that label, then inspect the entire remaining cause.
+	const prefix = "failed to verify signature: fetching keys "
+	start := 0
+	if strings.HasPrefix(s, prefix) {
+		start = len(prefix)
+	}
+	if loc := sensitive.FindStringIndex(s[start:]); loc != nil {
+		s = s[:start+loc[1]] + masked
 	}
 	const suffix = " [truncated]"
 	if len(s) > MaxBytes || truncated {

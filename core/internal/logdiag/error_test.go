@@ -16,6 +16,12 @@ func TestInvalidDSN(t *testing.T) {
 		t.Fatal("invalid DSN leaked")
 	}
 }
+func TestNestedSigningKeyError(t *testing.T) {
+	got := Text("failed to verify signature: fetching keys Get https://idp/certs?token=SECRET: connection refused password=SECRET")
+	if !strings.Contains(got, "connection refused") || strings.Contains(got, "SECRET") {
+		t.Fatal(got)
+	}
+}
 func TestError(t *testing.T) {
 	for _, msg := range []string{"unexpected EOF", "unrecognized remote failure", "certificate signed by unknown authority", "token is expired", "peer refused request (503)"} {
 		if got := Error(fmt.Errorf("operation: %w", errors.New(msg))); got != "operation: "+msg {
