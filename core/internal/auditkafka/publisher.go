@@ -5,17 +5,19 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/auditexport"
-	"github.com/bishoku/vmcp/core/internal/netpolicy"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/sasl/plain"
 	"github.com/twmb/franz-go/pkg/sasl/scram"
+
+	"github.com/bishoku/vmcp/core/internal/auditexport"
+	"github.com/bishoku/vmcp/core/internal/netpolicy"
 )
 
 type Publisher struct {
@@ -91,14 +93,14 @@ func FromEnv() (*Publisher, error) {
 	// Idempotent production is enabled by franz-go by default; never disable it.
 	client, err := kgo.NewClient(opts...)
 	if err != nil {
-		return nil, errors.New("invalid Kafka producer configuration")
+		return nil, fmt.Errorf("invalid Kafka producer configuration: %w", err)
 	}
 	return &Publisher{client, topic}, nil
 }
 func (p *Publisher) Publish(ctx context.Context, id string, raw []byte) error {
 	record := &kgo.Record{Topic: p.topic, Key: []byte(id), Value: raw, Headers: []kgo.RecordHeader{{Key: "content-type", Value: []byte("application/json")}, {Key: "event-id", Value: []byte(id)}}}
 	if err := p.client.ProduceSync(ctx, record).FirstErr(); err != nil {
-		return errors.New("Kafka audit delivery not acknowledged")
+		return fmt.Errorf("Kafka audit delivery not acknowledged: %w", err)
 	}
 	return nil
 }

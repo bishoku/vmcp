@@ -5,10 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bishoku/vmcp/core/internal/admission"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"io"
 	"log/slog"
 	"math"
@@ -20,15 +16,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/bishoku/vmcp/core/internal/admission"
 	"github.com/bishoku/vmcp/core/internal/agentauth"
 	"github.com/bishoku/vmcp/core/internal/audit"
-
 	"github.com/bishoku/vmcp/core/internal/composite"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/delivery"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
-
 	"github.com/bishoku/vmcp/core/internal/ratelimit"
 	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/restapi"
@@ -487,7 +487,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			defer cancel()
 			if err := durable.Complete(completion, ev); err != nil {
 				ev.Status = "error"
-				h.Log.ErrorContext(ctx, "audit outcome unavailable; operation incomplete", "operation_id", ev.OperationID)
+				h.Log.ErrorContext(ctx, "audit outcome unavailable; operation incomplete", "err", err, "operation_id", ev.OperationID)
 				return false
 			}
 		} else {
@@ -709,14 +709,18 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		}
 		reason, detail := netpolicy.Diagnostic(err)
 		stage := "upstream_call"
+		cause := err
 		var restErr *restapi.ExecutionError
 		if errors.As(err, &restErr) {
 			stage = restErr.Stage
+			if restErr.Unwrap() != nil {
+				cause = restErr.Unwrap()
+			}
 			if stage == "tls_configuration" {
 				reason, detail = "tls_configuration_invalid", "Check the upstream CA and client certificate configuration."
 			}
 		}
-		h.Log.ErrorContext(ctx, "upstream call failed", "upstream", up.Slug, "tool", vt.UpstreamName,
+		h.Log.ErrorContext(ctx, "upstream call failed", "err", logdiag.Error(cause), "upstream", up.Slug, "tool", vt.UpstreamName,
 			"category", "transport_failure", "reason", reason, "detail", detail, "stage", stage,
 			"virtual_server", vs.Slug, "request_id", ev.RequestID, "trace_id", ev.TraceID,
 			"duration_ms", callDuration.Milliseconds())

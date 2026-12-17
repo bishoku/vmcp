@@ -7,19 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
-	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
-
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/delivery"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/bishoku/vmcp/core/internal/mcp"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 )
 
@@ -228,7 +227,7 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer finishCancel()
 		if err := h.Delivery.Append(finishCtx, op, raw, true); err != nil && h.Log != nil {
-			h.Log.ErrorContext(finishCtx, "MCP completion delivery unavailable", "operation_id", op.ID)
+			h.Log.ErrorContext(finishCtx, "MCP completion delivery unavailable", "err", err, "operation_id", op.ID)
 		}
 		cancel()
 		<-heartbeatDone

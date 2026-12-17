@@ -6,15 +6,18 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"net"
 	"net/url"
 	"sync"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 // Only structured, non-payload diagnostics reach logs. Error() remains safe for clients.
@@ -93,7 +96,7 @@ func (l *failureLog) report(ctx context.Context, operation string, err error, at
 		return
 	}
 	var detail *embeddingError
-	safe := any("dependency_error")
+	safe := any(logdiag.Error(err))
 	reason := "dependency_error"
 	if errors.As(err, &detail) {
 		safe = detail

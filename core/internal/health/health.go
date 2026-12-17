@@ -15,6 +15,7 @@ import (
 
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 )
@@ -28,12 +29,13 @@ type Snapshots interface{ Snapshot() *config.Snapshot }
 // upstream and node) and into the circuit breakers, so a recovered upstream is let back in
 // without waiting for an agent to be the guinea pig.
 type Checker struct {
-	Pool     *pgxpool.Pool
-	Snap     Snapshots
-	Breakers *resilience.Registry
-	Node     string
-	Interval time.Duration
-	Log      *slog.Logger
+	Pool      *pgxpool.Pool
+	Snap      Snapshots
+	Breakers  *resilience.Registry
+	Node      string
+	Interval  time.Duration
+	Log       *slog.Logger
+	recording logdiag.Dependency
 }
 
 // Run checks until ctx is done. It does nothing when Interval is not positive.
@@ -178,9 +180,7 @@ func (c *Checker) record(ctx context.Context, batch []observation) {
 		c.record(ctx, batch[mid:])
 		return
 	}
-	if err != nil && c.Log != nil {
-		c.Log.WarnContext(ctx, "cannot record upstream health", "count", len(batch), "err", err)
-	}
+	c.recording.Observe(ctx, c.Log, slog.LevelWarn, "upstream health recording", err, "count", len(batch))
 }
 
 // Probe connects to the upstream (trying its URLs in order) and returns the URL that answered.

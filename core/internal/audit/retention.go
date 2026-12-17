@@ -207,8 +207,11 @@ func (j *retentionJob) step(ctx context.Context, log *slog.Logger, pool *pgxpool
 		}
 		j.stats.failures.Add(1)
 		j.backoff = min(time.Minute, max(time.Second, j.backoff*2))
-		log.Error("audit retention failed", "payload", j.payload, "retry", j.backoff, "err", err)
+		log.ErrorContext(ctx, "audit retention failed", "payload", j.payload, "retry", j.backoff, "err", err)
 		return j.backoff
+	}
+	if j.backoff > 0 {
+		log.InfoContext(ctx, "audit retention recovered", "payload", j.payload)
 	}
 	j.backoff = 0
 	j.productive = j.productive || n > 0
