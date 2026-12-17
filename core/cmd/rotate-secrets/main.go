@@ -9,14 +9,16 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/store"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "secret rotation failed; restore key availability and rerun")
+		fmt.Fprintln(os.Stderr, "secret rotation failed; restore key availability and rerun", logdiag.Error(err))
 		os.Exit(1)
 	}
 }

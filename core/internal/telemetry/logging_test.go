@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"strings"
 	"testing"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestLoggingLevelAndTrace(t *testing.T) {
@@ -35,7 +36,17 @@ func TestLogErrorRedactsCredential(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(traceHandler{Handler: slog.NewJSONHandler(&out, nil)}).With("err", errors.New("DSN SECRET"))
 	log.Error("failed", "nested", slog.GroupValue(slog.Any("error", errors.New("PAYLOAD SECRET"))))
-	if strings.Contains(out.String(), "SECRET") || !strings.Contains(out.String(), "errorString") {
+	if strings.Contains(out.String(), "SECRET") || !strings.Contains(out.String(), "DSN [REDACTED]") || !strings.Contains(out.String(), "PAYLOAD [REDACTED]") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestReadableErrors(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(traceHandler{Handler: slog.NewJSONHandler(&buf, nil)})
+	log.With("Authorization", "hidden", "err", errors.New("remote peer refused request")).WithGroup("db").Warn("listener failed", "error", errors.New("unexpected EOF\npassword=hidden"), "err", "dial redis://user:hidden@db:6379/0")
+	got := buf.String()
+	if strings.Contains(got, "hidden") || strings.Count(got, "\n") != 1 || !strings.Contains(got, "remote peer refused request") || !strings.Contains(got, "unexpected EOF") || !strings.Contains(got, "db:6379") {
+		t.Fatal(got)
 	}
 }

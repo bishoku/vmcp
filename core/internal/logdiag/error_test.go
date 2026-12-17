@@ -1,0 +1,47 @@
+package logdiag
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestInvalidDSN(t *testing.T) {
+	err := pgconn.NewParseConfigError("SECRET", "parse failed", errors.New("SECRET"))
+	if strings.Contains(Error(fmt.Errorf("connect: %w", err)), "SECRET") {
+		t.Fatal("invalid DSN leaked")
+	}
+}
+func TestError(t *testing.T) {
+	for _, msg := range []string{"unexpected EOF", "unrecognized remote failure", "certificate signed by unknown authority", "token is expired", "peer refused request (503)"} {
+		if got := Error(fmt.Errorf("operation: %w", errors.New(msg))); got != "operation: "+msg {
+			t.Error(got)
+		}
+	}
+	for _, msg := range []string{
+		"postgres://user:SECRET@db:5432/db?sslkey=SECRET",
+		"https://example.org/hooks/SECRET?sig=SECRET",
+		"postgresql://user:SECRET%zz@db",
+		"client_secret = 'SECRET with spaces'",
+		"Authorization: Basic SECRET",
+		"Cookie: session=SECRET; csrf=SECRET",
+		"Bearer SECRET", "X-API-Key: SECRET",
+		"{\"refresh_token\":\"SECRET\"}", "access_token=SECRET",
+		"host=db password='hello SECRET' user=user",
+		"vmcp_" + strings.Repeat("a", 37) + "SECRET",
+		"eyJhbGciOiJIUzI1NiJ9.SECRET.signature",
+		"-----BEGIN PRIVATE KEY-----\nSECRET",
+	} {
+		if got := Error(errors.New("denied: " + msg)); strings.Contains(got, "SECRET") || !strings.HasPrefix(got, "denied: ") {
+			t.Errorf("leak or lost context %q", got)
+		}
+	}
+	got := Error(errors.New("remote\r\n\x1b\u202e" + strings.Repeat("ş", 5000)))
+	if !utf8.ValidString(got) || len(got) > MaxBytes || strings.ContainsAny(got, "\r\n\x1b\u202e") || !strings.HasSuffix(got, "[truncated]") {
+		t.Fatal(got)
+	}
+}

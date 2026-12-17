@@ -3,12 +3,13 @@ package telemetry
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 type traceHandler struct {
@@ -85,13 +86,21 @@ func newLogger(service string, extra slog.Handler) (*slog.Logger, error) {
 	return slog.New(h).With("service", service), nil
 }
 
-// Unknown errors can embed DSNs, URLs or payloads. Preserve their type; callers
-// should log explicit bounded diagnostic fields instead of raw error text.
+// Unknown errors can embed DSNs, URLs or payloads. Format errors identically
+// for JSON, OTLP, bound attributes and nested groups.
 func safeLogAttr(attr slog.Attr) slog.Attr {
+	// Drop credentials even when attached before the log call or in a group.
+	switch strings.ToLower(strings.ReplaceAll(attr.Key, "-", "_")) {
+	case "password", "passwd", "pwd", "token", "authorization", "proxy_authorization", "cookie", "set_cookie", "api_key", "x_api_key", "client_secret", "access_token", "refresh_token", "id_token", "dsn", "private_key", "master_key":
+		return slog.String(attr.Key, "[REDACTED]")
+	}
 	attr.Value = attr.Value.Resolve()
+	if attr.Value.Kind() == slog.KindString && (attr.Key == "err" || attr.Key == "error") {
+		attr.Value = slog.StringValue(logdiag.Text(attr.Value.String()))
+	}
 	if attr.Value.Kind() == slog.KindAny {
 		if err, ok := attr.Value.Any().(error); ok {
-			attr.Value = slog.StringValue(fmt.Sprintf("%T", err))
+			attr.Value = slog.StringValue(logdiag.Error(err))
 		}
 	}
 	if attr.Value.Kind() == slog.KindGroup {
