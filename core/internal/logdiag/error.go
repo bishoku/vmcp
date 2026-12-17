@@ -17,7 +17,10 @@ const MaxBytes = 2048
 const masked = "[REDACTED]"
 
 var (
-	endpoint = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+	// go-oidc appends the raw response to discovery and JWKS errors.
+	// Keep the operation and status code, never the response body.
+	oidcResponse = regexp.MustCompile(`(?:oidc discovery: [0-9]{3}|oidc: get keys failed: [0-9]{3}|oidc: failed to decode keys:)`)
+	endpoint     = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
 	// Quoted secrets and headers may contain whitespace and separators. Fail
 	// closed on the remainder when a value cannot safely be delimited.
 	sensitive  = regexp.MustCompile(`(?i)\b(?:[\w.-]*[_-])?(?:authorization|cookie|pass(?:word|wd)?|pwd|secret|clientsecret|api[_-]?key|api[_-]?token|access[_-]?key|authorization[_-]?code|session[_-]?id|token|accesstoken|refreshtoken|idtoken|master[_-]?key|dsn|payload|private[_-]?key|signature|credential)s?["']?\s*[:=]\s*`)
@@ -45,6 +48,10 @@ func Text(s string) string {
 	truncated := len(s) > MaxBytes*2
 	if truncated {
 		s = s[:MaxBytes*2]
+	}
+	if loc := oidcResponse.FindStringIndex(s); loc != nil {
+		s = s[:loc[1]] + " [response omitted]"
+		truncated = false
 	}
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {

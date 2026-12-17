@@ -35,7 +35,7 @@ func TestLoggingLevelAndTrace(t *testing.T) {
 func TestLogErrorRedactsCredential(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(traceHandler{Handler: slog.NewJSONHandler(&out, nil)}).With("err", errors.New("DSN SECRET"))
-	log.Error("failed", "nested", slog.GroupValue(slog.Any("error", errors.New("PAYLOAD SECRET"))))
+	log.Error("failed", "nested", slog.GroupValue(slog.Any("error", errors.New("PAYLOAD SECRET")), slog.String("secret", "SECRET")))
 	if strings.Contains(out.String(), "SECRET") || !strings.Contains(out.String(), "DSN [REDACTED]") || !strings.Contains(out.String(), "PAYLOAD [REDACTED]") {
 		t.Fatal(out.String())
 	}

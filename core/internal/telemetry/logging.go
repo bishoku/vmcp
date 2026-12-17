@@ -91,7 +91,7 @@ func newLogger(service string, extra slog.Handler) (*slog.Logger, error) {
 func safeLogAttr(attr slog.Attr) slog.Attr {
 	// Drop credentials even when attached before the log call or in a group.
 	switch strings.ToLower(strings.ReplaceAll(attr.Key, "-", "_")) {
-	case "password", "passwd", "pwd", "token", "authorization", "proxy_authorization", "cookie", "set_cookie", "api_key", "x_api_key", "client_secret", "access_token", "refresh_token", "id_token", "dsn", "private_key", "master_key":
+	case "password", "passwd", "pwd", "token", "authorization", "proxy_authorization", "cookie", "set_cookie", "api_key", "x_api_key", "secret", "client_secret", "access_token", "refresh_token", "id_token", "dsn", "private_key", "master_key":
 		return slog.String(attr.Key, "[REDACTED]")
 	}
 	attr.Value = attr.Value.Resolve()

@@ -22,6 +22,19 @@ func TestNestedSigningKeyError(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestOIDCResponseOmitted(t *testing.T) {
+	for _, prefix := range []string{
+		"agent oidc discovery: 503",
+		"oidc discovery: 403",
+		"failed to verify signature: fetching keys oidc: get keys failed: 502",
+		"failed to verify signature: fetching keys oidc: failed to decode keys:",
+	} {
+		got := Text(prefix + " Bad Gateway: private body\nmore")
+		if got != prefix+" [response omitted]" || Text(got) != got {
+			t.Errorf("unexpected diagnostic %q", got)
+		}
+	}
+}
 func TestError(t *testing.T) {
 	for _, msg := range []string{"unexpected EOF", "unrecognized remote failure", "certificate signed by unknown authority", "token is expired", "peer refused request (503)"} {
 		if got := Error(fmt.Errorf("operation: %w", errors.New(msg))); got != "operation: "+msg {
