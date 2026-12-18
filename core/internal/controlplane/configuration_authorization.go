@@ -282,7 +282,7 @@ func configurationBody(raw []byte) (map[string]any, error) {
 	return body, nil
 }
 func (s *Server) prepareConfiguration(r *http.Request, p *principal) (*http.Request, bool, error) {
-	if authorizationManagementRoute(r) || payloadRoute(r) || auditListRoute(r) {
+	if authorizationManagementRoute(r) || auditPolicyRoute(r) {
 		return r, false, nil
 	}
 	admission, err := s.Store.ConfigurationAuthorization(r.Context())

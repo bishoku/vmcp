@@ -526,6 +526,7 @@ export interface AuditPreview {
   matches: { source: string; name: string; count: number }[]
 }
 export interface AuditCapabilities {
+  canPlaceLegalHold?: boolean
   canReadMetadata: boolean
   canReadIdentities: boolean
   canReadDetails: boolean
@@ -1261,6 +1262,10 @@ export const api = {
     upstream: string
     payload: unknown
   }) => request<AuditPreview>('POST', '/audit-preview', body),
+  placeLegalHold: (id: string, reason: string) =>
+    request<{ created: boolean }>('POST', `/audit-events/${encodeURIComponent(id)}/legal-hold`, {
+      reason,
+    }),
   auditPayload: (id: string, signal?: AbortSignal) =>
     request<{ state: string; content?: unknown }>(
       'GET',

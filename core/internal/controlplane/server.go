@@ -275,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/v1/audit-preview", s.previewAuditPayload)
 	api("GET /api/v1/audit-events/{event}/payload", s.getAuditPayload)
 	api("GET /api/v1/audit-events", s.listAuditEvents)
+	api("POST /api/v1/audit-events/{event}/legal-hold", s.placeLegalHold)
 	api("GET /api/v1/audit-status", s.auditStatus)
 
 	api("GET /api/v1/omni", s.omni)
@@ -304,7 +305,7 @@ type principal struct {
 // wrap adds authentication, role checks and problem+json error rendering.
 func (s *Server) wrap(h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if permissionInspection(r.Pattern) || payloadRoute(r) || auditListRoute(r) || authorizationManagementRoute(r) {
+		if permissionInspection(r.Pattern) || auditPolicyRoute(r) || authorizationManagementRoute(r) {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		p, err := s.authorize(r)
@@ -321,7 +322,7 @@ func (s *Server) wrap(h handlerFunc) http.Handler {
 		if err == nil {
 			r, configurationActive, err = s.prepareConfiguration(r, p)
 		}
-		if err == nil && (payloadRoute(r) || auditListRoute(r)) {
+		if err == nil && auditPolicyRoute(r) {
 			r, err = s.preparePayloadPolicy(r)
 		}
 
