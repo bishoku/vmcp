@@ -25,7 +25,8 @@ import { EmptyState, LoadingState } from '../Feedback'
 import { useConfirm } from '../confirmation'
 import { useSources, source } from '../requests'
 import { useDraft, useOperation } from '../interaction'
-import { useEffect, useState } from 'react'
+import TokenAccess, { type GrantForm } from '../authorization/TokenAccess'
+import { useEffect, useState, useRef } from 'react'
 import GitOps from './GitOps'
 import {
   Ban,
@@ -277,7 +278,11 @@ function Gateway({ role }: Props) {
     </>
   )
 }
+const level = (scope: string) => (scope === 'admin' ? 'Full access' : 'Restricted access')
 function Tokens({ role }: Props) {
+  const grants = useRef<GrantForm>(null)
+  const [accessDirty, setAccessDirty] = useState(false),
+    [savingAccess, setSavingAccess] = useState(false)
   const { notify } = useNotifications()
   const confirm = useConfirm()
   const access = useConfigurationPermissions('control_tokens', '', [
@@ -328,6 +333,7 @@ function Tokens({ role }: Props) {
   const create = () =>
     run(async () => {
       if (!form || !canManage) return
+      setError('')
       if (
         !validation.check({
           slug: slugError(form.slug),
@@ -338,8 +344,23 @@ function Tokens({ role }: Props) {
       )
         return
       try {
+        const batch =
+          form.scope === 'read' && grants.current?.hasRows ? grants.current.changes() : undefined
+        if (batch === null) {
+          validation.check({ assignments: 'Complete or remove unfinished assignments.' })
+          return
+        }
+        if (
+          form.scope === 'read' &&
+          !batch &&
+          !(await confirm(
+            'Create without roles? This token cannot access protected resources until an administrator assigns roles.',
+          ))
+        )
+          return
         const body = {
           ...form,
+          ...(batch ? { assignments: batch.add, roleVersions: batch.roleVersions } : {}),
           expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
         }
         const r = await api.createAdminToken(
@@ -365,7 +386,7 @@ function Tokens({ role }: Props) {
   )
   const sorting = useTableSort(shown, {
     Token: (t) => t.slug,
-    Scope: (t) => t.scope,
+    'Access level': (t) => t.scope,
     Expiry: (t) => (t.expiresAt ? Date.parse(t.expiresAt) : null),
     'Last used': (t) => (t.lastUsedAt ? Date.parse(t.lastUsedAt) : null),
     Status: (t) => tokenState(t),
@@ -419,6 +440,7 @@ function Tokens({ role }: Props) {
                     disabled={busy}
                     onClick={() => {
                       validation.reset()
+                      setError('')
                       setForm({ slug: '', description: '', scope: 'read', expiresAt: '' })
                     }}
                   >
@@ -439,7 +461,7 @@ function Tokens({ role }: Props) {
                   </span>
                   <span>
                     {canManage
-                      ? 'Non-admin tokens use assigned permissions.'
+                      ? 'Restricted tokens use assigned roles.'
                       : 'Creation, rotation and revocation require their separate permissions.'}
                   </span>
                 </div>
@@ -465,9 +487,9 @@ function Tokens({ role }: Props) {
                     setLimit(50)
                   }}
                 >
-                  <option value="">All scopes</option>
-                  <option value="read">Read</option>
-                  <option value="admin">Admin</option>
+                  <option value="">All access levels</option>
+                  <option value="read">Restricted access</option>
+                  <option value="admin">Full access</option>
                 </Select>
                 <Select
                   aria-label="Admin token status"
@@ -494,7 +516,7 @@ function Tokens({ role }: Props) {
                     setQuery('')
                     setLimit(50)
                   }),
-                  filterItem('Scope', scope, () => {
+                  filterItem('Access level', scope ? level(scope) : '', () => {
                     setScope('')
                     setLimit(50)
                   }),
@@ -520,7 +542,7 @@ function Tokens({ role }: Props) {
               </ActiveFilters>
               <DataTable
                 caption="Configured admin API tokens"
-                columns={['Token', 'Scope', 'Expiry', 'Last used', 'Status', 'Actions']}
+                columns={['Token', 'Access level', 'Expiry', 'Last used', 'Status', 'Actions']}
                 sorting={sorting}
                 actions={5}
                 minWidth={840}
@@ -544,7 +566,7 @@ function Tokens({ role }: Props) {
                       )}
                     </td>
                     <td className="px-4 py-4">
-                      <TagBadge label={token.scope} />
+                      <TagBadge label={level(token.scope)} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-4 text-xs text-ink-muted">
                       {token.expiresAt ? fmt(token.expiresAt) : 'No expiry'}
@@ -565,7 +587,7 @@ function Tokens({ role }: Props) {
                             data-tooltip="Rotate token"
                             onClick={async () =>
                               (await confirm(
-                                `Rotate "${token.slug}"? The old secret stops working.`,
+                                `Rotate "${token.slug}"? The old secret stops working. Existing roles are retained and may become active again.`,
                               )) &&
                               act(async () => {
                                 const result = await api.rotateAdminToken(token.slug, token.version)
@@ -642,15 +664,24 @@ function Tokens({ role }: Props) {
             </ServerPanel>
           </section>
           {selected && (
-            <Modal size="wide" title={selected.slug} onClose={() => setSelected(null)}>
+            <Modal
+              size="wide"
+              title={selected.slug}
+              busy={savingAccess}
+              hasUnsavedChanges={accessDirty}
+              onClose={() => {
+                setAccessDirty(false)
+                setSelected(null)
+              }}
+            >
               <div className="layout-stack">
                 <p className="text-sm text-ink-muted">
                   {selected.description || 'No description provided.'}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <SummaryTile
-                    label="Scope"
-                    value={selected.scope}
+                    label="Access level"
+                    value={level(selected.scope)}
                     detail={
                       selected.scope === 'read'
                         ? 'Assigned permissions'
@@ -695,6 +726,9 @@ function Tokens({ role }: Props) {
                     )}
                   </dl>
                 </ServerPanel>
+                {role === 'admin' && (
+                  <TokenAccess token={selected} onDirty={setAccessDirty} onBusy={setSavingAccess} />
+                )}
                 <p className="text-xs text-ink-muted">
                   Admin API tokens authenticate control-plane integrations. Use agent keys or OAuth
                   access tokens to connect to virtual-server endpoints.
@@ -750,35 +784,42 @@ function Tokens({ role }: Props) {
                 </ServerPanel>
                 <ServerPanel
                   headingLevel={3}
-                  title="Scope & lifetime"
+                  title="Access & lifetime"
                   description="Choose the access level and optional expiry"
                   icon={ShieldCheck}
                 >
                   <div className="space-y-4 panel-body">
                     <FormField
                       name="scope"
-                      label="Scope"
+                      label="Access level"
                       required
-                      help="Read tokens permit Assigned permissions. Admin tokens permit full control-plane management. Use agent credentials for virtual-server endpoints."
-                      hint="Non-admin tokens require explicit assignments. Admin permits full control-plane management."
+                      help="Restricted access uses assigned roles. Full access grants platform administration. Use agent credentials for virtual-server endpoints."
+                      hint="Access level cannot be changed here after creation."
                     >
                       <Select
                         className={`${input} mt-2`}
                         value={form.scope}
-                        onChange={(e) =>
-                          setForm({ ...form, scope: e.target.value as 'admin' | 'read' })
-                        }
+                        onChange={async (e) => {
+                          const scope = e.target.value as 'admin' | 'read'
+                          if (
+                            scope === 'admin' &&
+                            grants.current?.hasRows &&
+                            !(await confirm('Discard role assignments and grant full access?'))
+                          )
+                            return
+                          setForm({ ...form, scope })
+                        }}
                       >
-                        <option value="read">read (assigned permissions)</option>
+                        <option value="read">Restricted access</option>
                         <option disabled={role !== 'admin'} value="admin">
-                          admin (full access)
+                          Full access
                         </option>
                       </Select>
                     </FormField>
                     <p className="text-xs leading-relaxed text-ink-muted">
                       {form.scope === 'read'
-                        ? 'Read scope permits Assigned permissions.'
-                        : 'Admin scope permits full control-plane management, including credential changes.'}
+                        ? 'Only assigned roles grant resource access.'
+                        : 'Full access includes role management and credential changes.'}
                     </p>
                     <DateTimeField
                       name="expiresAt"
@@ -789,6 +830,11 @@ function Tokens({ role }: Props) {
                   </div>
                 </ServerPanel>
               </div>
+              {form.scope === 'read' && role === 'admin' && (
+                <div className="mt-4">
+                  <TokenAccess ref={grants} />
+                </div>
+              )}
               <div className="mt-6 flex justify-end gap-2 border-t border-line pt-4">
                 <button className={btn} onClick={() => setForm(null)}>
                   Cancel

@@ -2398,6 +2398,7 @@ paths:
       description: |
         For integrations. The secret (`token`) is returned **only in this response**.
         Scope `read` uses explicit permission assignments and grants no implicit access; `admin` grants platform administrator authority.
+        Platform administrators can supply assignments and roleVersions together with explicit read scope for atomic creation.
       requestBody:
         required: true
         content:
@@ -2421,6 +2422,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           description: A token with this slug already exists.
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "422":
           $ref: "#/components/responses/Unprocessable"
       parameters:
@@ -2502,6 +2504,78 @@ paths:
         "412":
           $ref: "#/components/responses/PreconditionFailed"
 
+  /api/v1/admin-tokens/{slug}/assignments:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      tags: [ Admin Tokens ]
+      operationId: getAdminTokenAssignments
+      summary: Get direct role assignments for one token (platform administrators only)
+      responses:
+        "200":
+          description: Complete assignment set and current validator
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ items, etag ]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AuthorizationAssignment" } }
+                  etag: { type: string, description: Unquoted validator }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+    patch:
+      tags: [ Admin Tokens ]
+      operationId: patchAdminTokenAssignments
+      summary: Patch direct role assignments for one token (platform administrators only)
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - { name: If-Match, in: header, required: true, description: Quoted assignments ETag, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                add: { type: array, items: { $ref: "#/components/schemas/TokenGrant" } }
+                update: { type: array, items: { $ref: "#/components/schemas/TokenGrantUpdate" } }
+                remove:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [ id, version ]
+                    properties:
+                      id: { type: string, format: uuid }
+                      version: { type: integer }
+                roleVersions: { $ref: "#/components/schemas/TokenRoleVersions" }
+      responses:
+        "200":
+          description: Complete assignment set and current validator
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ items, etag ]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AuthorizationAssignment" } }
+                  etag: { type: string, description: Unquoted validator }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+        "409": { description: Inactive or full access token }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { description: Missing assignment ETag }
   /api/v1/admin-tokens/{slug}/rotate:
     parameters:
       - $ref: "#/components/parameters/Slug"
@@ -6503,11 +6577,37 @@ components:
         - token
       additionalProperties: false
 
+    TokenRoleVersions:
+      type: object
+      description: UUID to version for every role added or updated
+      additionalProperties: { type: integer, minimum: 1 }
+    TokenGrant:
+      type: object
+      additionalProperties: false
+      required: [ roleIds, scope, enabled ]
+      properties:
+        roleIds: { type: array, minItems: 1, uniqueItems: true, items: { type: string, format: uuid } }
+        scope: { $ref: "#/components/schemas/AuthorizationAssignmentInput/properties/scope" }
+        captureScopes: { $ref: "#/components/schemas/AuthorizationAssignmentInput/properties/captureScopes" }
+        enabled: { type: boolean }
+    TokenGrantUpdate:
+      type: object
+      additionalProperties: false
+      required: [ roleIds, scope, enabled, id, version ]
+      properties:
+        roleIds: { type: array, minItems: 1, uniqueItems: true, items: { type: string, format: uuid } }
+        scope: { $ref: "#/components/schemas/AuthorizationAssignmentInput/properties/scope" }
+        captureScopes: { $ref: "#/components/schemas/AuthorizationAssignmentInput/properties/captureScopes" }
+        enabled: { type: boolean }
+        id: { type: string, format: uuid }
+        version: { type: integer }
     AdminTokenCreate:
       type: object
       required: [ slug ]
       additionalProperties: false
       properties:
+        assignments: { type: array, minItems: 1, items: { $ref: "#/components/schemas/TokenGrant" } }
+        roleVersions: { $ref: "#/components/schemas/TokenRoleVersions" }
         slug: { $ref: "#/components/schemas/Slug" }
         description: { type: string, maxLength: 1000 }
         scope: { type: string, enum: [ admin, read ], default: read, description: Non-admin read tokens use explicit permission assignments; the scope label grants no implicit GET access. }

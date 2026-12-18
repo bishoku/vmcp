@@ -220,6 +220,7 @@ During propagation pods may briefly enforce different settings.
 | Virtual servers | CRUD on `/virtual-servers` |
 | Identity bindings | CRUD on `/identity-bindings`, dry-run `POST /identity-bindings/evaluate` |
 | Agent keys | CRUD on `/agent-keys`, `POST .../rotate`, `POST .../revoke` |
+| Token assignments | Administrator-only GET and PATCH on `/admin-tokens/{slug}/assignments` |
 | Admin tokens | CRUD on `/admin-tokens`, `POST .../rotate`, `POST .../revoke` |
 | Revocations | `POST /revocations/jwts`, `POST /revocations/sessions` |
 | Audit | `GET /audit-events`, `GET /audit-status` |
@@ -263,3 +264,32 @@ Settings → **Control plane API** offers JSON and YAML downloads matching the d
 - `GET /api/v1/openapi.yaml`
 
 For maintainers: after editing `api/openapi.yaml`, run `cd web && npm run generate:api` to refresh the embedded assets. `npm run validate:api` checks that both formats match the source.
+
+## Scoped control-plane tokens
+
+Platform administrators can include `assignments` and `roleVersions` together
+when creating a token with explicit `scope: "read"`. Omit both for the
+original unassigned flow. Use the IDs and versions from `GET /api/v1/roles`
+and resource IDs from `GET /api/v1/access/scopes?kind=upstream`. Creation
+commits all assignments and the token together. The secret appears once.
+
+```json
+{
+  "slug": "crm-deploy",
+  "scope": "read",
+  "roleVersions": {"11111111-1111-4111-8111-111111111111": 1},
+  "assignments": [{
+    "roleIds": ["11111111-1111-4111-8111-111111111111"],
+    "scope": {"kind": "upstream", "id": "22222222-2222-4222-8222-222222222222"},
+    "enabled": true
+  }]
+}
+```
+
+GET the assignments endpoint and send its quoted ETag as `If-Match` on
+PATCH. Supply `add` with new assignments, `update` with complete assignments
+including ID and version, or `remove` with ID and version pairs. Include
+`roleVersions` for all roles in added or updated rows. Omitted rows remain
+unchanged. The server supplies the principal. Choose explicit capture scopes
+for payload roles. Only active restricted tokens can be edited here.
+On 412 reload roles and assignments before reviewing and retrying.

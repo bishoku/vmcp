@@ -44,6 +44,8 @@ async function login(page: Page, role: 'admin' | 'editor' | 'viewer' = 'admin') 
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname
+    if (path.endsWith('/roles') || path.endsWith('/permissions') || path.endsWith('/assignments'))
+      return route.fulfill({ json: { items: [] } })
     if (path.endsWith('/me'))
       return route.fulfill({
         status: request.headers().authorization ? 200 : 401,
@@ -146,7 +148,9 @@ test('settings token filters details and creation share responsive management pa
   await detail.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New admin token', exact: true })
-  await expect(form.getByRole('combobox', { name: 'Scope', exact: true })).toHaveValue('read')
+  await expect(form.getByRole('combobox', { name: 'Access level', exact: true })).toHaveValue(
+    'read',
+  )
   const tokenName = form.getByLabel('Name', { exact: true })
   await tokenName.pressSequentially('ci-pipeline')
   await expect(tokenName).toHaveValue('ci-pipeline')
@@ -168,7 +172,9 @@ test('settings token filters details and creation share responsive management pa
     path: test.info().outputPath('admin-token-create-mobile.png'),
     animations: 'disabled',
   })
-  await form.getByRole('button', { name: 'Create', exact: true }).click()
+  await withConfirmation(page, true, () =>
+    form.getByRole('button', { name: 'Create', exact: true }).click(),
+  )
   const secret = page.getByRole('dialog', { name: 'Admin token created', exact: true })
   await expect(secret.getByText('created-admin-test-secret', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')

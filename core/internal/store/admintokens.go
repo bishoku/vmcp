@@ -33,9 +33,11 @@ type AdminToken struct {
 
 // AdminTokenInput is the writable part of a token.
 type AdminTokenInput struct {
-	Description string
-	Scope       string
-	ExpiresAt   *time.Time
+	Assignments  []TokenGrant
+	RoleVersions map[string]int64
+	Description  string
+	Scope        string
+	ExpiresAt    *time.Time
 }
 
 // AdminTokenPatch is a merge patch; ExpiresAtSet separates "absent" from "null".
@@ -141,11 +143,24 @@ func (t *Tx) CreateAdminToken(ctx context.Context, slug string, in AdminTokenInp
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := t.q.Exec(ctx, `
+	var id string
+	if err := t.q.QueryRow(ctx, `
 		INSERT INTO admin_tokens (tenant_id, slug, description, scope, token_hash, token_prefix, expires_at)
-		VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6)`,
-		slug, in.Description, in.Scope, HashKey(secret), prefix, in.ExpiresAt); err != nil {
+		VALUES (`+tenantSQL+`, $1, $2, $3, $4, $5, $6) RETURNING id::text`,
+		slug, in.Description, in.Scope, HashKey(secret), prefix, in.ExpiresAt).Scan(&id); err != nil {
 		return nil, "", mapWriteErr(err, "admin token", slug)
+	}
+	if in.Assignments != nil || in.RoleVersions != nil {
+		if in.Scope != ScopeRead || len(in.Assignments) == 0 {
+			return nil, "", roleValidation("/assignments", "assignments require restricted access")
+		}
+		if err := t.lockAuthorization(ctx); err != nil {
+			return nil, "", err
+		}
+		changes := TokenChanges{Add: in.Assignments, RoleVersions: in.RoleVersions}
+		if err := t.applyTokenChanges(ctx, TokenAssignments{tokenID: id}, changes, "/assignments"); err != nil {
+			return nil, "", err
+		}
 	}
 	a, err := t.GetAdminToken(ctx, slug)
 	return a, secret, err

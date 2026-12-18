@@ -103,11 +103,17 @@ func TestSQLBudget(t *testing.T) {
 			t.Errorf("%s never met all limits %+v", name, budget)
 		}
 	}
+	role := assignmentRole(t, a, "budget-read", "upstreams.read")
+	measure("create-token-with-role", limits{38, 38, 38}, func(i int) {
+		a.expect(201, "POST", "/api/v1/admin-tokens", map[string]any{"slug": fmt.Sprintf("budget-%d", i), "scope": "read", "roleVersions": map[string]int{role: 1}, "assignments": []any{map[string]any{"roleIds": []string{role}, "scope": map[string]string{"kind": "tenant"}, "enabled": true}}})
+	})
 	for _, c := range []struct {
 		method, path string
 		body         any
 		budget       limits
 	}{
+		{"GET", "admin-tokens", nil, limits{10, 10, 10}},
+		{"GET", "admin-tokens/budget-0/assignments", nil, limits{8, 8, 8}},
 		// Both pages need one journal query in addition to the shared request work.
 		{"GET", "audit-events?limit=10", nil, limits{8, 8, 8}},
 		{"GET", "audit-events?page=1&limit=50", nil, limits{11, 11, 11}},

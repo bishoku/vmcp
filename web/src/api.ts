@@ -1,3 +1,13 @@
+import type { RoleAssignment, AssignmentInput } from './authorization/client'
+export type TokenGrant = Omit<AssignmentInput, 'principal' | 'mappingId'>
+type TokenRef = Pick<RoleAssignment, 'id' | 'version'>
+export type TokenSnapshot = { items: RoleAssignment[]; etag: string }
+export type TokenChanges = {
+  add: TokenGrant[]
+  update: (TokenGrant & TokenRef)[]
+  remove: TokenRef[]
+  roleVersions: Record<string, number>
+}
 import { PermissionSession, collection, type Summary } from './permission-session'
 import { authorizationClient } from './authorization/client'
 // Thin typed client for the vMCP control plane (api/openapi.yaml).
@@ -801,6 +811,7 @@ async function request<T>(
 ): Promise<T> {
   const identityRevision = configurationIdentityRevision
   const protectedConfiguration =
+    !/^\/admin-tokens\/[^/]+\/assignments$/.test(path) &&
     !(method === 'POST' && path === '/local-tool-preview') &&
     !/^\/(me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
@@ -1501,7 +1512,24 @@ export const api = {
   evaluateBindings: (body: { claims: unknown; virtualServer?: string; clientIp?: string }) =>
     request<BindingEvaluation>('POST', '/identity-bindings/evaluate', body),
   listAdminTokens: async (signal?: AbortSignal) => listAll<AdminToken>('/admin-tokens', signal),
+  tokenAssignments: (slug: string, signal?: AbortSignal) =>
+    request<TokenSnapshot>(
+      'GET',
+      `/admin-tokens/${encodeURIComponent(slug)}/assignments`,
+      undefined,
+      undefined,
+      signal,
+    ),
+  editTokenAssignments: (slug: string, changes: TokenChanges, etag: string) =>
+    request<TokenSnapshot>(
+      'PATCH',
+      `/admin-tokens/${encodeURIComponent(slug)}/assignments`,
+      changes,
+      etag,
+    ),
   createAdminToken: (i: {
+    assignments?: TokenGrant[]
+    roleVersions?: Record<string, number>
     slug: string
     description?: string
     scope: 'admin' | 'read'

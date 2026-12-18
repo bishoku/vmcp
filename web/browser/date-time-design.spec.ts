@@ -1,3 +1,4 @@
+import { withConfirmation } from './confirmation'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -165,7 +166,9 @@ test('token expiry errors stay linked to the input and explicit clearing removes
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await dialog.getByLabel('Name', { exact: true }).fill('pipeline')
   await dialog.getByLabel('Expires at', { exact: true }).fill('2027-02-04T14:45')
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await withConfirmation(page, true, () =>
+    dialog.getByRole('button', { name: 'Create', exact: true }).click(),
+  )
   await expect(dialog.getByLabel('Expires at', { exact: true })).toBeFocused()
   await expect(dialog.getByLabel('Expires at', { exact: true })).toHaveAttribute(
     'aria-invalid',
@@ -182,7 +185,9 @@ test('token expiry errors stay linked to the input and explicit clearing removes
     'aria-invalid',
     'true',
   )
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await withConfirmation(page, true, () =>
+    dialog.getByRole('button', { name: 'Create', exact: true }).click(),
+  )
   await expect.poll(() => body?.expiresAt).toBeNull()
 })
 

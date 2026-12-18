@@ -46,10 +46,33 @@ See [OAuth for agents](OAuth-for-Agents.md) for full details.
 | Credential | Role | Notes |
 |---|---|---|
 | `VMCP_ADMIN_TOKEN` | admin | Bootstrap token from the environment |
-| Admin tokens (`/admin-tokens`) | `read` (viewer) or `admin` | Created in Settings or the API; shown once; rotate/revoke/expire like agent keys |
+| Admin tokens (`/admin-tokens`) | Restricted access (`read`) or Full access (`admin`) | Created in Settings or the API; shown once; rotate/revoke/expire like agent keys |
 | SSO session | viewer / editor / admin | See [SSO and roles](SSO-and-RBAC.md) |
 
 Send admin tokens as `Authorization: Bearer ...` to `/api/v1`. `GET /api/v1/me` tells you who the server thinks you are.
+
+### Assign roles to an integration
+
+In **Settings → Admin API tokens → New token**, choose **Restricted access**
+and **Add assignment**. Select one or more existing roles, then choose the
+scope they share. For example, assign a role with `upstreams.read` and
+`upstreams.update` to the CRM upstream, then add a separate read role for
+Billing. Use **Duplicate** to reuse the same roles on a different target.
+Connection changes also require `upstreams.connection.update`. Review
+the applicable permissions before saving. A tenant assignment includes
+future resources and a narrower assignment cannot cancel it.
+
+Only platform administrators manage assignments. A restricted token created
+without roles has no assignment-based access. The API value `read` permits
+writes when roles grant them. **Full access** grants platform administration
+regardless of assignments. The editor keeps the access level fixed.
+
+Open an active restricted token and choose **Edit access** to change roles,
+targets or activation without rotating its secret. Access management shows
+the same assignments. Changes to a shared role affect every assignee.
+Rotation retains assignments and can reactivate a revoked token. A new
+token with a reused name does not inherit the deleted token's assignments.
+
 
 ## Conversation audit mapping
 
