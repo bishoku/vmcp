@@ -203,7 +203,7 @@ func (m *Manager) retire(s *config.Snapshot) {
 		m.closing.Go(func() {
 			defer lifecycle.Guard(p.life, "embedded pool retirement")
 			if err := p.engine.Close(); err != nil && m.s.Log != nil {
-				m.s.Log.Error("could not close retired WASM runtime")
+				m.s.Log.Error("could not close retired WASM runtime", "err", err)
 			}
 			// Idle reservations were already returned before reconciliation.
 			if remaining.Active == 0 && remaining.Creating == 0 {

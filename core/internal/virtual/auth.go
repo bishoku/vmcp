@@ -3,7 +3,7 @@ package virtual
 import (
 	"context"
 	"encoding/json"
-	"github.com/bishoku/vmcp/core/internal/telemetry"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -14,7 +14,9 @@ import (
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/invocation"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/store"
+	"github.com/bishoku/vmcp/core/internal/telemetry"
 )
 
 // Owner binds a session to an authentication mode and immutable credential identity.
@@ -64,14 +66,14 @@ func (h *Handler) authenticateRuntime(w http.ResponseWriter, r *http.Request, vs
 	return respondOwner(w, owner, denied)
 }
 
-func (h *Handler) credentialDenial(r *http.Request, vs config.VirtualServer, snap *config.Snapshot, status int, msg, subject string, invalidToken bool) *denial {
+func (h *Handler) credentialDenial(r *http.Request, vs config.VirtualServer, snap *config.Snapshot, status int, msg, subject string, invalidToken bool, extra ...any) *denial {
 	action := ""
 	switch hint := r.Header.Get("Mcp-Method"); hint {
 	case "initialize", "ping", "server/discover", "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get":
 		action = "client-reported " + hint
 	}
-	if h.Audit != nil && h.Log != nil {
-		h.Log.InfoContext(r.Context(), "virtual server access denied", "virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action)
+	if h.Log != nil && (h.Audit != nil || len(extra) > 0) {
+		h.Log.InfoContext(r.Context(), "virtual server access denied", append([]any{"virtual_server", vs.Slug, "status", status, "reason", msg, "reported_action", action}, extra...)...)
 	}
 	h.record(r.Context(), audit.Event{RequestID: telemetry.RequestID(r.Context()), TraceID: audit.TraceID(r.Header.Get("traceparent")), Action: action, Access: snap.ConsumerAudit(vs), Revision: snap.Revision, VirtualServer: vs.Slug, ClientIP: h.ipString(r), Method: r.Method, Subject: subject, Status: "denied", Reason: msg})
 	d := rejectDispatch(status, msg)
@@ -97,10 +99,22 @@ func (h *Handler) verifyCredential(r *http.Request, vs config.VirtualServer, sna
 		return deny(http.StatusUnauthorized, "agent key or access token required", "", false)
 	}
 	if h.JWT != nil && agentauth.LooksLikeJWT(tok) {
+		started := time.Now()
 		id, err := h.JWT.Verify(r.Context(), tok)
 		if err != nil {
-			h.Log.Debug("access token rejected", "err", err)
-			return deny(http.StatusUnauthorized, "invalid access token", "", true)
+			stage, cause := "jwt_verification", err
+			var failure *agentauth.VerificationError
+			if errors.As(err, &failure) {
+				stage, cause = failure.Stage, failure.Cause
+			}
+			fields := []any{"stage", stage, "error", logdiag.Error(cause), "duration_ms", time.Since(started).Milliseconds()}
+			if stage == "jwks_fetch" || stage == "revocation_check" {
+				if h.Log != nil {
+					h.Log.WarnContext(r.Context(), "access token verification dependency failed", append(fields, "virtual_server", vs.Slug)...)
+				}
+				return deny(http.StatusUnauthorized, "invalid access token", "", true)
+			}
+			return Owner{}, h.credentialDenial(r, vs, snap, http.StatusUnauthorized, "invalid access token", "", true, fields...)
 		}
 		ip, ipKnown := h.clientIP(r)
 		bindings := snap.Bindings

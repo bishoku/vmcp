@@ -8,16 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sync"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/netpolicy"
-	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
+	"github.com/bishoku/vmcp/core/internal/netpolicy"
+	"github.com/bishoku/vmcp/core/internal/secrets"
 )
 
 // Publisher returns nil only after the destination has acknowledged acceptance.
@@ -30,6 +33,7 @@ type Publisher interface {
 // Exporter delivers at least once using fenced PostgreSQL receipts.
 // HTTP fields remain supported for existing callers; broker publishers use Publisher.
 type Exporter struct {
+	publishLog         logdiag.Dependency
 	fillMu             sync.Mutex
 	scan               exportScan
 	Box                *secrets.Box
@@ -82,10 +86,10 @@ func (p *HTTPPublisher) Publish(ctx context.Context, id string, raw []byte) erro
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	}
 	if err != nil {
-		return errors.New("HTTP audit delivery failed")
+		return fmt.Errorf("HTTP audit delivery failed: %w", err)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return errors.New("HTTP audit destination rejected event")
+		return fmt.Errorf("HTTP audit destination rejected event (status %d)", response.StatusCode)
 	}
 	return nil
 }
@@ -222,7 +226,9 @@ func (e *Exporter) Step(ctx context.Context) (bool, error) {
 	accepted := false
 	if freezeErr == nil {
 		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		accepted = publisher.Publish(sendCtx, id, raw) == nil
+		publishErr := publisher.Publish(sendCtx, id, raw)
+		accepted = publishErr == nil
+		e.publishLog.Observe(ctx, slog.Default(), slog.LevelWarn, "audit publication", publishErr, "attempt", attempts)
 		cancel()
 	}
 	complete, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -238,7 +244,7 @@ func (e *Exporter) Step(ctx context.Context) (bool, error) {
 		_, err = e.Pool.Exec(complete, `UPDATE audit_deliveries SET state=$4,next_attempt=now()+make_interval(secs=>$5),lease_until=NULL WHERE consumer=$1 AND event_id=$2 AND lease_token=$3`, e.Consumer, id, lease, state, delay)
 	}
 	if err == nil && freezeErr != nil {
-		return true, errors.New("audit export snapshot unavailable")
+		return true, fmt.Errorf("audit export snapshot unavailable: %w", freezeErr)
 	}
 	return true, err
 }

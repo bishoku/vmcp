@@ -118,8 +118,11 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 		check, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		revoked, err := v.revocations.Revoked(check, hash[:])
-		if err != nil || revoked {
-			return nil, ErrInvalidToken
+		if err != nil {
+			return nil, &VerificationError{"revocation_check", err}
+		}
+		if revoked {
+			return nil, &VerificationError{"revoked", errors.New("token was revoked")}
 		}
 	}
 	now := v.now()
@@ -131,10 +134,10 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 			v.mu.Lock()
 			delete(v.verified, hash)
 			v.mu.Unlock()
-			return nil, fmt.Errorf("%w: token is expired", ErrInvalidToken)
+			return nil, &VerificationError{"expiration", errors.New("token is expired")}
 		}
 		if cached.hasNBF && cached.notBefore.After(now.Add(notBeforeSkew)) {
-			return nil, fmt.Errorf("%w: not yet valid", ErrInvalidToken)
+			return nil, &VerificationError{"not_before", errors.New("token is not yet valid")}
 		}
 		return cached.identity, nil
 	}
@@ -144,14 +147,20 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	}
 	t, err := v.verifier.Verify(ctx, raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+		// go-oidc v3 converts key fetch errors to text at the signature boundary.
+		// Only use this prefix for diagnostics, never for authorization decisions.
+		stage := "jwt_verification"
+		if strings.HasPrefix(err.Error(), "failed to verify signature: fetching keys ") {
+			stage = "jwks_fetch"
+		}
+		return nil, &VerificationError{stage, err}
 	}
 	if !slices.Contains(t.Audience, v.audience) {
-		return nil, fmt.Errorf("%w: audience", ErrInvalidToken)
+		return nil, &VerificationError{"audience", errors.New("audience does not match VMCP_AGENT_OIDC_AUDIENCE")}
 	}
 	var claims map[string]any
 	if err := t.Claims(&claims); err != nil {
-		return nil, fmt.Errorf("%w: claims", ErrInvalidToken)
+		return nil, &VerificationError{"claims", fmt.Errorf("cannot decode token claims: %w", err)}
 	}
 	var nbfTime time.Time
 	hasNBF := false
@@ -159,11 +168,11 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 		hasNBF = true
 		nbfTime = time.Unix(int64(nbf), 0)
 		if nbfTime.After(now.Add(notBeforeSkew)) {
-			return nil, fmt.Errorf("%w: not yet valid", ErrInvalidToken)
+			return nil, &VerificationError{"not_before", errors.New("token is not yet valid")}
 		}
 	}
 	if t.Subject == "" {
-		return nil, fmt.Errorf("%w: no subject", ErrInvalidToken)
+		return nil, &VerificationError{"subject", errors.New("missing subject")}
 	}
 	id := &Identity{Subject: t.Subject, Claims: claims, Expiry: t.Expiry}
 	if now.Before(t.Expiry) {
@@ -196,3 +205,14 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 func LooksLikeJWT(tok string) bool {
 	return strings.Count(tok, ".") == 2 && !strings.HasPrefix(tok, "vmcp_")
 }
+
+// VerificationError distinguishes rejected credentials from dependency failures.
+// Keep the public denial and errors.Is(ErrInvalidToken) independent of diagnostics.
+type VerificationError struct {
+	Stage string
+	Cause error
+}
+
+func (e *VerificationError) Error() string        { return "invalid token: " + e.Cause.Error() }
+func (e *VerificationError) Is(target error) bool { return target == ErrInvalidToken }
+func (e *VerificationError) Unwrap() error        { return e.Cause }

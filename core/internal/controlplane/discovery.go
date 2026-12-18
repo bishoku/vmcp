@@ -6,12 +6,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/audit"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
-	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/bishoku/vmcp/core/internal/audit"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
+	"github.com/bishoku/vmcp/core/internal/store"
 )
 
 // RunDiscovery reconciles queued list changes and polls enabled catalogs as a fallback.
@@ -134,7 +135,7 @@ func (s *Server) runDiscovery(parent context.Context, job discoveryJob) {
 			outcome = "cancelled"
 		}
 		if s.Log != nil {
-			s.Log.WarnContext(ctx, "background discovery failed", "upstream", slug, "outcome", outcome, "phase", phase)
+			s.Log.WarnContext(ctx, "background discovery failed", "err", err, "upstream", slug, "outcome", outcome, "phase", phase)
 		}
 	}
 	if err == nil {
