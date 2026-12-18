@@ -11,6 +11,9 @@ import (
 
 func authorizationManagementRoute(r *http.Request) bool {
 	p := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+	if r.Pattern == "GET /api/v1/admin-tokens/{slug}/assignments" || r.Pattern == "PATCH /api/v1/admin-tokens/{slug}/assignments" {
+		return true
+	}
 	return p == "permissions" || p == "roles" || strings.HasPrefix(p, "roles/") || p == "role-assignments" || strings.HasPrefix(p, "role-assignments/") || p == "identity-mappings" || strings.HasPrefix(p, "identity-mappings/") || strings.HasPrefix(p, "access/")
 }
 func requiredAuthorizationMatch(r *http.Request) (int64, error) {

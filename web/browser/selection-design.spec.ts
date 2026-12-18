@@ -76,13 +76,13 @@ test('selects and focus tooltips use the top layer inside a modal and Escape kee
   await page.goto('/settings/tokens')
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
-  const select = dialog.getByRole('combobox', { name: 'Scope', exact: true })
+  const select = dialog.getByRole('combobox', { name: 'Access level', exact: true })
   await expect(select).toHaveAttribute('aria-required', 'true')
   const describedBy = await select.getAttribute('aria-describedby')
   expect(describedBy).toBeTruthy()
   await select.click()
   await expect.poll(() => select.evaluate((el) => el.matches(':open'))).toBe(true)
-  await expect(page.getByRole('option', { name: 'admin (full access)', exact: true })).toBeVisible()
+  await expect(select.getByRole('option', { name: 'Full access', exact: true })).toBeVisible()
   await page.screenshot({
     path: test.info().outputPath('select-modal-open.png'),
     animations: 'disabled',
@@ -90,7 +90,7 @@ test('selects and focus tooltips use the top layer inside a modal and Escape kee
   await page.keyboard.press('Escape')
   await expect(dialog).toBeVisible()
   await expect(select).toHaveValue('read')
-  const help = dialog.getByRole('button', { name: 'About scope', exact: true })
+  const help = dialog.getByRole('button', { name: 'About access level', exact: true })
   await help.focus()
   const tooltip = dialog.getByRole('tooltip')
   await expect(tooltip).toContainText('Use agent credentials')
@@ -152,7 +152,7 @@ test.describe('touch selection', () => {
     await page.goto('/settings/tokens')
     await page.getByRole('button', { name: 'New token', exact: true }).tap()
     const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
-    await dialog.getByRole('button', { name: 'About scope', exact: true }).tap()
+    await dialog.getByRole('button', { name: 'About access level', exact: true }).tap()
     const tooltip = dialog.getByRole('tooltip')
     await expect(tooltip).toBeVisible()
     const box = await tooltip.boundingBox()

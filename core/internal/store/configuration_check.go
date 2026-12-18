@@ -287,6 +287,13 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 			case "expiresat":
 				p = "constraints.update"
 			case "slug", "description":
+			case "assignments", "roleversions":
+				if !op.GlobalAdmin || op.Verb != "create" {
+					return apierror.Forbidden("only platform administrators may assign token roles on creation")
+				}
+				if v := body[k]; v == nil {
+					return roleValidation("/"+k, "cannot be null")
+				}
 			default:
 				return apierror.Forbidden("unclassified control-token field")
 			}

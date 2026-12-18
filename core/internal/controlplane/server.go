@@ -240,6 +240,8 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/v1/admin-tokens/{slug}", s.getAdminToken)
 	api("PATCH /api/v1/admin-tokens/{slug}", s.patchAdminToken)
 	api("DELETE /api/v1/admin-tokens/{slug}", s.deleteAdminToken)
+	api("GET /api/v1/admin-tokens/{slug}/assignments", s.tokenAssignments)
+	api("PATCH /api/v1/admin-tokens/{slug}/assignments", s.tokenAssignments)
 	api("POST /api/v1/admin-tokens/{slug}/rotate", s.rotateAdminToken)
 	api("POST /api/v1/admin-tokens/{slug}/revoke", s.revokeAdminToken)
 

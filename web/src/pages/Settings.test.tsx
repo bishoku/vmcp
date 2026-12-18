@@ -1,3 +1,4 @@
+import { accessFixture, ids } from '../authorization/fixtures'
 import * as permissions from '../configuration-access'
 import { RoleContext } from '../interaction'
 import { render as renderWithProviders } from '../test-utils'
@@ -85,6 +86,8 @@ const token: AdminToken = {
   createdAt: '2026-01-01T00:00:00Z',
 }
 function setupTokens() {
+  vi.spyOn(api, 'accessRoles').mockResolvedValue({ items: [] })
+  vi.spyOn(api, 'accessPermissions').mockResolvedValue({ items: [] })
   vi.spyOn(api, 'listAdminTokens').mockResolvedValue([
     token,
     { ...token, slug: 'expired-admin', scope: 'admin', expiresAt: '2020-01-01T00:00:00Z' },
@@ -134,13 +137,14 @@ test('token scope and expiry filters combine without loading gateway metadata', 
 
 test('token creation defaults to read scope, converts local expiry and shows the secret once', async () => {
   setupTokens()
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
   const create = vi
     .spyOn(api, 'createAdminToken')
     .mockResolvedValue({ ...token, slug: 'new-token', token: 'created-secret' })
   render(<Settings role="admin" />)
   await screen.findByRole('button', { name: 'pipeline' })
   fireEvent.click(screen.getByRole('button', { name: 'New token' }))
-  expect((screen.getByLabelText('Scope') as HTMLSelectElement).value).toBe('read')
+  expect((screen.getByLabelText('Access level') as HTMLSelectElement).value).toBe('read')
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New Token' } })
   fireEvent.change(screen.getByLabelText('Expires at'), { target: { value: '2027-04-05T06:07' } })
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
@@ -178,6 +182,7 @@ test('rotation requires confirmation and retains the token version precondition'
 
 test('creation errors retain the form instead of displaying a secret', async () => {
   setupTokens()
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
   vi.spyOn(api, 'createAdminToken').mockRejectedValue(new ApiError(422, 'Name already exists'))
   render(<Settings role="admin" />)
   await screen.findByRole('button', { name: 'pipeline' })
@@ -205,4 +210,80 @@ test('only permitted sections are listed and denied deep links never load creden
   render(<Settings role="custom" />)
   expect(await screen.findByText('Configuration access denied')).toBeTruthy()
   expect(api.listAdminTokens).not.toHaveBeenCalled()
+})
+
+test('two existing roles share one selected upstream without direct grants', async () => {
+  setupTokens()
+  vi.mocked(api.accessRoles).mockResolvedValue({ items: accessFixture.roles })
+  vi.mocked(api.accessPermissions).mockResolvedValue({ items: accessFixture.permissions })
+  vi.spyOn(api, 'accessScopes').mockResolvedValue({
+    items: [{ id: ids.resource, slug: 'crm', name: 'CRM' }],
+  })
+  const create = vi.spyOn(api, 'createAdminToken').mockResolvedValue({ ...token, token: 'once' })
+  render(<Settings role="admin" />)
+  await screen.findByRole('button', { name: 'pipeline' })
+  fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'deploy' } })
+  fireEvent.click(await screen.findByText('Add assignment'))
+  fireEvent.click(screen.getByLabelText('Observer'))
+  fireEvent.click(screen.getByLabelText('Request reader'))
+  fireEvent.click(screen.getByLabelText('control'))
+  fireEvent.change(screen.getByLabelText('Assignment scope'), { target: { value: 'upstream' } })
+  fireEvent.change(await screen.findByLabelText('Resource'), { target: { value: ids.resource } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assignments: [
+          {
+            roleIds: [ids.observer, ids.custom],
+            scope: { kind: 'upstream', id: ids.resource },
+            captureScopes: ['control'],
+            enabled: true,
+          },
+        ],
+        roleVersions: { [ids.observer]: 1, [ids.custom]: 1 },
+      }),
+    ),
+  )
+})
+
+test('removing the last assignment requires confirmation and uses the snapshot ETag', async () => {
+  setupTokens()
+  vi.mocked(api.accessRoles).mockResolvedValue({ items: accessFixture.roles })
+  vi.mocked(api.accessPermissions).mockResolvedValue({ items: accessFixture.permissions })
+  vi.spyOn(api, 'tokenAssignments').mockResolvedValue({
+    items: [
+      {
+        id: ids.assignment,
+        version: 3,
+        roleIds: [ids.observer],
+        principal: { kind: 'control_token', id: ids.token },
+        scope: { kind: 'tenant' },
+        captureScopes: [],
+        enabled: true,
+      },
+    ],
+    etag: 'first',
+  })
+  const edit = vi
+    .spyOn(api, 'editTokenAssignments')
+    .mockResolvedValue({ items: [], etag: 'second' })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  render(<Settings role="admin" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'pipeline' }))
+  fireEvent.click(await screen.findByText('Edit access'))
+  fireEvent.click(screen.getByText('Remove'))
+  fireEvent.click(screen.getByText('Save access'))
+  expect(confirm).toHaveBeenCalled()
+  expect(edit).not.toHaveBeenCalled()
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByText('Save access'))
+  await waitFor(() =>
+    expect(edit).toHaveBeenCalledWith(
+      'pipeline',
+      { remove: [{ id: ids.assignment, version: 3 }], add: [], update: [], roleVersions: {} },
+      'first',
+    ),
+  )
 })

@@ -1,3 +1,4 @@
+import { withConfirmation } from './confirmation'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -78,7 +79,9 @@ test('copy toast remains interactive in native modal, keeps secrets private and 
   await page.getByRole('button', { name: 'New token', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await form.getByLabel('Name', { exact: true }).fill('release-agent')
-  await form.getByRole('button', { name: 'Create', exact: true }).click()
+  await withConfirmation(page, true, () =>
+    form.getByRole('button', { name: 'Create', exact: true }).click(),
+  )
   const dialog = page.getByRole('dialog', { name: 'Admin token created', exact: true })
   await expect(dialog.getByTestId('toast')).toContainText('Admin token created')
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
