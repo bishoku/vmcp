@@ -32,6 +32,16 @@ sys.exit(1 if platform == os.environ['FAIL'] else 0)
             reports = sorted(p.name for p in (root/'reports').glob('*.json'))
             return result, calls, reports
 
+    def test_amd64_only_release(self):
+        for failure, expected in [('', 0), ('linux/amd64', 1)]:
+            with self.subTest(failure=failure):
+                result, calls, reports = self.run_scan(fail=failure, platforms=('linux/amd64',))
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(reports, ['linux-amd64.json'])
+                self.assertIn('--ignore-unfixed=false', calls[0])
+                self.assertIn('HIGH,CRITICAL', calls[0])
+
     def test_both_platforms_clean(self):
         result, calls, reports = self.run_scan()
         self.assertEqual(result.returncode, 0, result.stderr)

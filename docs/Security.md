@@ -53,8 +53,8 @@ updates must pass CI and are not automatically merged. Go toolchain updates must
 also keep `core/go.mod` and the Docker builder version aligned.
 
 Every published application image is scanned in CI. Release candidates are pushed
-by digest, then the exact candidate digest is scanned for both Linux AMD64 and
-ARM64, signed with Cosign, verified against the publishing workflow's GitHub OIDC
+by digest, then the exact candidate digest is scanned on every published
+platform, signed with Cosign, verified against the publishing workflow's GitHub OIDC
 identity and included in a signed inventory. Version tagging waits for the
 complete set. HIGH/CRITICAL findings, including findings
 without a fix, block promotion. Scanner errors also fail the gate. JSON scan
