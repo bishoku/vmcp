@@ -644,7 +644,11 @@ test('mapping inventory exposes related assignments and grant context without UU
   })
   render(view('admin', 'mappings'))
   await screen.findByRole('heading', { name: 'Audit reviewers' })
-  expect(screen.getByText('scope includes scope “audit:read”')).toBeTruthy()
+  const condition = 'scope includes scope “audit:read”'
+  expect(screen.getByText(condition, { selector: 'p' })).toBeTruthy()
+  const details = screen.getByText('Details').closest('details')!
+  expect(within(details).getByText(condition)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Delete' }).matches(':disabled')).toBe(true)
   expect(screen.getByText('Related assignments (1)')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Grant access' }))
   expect(screen.getByLabelText('Claim mapping')).toHaveProperty('value', ids.mapping)
