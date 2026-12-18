@@ -1,10 +1,11 @@
-import { roleNames } from './presentation'
 import { useMemo, useState } from 'react'
 import { ShieldCheck, UserCheck, Fingerprint, Copy, Trash2, Pencil, Eye } from 'lucide-react'
 import Button from '../Button'
 import { Pill, CopyButton } from '../ui'
 import {
   assignmentWarnings,
+  roleNames,
+  conditionLabel,
   identityName,
   mappingName,
   mappingConditions,
@@ -12,7 +13,7 @@ import {
   useAccessDirectory,
 } from './presentation'
 import { TagBadge } from '../Badge'
-import { DetailRow } from '../connections/ServerPanels'
+import { CardFact } from '../connections/ServerPanels'
 import {
   ServerListFilters,
   ServerListResults,
@@ -33,7 +34,9 @@ type Row = {
   identifier: string
   description: string
   status: string
-  attention?: boolean
+  warning?: string
+  remainingConditions?: number
+  facts: [string, string | number][]
   type: string
   version: number
   scope: string
@@ -41,7 +44,7 @@ type Row = {
   editor: AccessEditor
   copy?: AccessRole
   protected: boolean
-  references: number
+  related: RoleAssignment[]
   search: string
 }
 export default function Inventory({
@@ -82,76 +85,90 @@ export default function Inventory({
     [page, setPage] = useState(0)
   const rows = useMemo<Row[]>(() => {
     if (section === 'roles')
-      return data.roles.map((r) => ({
-        id: r.id,
-        name: r.name,
-        identifier: r.slug,
-        description: r.description || 'An explicit permission list for scoped administration.',
-        status: '',
-        type: r.builtin ? 'Builtin' : 'Custom',
-        version: r.version,
-        scope: '',
-        details: [
-          ['Permissions', r.permissions.length],
-          ['Assignments', data.assignments.filter((a) => a.roleIds.includes(r.id)).length],
-        ],
-        editor: { kind: 'role', value: r },
-        copy: r,
-        protected: r.builtin,
-        references: data.assignments.filter((a) => a.roleIds.includes(r.id)).length,
-        search: r.permissions.join(' '),
-      }))
-    if (section === 'assignments')
-      return data.assignments.map((a) => ({
-        id: a.id,
-        name: identityName(a, data, directory),
-        identifier: a.id,
-        description: `${roleNames(a.roleIds, data)} → ${scopeName(a.scope, directory)}`,
-        status: a.enabled ? 'enabled' : 'disabled',
-        attention: a.enabled && assignmentWarnings(a, data).length > 0,
-        type: a.mappingId ? 'Mapping' : 'Principal',
-        version: a.version,
-        scope: a.scope.kind,
-        details: [
-          ['Role', roleNames(a.roleIds, data)],
-          ['Where', scopeName(a.scope, directory)],
-          [
-            'Configuration',
-            !a.enabled
-              ? 'Disabled — grants no access'
-              : assignmentWarnings(a, data).join(' ') ||
-                'Enabled — identity and resource checks still apply',
+      return data.roles.map((r) => {
+        const related = data.assignments.filter((a) => a.roleIds.includes(r.id))
+        return {
+          id: r.id,
+          name: r.name,
+          identifier: r.slug,
+          description: r.description || '',
+          status: '',
+          type: r.builtin ? 'Builtin' : 'Custom',
+          version: r.version,
+          scope: '',
+          facts: [
+            ['Permissions', r.permissions.length],
+            ['Assignments', related.length],
           ],
-          ['Ownership period', a.scope.epoch ?? 'Automatic / live'],
-          ['Recorded owner', a.scope.ownerTeam ?? 'Not pinned'],
-          ['Payload scopes', a.captureScopes.join(', ') || 'None'],
-        ],
-        editor: { kind: 'assignment', value: a },
-        protected: false,
-        references: 0,
-        search: `${a.mappingId ?? ''} ${a.principal.id} ${a.principal.issuer ?? ''} ${a.scope.id ?? ''}`,
-      }))
-    return data.mappings.map((m) => ({
-      id: m.id,
-      name: mappingName(m),
-      identifier: m.id,
-      description: mappingConditions(m),
-      status: m.enabled ? 'enabled' : 'disabled',
-      type: m.issuer === data.status.trustedIssuer ? 'Configured issuer' : 'Draft issuer',
-      version: m.version,
-      scope: '',
-      details: [
+          details: [],
+          editor: { kind: 'role', value: r },
+          copy: r,
+          protected: r.builtin,
+          related,
+          search: r.permissions.join(' '),
+        }
+      })
+    if (section === 'assignments')
+      return data.assignments.map((a) => {
+        const roles = roleNames(a.roleIds, data)
+        const where = scopeName(a.scope, directory)
+        return {
+          id: a.id,
+          name: identityName(a, data, directory),
+          identifier: a.id,
+          description: '',
+          status: a.enabled ? 'enabled' : 'disabled',
+          warning: a.enabled ? assignmentWarnings(a, data).join(' ') : '',
+          type: a.mappingId ? 'Mapping' : 'Principal',
+          version: a.version,
+          scope: a.scope.kind,
+          facts: [
+            ['Role', roles],
+            ['Scope', where],
+            ['Ownership', a.scope.epoch ? 'Pinned' : 'Automatic / live'],
+            ['Payload scopes', a.captureScopes.join(', ') || 'None'],
+          ],
+          details: [
+            ['Ownership period', a.scope.epoch ?? 'Automatic / live'],
+            ['Recorded owner', a.scope.ownerTeam ?? 'Not pinned'],
+          ],
+          editor: { kind: 'assignment', value: a },
+          protected: false,
+          related: [],
+          search: `${roles} → ${where} ${a.mappingId ?? ''} ${a.principal.id} ${a.principal.issuer ?? ''} ${a.scope.id ?? ''}`,
+        }
+      })
+    return data.mappings.map((m) => {
+      const related = data.assignments.filter((a) => a.mappingId === m.id)
+      const conditions = mappingConditions(m)
+      const preview = m.name?.trim() && m.conditions.length ? conditionLabel(m.conditions[0]) : ''
+      const details: Row['details'] = [
         ['Provider', m.issuer],
         ['Purpose', m.description || 'No description'],
-        ['Conditions', m.conditions.length],
-        ['Assignments', data.assignments.filter((a) => a.mappingId === m.id).length],
         ['Principal type', 'Verified OIDC'],
-      ],
-      editor: { kind: 'mapping', value: m },
-      protected: false,
-      references: data.assignments.filter((a) => a.mappingId === m.id).length,
-      search: `${m.issuer} ${m.description ?? ''} ${m.conditions.map((c) => `${c.path} ${c.value}`).join(' ')}`,
-    }))
+      ]
+      if (preview) details.unshift(['All conditions', conditions])
+      return {
+        id: m.id,
+        name: mappingName(m),
+        identifier: m.id,
+        description: preview,
+        remainingConditions: preview ? m.conditions.length - 1 : 0,
+        status: m.enabled ? 'enabled' : 'disabled',
+        type: m.issuer === data.status.trustedIssuer ? 'Configured issuer' : 'Draft issuer',
+        version: m.version,
+        scope: '',
+        facts: [
+          ['Conditions', m.conditions.length],
+          ['Assignments', related.length],
+        ],
+        details,
+        editor: { kind: 'mapping', value: m },
+        protected: false,
+        related,
+        search: `${conditions} ${m.issuer} ${m.description ?? ''} ${m.conditions.map((c) => `${c.path} ${c.value}`).join(' ')}`,
+      }
+    })
   }, [section, data, directory])
   const shown = rows.filter(
     (r) =>
@@ -285,86 +302,106 @@ export default function Inventory({
               aria-label={row.name}
               className="min-w-0 flex flex-col overflow-hidden surface-card surface-interactive"
             >
-              <div className="flex items-start gap-3 panel-body">
-                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
+              <div className="flex items-start gap-2.5 px-4 pt-4 pb-2">
+                <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-700">
                   <Icon aria-hidden="true" className="icon-feature" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h2 className="panel-title break-words">
+                  <h2 className="panel-title">
                     <button
-                      className="text-left text-accent-700 hover:underline"
+                      className="max-w-full [overflow-wrap:anywhere] text-left text-accent-700 hover:underline"
                       onClick={() => onEdit(row.editor)}
                     >
                       {row.name}
                     </button>
                   </h2>
-                  <details className="mt-2 text-xs text-ink-muted">
-                    <summary className="cursor-pointer">Identifier</summary>
-                    <p className="break-all font-mono">{row.identifier}</p>
-                    <CopyButton value={row.id} label="Copy ID" />
-                  </details>
+                  {row.editor.kind === 'role' ? (
+                    <div className="flex items-center gap-1 text-xs text-ink-muted">
+                      <span className="break-all font-mono">{row.identifier}</span>
+                      <CopyButton iconOnly value={row.id} label="Copy ID" />
+                    </div>
+                  ) : (
+                    <p
+                      className={
+                        row.editor.kind === 'mapping' &&
+                        row.editor.value?.issuer !== data.status.trustedIssuer
+                          ? 'mt-1 text-xs font-medium text-amber-800'
+                          : 'mt-1 text-xs text-ink-muted'
+                      }
+                    >
+                      {row.type}
+                    </p>
+                  )}
                 </div>
                 {row.status ? (
                   <Pill
-                    status={row.attention ? 'warning' : row.status}
-                    label={row.attention ? 'Enabled · needs attention' : undefined}
+                    status={row.warning ? 'warning' : row.status}
+                    label={row.warning ? 'Enabled' : undefined}
                   />
                 ) : (
                   <TagBadge label={row.type} />
                 )}
               </div>
-              <div className="flex-1 panel-inset pb-5">
-                <p className="min-h-10 break-words text-xs leading-relaxed text-ink-muted">
-                  {row.description}
-                </p>
-                <div className="mt-4 surface-inset p-3">
-                  <p className="text-xs font-medium">{row.type}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                    {row.protected
-                      ? 'Builtin permission set. Copy it to create a custom role.'
-                      : row.references
-                        ? 'Referenced assignments must be removed before deletion.'
-                        : 'Explicit permissions and resource scope govern this configuration.'}
+              <div className="flex-1 space-y-2 px-4 pb-3 text-xs">
+                {row.description && (
+                  <p className="line-clamp-2 [overflow-wrap:anywhere] text-ink-muted">
+                    {row.description}
                   </p>
-                </div>
-                <dl className="mt-2 divide-y divide-line">
-                  {row.details.map(([key, value]) => (
-                    <DetailRow key={key} label={key}>
-                      <span className="break-all">{value}</span>
-                    </DetailRow>
+                )}
+                {!!row.remainingConditions && (
+                  <p className="font-medium">+{row.remainingConditions} more required</p>
+                )}
+                <dl className="surface-inset grid grid-cols-2 gap-x-3 gap-y-2 p-2.5 [overflow-wrap:anywhere]">
+                  {row.facts.map(([key, value]) => (
+                    <CardFact key={key} label={key}>
+                      {value}
+                    </CardFact>
                   ))}
                 </dl>
+                {row.warning && (
+                  <p className="font-medium text-amber-800">Needs attention · {row.warning}</p>
+                )}
+                {row.details.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer font-medium">Details</summary>
+                    <dl className="mt-2 space-y-2 [overflow-wrap:anywhere]">
+                      <CardFact label="Identifier">
+                        <span className="font-mono">{row.identifier}</span>
+                        <CopyButton value={row.id} label="Copy ID" iconOnly />
+                      </CardFact>
+                      {row.details.map(([key, value]) => (
+                        <CardFact key={key} label={key}>
+                          {value}
+                        </CardFact>
+                      ))}
+                    </dl>
+                  </details>
+                )}
                 {row.editor.kind !== 'assignment' && (
-                  <details className="mt-3 text-xs">
+                  <details>
                     <summary className="cursor-pointer font-medium">
-                      Related assignments ({row.references})
+                      Related assignments ({row.related.length})
                     </summary>
-                    <div className="mt-3 space-y-3">
-                      {data.assignments
-                        .filter((a) =>
-                          row.editor.kind === 'role'
-                            ? a.roleIds.includes(row.id)
-                            : a.mappingId === row.id,
-                        )
-                        .map((a) => (
-                          <div key={a.id} className="surface-inset p-3">
-                            <p className="supporting-copy break-words">
-                              {identityName(a, data, directory)} → {roleNames(a.roleIds, data)} →{' '}
-                              {scopeName(a.scope, directory)}
-                            </p>
-                            <p className="supporting-copy">
-                              {a.enabled
-                                ? assignmentWarnings(a, data).join(' ') ||
-                                  'Enabled; policy checks apply'
-                                : 'Disabled'}
-                            </p>
-                            <Button onClick={() => onEdit({ kind: 'assignment', value: a })}>
-                              Edit assignment
-                            </Button>
-                            <Button onClick={() => onSimulate(a)}>Test access</Button>
-                          </div>
-                        ))}
-                      {!row.references && (
+                    <div className="mt-2 space-y-2">
+                      {row.related.map((a) => (
+                        <div key={a.id} className="surface-inset p-3">
+                          <p className="supporting-copy break-words">
+                            {identityName(a, data, directory)} → {roleNames(a.roleIds, data)} →{' '}
+                            {scopeName(a.scope, directory)}
+                          </p>
+                          <p className="supporting-copy">
+                            {a.enabled
+                              ? assignmentWarnings(a, data).join(' ') ||
+                                'Enabled; policy checks apply'
+                              : 'Disabled'}
+                          </p>
+                          <Button onClick={() => onEdit({ kind: 'assignment', value: a })}>
+                            Edit assignment
+                          </Button>
+                          <Button onClick={() => onSimulate(a)}>Test access</Button>
+                        </div>
+                      ))}
+                      {!row.related.length && (
                         <p className="supporting-copy">
                           No access is granted through this {row.editor.kind} yet.
                         </p>
@@ -372,9 +409,12 @@ export default function Inventory({
                     </div>
                   </details>
                 )}
+                {!row.protected && row.related.length > 0 && (
+                  <p className="text-ink-muted">Remove related assignments before deleting.</p>
+                )}
               </div>
-              <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line panel-footer">
-                <span className="text-xs text-ink-muted">Saved version {row.version}</span>
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+                <span className="text-xs text-ink-muted">Version {row.version}</span>
                 <div className="flex flex-wrap items-center gap-2">
                   {row.editor.kind === 'assignment' ? (
                     <Button onClick={() => onSimulate(row.editor.value as RoleAssignment)}>
@@ -395,18 +435,26 @@ export default function Inventory({
                       Grant access
                     </Button>
                   )}
-                  <Button onClick={() => onEdit(row.editor)}>
+                  <Button
+                    iconOnly
+                    aria-label={row.protected ? 'View' : 'Edit'}
+                    data-tooltip={row.protected ? 'View' : 'Edit'}
+                    onClick={() => onEdit(row.editor)}
+                  >
                     {row.protected ? (
                       <Eye aria-hidden="true" className="icon-inline" />
                     ) : (
                       <Pencil aria-hidden="true" className="icon-inline" />
                     )}
-                    {row.protected ? 'View' : 'Edit'}
                   </Button>
                   {row.copy && (
-                    <Button onClick={() => onEdit({ kind: 'role', copy: row.copy })}>
+                    <Button
+                      iconOnly
+                      aria-label="Copy"
+                      data-tooltip="Copy role"
+                      onClick={() => onEdit({ kind: 'role', copy: row.copy })}
+                    >
                       <Copy aria-hidden="true" className="icon-inline" />
-                      Copy
                     </Button>
                   )}
                   {!row.protected && (
@@ -414,7 +462,8 @@ export default function Inventory({
                       iconOnly
                       variant="danger-outline"
                       aria-label="Delete"
-                      disabled={row.references > 0}
+                      data-tooltip="Delete"
+                      disabled={row.related.length > 0}
                       onClick={() => onDelete(row.editor.kind, row.editor.value!)}
                     >
                       <Trash2 aria-hidden="true" className="icon-inline" />
