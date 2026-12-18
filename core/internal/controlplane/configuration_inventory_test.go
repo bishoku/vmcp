@@ -44,7 +44,7 @@ func TestConfigurationRegisteredRouteInventory(t *testing.T) {
 		if strings.Contains(path, "/mock/") {
 			r.SetPathValue("action", "sync")
 		}
-		if authorizationManagementRoute(r) || payloadRoute(r) || auditListRoute(r) {
+		if authorizationManagementRoute(r) || auditPolicyRoute(r) {
 			return true
 		}
 		if _, known := configurationOperation(r); !known {

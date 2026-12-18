@@ -75,6 +75,12 @@ A standalone event can expire independently. Payload cleanup handles up to
 500 bodies per page. An active payload consumer needs a delivered receipt or
 a saved envelope before cleanup can release the body.
 
+Operators can [place a legal hold](Audit-Log.md#place-a-legal-hold) using
+`POST /api/v1/audit-events/{event}/legal-hold` with a JSON `reason`.
+A restricted control-plane login needs INSERT on `audit_legal_holds`.
+Reserve DELETE for the database administrator. A successful insert returns
+201. A duplicate returns 200 without modifying the original hold.
+
 A hold protects the event and records sharing its operation or request ID.
 Each cleanup transaction takes a shared lock on `audit_legal_holds` before
 reading protection state. A concurrent hold writer may wait for that page.

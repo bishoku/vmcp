@@ -14,8 +14,8 @@ type payloadPolicy struct {
 	Policy authz.Policy
 }
 
-func payloadRoute(r *http.Request) bool {
-	return r.Pattern == "GET /api/v1/audit-events/{event}/payload"
+func auditPolicyRoute(r *http.Request) bool {
+	return r.Pattern == "GET /api/v1/audit-events/{event}/payload" || auditListRoute(r) || r.Pattern == placeHoldRoute
 }
 
 // Audit metadata and payloads always use current granular policy.

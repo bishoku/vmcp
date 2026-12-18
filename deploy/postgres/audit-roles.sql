@@ -19,8 +19,9 @@ GRANT DELETE ON audit_events TO vmcp_audit_retention;
 -- Retention SELECT FOR UPDATE also needs UPDATE on at least one audit_events
 -- column in PostgreSQL; isolate this privilege to the retention role.
 GRANT UPDATE(id) ON audit_events TO vmcp_audit_retention;
--- A privileged evidence operator owns legal-hold creation/removal and consumer
--- activation/deactivation. Those powers are deliberately absent above.
+-- For placement via the control plane, grant its restricted login separately:
+-- GRANT INSERT ON audit_legal_holds TO <control_plane_login>;
+-- Reserve hold removal for the DBA and consumer administration for a privileged operator.
 
 -- Payload tables remain separate from metadata query access.
 GRANT SELECT ON audit_settings TO vmcp_audit_export;
