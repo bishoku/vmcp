@@ -27,12 +27,15 @@ group('teams', {
   read: ['View teams', 'List teams and view their configuration.'],
   manage: [
     'Manage teams',
-    'Create and update teams across the tenant, including issuer and group. These settings affect membership and sign-in. Claim mappings require a platform administrator.',
+    'Create and update teams across the tenant, including issuer and group. Delete unused teams. These settings affect membership and sign-in. Claim mappings require a platform administrator.',
   ],
 })
 group('projects', {
   read: ['View projects', 'List projects and view their team ownership.'],
-  manage: ['Manage projects', 'Create, change and remove projects within the assigned scope.'],
+  manage: [
+    'Manage projects',
+    'Create and change projects within the assigned scope. Delete unused projects except Default.',
+  ],
 })
 group('ownership', {
   transfer: [
@@ -240,6 +243,10 @@ group('audit', {
   'durability.update': [
     'Change audit durability',
     'Change audit persistence and durability settings.',
+  ],
+  'legal_hold.manage': [
+    'Manage legal holds',
+    'Place legal holds on visible audit records. Only a database administrator can release them.',
   ],
   'retention.update': ['Change audit retention', 'Change how long audit records are retained.'],
   'capture.update': [

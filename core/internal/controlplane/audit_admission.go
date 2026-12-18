@@ -191,7 +191,7 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	if (authorizationManagementRoute(r) || pluginRoute(r)) && audit.ValidID(r.PathValue("id")) {
 		target += ":" + r.PathValue("id")
 	}
-	if strings.HasSuffix(r.URL.Path, "/payload") && audit.ValidID(r.PathValue("event")) {
+	if (strings.HasSuffix(r.URL.Path, "/payload") || r.Pattern == placeHoldRoute) && audit.ValidID(r.PathValue("event")) {
 		target += ":" + r.PathValue("event")
 	}
 	e := audit.Event{

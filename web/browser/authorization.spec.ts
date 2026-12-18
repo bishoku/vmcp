@@ -319,3 +319,58 @@ test('server-side admin denial removes the open form and saved management metada
   await expect(page.locator('body')).not.toContainText('sensitive-unsubmitted-claim')
   await expect(page.locator('body')).not.toContainText('https://trusted.example')
 })
+
+for (const width of [360, 1440]) {
+  test(`access cards retain warnings, actions and details at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 950 })
+    const { state } = await accessRoutes(page)
+    const mapping = state.mappings[0]
+    mapping.issuer = 'https://draft.example/' + 'x'.repeat(90)
+    mapping.conditions.push({ path: 'groups', operator: 'array_contains', value: 'finance' })
+    state.assignments[0].mappingId = mapping.id
+    state.roles[2].name = 'long-role-' + 'x'.repeat(80)
+    for (const section of ['assignments', 'roles', 'mappings']) {
+      await page.goto('/access?section=' + section)
+      const card = page.getByRole('article', {
+        name: section === 'roles' ? state.roles[2].name : mapping.name,
+      })
+      await expect(card).toBeVisible()
+      await expect(
+        card.getByRole('button', {
+          name: section === 'assignments' ? 'Test access' : 'Grant access',
+          exact: true,
+        }),
+      ).toBeVisible()
+      if (section === 'assignments') {
+        await expect(card.getByText(/does not match the configured OIDC issuer/)).toBeVisible()
+        await expect(card.getByText('upstream · CRM')).toBeVisible()
+      } else {
+        await expect(card.getByRole('button', { name: 'Delete' })).toBeDisabled()
+        await expect(card.getByText('Related assignments (1)')).toBeVisible()
+      }
+      if (section === 'mappings') {
+        await expect(card.getByText('Draft issuer')).toBeVisible()
+        await expect(card.getByText('+1 more required')).toBeVisible()
+      }
+      if (section !== 'roles') {
+        const summary = card.getByText('Details', { exact: true })
+        await summary.focus()
+        await summary.press('Enter')
+        await expect(card.getByRole('button', { name: 'Copy ID' })).toBeVisible()
+        await expect(
+          card.getByText(
+            section === 'assignments' ? ids.oldEpoch : /AND groups contains “finance”/,
+          ),
+        ).toBeVisible()
+      }
+      await card.screenshot({
+        path: test.info().outputPath(`card-${section}-${width}.png`),
+        animations: 'disabled',
+      })
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+    }
+  })
+}

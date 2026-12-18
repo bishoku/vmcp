@@ -1,7 +1,7 @@
 import { useConfigurationChecks } from '../configuration-access'
 import { useState } from 'react'
-import { Pencil, Save } from 'lucide-react'
-import { api, type Project, type Team } from '../api'
+import { Pencil, Save, Trash2 } from 'lucide-react'
+import { api, ApiError, type Project, type Team } from '../api'
 import Button from '../Button'
 import Select from '../Select'
 import { FormErrors, FormField, FormScope, FormGroup } from '../FormField'
@@ -9,7 +9,7 @@ import { requiredText, slugError, slugFromName, useFormValidation } from '../for
 import { useOperation, useUnsaved } from '../interaction'
 import { useConfirm } from '../confirmation'
 import { btn, input, primary } from '../styles'
-import { Modal, StaleRecovery } from '../ui'
+import { ErrorBox, Modal, StaleRecovery } from '../ui'
 import { DetailRow } from '../connections/ServerPanels'
 
 export type OwnershipSelection = { kind: 'team'; value: Team } | { kind: 'project'; value: Project }
@@ -37,21 +37,48 @@ export default function OwnershipEditor({
     value = draft.value
   // Check the record being edited. The server authorizes the submitted slug and
   // payload again on save. Only a project owner selection changes the target scope.
-  const access = useConfigurationChecks(
+  const [deleteError, setDeleteError] = useState('')
+  const showDelete = !editing && !!value.etag && !(kind === 'project' && value.slug === 'default')
+  const access = useConfigurationChecks([
     baseline.kind === 'team'
-      ? [{ method: 'POST', path: '/teams', body: baseline.value }]
-      : [
-          {
-            method: 'POST',
-            path: '/projects',
-            body: {
-              ...baseline.value,
-              ownerTeam:
-                draft.kind === 'project' ? draft.value.ownerTeam : baseline.value.ownerTeam,
-            },
+      ? { method: 'POST', path: '/teams', body: baseline.value }
+      : {
+          method: 'POST',
+          path: '/projects',
+          body: {
+            ...baseline.value,
+            ownerTeam: draft.kind === 'project' ? draft.value.ownerTeam : baseline.value.ownerTeam,
           },
-        ],
-  )
+        },
+    ...(showDelete
+      ? [{ method: 'DELETE', path: `/${kind}s/${encodeURIComponent(value.slug)}` }]
+      : []),
+  ])
+  const remove = () =>
+    run(async () => {
+      if (!showDelete || !access.allowed[1] || !value.etag) return
+      if (
+        !(await confirm({
+          title: `Delete ${kind}?`,
+          description: `Permanently delete ${value.name} (${value.slug})? This cannot be undone.`,
+          confirmLabel: `Delete ${kind}`,
+          tone: 'danger',
+        }))
+      )
+        return
+      try {
+        await api.deleteOwnership(kind, value.slug, value.etag)
+        await onSaved(kind === 'team' ? 'Team deleted' : 'Project deleted')
+      } catch (error) {
+        setDeleteError(
+          error instanceof ApiError && [404, 412].includes(error.status)
+            ? 'This record changed or was removed. Close this dialog and refresh the list before trying again.'
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        )
+      }
+    })
   const canSave = access.allowed[0] === true
   const close = () => unsaved.guard(onClose)
   const name = kind === 'team' ? 'team' : 'project'
@@ -144,6 +171,12 @@ export default function OwnershipEditor({
       }
       footer={
         <div className="flex flex-wrap justify-end gap-2">
+          {showDelete && access.allowed[1] && (
+            <Button className="mr-auto" variant="danger-outline" disabled={busy} onClick={remove}>
+              <Trash2 aria-hidden="true" className="icon-inline" />
+              Delete {kind}
+            </Button>
+          )}
           <button type="button" className={btn} disabled={busy} onClick={close}>
             {editing ? 'Cancel' : 'Close'}
           </button>
@@ -160,7 +193,14 @@ export default function OwnershipEditor({
             </Button>
           ) : (
             canSave && (
-              <button className={primary} disabled={!canSave} onClick={() => setEditing(true)}>
+              <button
+                className={primary}
+                disabled={!canSave}
+                onClick={() => {
+                  setDeleteError('')
+                  setEditing(true)
+                }}
+              >
                 <Pencil aria-hidden="true" className="icon-inline" />
                 Edit {name}
               </button>
@@ -313,25 +353,28 @@ export default function OwnershipEditor({
           </form>
         </FormScope>
       ) : (
-        <dl className="surface-card panel-body divide-y divide-line">
-          <DetailRow label="Identifier">{value.slug}</DetailRow>
-          <DetailRow label="Name">{value.name}</DetailRow>
-          {draft.kind === 'team' ? (
-            <>
-              <DetailRow label="OIDC issuer">
-                <span className="break-all">{draft.value.issuer}</span>
+        <div className="space-y-3">
+          {deleteError && <ErrorBox title={`Cannot delete ${kind}`}>{deleteError}</ErrorBox>}
+          <dl className="surface-card panel-body divide-y divide-line">
+            <DetailRow label="Identifier">{value.slug}</DetailRow>
+            <DetailRow label="Name">{value.name}</DetailRow>
+            {draft.kind === 'team' ? (
+              <>
+                <DetailRow label="OIDC issuer">
+                  <span className="break-all">{draft.value.issuer}</span>
+                </DetailRow>
+                <DetailRow label="Group claim">{draft.value.group}</DetailRow>
+              </>
+            ) : (
+              <DetailRow label="Owner team">
+                {teams.find((team) => team.slug === draft.value.ownerTeam)?.name ||
+                  draft.value.ownerTeam ||
+                  'Default — unmanaged'}
               </DetailRow>
-              <DetailRow label="Group claim">{draft.value.group}</DetailRow>
-            </>
-          ) : (
-            <DetailRow label="Owner team">
-              {teams.find((team) => team.slug === draft.value.ownerTeam)?.name ||
-                draft.value.ownerTeam ||
-                'Default — unmanaged'}
-            </DetailRow>
-          )}
-          <DetailRow label="Saved version">{value.version}</DetailRow>
-        </dl>
+            )}
+            <DetailRow label="Saved version">{value.version}</DetailRow>
+          </dl>
+        </div>
       )}
     </Modal>
   )

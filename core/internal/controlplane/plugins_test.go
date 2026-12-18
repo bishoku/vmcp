@@ -343,6 +343,7 @@ func TestPluginScopeChangesAndAudit(t *testing.T) {
 	if _, err := a.control.Store.Reader().ResolvePlugin(t.Context(), v.ID, id); err == nil {
 		t.Fatal("ownership transfer retained team access")
 	}
+	assignmentCall(t, a, 409, "DELETE", "/api/v1/teams/crm", nil, `"`+ownershipRow(t, a, "teams", "crm")["etag"].(string)+`"`)
 	if _, err := a.pool.Exec(t.Context(), "DELETE FROM teams WHERE slug='crm'"); err == nil {
 		t.Fatal("team removal widened plugin scope")
 	}

@@ -77,12 +77,11 @@ for (const width of [390, 1440])
   test(`new key groups discovery with grants and keeps audit last at ${width}px`, async ({
     page,
   }) => {
-    await page.getByRole('link', { name: 'Agent Keys', exact: true }).click()
-    await page.setViewportSize({ width, height: 950 })
     await page.route('**/api/v1/virtual-servers*', (route) =>
       route.fulfill({
         json: {
           items: ['Customers', 'Billing', 'Support'].map((name) => ({
+            ...server,
             name,
             slug: name.toLowerCase(),
             enabled: true,
@@ -90,6 +89,8 @@ for (const width of [390, 1440])
         },
       }),
     )
+    await page.getByRole('link', { name: 'Agent Keys', exact: true }).click()
+    await page.setViewportSize({ width, height: 950 })
     await page.getByRole('button', { name: 'New key', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'New agent key' })
     const audit = dialog.locator('details').filter({ hasText: 'Audit correlation' })

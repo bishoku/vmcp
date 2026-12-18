@@ -526,6 +526,7 @@ export interface AuditPreview {
   matches: { source: string; name: string; count: number }[]
 }
 export interface AuditCapabilities {
+  canPlaceLegalHold?: boolean
   canReadMetadata: boolean
   canReadIdentities: boolean
   canReadDetails: boolean
@@ -793,7 +794,7 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  version?: number,
+  version?: number | string,
   signal?: AbortSignal,
   responseType: 'json' | 'blob' = 'json',
   extraHeaders: Record<string, string> = {},
@@ -936,6 +937,7 @@ export interface ApplyResult {
   configRevision?: number | null
 }
 export interface Team {
+  etag?: string
   canManage?: boolean
   slug: string
   name: string
@@ -944,6 +946,7 @@ export interface Team {
   version: number
 }
 export interface Project {
+  etag?: string
   slug: string
   name: string
   ownerTeam: string
@@ -1206,6 +1209,8 @@ export const api = {
     ),
   teams: (signal?: AbortSignal) =>
     request<{ items: Team[] }>('GET', '/teams', undefined, undefined, signal),
+  deleteOwnership: (kind: 'team' | 'project', slug: string, etag: string) =>
+    request<void>('DELETE', `/${kind}s/${encodeURIComponent(slug)}`, undefined, etag),
   saveTeam: (team: Team) => request('POST', '/teams', team),
   projects: (signal?: AbortSignal) =>
     request<{ items: Project[] }>('GET', '/projects', undefined, undefined, signal),
@@ -1257,6 +1262,10 @@ export const api = {
     upstream: string
     payload: unknown
   }) => request<AuditPreview>('POST', '/audit-preview', body),
+  placeLegalHold: (id: string, reason: string) =>
+    request<{ created: boolean }>('POST', `/audit-events/${encodeURIComponent(id)}/legal-hold`, {
+      reason,
+    }),
   auditPayload: (id: string, signal?: AbortSignal) =>
     request<{ state: string; content?: unknown }>(
       'GET',

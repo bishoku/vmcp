@@ -11,6 +11,7 @@ import (
 )
 
 type auditCapabilities struct {
+	CanPlaceLegalHold      bool  `json:"canPlaceLegalHold"`
 	AuthorizationRevision  int64 `json:"authorizationRevision"`
 	CanReadMetadata        bool  `json:"canReadMetadata"`
 	CanReadIdentities      bool  `json:"canReadIdentities"`
@@ -56,6 +57,7 @@ func auditWireEvents(events []store.AuditEvent, v payloadPolicy, p *principal) (
 	out := make([]map[string]any, 0, len(events))
 	policy := v.effective(p)
 	who := payloadPrincipal(p)
+	canHold := policy.Decide(authz.Request{Principal: who, Permission: "audit.legal_hold.manage", Resource: authz.Resource{Tenant: policy.Tenant, Kind: "tenant"}}).Allowed
 	for _, e := range events {
 		access := e.Access
 		caps := auditCapabilities{AuthorizationRevision: v.Policy.Revision}
@@ -63,6 +65,7 @@ func auditWireEvents(events []store.AuditEvent, v payloadPolicy, p *principal) (
 		if !caps.CanReadMetadata {
 			continue
 		}
+		caps.CanPlaceLegalHold = canHold
 		caps.CanReadIdentities = policy.CanReadAuditPermission(who, access, "audit.identities.read")
 		caps.CanReadDetails = policy.CanReadAuditPermission(who, access, "audit.details.read")
 		caps.CanReadPayload = policy.CanReadPayload(who, access)
