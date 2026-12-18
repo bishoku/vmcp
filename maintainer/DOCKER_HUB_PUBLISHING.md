@@ -7,7 +7,13 @@ No image is published unless all verification jobs succeed.
 
 ## Images
 
-Every image supports `linux/amd64` and `linux/arm64`:
+Starting with v3.1.7 all ten images temporarily target `linux/amd64` only.
+`IMAGE_PLATFORMS` in `docker-publish.yml` controls Buildx, web emulation and
+Trivy. To restore ARM64 in a future release, verify both architectures and set
+it to `linux/amd64,linux/arm64` (see #234). Standalone Linux binary builds
+continue on both architectures.
+
+Published repositories:
 
 - `barishoku/vmcp-web:v1.2.0`
 - `barishoku/vmcp-control-plane:v1.2.0`
@@ -87,7 +93,7 @@ of the main run) also requires fresh npm and Go vulnerability checks. A GitHub
 API error stops the gate and can be retried.
 
 After verification, the workflow builds/pushes the ten images with a
-maximum of five concurrent publishing jobs. Multi-platform Go binaries are
+maximum of five concurrent publishing jobs. Go binaries are
 cross-compiled on the native builder; the web assets also build natively.
 The workflow attaches build provenance, SBOMs and source/version labels.
 
@@ -103,7 +109,7 @@ to `main` only run CI/wiki workflows.
 ```mermaid
 flowchart LR
     B[Build by digest] --> I[Save ten digests]
-    I --> S[Scan both platforms]
+    I --> S[Scan every published platform]
     S --> K[Sign each digest]
     K --> V[Verify registry signatures]
     V --> M[Sign images.json]
@@ -144,7 +150,7 @@ and do not expire like Actions artifacts. The Actions artifact
 **docker-images-v1.2.0** remains available for troubleshooting.
 It contains:
 
-- `helm-images.yaml`: immutable multi-platform manifest references for web, both
+- `helm-images.yaml`: immutable manifest references for web, both
   planes, Omni, migrations, router and exporters.
 - `images.sigstore.json`: signature bundle for the exact inventory. Follow the
   [verification guide](../docs/Release-Installation.md#verify-image-signatures).

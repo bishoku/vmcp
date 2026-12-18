@@ -19,6 +19,14 @@ For release bundles supporting kubectl or GitOps, see [Kustomize and Argo CD ins
 
 For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#helm).
 
+## Docker platform for v3.1.7
+
+All ten vMCP images require Linux AMD64. On mixed Kubernetes clusters, set
+`kubernetes.io/arch: amd64` in both `workloadDefaults.nodeSelector` and
+`migration.nodeSelector`. Check any per-workload overrides and apply the same
+selector to vMCP pods in custom manifests. ARM64-only clusters should stay
+on their existing release until [ARM64 publication resumes](https://github.com/bishoku/vmcp/issues/234).
+
 ## Download a version
 
 Choose a version from [GitHub Releases](https://github.com/bishoku/vmcp/releases).
@@ -93,7 +101,7 @@ running Helm. From the downloaded release directory, with `jq` available:
 ```bash
 set -euo pipefail
 # Set this independently to the release you intend to install.
-version=v3.1.6
+version=v3.1.7
 identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
 cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json

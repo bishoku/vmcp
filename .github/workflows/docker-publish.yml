@@ -13,6 +13,8 @@ concurrency:
 
 env:
   DOCKERHUB_NAMESPACE: barishoku
+  # Restore linux/amd64,linux/arm64 after both pass the image gate (#234).
+  IMAGE_PLATFORMS: linux/amd64
 
 jobs:
   validate:
@@ -124,7 +126,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up ARM emulation
-        if: matrix.service == 'web'
+        if: matrix.service == 'web' && contains(env.IMAGE_PLATFORMS, 'linux/arm64')
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
@@ -141,7 +143,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           build-args: ${{ matrix.buildArgs }}
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ env.IMAGE_PLATFORMS }}
           # Candidates are addressable by digest; version tags are added only after verification.
           outputs: type=image,name=${{ env.DOCKERHUB_NAMESPACE }}/vmcp-${{ matrix.service }},push-by-digest=true,name-canonical=true,push=true
           labels: |
@@ -222,11 +224,14 @@ jobs:
         with:
           version: v0.76.1
           cache: true
-      - name: Scan both architectures of the saved digest
+      - name: Scan every published platform of the saved digest
         env:
           TARGET: ${{ matrix.image }}@${{ matrix.digest }}
           TRIVY_IMAGE_SRC: remote
-        run: scripts/scan-image.sh "$TARGET" image-security linux/amd64 linux/arm64
+        shell: bash
+        run: |
+          IFS=',' read -r -a platforms <<< "$IMAGE_PLATFORMS"
+          scripts/scan-image.sh "$TARGET" image-security "${platforms[@]}"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
