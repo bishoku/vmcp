@@ -22,10 +22,12 @@ export default function BulkGrantDialog({
   const [result, setResult] = useState<BulkToolGrantResult>(),
     [error, setError] = useState('')
   const access = useConfigurationChecks(
-    items.map((item) => ({
+    // Only the grant target and action belong in the permission check.
+    // Keep both saved and draft reasons out of the check key.
+    items.map(({ virtualServer, upstream, tool, version }) => ({
       method: 'POST',
       path: '/tool-grants',
-      body: { ...item, status, reason: reason.trim() || item.reason },
+      body: { virtualServer, upstream, tool, status, version },
     })),
   )
   const allowed = access.ready && access.allowed.every(Boolean)

@@ -1,3 +1,4 @@
+import { typeGrantReason } from './grant-reason'
 import { configurationFixture } from './configuration-fixtures'
 import { expect, test } from '@playwright/test'
 import { server, upstream } from '../src/connections/fixtures'
@@ -25,6 +26,7 @@ for (const width of [390, 1440])
       if (path.endsWith('/tool-grants/bulk')) {
         const body = request.postDataJSON()
         expect(body.items).toHaveLength(2)
+        for (const item of body.items) expect(item.reason).toBe('Banking assistant access')
         expect(
           body.items.every(
             (i: { status: string; version: number }) => i.status === 'pending' && i.version === 0,
@@ -94,8 +96,9 @@ for (const width of [390, 1440])
     await expect(approvals).toContainText('2 awaiting request')
     await approvals.getByRole('button', { name: 'Request all missing approvals (2)' }).click()
     const dialog = page.getByRole('dialog', { name: 'Request access', exact: true })
-    await dialog.getByRole('textbox').fill('Banking assistant access')
-    await dialog.getByRole('button', { name: 'Request access (2)' }).click()
+    const submit = dialog.getByRole('button', { name: 'Request access (2)' })
+    await typeGrantReason(dialog.getByRole('textbox'), submit, 'Banking assistant access')
+    await submit.click()
     await expect(dialog.getByRole('status')).toContainText('2 updated · 0 unchanged · 0 failed')
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
     await expect(approvals).toContainText('0 awaiting request · 2 pending approval')

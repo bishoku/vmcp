@@ -74,7 +74,6 @@ export default function AccessRequest({
         upstream: selected?.upstream ?? '',
         tool: selected?.name ?? '',
         status: 'pending',
-        reason: draft.reason,
         version: existing?.version ?? 0,
       },
     },
