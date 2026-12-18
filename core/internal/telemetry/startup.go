@@ -7,12 +7,17 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/bishoku/vmcp/core/internal/netpolicy"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
+	"github.com/bishoku/vmcp/core/internal/netpolicy"
 )
 
 // StartupError carries only safe labels. Database and HTTP errors may contain credentials.
-type StartupError struct{ Stage, Reason, Host string }
+type StartupError struct {
+	Stage, Reason, Host string
+	detail              string
+}
 
 func (e *StartupError) Error() string { return e.Stage + ": " + e.Reason }
 func Startup(stage string, err error, endpoint string) error {
@@ -49,10 +54,10 @@ func Startup(stage string, err error, endpoint string) error {
 	if stage == "agent_oidc_setup" && strings.HasPrefix(err.Error(), "agent oidc discovery:") {
 		stage = "oidc_discovery"
 	}
-	return &StartupError{stage, reason, host}
+	return &StartupError{stage, reason, host, logdiag.Error(err)}
 }
 
 // StartupConfig accepts only locally constructed messages containing safe setting names.
 func StartupConfig(err error) error {
-	return &StartupError{Stage: "configuration", Reason: err.Error()}
+	return &StartupError{Stage: "configuration", Reason: logdiag.Error(err)}
 }

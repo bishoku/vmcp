@@ -6,14 +6,17 @@ import (
 	"encoding/base64"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bishoku/vmcp/core/internal/secrets"
 	"github.com/bishoku/vmcp/core/internal/snapshot"
 	"github.com/bishoku/vmcp/core/internal/store"
 	"github.com/bishoku/vmcp/core/internal/testdb"
-	"github.com/jackc/pgx/v5"
 )
 
 // Requires a real Postgres: VMCP_TEST_DATABASE_URL=postgres://.../vmcp_test
@@ -182,6 +185,12 @@ func TestFailedDecryptionExpiresAuthorization(t *testing.T) {
 func TestDedicatedListenerReconnectsWithoutPoolCapacity(t *testing.T) {
 	t.Setenv("VMCP_DB_MAX_CONNS", "2")
 	ctx, s := setup(t)
+	logs, err := os.CreateTemp(t.TempDir(), "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logs.Close()
+	s.Log = slog.New(slog.NewJSONHandler(logs, nil))
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +238,19 @@ func TestDedicatedListenerReconnectsWithoutPoolCapacity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.ListenerReconnects() > 0 && listeners == 1 {
-			return
+			data, err := os.ReadFile(logs.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(data)
+			if strings.Contains(text, "configuration listener recovered") {
+				for _, want := range []string{"wait_for_notification", "polling", "retry_in_ms", "downtime_ms", "error"} {
+					if !strings.Contains(text, want) {
+						t.Fatalf("missing %s in %s", want, text)
+					}
+				}
+				return
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

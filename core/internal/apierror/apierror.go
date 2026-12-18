@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 // Stable machine-readable codes (see the OpenAPI Problem schema).
@@ -128,7 +130,7 @@ type problem struct {
 func Write(w http.ResponseWriter, r *http.Request, err error, log *slog.Logger) {
 	var e *Error
 	if !errors.As(err, &e) {
-		log.ErrorContext(r.Context(), "request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+		log.ErrorContext(r.Context(), "request failed", "method", r.Method, "error", logdiag.Error(err))
 		e = Internal()
 	}
 	if e.Status == http.StatusUnauthorized {

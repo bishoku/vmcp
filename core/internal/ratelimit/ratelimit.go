@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 // Limiter takes one token from the bucket named key, which holds limit tokens per minute.
@@ -122,37 +124,35 @@ type FailOpen struct {
 	Failures          atomic.Int64
 	Degraded          atomic.Bool
 
-	mu     sync.Mutex
-	logged time.Time
+	health logdiag.Dependency
 }
 
 func (f *FailOpen) Allow(ctx context.Context, key string, limit int) (bool, time.Duration, error) {
-	ok, retry, err := f.primary(ctx, key, limit)
+	ok, retry, err := f.primary(ctx, key, limit, f.Strict)
 	if err == nil {
 		return ok, retry, nil
 	}
 	if f.Strict {
 		return false, time.Second, nil
 	}
-	f.mu.Lock()
-	if f.Log != nil && time.Since(f.logged) > time.Minute {
-		f.logged = time.Now()
-		f.Log.WarnContext(ctx, "shared rate limiter unavailable, limiting per node", "err", err)
-	}
-	f.mu.Unlock()
 	return f.Fallback.Allow(ctx, key, limit)
 }
 
 // AllowRequired never substitutes a per-node bucket when a shared quota fails.
 func AllowRequired(ctx context.Context, l Limiter, key string, limit int) (bool, time.Duration, error) {
 	if f, ok := l.(*FailOpen); ok {
-		return f.primary(ctx, key, limit)
+		return f.primary(ctx, key, limit, true)
 	}
 	return l.Allow(ctx, key, limit)
 }
 
-func (f *FailOpen) primary(ctx context.Context, key string, limit int) (bool, time.Duration, error) {
+func (f *FailOpen) primary(ctx context.Context, key string, limit int, required bool) (bool, time.Duration, error) {
 	ok, retry, err := f.Primary.Allow(ctx, key, limit)
+	fallback := "per_node"
+	if required {
+		fallback = "deny"
+	}
+	f.health.Observe(ctx, f.Log, slog.LevelWarn, "Redis shared quota check", err, "fallback", fallback)
 	if err == nil {
 		f.Degraded.Store(false)
 		return ok, retry, nil

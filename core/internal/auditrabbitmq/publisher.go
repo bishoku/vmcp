@@ -5,15 +5,17 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"sync"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
+
 	"github.com/bishoku/vmcp/core/internal/auditexport"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
-	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 type Publisher struct {
@@ -116,7 +118,7 @@ func (p *Publisher) Publish(ctx context.Context, id string, raw []byte) error {
 		return err
 	}
 	if err := p.connect(bounded); err != nil {
-		return errors.New("RabbitMQ connection unavailable")
+		return fmt.Errorf("RabbitMQ connection unavailable: %w", err)
 	}
 	socket := p.socket
 	stop := context.AfterFunc(bounded, func() { socket.Close() })
@@ -127,7 +129,7 @@ func (p *Publisher) Publish(ctx context.Context, id string, raw []byte) error {
 	confirmation, err := p.channel.PublishWithDeferredConfirmWithContext(bounded, p.exchange, p.routingKey, true, false, amqp.Publishing{ContentType: "application/json", DeliveryMode: amqp.Persistent, MessageId: id, Type: "vmcp.audit.event", Body: raw})
 	if err != nil {
 		p.reset()
-		return errors.New("RabbitMQ audit publish failed")
+		return fmt.Errorf("RabbitMQ audit publish failed: %w", err)
 	}
 	accepted, err := confirmation.WaitContext(bounded)
 	// The library enqueues basic.return before handling the corresponding basic.ack.
@@ -139,6 +141,9 @@ func (p *Publisher) Publish(ctx context.Context, id string, raw []byte) error {
 	}
 	if err != nil || !accepted || returned {
 		p.reset()
+		if err != nil {
+			return fmt.Errorf("RabbitMQ delivery confirmation: %w", err)
+		}
 		return errors.New("RabbitMQ audit delivery not confirmed or unroutable")
 	}
 	p.socket.SetDeadline(time.Time{})

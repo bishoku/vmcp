@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/bishoku/vmcp/core/internal/tenancy"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
+	"github.com/bishoku/vmcp/core/internal/tenancy"
 )
 
 func main() {
@@ -21,7 +23,7 @@ func main() {
 	}
 	router, err := tenancy.New(directory)
 	if err != nil {
-		log.Error("invalid tenant boundaries")
+		log.Error("invalid tenant boundaries", "error", logdiag.Error(err))
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -38,7 +40,7 @@ func main() {
 		_ = server.Shutdown(bounded)
 	}()
 	if err := server.ListenAndServeTLS(os.Getenv("VMCP_TENANT_CERT"), os.Getenv("VMCP_TENANT_KEY")); err != nil && err != http.ErrServerClosed {
-		log.Error("tenant router listener failed")
+		log.Error("tenant router listener failed", "error", logdiag.Error(err))
 		os.Exit(1)
 	}
 }

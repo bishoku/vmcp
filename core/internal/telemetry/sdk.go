@@ -31,6 +31,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 )
 
 type SDK struct {
@@ -47,7 +49,7 @@ func Run(service, version string, serve func(*SDK) error) int {
 		if errors.As(err, &setup) {
 			slog.Error("startup failed", "service", service, "stage", "telemetry", "reason", setup.Reason)
 		} else {
-			slog.Error("startup failed", "service", service, "stage", "telemetry", "error_type", fmt.Sprintf("%T", err))
+			slog.Error("startup failed", "service", service, "stage", "telemetry", "error", logdiag.Error(err))
 		}
 		return 1
 	}
@@ -56,7 +58,11 @@ func Run(service, version string, serve func(*SDK) error) int {
 	if err := serve(sdk); err != nil {
 		var startup *StartupError
 		if errors.As(err, &startup) {
-			sdk.Log.Error("startup failed", "stage", startup.Stage, "reason", startup.Reason, "host", startup.Host)
+			attrs := []any{"stage", startup.Stage, "reason", startup.Reason, "host", startup.Host}
+			if startup.detail != "" {
+				attrs = append(attrs, "error", startup.detail)
+			}
+			sdk.Log.Error("startup failed", attrs...)
 		} else {
 			sdk.Log.Error("service stopped", "error", err)
 		}
@@ -90,7 +96,7 @@ func Start(ctx context.Context, service, version string) (sdk *SDK, err error) {
 	// and endpoint URLs can contain private data.
 	if len(protocols) > 0 {
 		local := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { local.Warn("OpenTelemetry SDK error", "error_type", fmt.Sprintf("%T", err)) }))
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { local.Warn("OpenTelemetry SDK error", "error", logdiag.Error(err)) }))
 	}
 	var extra slog.Handler
 	var lp *sdklog.LoggerProvider
@@ -245,7 +251,7 @@ func (s *SDK) Close() {
 	defer cancel()
 	for i := len(s.shutdown) - 1; i >= 0; i-- {
 		if err := s.shutdown[i](ctx); err != nil {
-			slog.Warn("telemetry shutdown incomplete")
+			slog.Warn("telemetry shutdown incomplete", "error", logdiag.Error(err))
 		}
 	}
 }

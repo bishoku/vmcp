@@ -81,11 +81,11 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 	allowed := map[string]bool{}
 	switch op.Family {
 	case "teams":
-		for _, k := range []string{"slug", "name", "issuer", "group", "version", "canmanage"} {
+		for _, k := range []string{"slug", "name", "issuer", "group", "version", "canmanage", "etag"} {
 			allowed[k] = true
 		}
 	case "projects":
-		for _, k := range []string{"slug", "name", "ownerteam", "version"} {
+		for _, k := range []string{"slug", "name", "ownerteam", "version", "etag"} {
 			allowed[k] = true
 		}
 	case "tool_grants":
@@ -180,6 +180,19 @@ func (t *Tx) checkConfigurationTenant(ctx context.Context, c configurationPolicy
 				return nil
 			}
 			return apierror.Forbidden("projects.read required")
+		}
+		if op.Verb == "delete" {
+			if !c.any("projects.manage") || op.Slug == "default" {
+				return apierror.Forbidden("project deletion is not allowed")
+			}
+			project, exists, err := t.configurationResource(ctx, "project", op.Slug)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return apierror.NotFound("project", op.Slug)
+			}
+			return c.require("projects.manage", project)
 		}
 		slug, _ := configString(body, "slug")
 		old, exists, err := t.configurationResource(ctx, "project", slug)

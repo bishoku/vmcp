@@ -32,6 +32,34 @@ the package visibility, the composite owner and the virtual server's project.
 A tenant-visible package does not expand a team's provider access. Binding a
 provider does not publish its underlying operation as a standalone tool.
 
+## Delete a team or project
+
+In **Teams & projects**, open the record, select **Delete team** or **Delete project**
+and confirm the name and identifier. Deletion is permanent. Existing holders of
+tenant `teams.manage` can delete teams. Holders of `projects.manage` can delete
+projects within their scope. The built-in Default project is protected.
+
+- Before deleting a team, move or remove its projects, upstreams (including
+  composite upstreams) and team-scoped plugin versions.
+- Before deleting a project, move or remove all its virtual servers.
+- Remove or reassign direct role assignments for either record. Disabled records
+  and assignments also block deletion. Ask a platform administrator for help if
+  you cannot see or change a dependency.
+
+Deleting a team removes the local group association. External identity groups,
+independent claim mappings and historical audit data remain intact.
+Reusing an identifier creates a new identity.
+
+For API clients, get the item's `etag` from `GET /api/v1/teams` or
+`GET /api/v1/projects`. Send the value in double quotes in the `If-Match` header
+on `DELETE /api/v1/teams/{slug}` or `DELETE /api/v1/projects/{slug}`.
+A successful deletion returns 204. Resolve dependencies on 409. On 412, fetch
+the list again and review the current record before retrying. Missing tags and
+wildcards return 428. Include the listed `etag` and `version` in POST edits
+to detect replacement as well as updates. Exports omit the tag.
+Apply still reconciles by slug and can recreate explicitly declared records.
+Pruning does not delete teams or projects.
+
 ## Example
 
 In **Teams & projects**, a platform admin registers `crm` with issuer

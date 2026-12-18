@@ -147,6 +147,9 @@ for (const [path, button, example] of [
     await expect(name).toHaveValue(prefix)
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(name).toHaveAttribute('aria-invalid', 'true')
+    // Validation returns focus on the next animation frame. Append at the end of the prefix.
+    await expect(name).toBeFocused()
+    await name.press('End')
     await name.pressSequentially('agent')
     await expect(name).toHaveValue(example)
     await name.clear()

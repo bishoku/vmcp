@@ -9,11 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bishoku/vmcp/core/internal/correlation"
-	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/bishoku/vmcp/core/internal/correlation"
+	"github.com/bishoku/vmcp/core/internal/lifecycle"
 )
 
 // Event is one audited action. Payload is optional and never included in metadata queries.
@@ -254,7 +255,7 @@ func (w *Writer) run(ctx context.Context) {
 					w.dead.Add(1)
 				}
 				w.dropped.Add(1)
-				w.log.Error("best-effort audit dropping invalid event", "event_id", group[0].EventID)
+				w.log.Error("best-effort audit dropping invalid event", "event_id", group[0].EventID, "err", result)
 				return
 			}
 			for _, e := range group {
@@ -287,10 +288,13 @@ func (w *Writer) run(ctx context.Context) {
 			err := flush(fctx)
 			cancel()
 			if err == nil {
+				if logged {
+					w.log.Info("best-effort audit write recovered")
+				}
 				return nil
 			}
 			if !logged {
-				w.log.Error("best-effort audit write failed; retaining batch", "events", len(batch))
+				w.log.Error("best-effort audit write failed; retaining batch", "events", len(batch), "err", err)
 				logged = true
 			}
 			if !markedPermanent && !transient(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {

@@ -182,6 +182,8 @@ func (s *Server) Handler() http.Handler {
 		api(method+" /api/v1/projects", s.projects)
 		api(method+" /api/v1/tool-grants", s.toolGrants)
 	}
+	api("DELETE /api/v1/teams/{slug}", s.deleteOwnership("team"))
+	api("DELETE /api/v1/projects/{slug}", s.deleteOwnership("project"))
 	api("POST /api/v1/tool-grants/bulk", s.bulkToolGrants)
 	api("GET /api/v1/tool-catalog", s.toolCatalog)
 	api("GET /api/v1/me", s.getMe)

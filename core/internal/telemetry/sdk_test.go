@@ -59,7 +59,7 @@ func testHTTPExport(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/example", nil)
 	req.Header.Set("traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-00")
 	sdk.Metrics.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sdk.Log.InfoContext(r.Context(), "completed", "error", errors.New("secret-payload"))
+		sdk.Log.InfoContext(r.Context(), "completed", "error", errors.New("connection refused password=secret-payload"))
 		sdk.Log.DebugContext(r.Context(), "filtered-debug")
 		sdk.Metrics.BeginOperation(Operation{Family: "virtual_requests", VirtualServer: "demo"})("ok")
 	})).ServeHTTP(httptest.NewRecorder(), req)
@@ -80,6 +80,9 @@ func testHTTPExport(t *testing.T) {
 		}
 		if bytes.Contains(b, []byte("secret-payload")) || bytes.Contains(b, []byte("filtered-debug")) {
 			t.Fatalf("unsanitized or unfiltered %s", path)
+		}
+		if path == "/v1/logs" && !bytes.Contains(b, []byte("connection refused")) {
+			t.Fatal("lost error cause")
 		}
 		if !bytes.Contains(b, []byte("configured-service")) {
 			t.Fatalf("missing service identity in %s", path)

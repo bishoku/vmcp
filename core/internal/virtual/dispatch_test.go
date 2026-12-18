@@ -1,8 +1,10 @@
 package virtual
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -266,5 +268,34 @@ func TestDispatchAgentExpiryAndStepUp(t *testing.T) {
 	writeDenial(w, checkAuthorization(ctx))
 	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != rule.StepUp.Challenge() || !strings.Contains(w.Body.String(), "insufficient_user_authentication") {
 		t.Fatal("lost step-up response")
+	}
+}
+
+func TestJWKSFailureIsLoggedOnlyForOperator(t *testing.T) {
+	idp := testidp.New(t)
+	h := newRig(t).handler
+	defer h.Sessions.Close()
+	v, err := agentauth.NewVerifier(t.Context(), agentauth.Config{Issuer: idp.URL(), Audience: "vmcp-gateway"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.JWT = v
+	var logs bytes.Buffer
+	h.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	snap := h.Snap.Snapshot()
+	vs := snap.VirtualServers["support"]
+	vs.AuthRequired = true
+	token := idp.Mint(t, testidp.Token{})
+	idp.Srv.Close()
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	_, denied := h.verifyCaller(r, vs, snap)
+	w := httptest.NewRecorder()
+	writeDenial(w, denied)
+	if w.Code != 401 || w.Body.String() != "invalid access token\n" || !strings.Contains(w.Header().Get("WWW-Authenticate"), "invalid_token") {
+		t.Fatalf("changed denial: %v", w)
+	}
+	if got := logs.String(); !strings.Contains(got, "jwks_fetch") || !strings.Contains(got, "fetching keys") || strings.Contains(got, token) {
+		t.Fatal("missing JWKS diagnostics or leaked credential")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/bishoku/vmcp/core/internal/agentauth"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/netpolicy"
 )
 
@@ -188,17 +190,33 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := p.oauth.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
+		var remote *oauth2.RetrieveError
+		if errors.As(err, &remote) && remote.Response != nil {
+			// RetrieveError.Error includes the entire response body on non-OAuth errors.
+			detail := strings.TrimSpace(remote.ErrorCode + " " + remote.ErrorDescription)
+			if detail == "" {
+				detail = "token endpoint returned an invalid OAuth response"
+			}
+			slog.WarnContext(ctx, "OIDC token exchange failed", "status", remote.Response.StatusCode, "error", logdiag.Text(detail))
+		} else {
+			slog.WarnContext(ctx, "OIDC token exchange failed", "error", logdiag.Error(err))
+		}
 		http.Error(w, "token exchange failed", http.StatusBadGateway)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	idt, err := p.verifier.Verify(ctx, raw)
 	if err != nil || idt.Nonce != f.Nonce || idt.Subject == "" {
+		if err == nil {
+			err = errors.New("nonce mismatch or missing subject")
+		}
+		slog.InfoContext(ctx, "OIDC ID token rejected", "error", logdiag.Error(err))
 		http.Error(w, "invalid id token", http.StatusForbidden)
 		return
 	}
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
+		slog.InfoContext(ctx, "OIDC claim decoding failed", "error", logdiag.Error(err))
 		http.Error(w, "invalid id token", http.StatusForbidden)
 		return
 	}
@@ -211,11 +229,13 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 		paths, err := p.cfg.ClaimPaths(ctx)
 		if err != nil {
+			slog.WarnContext(r.Context(), "OIDC claim authorization unavailable", "error", logdiag.Error(err))
 			http.Error(w, "claim authorization unavailable", 503)
 			return
 		}
 		selected, err = captureClaims(claims, paths)
 		if err != nil {
+			slog.WarnContext(r.Context(), "OIDC claim authorization unavailable", "error", logdiag.Error(err))
 			http.Error(w, "claim authorization unavailable", 503)
 			return
 		}
@@ -224,6 +244,7 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 	if role == "" && p.cfg.TeamLogin != nil {
 		ok, err := p.cfg.TeamLogin(ctx, p.cfg.Issuer, Groups(claims, p.cfg.GroupsClaim))
 		if err != nil {
+			slog.WarnContext(r.Context(), "OIDC team authorization unavailable", "error", logdiag.Error(err))
 			http.Error(w, "team authorization unavailable", 503)
 			return
 		}
@@ -234,6 +255,7 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 	if role == "" && secure && p.cfg.CustomLogin != nil {
 		allowed, err := p.cfg.CustomLogin(ctx, p.cfg.Issuer, idt.Subject, selected)
 		if err != nil {
+			slog.WarnContext(r.Context(), "OIDC custom authorization unavailable", "error", logdiag.Error(err))
 			http.Error(w, "custom authorization unavailable", 503)
 			return
 		}
@@ -266,6 +288,7 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.cfg.Sessions != nil {
 		if err := p.cfg.Sessions.Save(r.Context(), s); err != nil {
+			slog.WarnContext(r.Context(), "OIDC session storage unavailable", "error", logdiag.Error(err))
 			http.Error(w, "session storage unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -305,6 +328,7 @@ func (p *Provider) Logout(w http.ResponseWriter, r *http.Request) bool {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
 			if err := p.cfg.Sessions.Revoke(ctx, s.ID); err != nil {
+				slog.WarnContext(r.Context(), "OIDC session revocation unavailable", "error", logdiag.Error(err))
 				http.Error(w, "session revocation unavailable", http.StatusServiceUnavailable)
 				return false
 			}

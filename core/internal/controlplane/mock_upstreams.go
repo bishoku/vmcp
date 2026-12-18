@@ -3,10 +3,12 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
+	"github.com/bishoku/vmcp/core/internal/logdiag"
 	"github.com/bishoku/vmcp/core/internal/mockupstream"
 	"github.com/bishoku/vmcp/core/internal/store"
 )
@@ -99,14 +101,15 @@ func (s *Server) RunMockUpstreams(ctx context.Context) {
 	if s.Store.WireMockURL == "" {
 		return
 	}
+	var reconciliation logdiag.Dependency
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := s.syncMocks(bounded, "")
 		cancel()
-		if err != nil && ctx.Err() == nil {
-			s.Log.WarnContext(ctx, "mock upstream reconciliation failed", "err", err)
+		if ctx.Err() == nil {
+			reconciliation.Observe(ctx, s.Log, slog.LevelWarn, "mock upstream reconciliation", err)
 		}
 		select {
 		case <-ctx.Done():

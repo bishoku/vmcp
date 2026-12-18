@@ -794,7 +794,7 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  version?: number,
+  version?: number | string,
   signal?: AbortSignal,
   responseType: 'json' | 'blob' = 'json',
   extraHeaders: Record<string, string> = {},
@@ -937,6 +937,7 @@ export interface ApplyResult {
   configRevision?: number | null
 }
 export interface Team {
+  etag?: string
   canManage?: boolean
   slug: string
   name: string
@@ -945,6 +946,7 @@ export interface Team {
   version: number
 }
 export interface Project {
+  etag?: string
   slug: string
   name: string
   ownerTeam: string
@@ -1207,6 +1209,8 @@ export const api = {
     ),
   teams: (signal?: AbortSignal) =>
     request<{ items: Team[] }>('GET', '/teams', undefined, undefined, signal),
+  deleteOwnership: (kind: 'team' | 'project', slug: string, etag: string) =>
+    request<void>('DELETE', `/${kind}s/${encodeURIComponent(slug)}`, undefined, etag),
   saveTeam: (team: Team) => request('POST', '/teams', team),
   projects: (signal?: AbortSignal) =>
     request<{ items: Project[] }>('GET', '/projects', undefined, undefined, signal),

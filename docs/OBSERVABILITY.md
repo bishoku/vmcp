@@ -289,9 +289,47 @@ configured in the local sandbox.
 
 `VMCP_LOG_LEVEL` selects DEBUG, INFO (default), WARN or ERROR at startup for the
 control plane, data plane, Omni and audit exporters. Invalid values fail startup.
-Context-aware logs include trace/span IDs when present. Unknown error objects are
-logged by type instead of raw text; explicit safe diagnostic fields remain usable.
-Do not place credentials or payloads in arbitrary string log fields.
+Request-scoped logs carry the request ID and available trace and span IDs.
+OTLP uses native trace and span fields. Keep these IDs when reporting a failure.
+
+### Diagnosing operational errors
+
+Look for `error` or the existing `err` field in JSON and OTLP logs. These fields
+carry readable causes, including unclassified third-party errors. Use the event
+message, stage and reason for alerts. Free text can change between driver versions.
+Do not use it as a metric label. If a previous alert matched a Go type or the
+old listener warning, update the filter.
+
+| Event | What to check |
+| --- | --- |
+| PostgreSQL configuration listener failed | Inspect `stage` (configuration parsing, connection, LISTEN or notification wait), `error`, `attempt_ms`, `fallback`, `poll_interval_ms` and `retry_in_ms`. Polling continues independently. A closed socket alone cannot identify which peer or intermediary closed it. |
+| snapshot refresh failed | Check PostgreSQL access, the observed revision and `max_stale_ms`. Monitor `/readyz` for expired authorization data. |
+| access token verification dependency failed | Check `stage` for `jwks_fetch` or `revocation_check` and compare `duration_ms` with dependency timeouts. A 401 alone does not distinguish these cases. |
+| virtual server access denied | For JWT rejections inspect the verification stage and cause at INFO. The caller still receives a generic denial. |
+| Redis shared quota check failed | `fallback` shows whether this check used per-node limits or denied access. |
+| audit publication failed | Inspect the destination error and attempt number. Check delivery receipts separately for dead or pending events. |
+
+The listener, snapshot refresh, Redis quota checks, delivery maintenance,
+mock reconciliation, health recording and audit exporter operations report
+the first failure and summarize repeats of the same reason at most once a
+minute per operation. A change of reason can produce an earlier log.
+The next successful observation emits an INFO recovery event. Its
+`downtime_ms` measures time between observations, and `suppressed_failures`
+counts repeats since the previous report. Unknown causes share one reason.
+Retry schedules and enforcement policies are independent of log suppression.
+
+Error text is limited to 2048 UTF-8 bytes. Control characters are replaced
+with spaces. The formatter keeps URL schemes and hosts with optional ports,
+drops paths and queries, masks recognizable credentials and omits malformed
+PostgreSQL connection strings. It may discard the remainder after a sensitive
+field. Treat logs as restricted operational data. Arbitrary vendor text can
+still contain personal information or unlabeled secrets. Limit access and
+retention in both stdout collectors and OTLP destinations.
+
+For new log calls, use context-aware logging, a stable event message and an
+error attribute. Keep raw request bodies, headers, tool arguments, responses
+and credentials out of messages and arbitrary fields. Preserve underlying
+errors across internal boundaries and render client responses separately.
 
 Core `/metrics` additionally exposes `go_goroutines`, `go_memstats_heap_alloc_bytes`,
 `go_memstats_alloc_bytes_total` and `go_gc_cycles_total`. Delivery renew outcomes use
