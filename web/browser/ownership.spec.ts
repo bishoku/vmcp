@@ -1,3 +1,4 @@
+import { typeGrantReason } from './grant-reason'
 import { configurationFixture } from './configuration-fixtures'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -250,10 +251,16 @@ for (const width of [390, 1440])
     await request
       .getByLabel('Tool', { exact: true })
       .selectOption(JSON.stringify(['crm', 'get_customer']))
-    await request.getByLabel('Reason', { exact: true }).fill('Customer support')
-    await request.getByRole('button', { name: 'Submit request', exact: true }).click()
+    const submitRequest = request.getByRole('button', { name: 'Submit request', exact: true })
+    await typeGrantReason(
+      request.getByLabel('Reason', { exact: true }),
+      submitRequest,
+      'Customer support',
+    )
+    await submitRequest.click()
     await expect(request).toHaveCount(0)
     await expect.poll(() => state.grants[0]?.status).toBe('pending')
+    expect(state.grants[0].reason).toBe('Customer support')
     await page.getByRole('button', { name: 'Review request', exact: true }).click()
     await expectCenteredModal(page, 'Tool access request')
     await expect(page.getByRole('dialog').locator('.surface-card textarea')).toBeVisible()
@@ -541,3 +548,39 @@ test('an approver can review without downloading team, project, upstream or serv
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
   expect(unrelated).toEqual([])
 })
+
+for (const [action, label, status] of [
+  ['Approve', 'Approve access', 'approved'],
+  ['Reject', 'Reject requests', 'rejected'],
+  ['Revoke', 'Revoke access', 'revoked'],
+]) {
+  test(`bulk ${action} preserves the reason without repeating grant checks`, async ({ page }) => {
+    const state = await fixture(page, 'team')
+    state.grants.push({
+      virtualServer: 'chat',
+      upstream: 'crm',
+      tool: 'get_customer',
+      status: status === 'revoked' ? 'approved' : 'pending',
+      reason: 'Original request',
+      version: 1,
+    })
+    await page.goto('/tool-grants')
+    await page.getByRole('checkbox', { name: 'Select chat crm get_customer' }).check()
+    await page.getByRole('button', { name: `${action} selected (1)` }).click()
+    const dialog = page.getByRole('dialog', { name: label, exact: true })
+    const submit = dialog.getByRole('button', { name: `${label} (1)` })
+    const reason = dialog.getByRole('textbox')
+    if (status !== 'approved') {
+      await reason.fill('   ')
+      await expect(submit).toBeDisabled()
+      await reason.fill('Policy')
+    }
+    await typeGrantReason(reason, submit, ' review')
+    await submit.click()
+    await expect(dialog.getByRole('status')).toContainText('1 updated')
+    expect(state.grants[0]).toMatchObject({
+      status,
+      reason: status === 'approved' ? 'review' : 'Policy review',
+    })
+  })
+}
