@@ -368,6 +368,7 @@ test('project owner changes need confirmation and Default ownership stays locked
 for (const role of ['viewer', 'editor'])
   test(`${role} sees permitted actions only`, async ({ page }) => {
     const state = await fixture(page, role)
+    state.teams[0].etag = 'example.1'
     state.grants.push({
       virtualServer: 'chat',
       upstream: 'crm',
@@ -381,6 +382,7 @@ for (const role of ['viewer', 'editor'])
     await expect(page.getByRole('button', { name: 'New team', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'CRM owners', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Edit team', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Delete team', exact: true })).toHaveCount(0)
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Close', exact: true })
@@ -541,3 +543,58 @@ test('an approver can review without downloading team, project, upstream or serv
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
   expect(unrelated).toEqual([])
 })
+
+for (const kind of ['team', 'project'] as const) {
+  test(`${kind} deletion requires confirmation and preserves the record on conflict`, async ({
+    page,
+  }) => {
+    const state = await fixture(page)
+    const rows = kind === 'team' ? state.teams : state.projects
+    const name = kind === 'team' ? 'CRM owners' : 'Chat'
+    const slug = kind === 'team' ? 'crm' : 'chat'
+    if (kind === 'project') rows.push({ slug, name, ownerTeam: 'crm', version: 1 })
+    rows.forEach((row) => (row.etag = 'example.1'))
+    let requests = 0
+    await page.route(`**/api/v1/${kind}s/${slug}`, (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      expect(route.request().headers()['if-match']).toBe('"example.1"')
+      if (++requests === 1)
+        return route.fulfill({
+          status: 409,
+          json: { code: 'in_use', detail: 'Remove or reassign dependencies first.' },
+        })
+      rows.splice(
+        rows.findIndex((row) => row.slug === slug),
+        1,
+      )
+      return route.fulfill({ status: 204 })
+    })
+    await page.goto('/ownership?section=' + kind + 's')
+    const button = page.getByRole('button', { name: `Delete ${kind}`, exact: true })
+    if (kind === 'project') {
+      await page.getByRole('button', { name: 'Default', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Edit project' })).toBeVisible()
+      await expect(button).toHaveCount(0)
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Close', exact: true })
+        .last()
+        .click()
+    }
+    const item = page.getByRole('button', { name, exact: true })
+    await item.click()
+    const dialog = page.getByRole('dialog', { name: `Delete ${kind}?`, exact: true })
+    await button.click()
+    await expect(dialog).toContainText(`${name} (${slug})`)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(requests).toBe(0)
+    await button.click()
+    await dialog.getByRole('button', { name: `Delete ${kind}` }).click()
+    await expect(page.getByRole('alert')).toContainText('Remove or reassign')
+    await button.click()
+    await dialog.getByRole('button', { name: `Delete ${kind}` }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(item).toHaveCount(0)
+    expect(requests).toBe(2)
+  })
+}

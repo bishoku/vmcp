@@ -147,7 +147,8 @@ the same role also contains create, which only applies at a broader scope.
 | `tool_grants.approve`, `tool_grants.reject`, `tool_grants.revoke` | Tenant, team, upstream, unmanaged |
 
 Requests follow the consuming virtual server. Decisions follow the providing upstream.
-Tenant `teams.manage` allows team creation and updates to the team name, issuer and group.
+Tenant `teams.manage` allows team creation, updates to the team name, issuer and group, and deletion of unused teams.
+The `projects.manage` permission includes [deletion of unused projects](Teams-and-Projects.md#delete-a-team-or-project) within scope, except Default.
 Issuer and group affect membership and can affect sign-in. Independent claim mappings and
 role assignments remain under platform administrator control.
 

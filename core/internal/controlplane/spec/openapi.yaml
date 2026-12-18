@@ -375,6 +375,21 @@ paths:
         "200": { description: Saved }
         "403": { description: Outside caller ownership scope }
         "412": { description: Stale version }
+  /teams/{slug}:
+    delete:
+      operationId: deleteTeam
+      summary: Delete an unused team
+      description: Requires teams.manage. Direct role assignments and dependent resources block deletion. No automatic reassignment or removal of dependencies.
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OwnershipIfMatch"
+      responses:
+        "204": { description: Deleted }
+        "403": { description: Insufficient permission or protected record }
+        "404": { description: Record not found }
+        "409": { description: Record in use }
+        "412": { description: Stale or invalid tag }
+        "428": { description: Explicit If-Match required }
   /projects:
     get:
       operationId: listProjects
@@ -402,6 +417,21 @@ paths:
         "200": { description: Saved }
         "403": { description: Outside caller ownership scope }
         "412": { description: Stale version }
+  /projects/{slug}:
+    delete:
+      operationId: deleteProject
+      summary: Delete an unused project other than default
+      description: Requires projects.manage. Direct role assignments and dependent resources block deletion. No automatic reassignment or removal of dependencies.
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OwnershipIfMatch"
+      responses:
+        "204": { description: Deleted }
+        "403": { description: Insufficient permission or protected record }
+        "404": { description: Record not found }
+        "409": { description: Record in use }
+        "412": { description: Stale or invalid tag }
+        "428": { description: Explicit If-Match required }
   /tool-grants:
     get:
       operationId: listToolGrants
@@ -3775,6 +3805,12 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/Slug"
+    OwnershipIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Send the selected list item's etag surrounded by double quotes. Wildcards are not accepted.
+      schema: { type: string }
     IfMatch:
       name: If-Match
       in: header
@@ -4743,6 +4779,9 @@ components:
       additionalProperties: false
       required: [slug, name, issuer, group]
       properties:
+        etag:
+          type: string
+          description: Opaque record and version tag returned by the list. Echo unchanged on edits to detect slug reuse.
         slug: { $ref: "#/components/schemas/Slug" }
         name: { type: string }
         issuer: { type: string }
@@ -4754,6 +4793,9 @@ components:
       additionalProperties: false
       required: [slug, name]
       properties:
+        etag:
+          type: string
+          description: Opaque record and version tag returned by the list. Echo unchanged on edits to detect slug reuse.
         slug: { $ref: "#/components/schemas/Slug" }
         name: { type: string }
         ownerTeam: { type: string, default: "" }

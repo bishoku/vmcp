@@ -118,6 +118,13 @@ func (s *Server) exportConfig(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		// Ownership tags are specific to a single installation and record lifetime.
+		for i := range doc.Teams {
+			doc.Teams[i].ETag = ""
+		}
+		for i := range doc.Projects {
+			doc.Projects[i].ETag = ""
+		}
 		doc.ToolGrants, err = rd.ListToolGrants(r.Context())
 		if err != nil {
 			return err

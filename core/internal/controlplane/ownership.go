@@ -128,3 +128,23 @@ func (s *Server) bulkToolGrants(w http.ResponseWriter, r *http.Request) error {
 	}
 	return writeJSON(w, http.StatusOK, result)
 }
+
+func (s *Server) deleteOwnership(kind string) handlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		match := r.Header.Get("If-Match")
+		if match == "" || match == "*" {
+			return apierror.New(http.StatusPreconditionRequired, "precondition_required", "Precondition required", "Supply the quoted etag from the selected "+kind+" in If-Match.")
+		}
+		if len(r.Header.Values("If-Match")) != 1 || len(match) < 3 || match[0] != '"' || match[len(match)-1] != '"' {
+			return apierror.PreconditionFailed()
+		}
+		if err := s.Store.Do(r.Context(), func(tx *store.Tx) error {
+			return tx.DeleteOwnership(r.Context(), kind, r.PathValue("slug"), match[1:len(match)-1])
+		}); err != nil {
+			return err
+		}
+		s.setRevision(w, r)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+}
