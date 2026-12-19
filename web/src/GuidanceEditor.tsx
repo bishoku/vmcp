@@ -71,9 +71,10 @@ export default function GuidanceEditor({
   const empty = !g.resources.length && !g.prompts.length
   const error = guidanceError(g, tools)
   const dirty =
+    !!onChange &&
     !!instructions &&
     (instructions.instructions !== g.instructions ||
-      instructions.toolReferences !== g.toolReferences)
+      instructions.toolReferences.length !== g.toolReferences.length)
   const close = async () => {
     if (!dirty || (await confirm(discardConfirmation))) setInstructions(null)
   }
@@ -431,18 +432,7 @@ export default function GuidanceEditor({
                       label="Reference key"
                       hint={used.length ? undefined : 'Unused'}
                     >
-                      <input
-                        className={input}
-                        value={r.key}
-                        readOnly={!onChange || !!used.length}
-                        onChange={(e) =>
-                          change({
-                            toolReferences: g.toolReferences.map((a, j) =>
-                              j === i ? { ...a, key: e.target.value } : a,
-                            ),
-                          })
-                        }
-                      />
+                      <input className={input} value={r.key} readOnly />
                     </FormField>
                     {used.length > 0 && (
                       <details>
@@ -461,7 +451,7 @@ export default function GuidanceEditor({
                         ))}
                       </details>
                     )}
-                    {used.length > 0 && onChange && (
+                    {onChange && (
                       <GuidanceRename
                         name={r.key}
                         usage={used.join(', ')}

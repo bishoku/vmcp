@@ -16,7 +16,12 @@ export default function GuidanceRename({
   const confirm = useConfirm()
   if (next === null)
     return (
-      <button type="button" className={btn} onClick={() => setNext(name)}>
+      <button
+        type="button"
+        className={btn}
+        aria-label={'Rename ' + name}
+        onClick={() => setNext(name)}
+      >
         Rename
       </button>
     )
@@ -44,18 +49,19 @@ export default function GuidanceRename({
         disabled={!valid}
         onClick={async () => {
           if (
-            await confirm({
+            !usage ||
+            (await confirm({
               title: 'Rename ' + name + ' to ' + next + '?',
               description: 'Update matching references in ' + usage + '.',
               confirmLabel: 'Rename',
-            })
+            }))
           ) {
             onRename(next)
             setNext(null)
           }
         }}
       >
-        Update references
+        {usage ? 'Update references' : 'Apply name'}
       </button>
     </div>
   )

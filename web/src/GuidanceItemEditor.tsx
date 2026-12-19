@@ -47,8 +47,10 @@ export default function GuidanceItem({
   const patch = (update: Partial<GuidanceResource & GuidancePrompt>) =>
     setValue({ ...value, ...update })
   const prompt = 'messages' in value ? value : null
-  const used = (name: string) =>
-    !!name && prompt?.messages.some((m) => m.text.includes('{{arg:' + name + '}}'))
+  const used = (name: string, index: number) =>
+    !!name &&
+    prompt?.arguments.findIndex((a) => a.name === name) === index &&
+    prompt.messages.some((m) => m.text.includes('{{arg:' + name + '}}'))
   const missing = prompt
     ? [
         ...new Set(
@@ -345,7 +347,7 @@ export default function GuidanceItem({
                       >
                         <input
                           className={input}
-                          readOnly={readOnly || used(argument.name)}
+                          readOnly={readOnly || used(argument.name, index)}
                           value={argument.name}
                           onChange={(e) =>
                             patch({
@@ -356,7 +358,7 @@ export default function GuidanceItem({
                           }
                         />
                       </FormField>
-                      {!readOnly && used(argument.name) && (
+                      {!readOnly && used(argument.name, index) && !argumentErrors[index] && (
                         <GuidanceRename
                           name={argument.name}
                           taken={prompt.arguments.map((a) => a.name)}
