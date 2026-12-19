@@ -1,138 +1,141 @@
-import { useState } from 'react'
+import { useRef, useLayoutEffect, useState } from 'react'
 import { FormField } from './FormField'
-import { Modal } from './ui'
-import { btn, primary, input } from './styles'
-import { descriptionLength } from './description'
-import { discardConfirmation, useConfirm } from './confirmation'
+import Select from './Select'
+import { input } from './styles'
+import type { Guidance, ToolSelection, GuidanceArgument } from './api'
+import { referenceFor, toolName, textError } from './guidance'
 
-/** Shared long-text editor: applying changes only updates the enclosing draft. */
 export default function GuidanceTextField({
+  name,
   label,
   value,
   onChange,
-  limit = 20000,
-  name,
-  preview,
+  tools,
+  guidance,
+  setRefs,
+  args,
+  resources = false,
 }: {
+  name: string
   label: string
   value: string
   onChange?: (value: string) => void
-  limit?: number
-  name: string
-  preview?: (value: string) => string
+  tools: ToolSelection[]
+  guidance: Guidance
+  setRefs: (refs: Guidance['toolReferences']) => void
+  args?: GuidanceArgument[]
+  resources?: boolean
 }) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const [view, setView] = useState(false)
-  const confirm = useConfirm()
-  const dirty = draft !== value && !!onChange
-  const close = async () => {
-    if (dirty && !(await confirm(discardConfirmation))) return
-    setDraft(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const caret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (caret.current === null) return
+    field.current?.focus()
+    field.current?.setSelectionRange(caret.current, caret.current)
+    caret.current = null
+  })
+  const [search, setSearch] = useState('')
+  const refs = guidance.toolReferences
+  const insert = (text: string) => {
+    const el = field.current
+    if (!el) return
+    caret.current = el.selectionStart + text.length
+    onChange?.(value.slice(0, el.selectionStart) + text + value.slice(el.selectionEnd))
   }
-  const count = descriptionLength(draft ?? value)
+  const available = guidance.resources.filter((r) => r.enabled)
   return (
-    <>
-      <FormField
-        name={name}
-        label={label}
-        hint={`${descriptionLength(value).toLocaleString()} / ${limit.toLocaleString()} characters`}
-        renderControl={(control) => (
-          <div className="surface-inset mt-2 p-3">
-            <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-muted">
-              {value || 'No content configured.'}
-            </p>
-            {control}
-          </div>
-        )}
-      >
-        <button
-          type="button"
-          aria-label={`${onChange ? 'Edit' : 'View'} ${label.toLowerCase()}`}
-          className={`${btn} mt-3`}
-          onClick={() => {
-            setDraft(value)
-            setView(!onChange)
-          }}
-        >
-          {onChange ? 'Edit' : 'View'} {label.toLowerCase()}
-        </button>
+    <div className="space-y-2 min-w-0">
+      <FormField name={name} label={label} error={textError(value, refs, args)}>
+        <textarea
+          ref={field}
+          value={value}
+          readOnly={!onChange}
+          onChange={(e) => onChange?.(e.target.value)}
+          className={input + ' min-h-40 font-mono leading-relaxed'}
+        />
       </FormField>
-      {draft !== null && (
-        <Modal
-          hasUnsavedChanges={dirty}
-          title={label}
-          size="wide"
-          description={
-            onChange
-              ? 'Apply changes to the draft, then save the virtual server to publish.'
-              : 'Saved configuration. Preview does not execute tools.'
-          }
-          onClose={() => void close()}
-          footer={
-            <>
-              <button type="button" className={btn} onClick={() => void close()}>
-                {onChange ? 'Cancel' : 'Close'}
-              </button>
-              {onChange && (
-                <button
-                  type="button"
-                  className={primary}
-                  disabled={count > limit}
-                  onClick={() => {
-                    onChange(draft)
-                    setDraft(null)
-                  }}
-                >
-                  Apply to draft
-                </button>
-              )}
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {preview && (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={btn}
-                  aria-pressed={!view}
-                  onClick={() => setView(false)}
-                >
-                  Source
-                </button>
-                <button
-                  type="button"
-                  className={btn}
-                  aria-pressed={view}
-                  onClick={() => setView(true)}
-                >
-                  Agent preview
-                </button>
-              </div>
-            )}
-            {view ? (
-              <pre className="surface-inset min-h-64 whitespace-pre-wrap break-words p-4 text-sm leading-relaxed">
-                {preview ? preview(draft) : draft}
-              </pre>
-            ) : (
-              <textarea
-                aria-label={label}
-                aria-invalid={count > limit || undefined}
-                className={`${input} min-h-80 font-mono leading-relaxed`}
-                value={draft}
-                readOnly={!onChange}
-                onChange={(e) => setDraft(e.target.value)}
-              />
-            )}
-            <p
-              role={count > limit ? 'alert' : undefined}
-              className={`text-xs ${count > limit ? 'text-red-700' : 'text-ink-muted'}`}
+      {onChange && (
+        <div className="flex flex-wrap gap-2">
+          {tools.length > 10 && (
+            <input
+              aria-label="Search selected tools"
+              placeholder="Search selected tools"
+              className={input + ' max-w-48'}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          )}
+          {!!tools.length && (
+            <Select
+              className={input + ' max-w-48'}
+              aria-label="Insert tool"
+              value=""
+              onChange={(e) => {
+                const r = referenceFor(refs, tools[Number(e.target.value)])
+                if (!refs.includes(r)) setRefs([...refs, r])
+                insert('{{tool:' + r.key + '}}')
+              }}
             >
-              {count.toLocaleString()} / {limit.toLocaleString()} characters
-            </p>
-          </div>
-        </Modal>
+              <option value="" disabled>
+                Insert tool
+              </option>
+              {tools.map(
+                (t, i) =>
+                  (tools.length <= 10 ||
+                    [toolName(t), t.tool, t.upstream]
+                      .join(' ')
+                      .toLowerCase()
+                      .includes(search.toLowerCase())) && (
+                    <option
+                      key={i}
+                      value={i}
+                      disabled={
+                        refs.length >= 100 &&
+                        !refs.some((r) => r.upstream === t.upstream && r.tool === t.tool)
+                      }
+                    >
+                      {toolName(t)} · {t.upstream}/{t.tool}
+                    </option>
+                  ),
+              )}
+            </Select>
+          )}
+          {resources && available.length > 0 && (
+            <Select
+              aria-label="Insert resource"
+              className={input + ' max-w-48'}
+              value=""
+              onChange={(e) => insert(e.target.value)}
+            >
+              <option value="" disabled>
+                Insert resource
+              </option>
+              {available.map((r) => (
+                <option key={r.name} value={'vmcp://guidance/resource/' + r.name}>
+                  {r.title || r.name} · {r.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {args && args.length > 0 && (
+            <Select
+              aria-label="Insert argument"
+              className={input + ' max-w-48'}
+              value=""
+              onChange={(e) => insert('{{arg:' + e.target.value + '}}')}
+            >
+              <option value="" disabled>
+                Insert argument
+              </option>
+              {args.map((a, i) => (
+                <option key={i} value={a.name} disabled={!a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </div>
       )}
-    </>
+    </div>
   )
 }

@@ -240,7 +240,6 @@ test('loads full guidance before editing and preserves it on unrelated saves', a
     ],
     prompts: [],
     toolReferences: [],
-    upstreamInstructions: [],
   }
   vi.mocked(api.listVirtualServers).mockResolvedValue([{ ...server, hasGuidance: true }])
   vi.mocked(api.getVirtualServer).mockResolvedValue({ ...server, hasGuidance: true, guidance })

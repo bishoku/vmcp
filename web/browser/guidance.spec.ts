@@ -7,11 +7,10 @@ for (const width of [1280, 390])
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
     const guidance = {
-      instructions: 'Start with {{tool:lookup}}',
+      instructions: 'Start here',
       resources: [],
       prompts: [],
-      toolReferences: [{ key: 'lookup', upstream: 'alpha', tool: 'lookup' }],
-      upstreamInstructions: [],
+      toolReferences: [],
     }
     await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
     await page.route('**/api/v1/**', (r) => {
@@ -58,58 +57,80 @@ for (const width of [1280, 390])
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.locator('summary').filter({ hasText: 'Agent guidance' }).click()
-    await expect(page.getByText('Start with {{tool:lookup}}', { exact: true })).toBeVisible()
+    await expect(page.getByText('Start here', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Edit instructions' }).click()
+    const instructions = page.getByRole('dialog', { name: 'Server instructions' })
+    await instructions.getByLabel('Insert tool').selectOption('0')
+    await instructions.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Discard changes' }).click()
+    await expect(page.getByText('Advanced · Tool references (0)')).toBeVisible()
     await page.getByRole('button', { name: 'Add resource', exact: true }).click()
     const item = page.getByRole('dialog', { name: 'Add resource', exact: true })
     await item.getByLabel('Identifier', { exact: true }).fill('workflow-guide')
     await item.getByLabel('Title', { exact: true }).fill('Workflow guide')
-    await item.getByRole('button', { name: 'Edit resource content', exact: true }).click()
-    const content = page.getByRole('dialog', { name: 'Resource content', exact: true })
+    const content = item
     await content
       .getByRole('textbox', { name: 'Resource content', exact: true })
-      .fill('First {{tool:lookup}}. Then summarize.\n' + 'Detailed instructions. '.repeat(80))
+      .fill('Detailed instructions. '.repeat(80))
+    await item.getByLabel('Insert tool').selectOption('0')
     await content.getByRole('button', { name: 'Agent preview', exact: true }).click()
-    await expect(content.locator('pre')).not.toContainText('{{tool:lookup}}')
+    await expect(content.locator('pre')).toContainText('lookup')
     await page.screenshot({
       path: test.info().outputPath(`resource-preview-${width}.png`),
       animations: 'disabled',
     })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(writes).toHaveLength(0)
-    await content.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+
     await item.getByRole('button', { name: 'Apply to draft', exact: true }).click()
     await expect(page.getByText('Workflow guide', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Prompts (0)' }).click()
     await page.getByRole('button', { name: 'Add prompt', exact: true }).click()
     const prompt = page.getByRole('dialog', { name: 'Add prompt', exact: true })
     await prompt.getByLabel('Identifier', { exact: true }).fill('triage')
     await prompt.getByRole('button', { name: 'Add argument', exact: true }).click()
     await prompt.getByLabel('Argument name', { exact: true }).fill('topic')
     await prompt.getByLabel('Required argument', { exact: true }).check()
-    await prompt.getByRole('button', { name: 'Edit message 1', exact: true }).click()
-    const message = page.getByRole('dialog', { name: 'Message 1', exact: true })
-    await message
-      .getByRole('textbox', { name: 'Message 1', exact: true })
-      .fill('Use {{tool:lookup}} for {{arg:topic}}')
-    await message.getByRole('button', { name: 'Apply to draft', exact: true }).click()
+    const message = prompt.getByRole('textbox', { name: 'Message 1', exact: true })
+    await message.fill('Use ')
+    await prompt.getByLabel('Insert tool').selectOption('0')
+    await message.press('End')
+    await message.pressSequentially(' for ')
+    await prompt.getByLabel('Insert argument').selectOption('topic')
+    await message.press('End')
+    await message.pressSequentially(' ')
+    await prompt
+      .getByLabel('Insert resource')
+      .selectOption('vmcp://guidance/resource/workflow-guide')
     await prompt.getByRole('button', { name: 'Agent preview', exact: true }).click()
     await prompt.getByLabel('topic', { exact: true }).fill('Acme')
     await expect(prompt.locator('pre')).toContainText('for Acme')
     await prompt.getByRole('button', { name: 'Apply to draft', exact: true }).click()
-    await page.getByLabel('Upstream source', { exact: true }).selectOption('alpha')
-    await page.getByRole('button', { name: 'Include instructions', exact: true }).click()
-    await expect(page.getByText('Remote guide', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('Upstream source')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Duplicate' }).click()
+    await expect(prompt.getByLabel('Identifier', { exact: true })).toHaveValue('triage-copy')
+    await prompt.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Agent preview' }).click()
+    const preview = page.getByRole('dialog', { name: 'Agent preview' })
+    await expect(preview.getByText('vmcp_local__triage')).toBeVisible()
+    await expect(preview.getByText('vmcp://guidance/resource/workflow-guide')).toBeVisible()
+    await preview.getByRole('button', { name: 'Done' }).click()
     expect(writes).toHaveLength(0)
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0].guidance).toMatchObject({
       instructions: guidance.instructions,
-      toolReferences: guidance.toolReferences,
-      upstreamInstructions: ['alpha'],
+      toolReferences: [{ key: 'tool1', upstream: 'alpha', tool: 'lookup' }],
       resources: [{ name: 'workflow-guide', enabled: true }],
       prompts: [
         {
           name: 'triage',
-          messages: [{ role: 'user', text: 'Use {{tool:lookup}} for {{arg:topic}}' }],
+          messages: [
+            {
+              role: 'user',
+              text: 'Use {{tool:tool1}} for {{arg:topic}} vmcp://guidance/resource/workflow-guide',
+            },
+          ],
         },
       ],
     })

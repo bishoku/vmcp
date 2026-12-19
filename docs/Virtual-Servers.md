@@ -186,11 +186,12 @@ Enabled local resources and prompts also appear in the Capabilities detail list.
   `prompts/get`. Each prompt contains ordered user/assistant text messages and
   optional or required string arguments. Optional omitted arguments become empty
   text. Unknown arguments and missing required arguments are rejected.
-- **Upstream instructions** are cached from discovery's initialization response.
-  Explicitly selected sources publish separate resources at
-  `vmcp://guidance/upstream/<upstream-slug>`. They are not merged into server
-  instructions. An unavailable/disabled upstream or empty discovered instructions
-  produces no resource; refresh discovery to update cached source text.
+
+Each of the three content types works independently, even without tools or
+upstream selections. Virtual servers no longer publish upstream initialization
+instructions. Remove `guidance.upstreamInstructions` from old configurations
+before applying them. Existing database keys are ignored. The former
+`vmcp://guidance/upstream/<slug>` resources are unavailable.
 
 Clients decide whether and when to consume resources and prompts. Guidance does
 not execute tools, enforce a call order, fetch external content, or grant access.
@@ -206,8 +207,14 @@ Cancel/close asks before discarding edited content. Read-only detail views provi
 content inspection and prompt preview with sample argument values. Preview performs
 literal substitution only, before runtime policy/PII processing; it makes no MCP calls.
 
-Define a stable tool reference by key, upstream slug and original tool name, then
-write `{{tool:key}}` in instructions, resource text or prompt messages. The snapshot
+**Agent preview** in Guidance shows configured instructions, tools, resources
+and prompts together. It does not simulate a specific caller. **Duplicate**
+creates a disabled copy of a prompt on the same virtual server. **Insert resource**
+adds a local URI as plain text to instructions or a prompt. Renaming a resource
+does not rewrite those URIs.
+
+**Insert tool** creates or reuses a stable `{{tool:key}}` reference. Review
+bindings under **Advanced**. **Insert argument** inserts a defined prompt input. The snapshot
 resolves the current exposed name, including aliases. Prompt messages additionally
 support `{{arg:name}}`. Substituted argument text is never evaluated as another
 placeholder. Other text is preserved verbatim; there is no general template engine.
@@ -215,7 +222,7 @@ placeholder. Other text is preserved verbatim; there is no general template engi
 A referenced tool must remain selected when saving. If discovery, upstream disablement
 or policy later makes it unavailable, dependent resources/prompts are omitted and
 instructions with unavailable references are withheld. Independent local content
-continues to work. Tool references and upstream sources are scoped to the current tenant.
+continues to work. Tool references are scoped to the current tenant.
 
 ### API and limits
 
@@ -233,7 +240,7 @@ An omitted/null member is preserved on PATCH. Export/apply round-trips full guid
 Limits use Unicode character counts: 4,000 for server instructions; 20,000 per
 resource body or description; 20,000 combined message characters per prompt;
 120 for titles; 1,000 for argument descriptions. Each virtual server allows up to
-100 resources, prompts, tool references and selected instruction sources; each
+100 resources, 100 prompts and 100 tool references. Each
 prompt allows up to 20 arguments and 20 messages. The guidance document must fit
 in 512 KiB, within the existing 1 MiB complete API request budget. Rendered prompt
 messages are bounded to 100,000 characters in total. Local identities are validated
@@ -255,8 +262,7 @@ Example `guidance` member for a server selecting `crm/search_customers`:
     "enabled":true,
     "arguments":[{"name":"customer","description":"Customer to review","required":true}],
     "messages":[{"role":"user","text":"Review {{arg:customer}} using {{tool:find}} and follow the workflow resource."}]
-  }],
-  "upstreamInstructions":["crm"]
+  }]
 }
 ```
 

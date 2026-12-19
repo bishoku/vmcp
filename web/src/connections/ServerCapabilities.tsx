@@ -63,24 +63,9 @@ export default function ServerCapabilities({
         missing: false,
         description: p.description,
       })),
-    ...(server.guidance?.upstreamInstructions ?? []).map((slug) => ({
-      source: 'local' as const,
-      kind: 'resource' as const,
-      original: `${slug} instructions`,
-      exposed: `vmcp://guidance/upstream/${slug}`,
-      upstream: slug,
-      policy: 'Virtual server access',
-      missing: !upstreams.some((u) => u.slug === slug && u.enabled),
-      description: 'Published when this upstream has discovered instructions.',
-    })),
   ]
   const objects = [...upstreamObjects, ...local]
-  const sources = [
-    ...new Set([
-      ...upstreamObjects.map((o) => o.upstream),
-      ...(server.guidance?.upstreamInstructions ?? []),
-    ]),
-  ]
+  const sources = [...new Set([...upstreamObjects.map((o) => o.upstream)])]
   const terms = query.trim().toLowerCase().split(/\s+/)
   const scoped = objects.filter((o) => {
     if ((kind && o.kind !== kind) || (source && o.upstream !== source)) return false

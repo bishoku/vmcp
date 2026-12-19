@@ -1,34 +1,42 @@
+import GuidanceRename from './GuidanceRename'
 import TextField from './GuidanceTextField'
 import GuidanceItem from './GuidanceItemEditor'
-import { useEffect, useState } from 'react'
-import { BookOpen, FileText, MessageSquare, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { FileText, MessageSquare, Plus, Trash2 } from 'lucide-react'
 import {
-  api,
   type Guidance,
   type GuidancePrompt,
   type GuidanceResource,
   type ToolSelection,
-  type Upstream,
+  type CatalogSelection,
 } from './api'
-import { ServerPanel } from './connections/ServerPanels'
+import GuidancePreview from './GuidancePreview'
 import { FormField, FormGroup } from './FormField'
 import Select from './Select'
-import { ErrorBox } from './ui'
-import { EmptyState, LoadingState } from './Feedback'
+import { Modal } from './ui'
+import { EmptyState } from './Feedback'
 import { TagBadge } from './Badge'
-import { btn, input } from './styles'
-import { useConfirm } from './confirmation'
-import { normalizeGuidance, renderGuidance } from './guidance'
+import { btn, primary, input } from './styles'
+import { useConfirm, discardConfirmation } from './confirmation'
+import {
+  normalizeGuidance,
+  renderGuidance,
+  guidanceError,
+  textError,
+  usages,
+  duplicatePrompt,
+  renameReference,
+} from './guidance'
 export default function GuidanceEditor({
   value,
   onChange,
   tools,
-  upstreams,
+  catalog = [],
 }: {
   value?: Guidance
   onChange?: (g: Guidance) => void
   tools: ToolSelection[]
-  upstreams: Upstream[]
+  catalog?: CatalogSelection[]
 }) {
   const g = normalizeGuidance(value)
   const [item, setItem] = useState<
@@ -44,7 +52,45 @@ export default function GuidanceEditor({
       }
     | null
   >(null)
-  const [upstream, setUpstream] = useState('')
+  const [preview, setPreview] = useState(false)
+  const [instructions, setInstructions] = useState<Guidance | null>(null)
+  const [tab, setTab] = useState<'resources' | 'prompts'>(
+    g.prompts.length && !g.resources.length ? 'prompts' : 'resources',
+  )
+  const [filters, setFilters] = useState({
+    resources: { query: '', status: '' },
+    prompts: { query: '', status: '' },
+  })
+  const filter = filters[tab]
+  const visible = (v: GuidancePrompt | GuidanceResource) =>
+    (!filter.status || String(v.enabled) === filter.status) &&
+    [v.name, v.title, v.description]
+      .join(' ')
+      .toLowerCase()
+      .includes(filter.query.toLowerCase().trim())
+  const empty = !g.resources.length && !g.prompts.length
+  const error = guidanceError(g, tools)
+  const dirty =
+    !!instructions &&
+    (instructions.instructions !== g.instructions ||
+      instructions.toolReferences !== g.toolReferences)
+  const close = async () => {
+    if (!dirty || (await confirm(discardConfirmation))) setInstructions(null)
+  }
+
+  const review = (target: string) => {
+    if (target === 'Server instructions') {
+      setInstructions(g)
+      return
+    }
+    const resource = g.resources.findIndex((r) => 'Resource ' + r.name === target)
+    if (resource >= 0) {
+      setItem({ kind: 'resource', index: resource, value: g.resources[resource] })
+      return
+    }
+    const prompt = g.prompts.findIndex((p) => 'Prompt ' + p.name === target)
+    if (prompt >= 0) setItem({ kind: 'prompt', index: prompt, value: g.prompts[prompt] })
+  }
   const confirm = useConfirm()
   const change = (p: Partial<Guidance>) => onChange?.({ ...g, ...p })
   const nextReference = () => {
@@ -66,104 +112,143 @@ export default function GuidanceEditor({
   }
   return (
     <FormGroup name="guidance" label="Agent guidance">
-      <ServerPanel
-        title="Agent guidance"
-        description="Publish instructions, resources and reusable prompts alongside upstream capabilities. Client support determines how agents discover and use this guidance."
-        icon={BookOpen}
-      >
-        <div className="panel-body space-y-6">
-          <TextField
-            label="Server instructions"
-            name="guidance.instructions"
-            value={g.instructions}
-            limit={4000}
-            onChange={onChange ? (v) => change({ instructions: v }) : undefined}
-            preview={(v) => renderGuidance(v, g, tools)}
+      <div className="space-y-5">
+        <div className="flex flex-wrap gap-3 items-center justify-between">
+          <p className="text-sm text-ink-muted">
+            Optional content for clients connecting to this server.
+          </p>
+          <button type="button" className={btn} onClick={() => setPreview(true)}>
+            Agent preview
+          </button>
+        </div>
+        {preview && (
+          <GuidancePreview
+            g={g}
+            tools={tools}
+            catalog={catalog}
+            draft={!!onChange}
+            onClose={() => setPreview(false)}
           />
-          <section className="space-y-3">
-            <div>
-              <h3 className="section-title">Tool references</h3>
-              <p className="mt-1 text-xs text-ink-muted">
-                Use {'{{tool:key}}'} in instructions and content. References follow the selected
-                tool’s published name when its alias changes. Content depending on unavailable or
-                policy-hidden tools is not published.
-              </p>
-            </div>
-            {g.toolReferences.map((r, i) => (
-              <div key={i} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
-                <FormField name={`guidance.toolReferences.${i}.key`} label="Reference key">
-                  <input
-                    className={input}
-                    value={r.key}
-                    readOnly={!onChange}
-                    onChange={(e) =>
-                      change({
-                        toolReferences: g.toolReferences.map((a, j) =>
-                          j === i ? { ...a, key: e.target.value } : a,
-                        ),
-                      })
-                    }
-                  />
-                </FormField>
-                <FormField name={`guidance.toolReferences.${i}.tool`} label="Selected tool">
-                  <Select
-                    className={input}
-                    disabled={!onChange}
-                    value={`${r.upstream}\0${r.tool}`}
-                    onChange={(e) => {
-                      const [upstream, tool] = e.target.value.split('\0')
-                      change({
-                        toolReferences: g.toolReferences.map((a, j) =>
-                          j === i ? { ...a, upstream, tool } : a,
-                        ),
-                      })
-                    }}
-                  >
-                    {!tools.some((t) => t.upstream === r.upstream && t.tool === r.tool) && (
-                      <option value={`${r.upstream}\0${r.tool}`}>
-                        Unavailable: {r.upstream} / {r.tool}
-                      </option>
-                    )}
-                    {tools.map((t) => (
-                      <option key={`${t.upstream}\0${t.tool}`} value={`${t.upstream}\0${t.tool}`}>
-                        {t.alias || `${t.upstream}__${t.tool}`}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
+        )}
+        <section className="surface-inset p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="section-title">Server instructions</h3>
+            <button type="button" className={btn} onClick={() => setInstructions(g)}>
+              {onChange
+                ? g.instructions
+                  ? 'Edit instructions'
+                  : 'Add instructions'
+                : 'View instructions'}
+            </button>
+          </div>
+          <p className="text-xs text-ink-muted">
+            Sent at initialization. Reconnect to receive changes.
+          </p>
+          {g.instructions && (
+            <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{g.instructions}</p>
+          )}
+        </section>
+        {instructions && (
+          <Modal
+            title="Server instructions"
+            size="wide"
+            hasUnsavedChanges={dirty}
+            onClose={() => void close()}
+            footer={
+              <>
+                <button type="button" className={btn} onClick={() => void close()}>
+                  {onChange ? 'Cancel' : 'Close'}
+                </button>
                 {onChange && (
                   <button
                     type="button"
                     className={btn}
-                    aria-label={`Remove reference ${r.key}`}
-                    onClick={() =>
-                      change({ toolReferences: g.toolReferences.filter((_, j) => i !== j) })
+                    disabled={
+                      Array.from(instructions.instructions).length > 4000 ||
+                      !!textError(instructions.instructions, instructions.toolReferences)
                     }
+                    onClick={() => {
+                      onChange(instructions)
+                      setInstructions(null)
+                    }}
                   >
-                    <Trash2 className="icon-control" aria-hidden="true" />
+                    Apply to draft
                   </button>
                 )}
-              </div>
-            ))}
-            {onChange && (
+              </>
+            }
+          >
+            <TextField
+              label="Instructions"
+              name="guidance.instructions"
+              value={instructions.instructions}
+              tools={tools}
+              guidance={instructions}
+              resources
+              setRefs={(toolReferences) =>
+                setInstructions((prev) => prev && { ...prev, toolReferences })
+              }
+              onChange={
+                onChange
+                  ? (text) => setInstructions((prev) => prev && { ...prev, instructions: text })
+                  : undefined
+              }
+            />
+            <p className="my-2 text-xs text-ink-muted">
+              {Array.from(instructions.instructions).length} / 4,000 characters · Use a resource for
+              longer reference material.
+            </p>
+            <h3 className="section-title">Preview</h3>
+            <pre className="surface-inset whitespace-pre-wrap break-words p-4 text-sm">
+              {renderGuidance(instructions.instructions, instructions, tools)}
+            </pre>
+          </Modal>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-red-700 break-words">
+            {error}
+          </p>
+        )}
+        {!empty && (
+          <div className="flex flex-wrap gap-2 border-b border-line pb-3">
+            {(['resources', 'prompts'] as const).map((k) => (
               <button
+                key={k}
                 type="button"
-                className={btn}
-                disabled={!tools.length || g.toolReferences.length >= 100}
-                onClick={() =>
-                  change({
-                    toolReferences: [
-                      ...g.toolReferences,
-                      { key: nextReference(), upstream: tools[0].upstream, tool: tools[0].tool },
-                    ],
-                  })
-                }
+                aria-pressed={tab === k}
+                className={tab === k ? primary : btn}
+                onClick={() => setTab(k)}
               >
-                <Plus className="icon-inline" aria-hidden="true" />
-                Add tool reference
+                {k === 'resources' ? 'Resources' : 'Prompts'} ({g[k].length})
               </button>
-            )}
-          </section>
+            ))}
+          </div>
+        )}
+        {(g[tab].length > 10 || filter.query || filter.status) && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className={input}
+              aria-label="Search guidance"
+              placeholder="Search by name or description"
+              value={filter.query}
+              onChange={(e) =>
+                setFilters({ ...filters, [tab]: { ...filter, query: e.target.value } })
+              }
+            />
+            <Select
+              aria-label="Filter status"
+              value={filter.status}
+              onChange={(e) =>
+                setFilters({ ...filters, [tab]: { ...filter, status: e.target.value } })
+              }
+            >
+              <option value="">All statuses</option>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </Select>
+          </div>
+        )}
+        {(empty || tab === 'resources') && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="section-title">Local resources</h3>
@@ -198,40 +283,47 @@ export default function GuidanceEditor({
                 description="Add workflow guides or reference material without requiring an upstream server."
               />
             ) : (
-              g.resources.map((r, i) => (
-                <div key={i} className="surface-inset flex flex-wrap items-center gap-3 p-4">
-                  <FileText aria-hidden="true" className="icon-control text-accent-700" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium break-words">{r.title || r.name}</p>
-                    <p className="line-clamp-2 text-xs text-ink-muted">{r.description || r.text}</p>
-                    <p className="mt-1 break-all font-mono text-xs text-ink-muted">
-                      vmcp://guidance/resource/{r.name}
-                    </p>
-                  </div>
-                  <TagBadge label={r.enabled ? 'Local · Enabled' : 'Local · Disabled'} />
-                  <button
-                    type="button"
-                    className={btn}
-                    onClick={() =>
-                      setItem({ kind: 'resource', index: i, value: structuredClone(r) })
-                    }
-                  >
-                    {onChange ? 'Edit' : 'View'} resource
-                  </button>
-                  {onChange && (
-                    <button
-                      type="button"
-                      className={btn}
-                      aria-label={`Remove resource ${r.name}`}
-                      onClick={() => void remove('resources', i)}
-                    >
-                      <Trash2 aria-hidden="true" className="icon-control" />
-                    </button>
-                  )}
-                </div>
-              ))
+              g.resources.map(
+                (r, i) =>
+                  visible(r) && (
+                    <div key={i} className="surface-inset flex flex-wrap items-center gap-3 p-4">
+                      <FileText aria-hidden="true" className="icon-control text-accent-700" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium break-words">{r.title || r.name}</p>
+                        <p className="line-clamp-2 text-xs text-ink-muted">
+                          {r.description || r.text}
+                        </p>
+                        <p className="mt-1 break-all font-mono text-xs text-ink-muted">
+                          vmcp://guidance/resource/{r.name}
+                        </p>
+                      </div>
+                      <TagBadge label={r.enabled ? 'Local · Enabled' : 'Local · Disabled'} />
+                      <button
+                        type="button"
+                        className={btn}
+                        onClick={() =>
+                          setItem({ kind: 'resource', index: i, value: structuredClone(r) })
+                        }
+                      >
+                        {onChange ? 'Edit' : 'View'} resource
+                      </button>
+                      {onChange && (
+                        <button
+                          type="button"
+                          className={btn}
+                          aria-label={`Remove resource ${r.name}`}
+                          onClick={() => void remove('resources', i)}
+                        >
+                          <Trash2 aria-hidden="true" className="icon-control" />
+                        </button>
+                      )}
+                    </div>
+                  ),
+              )
             )}
           </section>
+        )}
+        {(empty || tab === 'prompts') && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="section-title">Local prompts</h3>
@@ -266,172 +358,227 @@ export default function GuidanceEditor({
                 description="Describe a reusable workflow with optional arguments. Prompts provide guidance; they do not execute tools."
               />
             ) : (
-              g.prompts.map((p, i) => (
-                <div key={i} className="surface-inset flex flex-wrap items-center gap-3 p-4">
-                  <MessageSquare aria-hidden="true" className="icon-control text-accent-700" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium break-words">{p.title || p.name}</p>
-                    <p className="line-clamp-2 text-xs text-ink-muted">{p.description}</p>
-                    <p className="mt-1 break-all font-mono text-xs text-ink-muted">
-                      vmcp_local__{p.name} · {p.arguments.length} arguments
-                    </p>
+              g.prompts.map(
+                (p, i) =>
+                  visible(p) && (
+                    <div key={i} className="surface-inset flex flex-wrap items-center gap-3 p-4">
+                      <MessageSquare aria-hidden="true" className="icon-control text-accent-700" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium break-words">{p.title || p.name}</p>
+                        <p className="line-clamp-2 text-xs text-ink-muted">{p.description}</p>
+                        <p className="mt-1 break-all font-mono text-xs text-ink-muted">
+                          vmcp_local__{p.name} · {p.arguments.length} arguments
+                        </p>
+                      </div>
+                      <TagBadge label={p.enabled ? 'Local · Enabled' : 'Local · Disabled'} />
+                      <button
+                        type="button"
+                        className={btn}
+                        onClick={() =>
+                          setItem({ kind: 'prompt', index: i, value: structuredClone(p) })
+                        }
+                      >
+                        {onChange ? 'Edit' : 'View'} prompt
+                      </button>
+                      {onChange && (
+                        <button
+                          type="button"
+                          className={btn}
+                          disabled={g.prompts.length >= 100}
+                          onClick={() =>
+                            setItem({ kind: 'prompt', index: -1, value: duplicatePrompt(p, g) })
+                          }
+                        >
+                          Duplicate
+                        </button>
+                      )}
+                      {onChange && (
+                        <button
+                          type="button"
+                          className={btn}
+                          aria-label={`Remove prompt ${p.name}`}
+                          onClick={() => void remove('prompts', i)}
+                        >
+                          <Trash2 aria-hidden="true" className="icon-control" />
+                        </button>
+                      )}
+                    </div>
+                  ),
+              )
+            )}
+          </section>
+        )}
+        {g[tab].length > 0 && !g[tab].some(visible) && <p>No matching items.</p>}
+        <details className="border-t border-line pt-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            Advanced · Tool references ({g.toolReferences.length})
+          </summary>
+          <section className="space-y-3">
+            <div>
+              <p className="mt-1 text-xs text-ink-muted">
+                Use {'{{tool:key}}'} in instructions and content. References follow the selected
+                tool’s published name when its alias changes. Content depending on unavailable or
+                policy-hidden tools is not published.
+              </p>
+            </div>
+            {g.toolReferences.map((r, i) => {
+              const used = usages(g, r.key)
+              return (
+                <div key={i} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
+                  <div className="space-y-2">
+                    <FormField
+                      name={`guidance.toolReferences.${i}.key`}
+                      label="Reference key"
+                      hint={used.length ? undefined : 'Unused'}
+                    >
+                      <input
+                        className={input}
+                        value={r.key}
+                        readOnly={!onChange || !!used.length}
+                        onChange={(e) =>
+                          change({
+                            toolReferences: g.toolReferences.map((a, j) =>
+                              j === i ? { ...a, key: e.target.value } : a,
+                            ),
+                          })
+                        }
+                      />
+                    </FormField>
+                    {used.length > 0 && (
+                      <details>
+                        <summary className="cursor-pointer text-xs">
+                          Review uses ({used.length})
+                        </summary>
+                        {used.map((target) => (
+                          <button
+                            type="button"
+                            className="block text-left break-all text-xs text-accent-700 underline py-1"
+                            key={target}
+                            onClick={() => review(target)}
+                          >
+                            {target}
+                          </button>
+                        ))}
+                      </details>
+                    )}
+                    {used.length > 0 && onChange && (
+                      <GuidanceRename
+                        name={r.key}
+                        usage={used.join(', ')}
+                        taken={g.toolReferences.map((a) => a.key)}
+                        onRename={(next) => onChange(renameReference(g, r.key, next))}
+                      />
+                    )}
                   </div>
-                  <TagBadge label={p.enabled ? 'Local · Enabled' : 'Local · Disabled'} />
-                  <button
-                    type="button"
-                    className={btn}
-                    onClick={() => setItem({ kind: 'prompt', index: i, value: structuredClone(p) })}
-                  >
-                    {onChange ? 'Edit' : 'View'} prompt
-                  </button>
+                  <FormField name={`guidance.toolReferences.${i}.tool`} label="Selected tool">
+                    <Select
+                      className={input}
+                      disabled={!onChange}
+                      value={`${r.upstream}\0${r.tool}`}
+                      onChange={async (e) => {
+                        const [upstream, tool] = e.target.value.split('\0')
+
+                        if (
+                          used.length &&
+                          !(await confirm({
+                            title: 'Change referenced tool?',
+                            description: used.join(', '),
+                            confirmLabel: 'Change tool',
+                          }))
+                        )
+                          return
+                        change({
+                          toolReferences: g.toolReferences.map((a, j) =>
+                            j === i ? { ...a, upstream, tool } : a,
+                          ),
+                        })
+                      }}
+                    >
+                      {!tools.some((t) => t.upstream === r.upstream && t.tool === r.tool) && (
+                        <option value={`${r.upstream}\0${r.tool}`}>
+                          Unavailable: {r.upstream} / {r.tool}
+                        </option>
+                      )}
+                      {tools.map((t) => (
+                        <option key={`${t.upstream}\0${t.tool}`} value={`${t.upstream}\0${t.tool}`}>
+                          {t.alias || `${t.upstream}__${t.tool}`}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
                   {onChange && (
                     <button
                       type="button"
                       className={btn}
-                      aria-label={`Remove prompt ${p.name}`}
-                      onClick={() => void remove('prompts', i)}
+                      disabled={!!used.length}
+                      aria-label={`Remove reference ${r.key}`}
+                      onClick={() =>
+                        change({ toolReferences: g.toolReferences.filter((_, j) => i !== j) })
+                      }
                     >
-                      <Trash2 aria-hidden="true" className="icon-control" />
+                      <Trash2 className="icon-control" aria-hidden="true" />
                     </button>
                   )}
                 </div>
-              ))
-            )}
-          </section>
-          <section className="space-y-3">
-            <h3 className="section-title">Upstream instructions</h3>
-            <p className="text-xs leading-relaxed text-ink-muted">
-              Selected upstream instructions are published as separate resources. Existing upstream
-              resource, template and prompt selections remain in Capabilities. Instructions are not
-              automatically merged into server instructions.
-            </p>
-            {g.upstreamInstructions.map((slug) => (
-              <UpstreamGuide
-                key={slug}
-                slug={slug}
-                onRemove={
-                  onChange
-                    ? () =>
-                        change({
-                          upstreamInstructions: g.upstreamInstructions.filter((s) => s !== slug),
-                        })
-                    : undefined
-                }
-              />
-            ))}
+              )
+            })}
             {onChange && (
-              <div className="flex flex-wrap items-end gap-3">
-                <FormField name="guidance.upstreamInstructions" label="Upstream source">
-                  <Select
-                    className={input}
-                    value={upstream}
-                    onChange={(e) => setUpstream(e.target.value)}
-                  >
-                    <option value="">Choose an upstream</option>
-                    {upstreams
-                      .filter((u) => !g.upstreamInstructions.includes(u.slug))
-                      .map((u) => (
-                        <option key={u.slug} value={u.slug}>
-                          {u.name}
-                        </option>
-                      ))}
-                  </Select>
-                </FormField>
-                <button
-                  type="button"
-                  className={btn}
-                  disabled={!upstream || g.upstreamInstructions.length >= 100}
-                  onClick={() => {
-                    change({ upstreamInstructions: [...g.upstreamInstructions, upstream] })
-                    setUpstream('')
-                  }}
-                >
-                  Include instructions
-                </button>
-              </div>
+              <button
+                type="button"
+                className={btn}
+                disabled={!tools.length || g.toolReferences.length >= 100}
+                onClick={() =>
+                  change({
+                    toolReferences: [
+                      ...g.toolReferences,
+                      { key: nextReference(), upstream: tools[0].upstream, tool: tools[0].tool },
+                    ],
+                  })
+                }
+              >
+                <Plus className="icon-inline" aria-hidden="true" />
+                Add tool reference
+              </button>
             )}
           </section>
-          {item && (
-            <GuidanceItem
-              key={`${item.kind}:${item.index}`}
-              item={item}
-              guidance={g}
-              tools={tools}
-              readOnly={!onChange}
-              onClose={() => setItem(null)}
-              onApply={(v) => {
-                if (item.kind === 'resource')
-                  change({
-                    resources:
-                      item.index < 0
-                        ? [...g.resources, v as GuidanceResource]
-                        : g.resources.map((r, i) =>
-                            i === item.index ? (v as GuidanceResource) : r,
-                          ),
-                  })
-                else
-                  change({
-                    prompts:
-                      item.index < 0
-                        ? [...g.prompts, v as GuidancePrompt]
-                        : g.prompts.map((p, i) => (i === item.index ? (v as GuidancePrompt) : p)),
-                  })
-                setItem(null)
-              }}
-            />
-          )}
-        </div>
-      </ServerPanel>
-    </FormGroup>
-  )
-}
-function UpstreamGuide({ slug, onRemove }: { slug: string; onRemove?: () => void }) {
-  const [text, setText] = useState<string | null>(null),
-    [error, setError] = useState(''),
-    [retry, setRetry] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    api
-      .listCatalog(slug, controller.signal)
-      .then((c) => {
-        if (!controller.signal.aborted) {
-          setText(c.instructions ?? '')
-          setError('')
-        }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(String(e))
-      })
-    return () => controller.abort()
-  }, [slug, retry])
-  return (
-    <div className="surface-inset space-y-3 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <span className="min-w-0 break-all text-sm font-medium">{slug}</span>
-        <TagBadge label="Upstream" />
-        {onRemove && (
-          <button type="button" className={btn} onClick={onRemove}>
-            Remove
-          </button>
+        </details>
+        {onChange && (
+          <p className="text-xs text-ink-muted">
+            Save the virtual server to publish draft changes.
+          </p>
+        )}
+        {item && (
+          <GuidanceItem
+            key={`${item.kind}:${item.index}`}
+            item={item}
+            catalog={catalog}
+            guidance={g}
+            tools={tools}
+            readOnly={!onChange}
+            onClose={() => setItem(null)}
+            onApply={(v, toolReferences) => {
+              setTab(item.kind === 'resource' ? 'resources' : 'prompts')
+              if (item.kind === 'resource')
+                change({
+                  toolReferences,
+                  resources:
+                    item.index < 0
+                      ? [...g.resources, v as GuidanceResource]
+                      : g.resources.map((r, i) => (i === item.index ? (v as GuidanceResource) : r)),
+                })
+              else
+                change({
+                  toolReferences,
+                  prompts:
+                    item.index < 0
+                      ? [...g.prompts, v as GuidancePrompt]
+                      : g.prompts.map((p, i) => (i === item.index ? (v as GuidancePrompt) : p)),
+                })
+              setItem(null)
+            }}
+          />
         )}
       </div>
-      <p className="break-all font-mono text-xs text-ink-muted">vmcp://guidance/upstream/{slug}</p>
-      {error ? (
-        <ErrorBox onRetry={() => setRetry((r) => r + 1)}>{error}</ErrorBox>
-      ) : text === null ? (
-        <LoadingState compact label="Loading upstream instructions…" />
-      ) : text ? (
-        <TextField
-          name={`guidance.upstreamInstructions.${slug}`}
-          label="Upstream instructions"
-          value={text}
-        />
-      ) : (
-        <p className="text-xs text-ink-muted">
-          No instructions discovered. This resource will appear when the enabled upstream exposes
-          instructions.
-        </p>
-      )}
-    </div>
+    </FormGroup>
   )
 }
