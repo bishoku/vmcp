@@ -333,13 +333,6 @@ func (t *Tx) saveVirtualServer(ctx context.Context, slug string, in VirtualServe
 			return nil, "", err
 		}
 	}
-	if in.Guidance != nil {
-		for _, up := range in.Guidance.UpstreamInstructions {
-			if err := t.checkCatalogOwner(ctx, project, up); err != nil {
-				return nil, "", err
-			}
-		}
-	}
 	out, err := t.putVirtualServer(ctxInternal(ctx), slug, in, match, create, locked)
 	if err != nil {
 		return nil, "", err
@@ -372,7 +365,7 @@ func (t *Tx) checkCatalogOwner(ctx context.Context, project, upstream string) er
 		return err
 	}
 	if !allowed {
-		return apierror.Forbidden("resources, prompts and upstream instructions require the same owner team; cross-team approval covers tools only")
+		return apierror.Forbidden("resources and prompts require the same owner team; cross-team approval covers tools only")
 	}
 	return nil
 }

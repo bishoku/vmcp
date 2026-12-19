@@ -6,22 +6,20 @@ import "github.com/bishoku/vmcp/core/internal/config"
 // transaction as the tool mappings. Historical audit domains never grant access.
 type snapshotOwnership struct {
 	owners   map[string]string // managed upstream ID -> team
-	bySlug   map[string]string
 	projects map[string]string // virtual server slug -> project owner
 }
 
 func newSnapshotOwnership() snapshotOwnership {
-	return snapshotOwnership{owners: map[string]string{}, bySlug: map[string]string{}, projects: map[string]string{}}
+	return snapshotOwnership{owners: map[string]string{}, projects: map[string]string{}}
 }
-func (o snapshotOwnership) addUpstream(id, slug, owner string) {
-	o.bySlug[slug] = id
+func (o snapshotOwnership) addUpstream(id, owner string) {
 	if owner != "" {
 		o.owners[id] = owner
 	}
 }
 
 // The grant is joined by server ID, upstream ID and original tool name.
-// It grants only that tool. Catalog objects and instructions require ownership.
+// It grants only that tool. Catalog objects require ownership.
 func (o snapshotOwnership) allowTool(server, upstream, grant string) bool {
 	return ownerAllowsTool(o.owners[upstream], o.projects[server], grant)
 }
@@ -42,12 +40,5 @@ func (o snapshotOwnership) filterCatalog(v config.VirtualServer) config.VirtualS
 		}
 	}
 	v.Catalog = catalog
-	instructions := make([]string, 0, len(v.Guidance.UpstreamInstructions))
-	for _, slug := range v.Guidance.UpstreamInstructions {
-		if id, ok := o.bySlug[slug]; ok && visible(id) {
-			instructions = append(instructions, slug)
-		}
-	}
-	v.Guidance.UpstreamInstructions = instructions
 	return v
 }

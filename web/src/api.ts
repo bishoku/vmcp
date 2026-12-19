@@ -677,7 +677,6 @@ export interface Guidance {
   instructions: string
   resources: GuidanceResource[]
   prompts: GuidancePrompt[]
-  upstreamInstructions: string[]
   toolReferences: { key: string; upstream: string; tool: string }[]
 }
 export interface VirtualServer {

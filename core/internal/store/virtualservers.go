@@ -420,9 +420,6 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 		if ifMatch != nil {
 			return "", apierror.PreconditionFailed()
 		}
-		if err := t.validateGuidanceSources(ctx, in.Guidance, nil); err != nil {
-			return "", err
-		}
 		guidance := in.Guidance
 		if guidance == nil {
 			guidance = &config.Guidance{}
@@ -461,9 +458,6 @@ func (t *Tx) putVirtualServer(ctx context.Context, slug string, in VirtualServer
 	}
 	if errs := validateGuidance(in); len(errs) > 0 {
 		return "", apierror.Validation(errs)
-	}
-	if err := t.validateGuidanceSources(ctx, in.Guidance, cur.Guidance); err != nil {
-		return "", err
 	}
 	normalized := in.Guidance.Normalized()
 	guidanceJSON, _ := json.Marshal(normalized)

@@ -12,11 +12,10 @@ import (
 
 // Guidance is authored configuration, independent of upstream catalog selections.
 type Guidance struct {
-	Instructions         string                  `json:"instructions"`
-	Resources            []LocalResource         `json:"resources"`
-	Prompts              []LocalPrompt           `json:"prompts"`
-	UpstreamInstructions []string                `json:"upstreamInstructions"`
-	ToolReferences       []GuidanceToolReference `json:"toolReferences"`
+	Instructions   string                  `json:"instructions"`
+	Resources      []LocalResource         `json:"resources"`
+	Prompts        []LocalPrompt           `json:"prompts"`
+	ToolReferences []GuidanceToolReference `json:"toolReferences"`
 }
 type GuidanceToolReference struct {
 	Key      string `json:"key"`
@@ -57,11 +56,10 @@ type LocalContent struct {
 
 var GuidanceToken = regexp.MustCompile(`\{\{(tool|arg):([a-zA-Z0-9_.-]+)\}\}`)
 
-func LocalResourceURI(name string) string        { return "vmcp://guidance/resource/" + name }
-func LocalPromptName(name string) string         { return "vmcp_local__" + name }
-func UpstreamInstructionsURI(slug string) string { return "vmcp://guidance/upstream/" + slug }
+func LocalResourceURI(name string) string { return "vmcp://guidance/resource/" + name }
+func LocalPromptName(name string) string  { return "vmcp_local__" + name }
 func (g Guidance) Empty() bool {
-	return g.Instructions == "" && len(g.Resources) == 0 && len(g.Prompts) == 0 && len(g.UpstreamInstructions) == 0 && len(g.ToolReferences) == 0
+	return g.Instructions == "" && len(g.Resources) == 0 && len(g.Prompts) == 0 && len(g.ToolReferences) == 0
 }
 
 // RenderGuidance is a single substitution pass: argument values cannot introduce templates.
@@ -170,30 +168,15 @@ func (v VirtualServer) WithGuidance(upstreams map[string]Upstream) VirtualServer
 		definition["arguments"], _ = json.Marshal(p.Arguments)
 		v.Catalog = append(v.Catalog, VirtualCatalogObject{Kind: "prompt", Original: name, Exposed: name, Definition: definition, Local: &LocalContent{Messages: messages, ToolReferences: refs}})
 	}
-	if len(v.Guidance.UpstreamInstructions) == 0 {
-		return v
-	}
-	bySlug := map[string]Upstream{}
-	for _, u := range upstreams {
-		bySlug[u.Slug] = u
-	}
-	for _, slug := range v.Guidance.UpstreamInstructions {
-		u, ok := bySlug[slug]
-		if !ok || strings.TrimSpace(u.Instructions) == "" {
-			continue
-		}
-		addResource(UpstreamInstructionsURI(slug), slug+"-instructions", slug+" instructions", "Current instructions from upstream "+slug, "text/plain", u.Instructions)
-	}
 	return v
 }
 
 // GuidancePatch replaces only explicitly supplied members; arrays replace as a whole.
 type GuidancePatch struct {
-	Instructions         *string                  `json:"instructions"`
-	Resources            *[]LocalResource         `json:"resources"`
-	Prompts              *[]LocalPrompt           `json:"prompts"`
-	UpstreamInstructions *[]string                `json:"upstreamInstructions"`
-	ToolReferences       *[]GuidanceToolReference `json:"toolReferences"`
+	Instructions   *string                  `json:"instructions"`
+	Resources      *[]LocalResource         `json:"resources"`
+	Prompts        *[]LocalPrompt           `json:"prompts"`
+	ToolReferences *[]GuidanceToolReference `json:"toolReferences"`
 }
 
 func (p GuidancePatch) Apply(g Guidance) Guidance {
@@ -205,9 +188,6 @@ func (p GuidancePatch) Apply(g Guidance) Guidance {
 	}
 	if p.Prompts != nil {
 		g.Prompts = *p.Prompts
-	}
-	if p.UpstreamInstructions != nil {
-		g.UpstreamInstructions = *p.UpstreamInstructions
 	}
 	if p.ToolReferences != nil {
 		g.ToolReferences = *p.ToolReferences
@@ -228,9 +208,6 @@ func (g Guidance) Normalized() Guidance {
 		if g.Prompts[i].Messages == nil {
 			g.Prompts[i].Messages = []PromptMessage{}
 		}
-	}
-	if g.UpstreamInstructions == nil {
-		g.UpstreamInstructions = []string{}
 	}
 	if g.ToolReferences == nil {
 		g.ToolReferences = []GuidanceToolReference{}

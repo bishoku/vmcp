@@ -225,7 +225,7 @@ func LoadSnapshotForRuntime(ctx context.Context, pool *pgxpool.Pool, box *secret
 		}
 		snap.Upstreams[u.ID] = u.WithPrecomputedFingerprint()
 		hasComposite = hasComposite || u.Kind == "composite_rest"
-		ownership.addUpstream(u.ID, u.Slug, owner)
+		ownership.addUpstream(u.ID, owner)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

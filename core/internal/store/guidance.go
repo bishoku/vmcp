@@ -1,11 +1,9 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
@@ -33,7 +31,6 @@ func validateGuidance(in VirtualServerInput) []apierror.FieldError {
 	check(len(raw) <= 512<<10, "", "guidance must fit in 512 KiB")
 	check(len(g.Resources) <= 100, "resources", "at most 100 local resources")
 	check(len(g.Prompts) <= 100, "prompts", "at most 100 local prompts")
-	check(len(g.UpstreamInstructions) <= 100, "upstreamInstructions", "at most 100 upstream instruction selections")
 	check(len(g.ToolReferences) <= 100, "toolReferences", "at most 100 tool references")
 	tools := map[string]bool{}
 	for _, t := range in.Tools {
@@ -102,39 +99,5 @@ func validateGuidance(in VirtualServerInput) []apierror.FieldError {
 		check(total <= 20000, p+"/messages", "message text must total at most 20000 characters")
 		identity("prompt", config.LocalPromptName(prompt.Name), p+"/name")
 	}
-	seen := map[string]bool{}
-	for i, slug := range g.UpstreamInstructions {
-		p := fmt.Sprintf("upstreamInstructions/%d", i)
-		check(ValidSlug(slug) && !seen[slug], p, "must be a unique upstream slug")
-		seen[slug] = true
-		identity("resource", config.UpstreamInstructionsURI(slug), p)
-	}
 	return errs
-}
-func (t *Tx) validateGuidanceSources(ctx context.Context, g *config.Guidance, previous *config.Guidance) error {
-	if g == nil || len(g.UpstreamInstructions) == 0 {
-		return nil
-	}
-	rows, err := t.q.Query(ctx, `SELECT slug FROM upstreams WHERE tenant_id=`+tenantSQL+` AND slug=ANY($1::text[])`, g.UpstreamInstructions)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	found := map[string]bool{}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return err
-		}
-		found[s] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i, s := range g.UpstreamInstructions {
-		if !found[s] && (previous == nil || !slices.Contains(previous.UpstreamInstructions, s)) {
-			return apierror.Validation([]apierror.FieldError{vf(fmt.Sprintf("/guidance/upstreamInstructions/%d", i), "unknown upstream")})
-		}
-	}
-	return nil
 }

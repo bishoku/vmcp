@@ -107,8 +107,8 @@ Previously implicit same-team access is recalculated from the new ownership. Rev
 and reapprove required connections after transfer. Returning an upstream to unmanaged
 removes the approval requirement and is therefore platform-admin-only.
 
-This release's approval workflow covers tools. Cross-team resources, prompts,
-subscriptions and upstream instructions are not implicitly shared: they require an
+This release's approval workflow covers tools. Cross-team resources, prompts
+and subscriptions require an
 unmanaged upstream or the same owner team. No semantic search or dynamic registry
 is introduced. The shared tool picker exposes tool metadata, not connection secrets.
 

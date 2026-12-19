@@ -1,3 +1,4 @@
+import { useConfirm } from '../confirmation'
 import MetadataEditor from '../connections/UpstreamMetadata'
 import {
   metadataRows,
@@ -19,7 +20,7 @@ import { approvalLabel } from '../ownership/grants'
 import { ProjectSelect } from '../OwnershipSelect'
 import ConfigurationGroup from '../connections/ConfigurationGroup'
 import GuidanceEditor from '../GuidanceEditor'
-import { normalizeGuidance } from '../guidance'
+import { normalizeGuidance, guidanceError, usages } from '../guidance'
 import type { Guidance } from '../api'
 import DescriptionOverride from '../DescriptionOverride'
 import { Checkbox, Switch } from '../SelectionControls'
@@ -456,8 +457,24 @@ export default function VirtualServerEditor({
         }),
       }),
     )
-  const removeTool = (k: string) =>
-    draft &&
+  const confirmRemoval = useConfirm()
+  const removeTool = async (k: string) => {
+    if (!draft) return
+    const refs = draft.guidance.toolReferences.filter((r) => key(r) === k)
+    if (refs.length) {
+      const affected = refs.flatMap((r) => usages(draft.guidance, r.key))
+      if (
+        !(await confirmRemoval({
+          title: 'Remove referenced tool?',
+          description: affected.length
+            ? 'Review these uses in Agent guidance before saving: ' + affected.join(', ')
+            : 'Remove the unused reference in Advanced before saving.',
+          confirmLabel: 'Remove tool',
+        }))
+      )
+        return
+    }
+
     setDraft(
       resolveNames({
         ...draft,
@@ -469,7 +486,7 @@ export default function VirtualServerEditor({
         },
       }),
     )
-
+  }
   const [saved, setSaved] = useState('')
   const save = async () => {
     let savedSlug: string | undefined
@@ -477,6 +494,7 @@ export default function VirtualServerEditor({
       if (!draft || !canEdit) return
       if (
         !validation.check({
+          guidance: guidanceError(draft.guidance, draft.tools),
           upstreamMetadata: metadataError(draft.metadata),
           name: requiredText(draft.name, 'Name', 120),
           slug: slugError(draft.slug),
@@ -1202,12 +1220,15 @@ export default function VirtualServerEditor({
                     title="Agent guidance"
                     defaultOpen={startSection === 'guidance'}
                     modified={changed('guidance')}
-                    description={`${draft.guidance.instructions ? 'Instructions configured' : 'No instructions'} · ${draft.guidance.resources.length} resources · ${draft.guidance.prompts.length} prompts`}
+                    description={
+                      guidanceError(draft.guidance, draft.tools) ??
+                      `${draft.guidance.instructions ? 'Instructions configured' : 'No instructions'} · ${draft.guidance.resources.length} resources · ${draft.guidance.prompts.length} prompts`
+                    }
                   >
                     <GuidanceEditor
                       value={draft.guidance}
                       tools={draft.tools}
-                      upstreams={upstreams}
+                      catalog={draft.catalog}
                       onChange={(guidance) => setDraft({ ...draft, guidance })}
                     />
                   </ConfigurationGroup>

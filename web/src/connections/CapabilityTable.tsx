@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import GuidanceItem from '../GuidanceItemEditor'
+import { normalizeGuidance } from '../guidance'
 import { btn } from '../styles'
 import SelectedToolDialog from './SelectedToolDialog'
 import type { VirtualServer } from '../api'
@@ -25,6 +27,11 @@ export default function CapabilityTable({
   onSort?: () => void
 }) {
   const [selected, setSelected] = useState<string>()
+  const [local, setLocal] = useState<Capability>()
+  const guidance = normalizeGuidance(server?.guidance)
+  const kind = local?.kind === 'resource' ? 'resource' : 'prompt'
+  const list = kind === 'resource' ? guidance.resources : guidance.prompts
+  const index = list.findIndex((x) => x.name === local?.original)
   const sorting = useTableSort(objects, {
     Kind: (o) => o.kind,
     'Upstream / original': (o) => `${o.upstream}/${o.original}`,
@@ -113,6 +120,11 @@ export default function CapabilityTable({
             </td>
             {server && (
               <td className="panel-inset py-3">
+                {object.source === 'local' && (
+                  <button type="button" className={btn} onClick={() => setLocal(object)}>
+                    View in Guidance
+                  </button>
+                )}
                 {object.kind === 'tool' && (
                   <button
                     type="button"
@@ -128,6 +140,16 @@ export default function CapabilityTable({
           </tr>
         ))}
       </DataTable>
+      {server && local && index >= 0 && (
+        <GuidanceItem
+          readOnly
+          item={{ kind, index, value: list[index] }}
+          guidance={guidance}
+          tools={server.tools}
+          onClose={() => setLocal(undefined)}
+          onApply={() => {}}
+        />
+      )}
       {server && position >= 0 && (
         <SelectedToolDialog
           server={server}

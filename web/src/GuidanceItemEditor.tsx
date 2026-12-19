@@ -1,3 +1,5 @@
+import GuidanceRename from './GuidanceRename'
+import { catalogExposedName } from './connections/model'
 import { useState } from 'react'
 import type { Guidance, GuidancePrompt, GuidanceResource, ToolSelection } from './api'
 import { FormField } from './FormField'
@@ -7,12 +9,13 @@ import { Modal } from './ui'
 import { btn, primary, input } from './styles'
 import { descriptionLength } from './description'
 import { discardConfirmation, useConfirm } from './confirmation'
-import { renderGuidance } from './guidance'
+import { renderGuidance, previewMessages, textError } from './guidance'
 import TextField from './GuidanceTextField'
 
 type Item = { kind: 'resource' | 'prompt'; index: number; value: GuidanceResource | GuidancePrompt }
 export default function GuidanceItem({
   item,
+  catalog = [],
   guidance,
   tools,
   readOnly,
@@ -20,17 +23,23 @@ export default function GuidanceItem({
   onApply,
 }: {
   item: Item
+  catalog?: import('./api').CatalogSelection[]
   guidance: Guidance
   tools: ToolSelection[]
   readOnly: boolean
   onClose: () => void
-  onApply: (value: GuidanceResource | GuidancePrompt) => void
+  onApply: (value: GuidanceResource | GuidancePrompt, refs: Guidance['toolReferences']) => void
 }) {
+  const [refs, setRefs] = useState(guidance.toolReferences)
+  const local = { ...guidance, toolReferences: refs }
+  const [manual, setManual] = useState(!!item.value.name)
   const [value, setValue] = useState(item.value)
   const [preview, setPreview] = useState(false)
   const [args, setArgs] = useState<Record<string, string>>({})
   const confirm = useConfirm()
-  const dirty = !readOnly && JSON.stringify(value) !== JSON.stringify(item.value)
+  const dirty =
+    !readOnly &&
+    (JSON.stringify(value) !== JSON.stringify(item.value) || refs !== guidance.toolReferences)
   const close = async () => {
     if (dirty && !(await confirm(discardConfirmation))) return
     onClose()
@@ -38,6 +47,19 @@ export default function GuidanceItem({
   const patch = (update: Partial<GuidanceResource & GuidancePrompt>) =>
     setValue({ ...value, ...update })
   const prompt = 'messages' in value ? value : null
+  const used = (name: string, index: number) =>
+    !!name &&
+    prompt?.arguments.findIndex((a) => a.name === name) === index &&
+    prompt.messages.some((m) => m.text.includes('{{arg:' + name + '}}'))
+  const missing = prompt
+    ? [
+        ...new Set(
+          prompt.messages.flatMap((m) =>
+            Array.from(m.text.matchAll(/\{\{arg:([A-Za-z][A-Za-z0-9_.-]{0,63})\}\}/g), (r) => r[1]),
+          ),
+        ),
+      ].filter((key) => !prompt.arguments.some((a) => a.name === key))
+    : []
   const field = `guidance.${prompt ? 'prompts' : 'resources'}.${Math.max(0, item.index)}`
   const total = prompt
     ? prompt.messages.reduce((n, message) => n + descriptionLength(message.text), 0)
@@ -48,7 +70,14 @@ export default function GuidanceItem({
       ? 'Use 1–63 lowercase letters, numbers or hyphens; start and end with a letter or number.'
       : siblings.some((other, index) => index !== item.index && other.name === value.name)
         ? 'This identifier is already used.'
-        : undefined
+        : catalog.some(
+              (c) =>
+                c.kind === item.kind &&
+                catalogExposedName(c) ===
+                  (prompt ? 'vmcp_local__' : 'vmcp://guidance/resource/') + value.name,
+            )
+          ? 'This identifier conflicts with a selected upstream capability.'
+          : undefined
   const argumentErrors =
     prompt?.arguments.map((argument, index) => {
       if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(argument.name))
@@ -63,7 +92,12 @@ export default function GuidanceItem({
         return 'Argument descriptions must be at most 1,000 characters.'
       return undefined
     }) ?? []
+  const result = preview && prompt ? previewMessages(prompt, local, tools, args) : undefined
+  const invalid = prompt
+    ? prompt.messages.some((m) => textError(m.text, refs, prompt.arguments))
+    : !!textError((value as GuidanceResource).text, refs)
   const valid =
+    !invalid &&
     !nameError &&
     !argumentErrors.some(Boolean) &&
     total <= 20000 &&
@@ -87,7 +121,7 @@ export default function GuidanceItem({
               type="button"
               className={primary}
               disabled={!valid}
-              onClick={() => onApply(value)}
+              onClick={() => onApply(value, refs)}
             >
               Apply to draft
             </button>
@@ -116,6 +150,11 @@ export default function GuidanceItem({
         </div>
         {preview ? (
           <div className="space-y-4">
+            {prompt && (
+              <p className="text-xs text-ink-muted">
+                Use sample values only. Avoid sensitive information.
+              </p>
+            )}
             {prompt?.arguments.map((argument, index) => (
               <FormField
                 key={index}
@@ -126,28 +165,31 @@ export default function GuidanceItem({
               >
                 <input
                   className={input}
-                  value={args[argument.name] ?? ''}
+                  value={Object.hasOwn(args, argument.name) ? args[argument.name] : ''}
                   onChange={(e) => setArgs({ ...args, [argument.name]: e.target.value })}
                 />
               </FormField>
             ))}
-            {(prompt
-              ? prompt.messages
-              : [{ role: 'resource', text: (value as GuidanceResource).text }]
+            {result?.error && (
+              <p role="alert" className="text-red-700">
+                {result.error}
+              </p>
+            )}
+            {(
+              result?.messages ??
+              (prompt
+                ? []
+                : [
+                    {
+                      role: 'resource',
+                      text: renderGuidance((value as GuidanceResource).text, local, tools),
+                    },
+                  ])
             ).map((message, index) => (
               <div key={index}>
-                <p className="mb-2 text-xs font-semibold uppercase text-ink-muted">
-                  {message.role}
-                </p>
-                <pre className="surface-inset whitespace-pre-wrap break-words p-4 text-sm leading-relaxed">
-                  {renderGuidance(message.text, guidance, tools, {
-                    ...Object.fromEntries(
-                      (prompt?.arguments ?? [])
-                        .filter((argument) => !argument.required)
-                        .map((argument) => [argument.name, '']),
-                    ),
-                    ...args,
-                  })}
+                <p className="text-xs font-semibold uppercase text-ink-muted">{message.role}</p>
+                <pre className="surface-inset whitespace-pre-wrap break-words p-4 text-sm">
+                  {message.text}
                 </pre>
               </div>
             ))}
@@ -166,7 +208,10 @@ export default function GuidanceItem({
                   className={input}
                   value={value.name}
                   readOnly={readOnly}
-                  onChange={(e) => patch({ name: e.target.value })}
+                  onChange={(e) => {
+                    setManual(true)
+                    patch({ name: e.target.value })
+                  }}
                 />
               </FormField>
               <FormField
@@ -180,7 +225,21 @@ export default function GuidanceItem({
                   className={input}
                   value={value.title}
                   readOnly={readOnly}
-                  onChange={(e) => patch({ title: e.target.value })}
+                  onChange={(e) => {
+                    const title = e.target.value
+                    patch({
+                      title,
+                      ...(!manual && item.index < 0
+                        ? {
+                            name: title
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '-')
+                              .slice(0, 63)
+                              .replace(/^-|-$/g, ''),
+                          }
+                        : {}),
+                    })
+                  }}
                 />
               </FormField>
             </div>
@@ -190,12 +249,28 @@ export default function GuidanceItem({
               disabled={readOnly}
               onChange={(e) => patch({ enabled: e.target.checked })}
             />
-            <TextField
+            <FormField
               label="Description"
-              name={`${field}.description`}
-              value={value.description}
-              onChange={readOnly ? undefined : (description) => patch({ description })}
-            />
+              name={field + '.description'}
+              error={
+                descriptionLength(value.description) > 20000
+                  ? 'Use up to 20,000 characters.'
+                  : undefined
+              }
+            >
+              <textarea
+                className={input}
+                value={value.description}
+                readOnly={readOnly}
+                onChange={(e) => patch({ description: e.target.value })}
+              />
+            </FormField>
+            {item.index >= 0 && item.value.name !== value.name && (
+              <p role="alert">
+                Changing the identifier from {item.value.name} to {value.name} may break existing
+                references.
+              </p>
+            )}
             {!prompt ? (
               <>
                 <FormField name={`${field}.mimeType`} label="Content type">
@@ -211,22 +286,57 @@ export default function GuidanceItem({
                     <option value="text/plain">Plain text</option>
                   </Select>
                 </FormField>
+                <p className="text-xs" role={total > 20000 ? 'alert' : undefined}>
+                  {total} / 20,000 characters
+                </p>
                 <TextField
                   label="Resource content"
                   name={`${field}.text`}
                   value={(value as GuidanceResource).text}
                   onChange={readOnly ? undefined : (text) => patch({ text })}
-                  preview={(text) => renderGuidance(text, guidance, tools)}
+                  tools={tools}
+                  guidance={local}
+                  setRefs={setRefs}
                 />
               </>
             ) : (
               <>
                 <section className="space-y-3">
                   <h3 className="section-title">Arguments</h3>
+                  {prompt.arguments
+                    .filter(
+                      (a) =>
+                        a.name &&
+                        !prompt.messages.some((m) => m.text.includes('{{arg:' + a.name + '}}')),
+                    )
+                    .map((a, i) => (
+                      <p key={i} className="text-xs text-ink-muted">
+                        Unused argument: {a.name}
+                      </p>
+                    ))}
                   <p className="text-xs text-ink-muted">
-                    Insert {'{{arg:name}}'} into a message. Optional arguments default to empty
-                    text.
+                    Define an argument, then choose Insert argument under a message. Optional
+                    arguments default to empty text.
                   </p>
+                  {!readOnly &&
+                    missing.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        className={btn}
+                        disabled={prompt.arguments.length >= 20}
+                        onClick={() =>
+                          patch({
+                            arguments: [
+                              ...prompt.arguments,
+                              { name, required: false, description: '' },
+                            ],
+                          })
+                        }
+                      >
+                        Define argument {name}
+                      </button>
+                    ))}
                   {prompt.arguments.map((argument, index) => (
                     <div className="surface-inset space-y-3 p-3" key={index}>
                       <FormField
@@ -237,7 +347,7 @@ export default function GuidanceItem({
                       >
                         <input
                           className={input}
-                          readOnly={readOnly}
+                          readOnly={readOnly || used(argument.name, index)}
                           value={argument.name}
                           onChange={(e) =>
                             patch({
@@ -248,6 +358,28 @@ export default function GuidanceItem({
                           }
                         />
                       </FormField>
+                      {!readOnly && used(argument.name, index) && !argumentErrors[index] && (
+                        <GuidanceRename
+                          name={argument.name}
+                          taken={prompt.arguments.map((a) => a.name)}
+                          usage="this prompt"
+                          onRename={(name) => {
+                            setArgs({})
+                            patch({
+                              arguments: prompt.arguments.map((a, i) =>
+                                i === index ? { ...a, name } : a,
+                              ),
+                              messages: prompt.messages.map((m) => ({
+                                ...m,
+                                text: m.text.replaceAll(
+                                  '{{arg:' + argument.name + '}}',
+                                  '{{arg:' + name + '}}',
+                                ),
+                              })),
+                            })
+                          }}
+                        />
+                      )}
                       <FormField
                         name={`${field}.arguments.${index}.description`}
                         label="Argument description"
@@ -334,6 +466,11 @@ export default function GuidanceItem({
                       </FormField>
                       <TextField
                         name={`${field}.messages.${index}.text`}
+                        tools={tools}
+                        guidance={local}
+                        setRefs={setRefs}
+                        resources
+                        args={prompt.arguments}
                         label={`Message ${index + 1}`}
                         value={message.text}
                         onChange={
@@ -347,6 +484,24 @@ export default function GuidanceItem({
                                 })
                         }
                       />
+                      {!readOnly &&
+                        prompt.messages.length > 1 &&
+                        [-1, 1].map((step) => (
+                          <button
+                            type="button"
+                            className={btn}
+                            key={step}
+                            disabled={!prompt.messages[index + step]}
+                            onClick={() => {
+                              const messages = [...prompt.messages]
+                              messages.splice(index, 1)
+                              messages.splice(index + step, 0, message)
+                              patch({ messages })
+                            }}
+                          >
+                            Move {step < 0 ? 'up' : 'down'}
+                          </button>
+                        ))}
                       {!readOnly && (
                         <button
                           type="button"

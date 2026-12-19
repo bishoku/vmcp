@@ -620,8 +620,7 @@ func (t *Tx) DeleteUpstream(ctx context.Context, slug string, force bool, ifMatc
 	}
 	rows, err := t.q.Query(ctx, `
 		SELECT DISTINCT vs.slug FROM virtual_servers vs
-        WHERE vs.tenant_id=`+tenantSQL+` AND (EXISTS (SELECT 1 FROM (SELECT virtual_server_id,upstream_id FROM virtual_server_tools UNION SELECT virtual_server_id,upstream_id FROM virtual_catalog) vt WHERE vt.virtual_server_id=vs.id AND vt.upstream_id=$1::uuid)
-        OR COALESCE(vs.guidance->'upstreamInstructions','[]'::jsonb) ? $2) ORDER BY 1`, cur.id, slug)
+        WHERE vs.tenant_id=`+tenantSQL+` AND EXISTS (SELECT 1 FROM (SELECT virtual_server_id,upstream_id FROM virtual_server_tools UNION SELECT virtual_server_id,upstream_id FROM virtual_catalog) vt WHERE vt.virtual_server_id=vs.id AND vt.upstream_id=$1::uuid) ORDER BY 1`, cur.id)
 	if err != nil {
 		return err
 	}

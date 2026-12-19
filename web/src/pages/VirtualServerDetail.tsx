@@ -304,5 +304,5 @@ function SavedContent({
         )}
       </>
     )
-  return <GuidanceEditor value={full.guidance} tools={full.tools} upstreams={upstreams} />
+  return <GuidanceEditor value={full.guidance} tools={full.tools} catalog={full.catalog} />
 }

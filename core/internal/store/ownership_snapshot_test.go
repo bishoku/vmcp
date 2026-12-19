@@ -1,7 +1,6 @@
 package store
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/bishoku/vmcp/core/internal/config"
@@ -9,9 +8,9 @@ import (
 
 func TestSnapshotOwnershipBoundaries(t *testing.T) {
 	o := newSnapshotOwnership()
-	o.addUpstream("shared-id", "shared", "")
-	o.addUpstream("local-id", "local", "team")
-	o.addUpstream("other-id", "other", "another")
+	o.addUpstream("shared-id", "")
+	o.addUpstream("local-id", "team")
+	o.addUpstream("other-id", "another")
 	o.projects["chat"] = "team"
 	for _, tc := range []struct {
 		up, grant string
@@ -24,11 +23,10 @@ func TestSnapshotOwnershipBoundaries(t *testing.T) {
 			t.Errorf("wrong tool access for %+v", tc)
 		}
 	}
-	// A grant on one tool cannot publish its owner's catalog or instructions.
+	// A grant on one tool cannot publish its owner's catalog.
 	v := config.VirtualServer{Slug: "chat", Catalog: []config.VirtualCatalogObject{{UpstreamID: "other-id"}, {UpstreamID: "local-id"}, {UpstreamID: "shared-id"}}}
-	v.Guidance.UpstreamInstructions = []string{"other", "local", "missing", "shared"}
 	got := o.filterCatalog(v)
-	if len(got.Catalog) != 2 || got.Catalog[0].UpstreamID != "local-id" || got.Catalog[1].UpstreamID != "shared-id" || !slices.Equal(got.Guidance.UpstreamInstructions, []string{"local", "shared"}) {
+	if len(got.Catalog) != 2 || got.Catalog[0].UpstreamID != "local-id" || got.Catalog[1].UpstreamID != "shared-id" {
 		t.Fatal("catalog crossed ownership boundary")
 	}
 }

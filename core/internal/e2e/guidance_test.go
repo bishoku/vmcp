@@ -23,7 +23,7 @@ import (
 func TestLocalGuidanceProtocolPolicyAndAudit(t *testing.T) {
 	e := setup(t)
 	db := &store.Store{Pool: e.pool, Box: e.syncer.Box}
-	g := config.Guidance{Instructions: "Use {{tool:echo}}; contact person@example.com", ToolReferences: []config.GuidanceToolReference{{Key: "echo", Upstream: "alpha", Tool: "echo"}}, Resources: []config.LocalResource{{Name: "guide", Enabled: true, MimeType: "text/markdown", Text: "Use {{tool:echo}}; person@example.com"}, {Name: "hidden", Enabled: false, MimeType: "text/plain", Text: "hidden"}}, Prompts: []config.LocalPrompt{{Name: "workflow", Enabled: true, Arguments: []config.PromptArgument{{Name: "topic", Required: true}, {Name: "extra"}}, Messages: []config.PromptMessage{{Role: "user", Text: "{{tool:echo}} {{arg:topic}} {{arg:extra}}"}}}}, UpstreamInstructions: []string{"alpha"}}
+	g := config.Guidance{Instructions: "Use {{tool:echo}}; contact person@example.com", ToolReferences: []config.GuidanceToolReference{{Key: "echo", Upstream: "alpha", Tool: "echo"}}, Resources: []config.LocalResource{{Name: "guide", Enabled: true, MimeType: "text/markdown", Text: "Use {{tool:echo}}; person@example.com"}, {Name: "hidden", Enabled: false, MimeType: "text/plain", Text: "hidden"}, {Name: "independent", Enabled: true, MimeType: "text/plain", Text: "Local guide"}}, Prompts: []config.LocalPrompt{{Name: "workflow", Enabled: true, Arguments: []config.PromptArgument{{Name: "topic", Required: true}, {Name: "extra"}}, Messages: []config.PromptMessage{{Role: "user", Text: "{{tool:echo}} {{arg:topic}} {{arg:extra}}"}}}}}
 	in := store.VirtualServerInput{Name: "Guided", Enabled: true, Tools: []store.ToolSelection{{Upstream: "alpha", Tool: "echo", Alias: "say"}}, Guidance: &g, PII: pii.Config{Enabled: true, Detectors: []string{"email"}}}
 	if err := db.Do(e.ctx, func(tx *store.Tx) error {
 		if err := tx.ReplaceCatalog(e.ctx, "alpha", mcp.Catalog{Instructions: "Remote instructions"}); err != nil {
@@ -49,7 +49,7 @@ func TestLocalGuidanceProtocolPolicyAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close(context.Background())
-	if !strings.Contains(init.Instructions, "Use say") || strings.Contains(init.Instructions, "person@example.com") || init.Capabilities.Resources == nil || init.Capabilities.Prompts == nil {
+	if strings.Contains(init.Instructions, "Remote instructions") || !strings.Contains(init.Instructions, "Use say") || strings.Contains(init.Instructions, "person@example.com") || init.Capabilities.Resources == nil || init.Capabilities.Prompts == nil {
 		t.Fatalf("initialize: %+v", init)
 	}
 	call := func(method string, p any) string {
@@ -61,14 +61,17 @@ func TestLocalGuidanceProtocolPolicyAndAudit(t *testing.T) {
 		return string(raw)
 	}
 	listed := call("resources/list", map[string]any{})
-	if !strings.Contains(listed, "vmcp://guidance/resource/guide") || strings.Contains(listed, "hidden") || !strings.Contains(listed, "vmcp://guidance/upstream/alpha") {
+	if !strings.Contains(listed, "vmcp://guidance/resource/guide") || strings.Contains(listed, "hidden") || strings.Contains(listed, "vmcp://guidance/upstream/alpha") {
 		t.Fatal(listed)
 	}
 	read := call("resources/read", map[string]any{"uri": "vmcp://guidance/resource/guide"})
 	if !strings.Contains(read, "Use say") || strings.Contains(read, "person@example.com") {
 		t.Fatal(read)
 	}
-	if raw := call("resources/read", map[string]any{"uri": "vmcp://guidance/upstream/alpha"}); !strings.Contains(raw, "Remote instructions") {
+	if _, err := client.Call(e.ctx, "resources/read", map[string]any{"uri": "vmcp://guidance/upstream/alpha"}); err == nil {
+		t.Fatal("upstream instructions readable")
+	}
+	if raw := call("resources/read", map[string]any{"uri": config.LocalResourceURI("independent")}); !strings.Contains(raw, "Local guide") {
 		t.Fatal(raw)
 	}
 	rendered := call("prompts/get", map[string]any{"name": "vmcp_local__workflow", "arguments": map[string]string{"topic": "{{tool:secret}} person@example.com"}})
@@ -101,9 +104,9 @@ func TestLocalGuidanceProtocolPolicyAndAudit(t *testing.T) {
 	if _, err := client.Call(e.ctx, "resources/read", map[string]any{"uri": "vmcp://guidance/resource/guide"}); err == nil {
 		t.Fatal("policy blocked tool leaked guidance")
 	}
-	// A server with no upstream selections still advertises local capabilities.
+	// Independent local resources survive tool policy changes.
 	var resource map[string]any
-	_ = json.Unmarshal([]byte(call("resources/read", map[string]any{"uri": "vmcp://guidance/upstream/alpha"})), &resource)
+	_ = json.Unmarshal([]byte(call("resources/read", map[string]any{"uri": config.LocalResourceURI("independent")})), &resource)
 	if resource["contents"] == nil {
 		t.Fatal(resource)
 	}
@@ -125,7 +128,7 @@ func TestMixedGuidanceAcrossNodesAndAccessRevocation(t *testing.T) {
 	_ = remote.Close(e.ctx)
 	catalog.Instructions = "Remote workflow"
 	db := &store.Store{Pool: e.pool, Box: e.syncer.Box}
-	in := store.VirtualServerInput{Name: "Mixed", Enabled: true, Catalog: []store.CatalogSelection{{Upstream: "catalog", Kind: "resource", Name: "doc://public"}, {Upstream: "catalog", Kind: "template", Name: "doc://items/{id}"}, {Upstream: "catalog", Kind: "prompt", Name: "review"}}, Guidance: &config.Guidance{Resources: []config.LocalResource{{Name: "local", Enabled: true, MimeType: "text/plain", Text: "Local workflow"}}, Prompts: []config.LocalPrompt{{Name: "local", Enabled: true, Messages: []config.PromptMessage{{Role: "user", Text: "Local prompt"}}}}, UpstreamInstructions: []string{"catalog"}}}
+	in := store.VirtualServerInput{Name: "Mixed", Enabled: true, Catalog: []store.CatalogSelection{{Upstream: "catalog", Kind: "resource", Name: "doc://public"}, {Upstream: "catalog", Kind: "template", Name: "doc://items/{id}"}, {Upstream: "catalog", Kind: "prompt", Name: "review"}}, Guidance: &config.Guidance{Resources: []config.LocalResource{{Name: "local", Enabled: true, MimeType: "text/plain", Text: "Local workflow"}}, Prompts: []config.LocalPrompt{{Name: "local", Enabled: true, Messages: []config.PromptMessage{{Role: "user", Text: "Local prompt"}}}}}}
 	if err := db.Do(e.ctx, func(tx *store.Tx) error {
 		if _, _, err := tx.PutUpstream(e.ctx, "catalog", store.UpstreamInput{Name: "Catalog", URL: physical.URL, Transport: "streamable_http", Enabled: true}, nil, false); err != nil {
 			return err
@@ -159,7 +162,7 @@ func TestMixedGuidanceAcrossNodesAndAccessRevocation(t *testing.T) {
 		}
 	}
 	wait(func() bool {
-		return len(e.syncer.Snapshot().VirtualServers["mixed"].Catalog) == 6 && len(second.Snapshot().VirtualServers["mixed"].Catalog) == 6
+		return len(e.syncer.Snapshot().VirtualServers["mixed"].Catalog) == 5 && len(second.Snapshot().VirtualServers["mixed"].Catalog) == 5
 	})
 	var clients []*upstream.Client
 	for _, url := range []string{strings.TrimSuffix(e.gwURL, "/agent") + "/mixed", node.URL + "/mcp/v1/virtual/mixed"} {
@@ -178,7 +181,7 @@ func TestMixedGuidanceAcrossNodesAndAccessRevocation(t *testing.T) {
 				t.Fatalf("upstream capability lost: %s", raw)
 			}
 		}
-		for _, uri := range []string{config.LocalResourceURI("local"), config.CatalogName("catalog", "resource", "doc://public", ""), config.UpstreamInstructionsURI("catalog")} {
+		for _, uri := range []string{config.LocalResourceURI("local"), config.CatalogName("catalog", "resource", "doc://public", "")} {
 			if _, err := c.Call(e.ctx, "resources/read", map[string]any{"uri": uri}); err != nil {
 				t.Fatal(err)
 			}
@@ -199,5 +202,47 @@ func TestMixedGuidanceAcrossNodesAndAccessRevocation(t *testing.T) {
 		if _, err := c.Call(e.ctx, "resources/read", map[string]any{"uri": config.LocalResourceURI("local")}); err == nil {
 			t.Fatal("anonymous local access survived revocation")
 		}
+	}
+}
+
+func TestStandaloneGuidance(t *testing.T) {
+	e := setup(t)
+	db := &store.Store{Pool: e.pool, Box: e.syncer.Box}
+	g := config.Guidance{Instructions: "Local only", Resources: []config.LocalResource{{Name: "guide", Enabled: true, MimeType: "text/plain", Text: "Read this"}}, Prompts: []config.LocalPrompt{{Name: "review", Enabled: true, Messages: []config.PromptMessage{{Role: "user", Text: "Review this"}}}}}
+	for slug, content := range map[string]config.Guidance{"intro": {Instructions: g.Instructions}, "docs": {Resources: g.Resources}, "prompts": {Prompts: g.Prompts}, "combined": g} {
+		t.Run(slug, func(t *testing.T) {
+			if err := db.Do(e.ctx, func(tx *store.Tx) error {
+				_, _, err := tx.PutVirtualServer(e.ctx, slug, store.VirtualServerInput{Name: slug, Enabled: true, Guidance: &content}, nil, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for end := time.Now().Add(5 * time.Second); e.syncer.Snapshot().VirtualServers[slug].Slug == ""; time.Sleep(time.Millisecond * 10) {
+				if time.Now().After(end) {
+					t.Fatal("missing virtual server")
+				}
+			}
+			c := upstream.NewClient(strings.TrimSuffix(e.gwURL, "/agent")+"/"+slug, nil, nil)
+			defer c.Close(context.Background())
+			init, err := c.Initialize(e.ctx)
+			if err != nil || init.Instructions != content.Instructions {
+				t.Fatalf("initialize: %+v %v", init, err)
+			}
+			check := func(method string, params map[string]any, want string) {
+				t.Helper()
+				raw, err := c.Call(e.ctx, method, params)
+				if err != nil || !strings.Contains(string(raw), want) {
+					t.Fatalf("%s: %s %v", method, raw, err)
+				}
+			}
+			if len(content.Resources) > 0 {
+				check("resources/list", map[string]any{}, config.LocalResourceURI("guide"))
+				check("resources/read", map[string]any{"uri": config.LocalResourceURI("guide")}, "Read this")
+			}
+			if len(content.Prompts) > 0 {
+				check("prompts/list", map[string]any{}, config.LocalPromptName("review"))
+				check("prompts/get", map[string]any{"name": config.LocalPromptName("review")}, "Review this")
+			}
+		})
 	}
 }
