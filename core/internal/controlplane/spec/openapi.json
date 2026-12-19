@@ -13007,17 +13007,6 @@
               "$ref": "#/components/schemas/LocalPrompt"
             }
           },
-          "upstreamInstructions": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "maxItems": 100,
-            "uniqueItems": true,
-            "items": {
-              "$ref": "#/components/schemas/Slug"
-            }
-          },
           "toolReferences": {
             "type": [
               "array",

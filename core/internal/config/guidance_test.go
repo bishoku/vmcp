@@ -7,16 +7,16 @@ import (
 )
 
 func TestGuidanceCompilationPreservesCatalogAndFollowsAliases(t *testing.T) {
-	g := Guidance{Instructions: "First {{tool:read}}", ToolReferences: []GuidanceToolReference{{Key: "read", Upstream: "alpha", Tool: "echo"}}, Resources: []LocalResource{{Name: "guide", Enabled: true, MimeType: "text/markdown", Text: "Call {{tool:read}}"}, {Name: "disabled", Text: "hidden"}}, Prompts: []LocalPrompt{{Name: "review", Enabled: true, Messages: []PromptMessage{{Role: "user", Text: "{{tool:read}} for {{arg:subject}}"}}}}, UpstreamInstructions: []string{"alpha"}}
+	g := Guidance{Instructions: "First {{tool:read}}", ToolReferences: []GuidanceToolReference{{Key: "read", Upstream: "alpha", Tool: "echo"}}, Resources: []LocalResource{{Name: "guide", Enabled: true, MimeType: "text/markdown", Text: "Call {{tool:read}}"}, {Name: "disabled", Text: "hidden"}}, Prompts: []LocalPrompt{{Name: "review", Enabled: true, Messages: []PromptMessage{{Role: "user", Text: "{{tool:read}} for {{arg:subject}}"}}}}}
 	base := VirtualServer{Guidance: g, Tools: []VirtualTool{{UpstreamID: "a", UpstreamName: "echo", Tool: mcp.Tool{Name: "alias"}}}, Catalog: []VirtualCatalogObject{{Kind: "template", Exposed: "existing"}}}
 	ups := map[string]Upstream{"a": {Slug: "alpha", Instructions: "Remote guide"}}
 	got := base.WithGuidance(ups).WithPreparedMetadata()
-	if got.Instructions != "First alias" || len(got.Catalog) != 4 || got.Catalog[0].Exposed != "existing" || got.Catalog[1].Local.Text != "Call alias" || got.Catalog[2].Local.Messages[0].Text != "{{tool:read}} for {{arg:subject}}" || got.Catalog[2].Local.ToolReferences["read"] != "alias" {
+	if got.Instructions != "First alias" || len(got.Catalog) != 3 || got.Catalog[0].Exposed != "existing" || got.Catalog[1].Local.Text != "Call alias" || got.Catalog[2].Local.Messages[0].Text != "{{tool:read}} for {{arg:subject}}" || got.Catalog[2].Local.ToolReferences["read"] != "alias" {
 		t.Fatalf("compiled guidance: %+v", got)
 	}
 	base.Tools = nil
 	got = base.WithGuidance(ups)
-	if got.Instructions != "" || len(got.Catalog) != 2 {
+	if got.Instructions != "" || len(got.Catalog) != 1 {
 		t.Fatalf("unavailable tool references must fail closed: %+v", got)
 	}
 }

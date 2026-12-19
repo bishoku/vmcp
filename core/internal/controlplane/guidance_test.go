@@ -22,7 +22,7 @@ func TestGuidanceAPICompatibilityAndRoundTrip(t *testing.T) {
 	if catalog["instructions"] != "Use echo carefully" {
 		t.Fatal(catalog)
 	}
-	guidance := map[string]any{"instructions": "Use {{tool:echo}}", "toolReferences": []any{map[string]any{"key": "echo", "upstream": "fx", "tool": "echo"}}, "resources": []any{map[string]any{"name": "guide", "enabled": true, "mimeType": "text/markdown", "text": strings.Repeat("🙂", 20000)}}, "prompts": []any{map[string]any{"name": "workflow", "enabled": true, "arguments": []any{map[string]any{"name": "topic", "required": true}}, "messages": []any{map[string]any{"role": "user", "text": "{{tool:echo}} {{arg:topic}}"}}}}, "upstreamInstructions": []string{"fx"}}
+	guidance := map[string]any{"instructions": "Use {{tool:echo}}", "toolReferences": []any{map[string]any{"key": "echo", "upstream": "fx", "tool": "echo"}}, "resources": []any{map[string]any{"name": "guide", "enabled": true, "mimeType": "text/markdown", "text": strings.Repeat("🙂", 20000)}}, "prompts": []any{map[string]any{"name": "workflow", "enabled": true, "arguments": []any{map[string]any{"name": "topic", "required": true}}, "messages": []any{map[string]any{"role": "user", "text": "{{tool:echo}} {{arg:topic}}"}}}}}
 	body := map[string]any{"name": "Agent", "slug": "guided", "tools": []any{map[string]any{"upstream": "fx", "tool": "echo", "alias": "say"}}, "guidance": guidance}
 	h, created := a.expect(201, "POST", "/api/v1/virtual-servers", body)
 	if created["hasGuidance"] != true {
@@ -56,7 +56,7 @@ func TestGuidanceAPICompatibilityAndRoundTrip(t *testing.T) {
 		t.Fatal("export/apply changed guidance")
 	}
 	// Referenced tool removal and invalid content are atomic.
-	for _, patch := range []map[string]any{{"tools": []any{}}, {"guidance": map[string]any{"instructions": strings.Repeat("a", 4001)}}, {"guidance": map[string]any{"resources": []any{map[string]any{"name": "x", "mimeType": "text/plain", "text": strings.Repeat("🙂", 20001)}}}}, {"guidance": map[string]any{"instructions": "{{tool:unknown}}"}}, {"guidance": map[string]any{"upstreamInstructions": []string{"missing"}}}} {
+	for _, patch := range []map[string]any{{"tools": []any{}}, {"guidance": map[string]any{"instructions": strings.Repeat("a", 4001)}}, {"guidance": map[string]any{"resources": []any{map[string]any{"name": "x", "mimeType": "text/plain", "text": strings.Repeat("🙂", 20001)}}}}, {"guidance": map[string]any{"instructions": "{{tool:unknown}}"}}} {
 		a.expect(422, "PATCH", "/api/v1/virtual-servers/guided", patch)
 	}
 	_, after = a.expect(200, "GET", "/api/v1/virtual-servers/guided", nil)
@@ -70,16 +70,38 @@ func TestGuidanceAPICompatibilityAndRoundTrip(t *testing.T) {
 	}
 }
 
-func TestUpstreamInstructionOnlySelectionProtectsDeletion(t *testing.T) {
+func TestStaleGuidanceDoesNotProtectUpstreamDeletion(t *testing.T) {
 	a := setup(t)
 	a.expect(201, "POST", "/api/v1/upstreams", a.upstream())
-	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "guide", "name": "Guide", "guidance": map[string]any{"upstreamInstructions": []string{"fx"}}})
-	a.expect(409, "DELETE", "/api/v1/upstreams/fx", nil)
-	a.expect(204, "DELETE", "/api/v1/upstreams/fx?force=true", nil)
-	// The orphaned source remains visible and does not prevent unrelated edits.
-	a.expect(200, "PATCH", "/api/v1/virtual-servers/guide", map[string]any{"name": "Renamed"})
-	_, out := a.expect(200, "GET", "/api/v1/virtual-servers/guide", nil)
-	if toJSON(out["guidance"].(map[string]any)["upstreamInstructions"]) != `["fx"]` {
+	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "guide", "name": "Guide"})
+	if _, err := a.pool.Exec(t.Context(), `UPDATE virtual_servers SET guidance='{"upstreamInstructions":["fx"]}' WHERE slug='guide'`); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/virtual-servers/guide"
+	_, out := a.expect(200, "GET", path, nil)
+	if out["hasGuidance"] != false || strings.Contains(toJSON(out), "upstreamInstructions") {
 		t.Fatal(out)
 	}
+	a.expect(204, "DELETE", "/api/v1/upstreams/fx", nil)
+	a.expect(422, "PATCH", path, map[string]any{"guidance": map[string]any{"upstreamInstructions": []string{}}})
+	a.expect(200, "PATCH", path, map[string]any{"guidance": map[string]any{"instructions": "Local"}})
+	var stale bool
+	if err := a.pool.QueryRow(t.Context(), `SELECT guidance ? 'upstreamInstructions' FROM virtual_servers WHERE slug='guide'`).Scan(&stale); err != nil || stale {
+		t.Fatalf("stale field after save: %v, %v", stale, err)
+	}
+}
+
+func TestRemovedGuidanceSourcesRejected(t *testing.T) {
+	a := setup(t)
+	path := "/api/v1/virtual-servers"
+	old := map[string]any{"upstreamInstructions": []string{}}
+	a.expect(422, "POST", path, map[string]any{"name": "Test", "slug": "test", "guidance": old})
+	a.expect(201, "POST", path, map[string]any{"name": "Test", "slug": "test"})
+	a.expect(422, "PUT", path+"/test", map[string]any{"name": "Test", "guidance": old})
+	_, doc := a.expect(200, "GET", "/api/v1/export", nil)
+	if strings.Contains(toJSON(doc), "upstreamInstructions") {
+		t.Fatal("export includes removed field")
+	}
+	doc["virtualServers"].([]any)[0].(map[string]any)["guidance"] = old
+	a.expect(422, "POST", "/api/v1/apply", doc)
 }
