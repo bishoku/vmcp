@@ -2,7 +2,7 @@ import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test } from '@playwright/test'
 import { server, upstream } from '../src/connections/fixtures'
-for (const width of [1280, 390])
+for (const width of [1440, 390])
   test(`guidance draft, preview and save at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
@@ -73,7 +73,7 @@ for (const width of [1280, 390])
       .getByRole('textbox', { name: 'Resource content', exact: true })
       .fill('Detailed instructions. '.repeat(80))
     await item.getByLabel('Insert tool').selectOption('0')
-    await content.getByRole('button', { name: 'Agent preview', exact: true }).click()
+    await content.getByRole('tab', { name: 'Agent preview', exact: true }).click()
     await expect(content.locator('pre')).toContainText('lookup')
     await page.screenshot({
       path: test.info().outputPath(`resource-preview-${width}.png`),
@@ -96,11 +96,21 @@ for (const width of [1280, 390])
     await page.getByRole('button', { name: 'Prompts (0)' }).click()
     await page.getByRole('button', { name: 'Add prompt', exact: true }).click()
     const prompt = page.getByRole('dialog', { name: 'Add prompt', exact: true })
+    await page.screenshot({
+      animations: 'disabled',
+      path: test.info().outputPath('definition-' + width + '.png'),
+    })
+    const [cancel, apply] = await prompt
+      .getByRole('button', { name: /^(Cancel|Apply to draft)$/ })
+      .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().toJSON()))
+    expect(apply.x).toBeGreaterThan(cancel.x + cancel.width)
+    expect(apply.y).toBe(cancel.y)
     await prompt.getByLabel('Identifier', { exact: true }).fill('triage')
     await prompt.getByRole('button', { name: 'Add argument', exact: true }).click()
     await prompt.getByLabel('Argument name', { exact: true }).fill('topic')
     await prompt.getByLabel('Required argument', { exact: true }).check()
-    const message = prompt.getByRole('textbox', { name: 'Message 1', exact: true })
+    await expect(prompt.getByRole('combobox', { name: /role/i })).toHaveCount(0)
+    const message = prompt.getByRole('textbox', { name: 'Prompt message', exact: true })
     await message.fill('Use ')
     await prompt.getByLabel('Insert tool').selectOption('0')
     await message.press('End')
@@ -118,7 +128,47 @@ for (const width of [1280, 390])
     await expect(names.nth(1)).toBeEditable()
     await names.nth(1).fill('extra')
     await prompt.getByRole('button', { name: 'Remove argument' }).nth(1).click()
-    await prompt.getByRole('button', { name: 'Agent preview', exact: true }).click()
+    const original = await message.inputValue()
+    await prompt.getByRole('button', { name: 'Add conversation example' }).click()
+    const role = (n: number) => prompt.getByLabel('Message ' + n + ' role', { exact: true })
+    const text = (n: number) => prompt.getByLabel('Message ' + n, { exact: true })
+    const actions = (n: number) => prompt.getByRole('group', { name: 'Message ' + n + ' actions' })
+    await expect(role(1)).toHaveValue('user')
+    await expect(role(2)).toHaveValue('assistant')
+    await expect(text(3)).toHaveValue(original)
+    await text(1).fill('Review order 123')
+    await text(2).fill('Order 123 is ready.')
+    await actions(2).scrollIntoViewIfNeeded()
+    const rects = await actions(2)
+      .getByRole('button')
+      .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().toJSON()))
+    expect(rects).toHaveLength(3)
+    expect(rects.every((r) => r.y === rects[0].y && r.height === rects[0].height)).toBe(true)
+    expect(rects[1].left).toBeGreaterThan(rects[0].right)
+    expect(rects[2].left).toBeGreaterThan(rects[1].right)
+    expect(await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: test.info().outputPath('messages-' + width + '.png') })
+    await actions(2).getByRole('button', { name: 'Move down' }).click()
+    await expect(prompt.getByText(/last message is an assistant/)).toBeVisible()
+    await expect(text(3)).toHaveValue('Order 123 is ready.')
+    await actions(3).getByRole('button', { name: 'Move up' }).click()
+    await prompt.getByRole('tab', { name: 'Definition' }).press('ArrowRight')
+    await prompt.getByLabel('topic', { exact: true }).fill('Acme')
+    await expect(prompt.locator('pre')).toHaveText([
+      'Review order 123',
+      'Order 123 is ready.',
+      /for Acme/,
+    ])
+    await page.screenshot({
+      path: test.info().outputPath('conversation-preview-' + width + '.png'),
+    })
+    await prompt.getByRole('tab', { name: 'Agent preview' }).press('ArrowLeft')
+    for (const n of [2, 1]) await actions(n).getByRole('button', { name: 'Remove message' }).click()
+    await expect(message).toHaveValue(original)
+    await expect(prompt.getByRole('combobox', { name: /role/i })).toHaveCount(0)
+    await message.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: test.info().outputPath('simple-' + width + '.png') })
+    await prompt.getByRole('tab', { name: 'Agent preview', exact: true }).click()
     await prompt.getByLabel('topic', { exact: true }).fill('Acme')
     await expect(prompt.locator('pre')).toContainText('for Acme')
     await prompt.getByRole('button', { name: 'Apply to draft', exact: true }).click()
