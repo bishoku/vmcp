@@ -207,6 +207,12 @@ Cancel/close asks before discarding edited content. Read-only detail views provi
 content inspection and prompt preview with sample argument values. Preview performs
 literal substitution only, before runtime policy/PII processing; it makes no MCP calls.
 
+A new prompt starts with one user message. **Add conversation example**
+inserts a user request and a sample assistant reply before your prompt.
+You write both parts of the example. Use the arrows to reorder messages.
+All messages travel together in one `prompts/get` response. End with a user
+request when you want the model to respond.
+
 **Agent preview** in Guidance shows configured instructions, tools, resources
 and prompts together. It does not simulate a specific caller. **Duplicate**
 creates a disabled copy of a prompt on the same virtual server. **Insert resource**
