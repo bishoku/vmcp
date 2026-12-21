@@ -49,6 +49,7 @@ const groups = [
     label: 'Administration',
     items: [
       { to: '/audit', label: 'Audit Log', icon: FileText },
+      { to: '/change-requests', label: 'Change Requests', icon: FileText },
       { to: '/changes', label: 'Change History', icon: FileText },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
@@ -69,7 +70,15 @@ function Brand() {
   )
 }
 
-function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role'] }) {
+function MenuLinks({
+  mobile = false,
+  role,
+  manage,
+}: {
+  manage?: boolean
+  mobile?: boolean
+  role?: Me['role']
+}) {
   const { pathname } = useLocation()
   const inPlugins = pathname === '/plugins' || pathname.startsWith('/plugins/')
   const inSection = (to: string) =>
@@ -88,6 +97,7 @@ function MenuLinks({ mobile = false, role }: { mobile?: boolean; role?: Me['role
   ]
   const access = useConfigurationChecks(paths.map((path) => ({ method: 'GET', path })))
   const permitted = (to: string) => {
+    if (to === '/change-requests') return !!manage
     if (to === '/changes') return role === 'admin'
     const allowed = (path: string) => access.allowed[paths.indexOf(path)] === true
     if (to === '/audit' || to === '/access') return true
@@ -233,7 +243,7 @@ export default function AppNavigation({
           <Brand />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
-          <MenuLinks role={me.role} />
+          <MenuLinks role={me.role} manage={me.manageChanges} />
         </div>
         <div className="shrink-0 border-t border-line p-4">
           <UserArea me={me} signOut={signOut} />
@@ -268,7 +278,7 @@ export default function AppNavigation({
         <Modal title="Navigation" variant="drawer" onClose={() => setOpen(false)}>
           <div className="space-y-6">
             <Brand />
-            <MenuLinks mobile role={me.role} />
+            <MenuLinks mobile role={me.role} manage={me.manageChanges} />
             <UserArea me={me} signOut={signOut} />
           </div>
         </Modal>

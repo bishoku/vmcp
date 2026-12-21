@@ -58,6 +58,171 @@
     }
   ],
   "paths": {
+    "/api/v1/change-requests": {
+      "get": {
+        "operationId": "listChangeRequests",
+        "summary": "List scoped decisions or requests for one readable resource",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "upstream",
+                "virtual_server"
+              ]
+            }
+          },
+          {
+            "name": "slug",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 visible requests with a more flag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChangeRequest"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/change-requests/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getChangeRequest",
+        "summary": "Review a change and its decision history",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ChangeRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/change-requests/{id}/decision": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "decideChangeRequest",
+        "summary": "Approve, reject or cancel a change",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CSRF"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "reject",
+                      "cancel"
+                    ]
+                  },
+                  "comment": {
+                    "type": "string"
+                  },
+                  "externalReference": {
+                    "type": "string"
+                  },
+                  "confirmImmediate": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision recorded. Read the request for application status."
+          },
+          "409": {
+            "description": "Conflicting state or late approval requiring explicit confirmation."
+          }
+        }
+      }
+    },
+    "/api/v1/upstreams/{slug}/impact": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "operationId": "upstreamImpact",
+        "summary": "List visible virtual servers using this upstream directly or through a composite",
+        "responses": {
+          "200": {
+            "description": "Visible virtual servers and tool counts."
+          }
+        }
+      }
+    },
     "/api/v1/certificates": {
       "get": {
         "operationId": "listManagedCertificates",
@@ -514,6 +679,17 @@
       },
       "put": {
         "operationId": "putUpstreamInvocationSecurity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          }
+        ],
         "summary": "Replace an upstream's invocation policy and local services",
         "description": "Requires upstream-scoped upstreams.invocation_security.manage. The upstream ID and revision must match. Omitted tokens retain their current value at the same endpoint. New tool rules must use names from this upstream's catalog.",
         "requestBody": {
@@ -536,6 +712,9 @@
                 }
               }
             }
+          },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
           },
           "412": {
             "description": "The upstream or policy revision changed."
@@ -1403,6 +1582,17 @@
     "/api/v1/composite-upstreams": {
       "post": {
         "operationId": "createCompositeUpstream",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          }
+        ],
         "summary": "Save a disabled composite REST draft and pin its dependency contracts",
         "description": "Requires upstream create and connection update rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide upstreams.connection.update. No tool is published.",
         "requestBody": {
@@ -1418,6 +1608,9 @@
         "responses": {
           "201": {
             "$ref": "#/components/responses/CompositeDraft"
+          },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -1462,6 +1655,15 @@
         "description": "Keep the same slug and owner. Send the definition object from GET with any edits. Omitted tools are removed. Activation is preserved. Changing the package or pinned dependencies revokes affected pending and approved grants. Delete through the ordinary upstream endpoint.",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": true,
@@ -1483,6 +1685,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/CompositeDraft"
+          },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -1530,6 +1735,15 @@
         "description": "Requires upstreams.read and upstreams.connection.update. Changes take effect on snapshot refresh.",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": true,
@@ -1551,6 +1765,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/RESTQuota"
+          },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -2660,6 +2877,12 @@
                         "custom"
                       ]
                     },
+                    "changeManagement": {
+                      "type": "boolean"
+                    },
+                    "manageChanges": {
+                      "type": "boolean"
+                    },
                     "permissionDiscovery": {
                       "type": "boolean",
                       "description": "Supports session and target permission discovery."
@@ -3010,6 +3233,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3024,6 +3250,15 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
           {
             "$ref": "#/components/parameters/CSRF"
           }
@@ -3078,6 +3313,15 @@
         "description": "Full replacement of the writable fields. `headers` semantics: omitted keeps the stored\nheaders; `{}` clears them; an object replaces them entirely.\n",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "$ref": "#/components/parameters/IfMatch"
           },
           {
@@ -3131,6 +3375,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3153,6 +3400,15 @@
         "summary": "Partially update an upstream (JSON Merge Patch, RFC 7396)",
         "description": "Only the given fields change. Within `headers`, a `null` value deletes that single header,\nso one secret can be rotated without resending the others.\nComposite REST accepts only `enabled`. Enabling requests publication through the\nselected virtual servers. Discovery requires valid bindings and a prepared plugin on the serving gateway.\n",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
           {
             "$ref": "#/components/parameters/IfMatch"
           },
@@ -3189,6 +3445,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3215,6 +3474,15 @@
         "description": "Fails with 409 `in_use` while virtual servers still select its tools, unless `force=true`,\nwhich also removes those selections.\n",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "$ref": "#/components/parameters/IfMatch"
           },
           {
@@ -3230,6 +3498,9 @@
           }
         ],
         "responses": {
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "204": {
             "description": "Deleted",
             "headers": {
@@ -3537,6 +3808,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3551,6 +3825,15 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
           {
             "$ref": "#/components/parameters/CSRF"
           }
@@ -3675,6 +3958,15 @@
         "description": "The `tools` list is replaced atomically. Every selection must reference an existing upstream\nand a tool in its cached schema (`unknown_upstream`, `unknown_tool`), and exposed names\nmust be unique (`duplicate_exposed_name`). Each upstream and tool pair may appear only once, even with different aliases.\n",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "$ref": "#/components/parameters/IfMatch"
           },
           {
@@ -3728,6 +4020,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3750,6 +4045,15 @@
         "summary": "Partially update a virtual server (JSON Merge Patch, RFC 7396)",
         "description": "Merge-patch replaces arrays wholesale, so a patched `tools` list is the new list.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
           {
             "$ref": "#/components/parameters/IfMatch"
           },
@@ -3786,6 +4090,9 @@
               }
             }
           },
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -3811,6 +4118,15 @@
         "summary": "Delete a virtual server",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ChangeReason"
+          },
+          {
+            "$ref": "#/components/parameters/ApplyAt"
+          },
+          {
+            "$ref": "#/components/parameters/ChangePreview"
+          },
+          {
             "$ref": "#/components/parameters/IfMatch"
           },
           {
@@ -3818,6 +4134,9 @@
           }
         ],
         "responses": {
+          "202": {
+            "$ref": "#/components/responses/ChangeRequest"
+          },
           "204": {
             "description": "Deleted",
             "headers": {
@@ -7418,6 +7737,31 @@
       }
     },
     "parameters": {
+      "ChangeReason": {
+        "name": "X-VMCP-Change-Reason",
+        "in": "header",
+        "description": "Base64-encoded UTF-8 reason, required for submission when change management is enabled.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ApplyAt": {
+        "name": "X-VMCP-Apply-At",
+        "in": "header",
+        "description": "Scheduled timestamp with explicit time zone, required for submission when change management is enabled.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "ChangePreview": {
+        "name": "X-VMCP-Change-Preview",
+        "in": "header",
+        "description": "Validate and preview changes without submitting. Requires change management.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
       "Slug": {
         "name": "slug",
         "in": "path",
@@ -7492,6 +7836,16 @@
       }
     },
     "responses": {
+      "ChangeRequest": {
+        "description": "Change request with masked differences",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ChangeRequest"
+            }
+          }
+        }
+      },
       "RESTQuota": {
         "description": "Current limits with their own revision and provider identity.",
         "headers": {
@@ -7728,6 +8082,66 @@
       }
     },
     "schemas": {
+      "ChangeRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "upstream",
+              "virtual_server"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "applyAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "appliedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "canManage": {
+            "type": "boolean"
+          },
+          "canApprove": {
+            "type": "boolean"
+          },
+          "canCancel": {
+            "type": "boolean"
+          },
+          "changes": {
+            "type": "object"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
       "ManagedCertificate": {
         "type": "object",
         "properties": {

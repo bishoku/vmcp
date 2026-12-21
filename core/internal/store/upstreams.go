@@ -637,6 +637,16 @@ func (t *Tx) DeleteUpstream(ctx context.Context, slug string, force bool, ifMatc
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if len(users) > 0 && force {
+		if t.changeManagement || ctx.Value(changeKey{}) != nil {
+			return apierror.InUse("remove virtual server selections before requesting upstream deletion")
+		}
+		for _, user := range users {
+			if err := t.ensureFree(ctx, "virtual_server", user); err != nil {
+				return err
+			}
+		}
+	}
 	if len(users) > 0 && !force {
 		return apierror.InUse(fmt.Sprintf("upstream %q is selected by virtual server(s): %s; remove those selections or pass force=true",
 			slug, strings.Join(users, ", ")))

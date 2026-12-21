@@ -117,10 +117,14 @@ func run(sdk *telemetry.SDK) error {
 	if err != nil {
 		return telemetry.StartupConfig(errors.New("VMCP_MANAGED_CERTIFICATES_ENABLED must be a boolean"))
 	}
+	changes, err := strconv.ParseBool(config.Env("VMCP_CHANGE_MANAGEMENT_ENABLED", "false"))
+	if err != nil {
+		return telemetry.StartupConfig(errors.New("VMCP_CHANGE_MANAGEMENT_ENABLED must be a boolean"))
+	}
 	api := &controlplane.Server{ManagedCertificates: managed,
 		AuditMode:      mode,
 		OIDC:           provider,
-		Store:          &store.Store{Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
+		Store:          &store.Store{ChangeManagement: changes, Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
 		AdminToken:     adminToken,
 		Version:        gatewayVersion,
 		Log:            log,
@@ -134,6 +138,12 @@ func run(sdk *telemetry.SDK) error {
 		defer lifecycle.Guard(ctx, "discovery scheduler")
 		defer bgWg.Done()
 		api.RunDiscovery(ctx)
+	}()
+	bgWg.Add(1)
+	go func() {
+		defer lifecycle.Guard(ctx, "change scheduler")
+		defer bgWg.Done()
+		api.RunChanges(ctx)
 	}()
 	if api.Store.WireMockURL != "" {
 		bgWg.Add(1)

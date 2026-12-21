@@ -1,3 +1,4 @@
+import { ReviewClosed, requiresReview } from '../changes'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { UpstreamEditContext, type Section } from './upstream-edit-session'
 
@@ -31,6 +32,8 @@ export function UpstreamEditProvider({ children }: { children: ReactNode }) {
     }
   }, [])
   const saveSections = async () => {
+    if (requiresReview() && [...sections.current.values()].filter((s) => s.isDirty()).length > 1)
+      throw new Error('Submit one policy change at a time.')
     const saved: string[] = []
     for (const section of [...sections.current.values()]) {
       if (!section.isDirty()) continue
@@ -38,6 +41,7 @@ export function UpstreamEditProvider({ children }: { children: ReactNode }) {
         await section.save()
         saved.push(section.label)
       } catch (error) {
+        if (error instanceof ReviewClosed) throw error
         throw new Error(
           `${section.label} could not be saved. ${saved.length ? `Already saved: ${saved.join(', ')}. ` : ''}Remaining changes are still in this draft. ${String(error instanceof Error ? error.message : error)}`,
         )

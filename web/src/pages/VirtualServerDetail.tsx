@@ -1,3 +1,6 @@
+import { useChangeMode } from '../changes'
+import { useOpenRequest } from '../useOpenRequest'
+import { Requests, Locked } from '../ChangeRequests'
 import MetadataEditor from '../connections/UpstreamMetadata'
 import { metadataRows } from '../connections/metadata-values'
 import { RecentChanges } from './History'
@@ -46,6 +49,7 @@ const viewIcons = {
   connect: Cable,
   activity: Radio,
   changes: HistoryIcon,
+  requests: HistoryIcon,
 }
 const views = [
   'overview',
@@ -55,11 +59,14 @@ const views = [
   'protection',
   'connect',
   'activity',
+  'requests',
 ] as const
 export default function VirtualServerDetail({ showHistory = false }: { showHistory?: boolean }) {
-  const visibleViews = showHistory ? [...views, 'changes' as const] : views
+  const available = useChangeMode() === undefined ? views.filter((id) => id !== 'requests') : views
+  const visibleViews = showHistory ? [...available, 'changes' as const] : available
   const { slug = '', view = 'overview' } = useParams()
   const inventory = useInventory()
+  const pendingChange = useOpenRequest('virtual_server', slug)
 
   const access = useConfigurationPermissions('virtual_servers', slug, ['update'])
   const grantsAccess = useConfigurationChecks(
@@ -161,7 +168,7 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
               />
               Refresh
             </Button>
-            {edit && (
+            {edit && !pendingChange && (
               <Link
                 state={{ fromView: active, slug }}
                 className={primary}
@@ -197,6 +204,7 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
           {inventory.readError}. Related configuration may be incomplete or from an earlier refresh.
         </ErrorBox>
       )}
+      {pendingChange && <Locked change={pendingChange} />}
       <nav
         aria-label="Virtual server views"
         className="flex gap-5 overflow-x-auto border-b border-line"
@@ -211,11 +219,16 @@ export default function VirtualServerDetail({ showHistory = false }: { showHisto
               to={serverPath(slug, section)}
             >
               <Icon aria-hidden="true" className="icon-control" />
-              {section === 'changes' ? 'Changes' : section[0].toUpperCase() + section.slice(1)}
+              {section === 'requests'
+                ? 'Change Requests'
+                : section === 'changes'
+                  ? 'Changes'
+                  : section[0].toUpperCase() + section.slice(1)}
             </Link>
           )
         })}
       </nav>
+      {active === 'requests' && <Requests target={{ kind: 'virtual_server', slug }} />}
       {active === 'overview' && (
         <ServerOverview server={server} upstreams={inventory.upstreams} grants={grants} />
       )}

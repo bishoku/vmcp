@@ -1,3 +1,4 @@
+import { ReviewClosed, useChangeMode } from '../changes'
 import { usePendingGrants } from '../ownership/usePendingGrants'
 import {
   useConfigurationChecks,
@@ -147,6 +148,7 @@ function DiscoveryStatus({ u }: { u: Upstream }) {
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : String(e))
 
 export default function Upstreams() {
+  const mode = useChangeMode()
   const { allowed: canReadGrants, counts, refresh: refreshPending } = usePendingGrants()
   const [pending, setPending] = useState('')
   const { notify } = useNotifications()
@@ -251,15 +253,36 @@ export default function Upstreams() {
       }
       void load()
     })
-  const remove = (u: Upstream) =>
-    run(async () => {
-      if (!(await confirm(`Delete upstream "${u.slug}"?`))) return
+  const remove = async (u: Upstream) => {
+    let impact = 'The selected configuration will be removed.'
+    if (mode !== undefined) {
+      impact = 'Affected virtual servers could not be checked.'
+      try {
+        const { items } = await api.impact(u.slug)
+        impact = items.length
+          ? 'Affected virtual servers: ' + items.map((i) => i.slug).join(', ')
+          : 'No visible virtual server dependencies.'
+      } catch {
+        /* Keep the unavailable state distinct from zero dependencies. */
+      }
+    }
+    return run(async () => {
+      if (
+        !(await confirm({
+          title: `Delete upstream "${u.slug}"?`,
+          description: impact,
+          confirmLabel: mode ? 'Review deletion' : 'Delete',
+          tone: 'danger',
+        }))
+      )
+        return
       setError('')
       try {
         await api.deleteUpstream(u.slug, false, u.version)
         notify({ title: 'Upstream deleted', description: u.name })
       } catch (e) {
-        if (e instanceof ApiError && e.code === 'in_use') {
+        if (e instanceof ReviewClosed) return
+        if (!mode && e instanceof ApiError && e.code === 'in_use') {
           if (
             await confirm({
               title: 'Delete upstream and remove its selections?',
@@ -271,11 +294,14 @@ export default function Upstreams() {
             await api
               .deleteUpstream(u.slug, true, u.version)
               .then(() => notify({ title: 'Upstream deleted', description: u.name }))
-              .catch((x) => setError(errMsg(x)))
+              .catch((x) => {
+                if (!(x instanceof ReviewClosed)) setError(errMsg(x))
+              })
         } else setError(errMsg(e))
       }
       void load()
     })
+  }
 
   return (
     <div className="page-layout">

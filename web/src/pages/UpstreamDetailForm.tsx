@@ -1,3 +1,6 @@
+import { useOpenRequest } from '../useOpenRequest'
+import { ReviewClosed, requiresReview, useChangeMode } from '../changes'
+import { Impact, Locked } from '../ChangeRequests'
 import { UpstreamTabs } from './UpstreamViews'
 import { CopyButton } from '../ui'
 import { useUpstreamView } from './upstream-view'
@@ -103,9 +106,13 @@ export default function UpstreamDetailForm({
     ],
     { ownerTeam },
   )
-  const canEdit = upstream
-    ? access.can('update') || session?.writable
-    : creationAccess.can('create')
+  const mode = useChangeMode()
+  const pendingChange = useOpenRequest('upstream', upstream?.slug ?? '')
+  const canEdit = pendingChange
+    ? false
+    : upstream
+      ? access.can('update') || session?.writable
+      : creationAccess.can('create')
   const editable = canEdit && editing
   const fieldAllowed = (field: string) => {
     if (field === 'ownerTeam') return !upstream || access.can('ownership.transfer')
@@ -339,6 +346,7 @@ export default function UpstreamDetailForm({
   const { notify } = useNotifications()
   const validation = useFormValidation()
   const save = async () => {
+    let submitted = false
     let saved: Upstream | undefined
     let completed: string[] = []
     await run(async () => {
@@ -375,6 +383,10 @@ export default function UpstreamDetailForm({
       )
         return
       try {
+        if (requiresReview() && session?.dirty && unsaved.dirty) {
+          setErr('Submit connection settings and separately versioned policies one at a time.')
+          return
+        }
         completed = (await session?.saveSections()) ?? []
         const headers: Record<string, string | null> = { ...replaced }
         removed.forEach((h) => (headers[h] = null))
@@ -469,6 +481,14 @@ export default function UpstreamDetailForm({
         }
         unsaved.clean()
       } catch (e) {
+        if (e instanceof ReviewClosed) {
+          if (e.submitted) {
+            unsaved.clean()
+            session?.discardSections()
+            submitted = true
+          }
+          return
+        }
         validation.fail(e)
         if (completed.length)
           setErr(
@@ -476,6 +496,13 @@ export default function UpstreamDetailForm({
           )
       }
     })
+    if (submitted) {
+      if (upstream) {
+        setEditing(false)
+        onSaved(upstream)
+      } else onClose()
+      return
+    }
     if (saved) {
       setEditing(false)
       notify({ title: upstream ? 'Upstream saved' : 'Upstream created', description: saved.name })
@@ -521,6 +548,8 @@ export default function UpstreamDetailForm({
             close={close}
             actions={<InvocationSecurityLink />}
           />
+          {pendingChange && <Locked change={pendingChange} />}
+          {upstream && editing && mode === false && <Impact slug={upstream.slug} />}
           {upstream && !editing && <UpstreamTabs />}
           {editing && (
             <EditorSaveBar

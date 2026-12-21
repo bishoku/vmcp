@@ -32,6 +32,7 @@ export default function DateTimeField({
   hint,
   error,
   disabled = false,
+  required = false,
 }: {
   name: string
   label: string
@@ -41,6 +42,7 @@ export default function DateTimeField({
   hint?: string
   error?: string
   disabled?: boolean
+  required?: boolean
 }) {
   const validation = useContext(FormContext)
   const id = useId()
@@ -59,7 +61,7 @@ export default function DateTimeField({
   }
   const close = useMotionDismiss(popup, () => {
     setOpen(false)
-    if (!trigger.current?.matches(':disabled')) trigger.current?.focus()
+    if (!trigger.current?.matches(':disabled')) trigger.current?.focus({ preventScroll: true })
   })
   const show = () => {
     if (native.current?.matches(':disabled')) return
@@ -151,6 +153,7 @@ export default function DateTimeField({
     <FormField
       name={name}
       label={label}
+      required={required}
       error={error}
       hint={hint ?? `Optional. Local time: ${zone}. Empty means ${emptyLabel.toLowerCase()}.`}
       renderControl={(control) => (
@@ -336,6 +339,7 @@ export default function DateTimeField({
       )}
     >
       <input
+        required={required}
         ref={native}
         type="datetime-local"
         step="60"

@@ -209,6 +209,9 @@ func (s *Server) applyConfig(w http.ResponseWriter, r *http.Request) error {
 	prune := queryBool(r, "prune", false)
 	dryRun := queryBool(r, "dryRun", false)
 	refresh := queryBool(r, "refreshTools", true)
+	if s.Store.ChangeManagement && !dryRun && (prune || len(doc.Upstreams) > 0 || len(doc.VirtualServers) > 0) {
+		return apierror.New(409, "change_required", "Approval required", "Submit protected resources individually.")
+	}
 
 	// 1. Validate the whole document up front, reporting every problem.
 	var errs []apierror.FieldError

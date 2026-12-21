@@ -16,6 +16,11 @@ import (
 // read permission simply because their method or path resembles a known route.
 func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool) {
 	op := store.ConfigurationOperation{Slug: r.PathValue("slug")}
+	switch r.Pattern {
+	case "GET /api/v1/change-requests", "GET /api/v1/change-requests/{id}", "POST /api/v1/change-requests/{id}/decision", "GET /api/v1/upstreams/{slug}/impact":
+		op.Family = "self"
+		return op, true
+	}
 	method, path, _ := strings.Cut(r.Pattern, " ")
 	path = strings.TrimPrefix(path, "/api/v1/")
 	parts := strings.Split(path, "/")

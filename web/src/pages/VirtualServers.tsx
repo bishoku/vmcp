@@ -1,3 +1,4 @@
+import { ReviewClosed } from '../changes'
 import { useConfigurationRows, useConfigurationPermissions } from '../configuration-access'
 import { filterItem } from '../search-filters'
 import { useTableSort } from '../table-sorting'
@@ -100,6 +101,7 @@ export default function VirtualServers() {
         notify({ title: 'Virtual server deleted', description: server.name })
         await load()
       } catch (e) {
+        if (e instanceof ReviewClosed) return
         setError(e instanceof Error ? e.message : String(e))
       }
     })
