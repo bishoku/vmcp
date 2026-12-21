@@ -1,3 +1,5 @@
+import { ChangeMode } from './changes'
+import { ChangeReview, Requests, RequestDetail } from './ChangeRequests'
 import { Link } from 'react-router-dom'
 import { Modal as CertificateNotice } from './ui'
 import ToolAccess from './ownership/ToolAccess'
@@ -157,211 +159,219 @@ function Application() {
     return <SignIn onDone={signedIn} expired={!!me && expired} />
   return (
     <RoleContext.Provider value={me.role === 'viewer' && me.teamMember ? 'team' : me.role}>
-      <ConfirmationProvider>
-        <InteractionProvider
-          key={
-            expired
-              ? 'expired'
-              : JSON.stringify([me.id, me.issuer, me.name, me.role, configurationRevision])
-          }
-        >
-          {notice && me.role === 'admin' && (
-            <CertificateNotice
-              title="Certificate expiry"
-              tone="warning"
-              description="Review managed certificates that need renewal."
-              onClose={() => setNotice('')}
-              footer={
-                <Link
-                  to="/settings/certificates"
-                  className="action-button action-primary"
-                  onClick={() => setNotice('')}
-                >
-                  View certificates
-                </Link>
-              }
-            >
-              <p className="surface-card panel-body font-medium">{notice}</p>
-            </CertificateNotice>
-          )}
-          {expired && <SessionRecovery />}
-          <div className="flex h-full min-h-0 flex-col md:flex-row">
-            <AppNavigation
-              me={me}
-              sessionExpired={expired}
-              signOut={<SignOut onDone={() => setMe(null)} />}
-            />
-            <KeyboardNavigation />
-            <main
-              id="main-content"
-              tabIndex={-1}
-              className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"
-            >
-              <ClaimSessionNotice me={me} />
-              {configurationRevision > 0 && (
-                <p role="status" className="mx-4 mt-4 text-sm">
-                  Configuration permissions changed. The view was reloaded.
-                </p>
-              )}
+      <ChangeMode.Provider value={me.changeManagement}>
+        <ConfirmationProvider>
+          <InteractionProvider
+            key={
+              expired
+                ? 'expired'
+                : JSON.stringify([me.id, me.issuer, me.name, me.role, configurationRevision])
+            }
+          >
+            {notice && me.role === 'admin' && (
+              <CertificateNotice
+                title="Certificate expiry"
+                tone="warning"
+                description="Review managed certificates that need renewal."
+                onClose={() => setNotice('')}
+                footer={
+                  <Link
+                    to="/settings/certificates"
+                    className="action-button action-primary"
+                    onClick={() => setNotice('')}
+                  >
+                    View certificates
+                  </Link>
+                }
+              >
+                <p className="surface-card panel-body font-medium">{notice}</p>
+              </CertificateNotice>
+            )}
+            {expired && <SessionRecovery />}
+            <div className="flex h-full min-h-0 flex-col md:flex-row">
+              <AppNavigation
+                me={me}
+                sessionExpired={expired}
+                signOut={<SignOut onDone={() => setMe(null)} />}
+              />
+              <KeyboardNavigation />
+              <ChangeReview enabled={!!me.changeManagement && !expired} />
+              <main
+                id="main-content"
+                tabIndex={-1}
+                className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"
+              >
+                <ClaimSessionNotice me={me} />
+                {configurationRevision > 0 && (
+                  <p role="status" className="mx-4 mt-4 text-sm">
+                    Configuration permissions changed. The view was reloaded.
+                  </p>
+                )}
 
-              {expired ? (
-                <p role="status" className="page-layout">
-                  Sign in again to reload your permitted configuration.
-                </p>
-              ) : (
-                <Routes>
-                  <Route
-                    path="/plugins/*"
-                    element={
-                      <ConfigurationRoute>
-                        <Plugins />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/omni"
-                    element={
-                      <ConfigurationRoute>
-                        <Omni />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/tool-grants"
-                    element={
-                      <ConfigurationRoute>
-                        <ToolAccess />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/ownership"
-                    element={
-                      <ConfigurationRoute>
-                        <Ownership />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/connections"
-                    element={
-                      <ConfigurationRoute>
-                        <Connections />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/setup"
-                    element={
-                      <ConfigurationRoute>
-                        <ConnectionSetup />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/upstreams/new"
-                    element={
-                      <ConfigurationRoute>
-                        <UpstreamDetail key="new" create />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/upstreams/:slug"
-                    element={
-                      <ConfigurationRoute>
-                        <UpstreamDetail key="detail" showHistory={me.role === 'admin'} />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/virtual-servers/new"
-                    element={
-                      <ConfigurationRoute>
-                        <VirtualServerEdit create />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/virtual-servers/:slug/edit"
-                    element={
-                      <ConfigurationRoute>
-                        <VirtualServerEdit />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/virtual-servers/:slug/:view?"
-                    element={
-                      <ConfigurationRoute>
-                        <VirtualServerDetail showHistory={me.role === 'admin'} />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route path="/" element={<Navigate to="/connections" replace />} />
-                  <Route
-                    path="/upstreams"
-                    element={
-                      <ConfigurationRoute>
-                        <ManagementRoute page={Upstreams} detailBase="/upstreams" />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/virtual-servers"
-                    element={
-                      <ConfigurationRoute>
-                        <ManagementRoute page={VirtualServers} detailBase="/virtual-servers" />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/changes"
-                    element={
-                      me.role === 'admin' ? <History /> : <p>Administrator access required.</p>
-                    }
-                  />
-                  <Route
-                    path="/audit"
-                    element={<AuditRoute owner={JSON.stringify([me.issuer, me.id, me.name])} />}
-                  />
-                  <Route
-                    path="/agent-keys"
-                    element={
-                      <ConfigurationRoute>
-                        <ManagementRoute page={AgentKeys} />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/identities"
-                    element={
-                      <ConfigurationRoute>
-                        <ManagementRoute page={Identities} />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route
-                    path="/invocation-security"
-                    element={
-                      <ConfigurationRoute>
-                        <InvocationSecurity />
-                      </ConfigurationRoute>
-                    }
-                  />
-                  <Route path="/settings/*" element={<SettingsPage role={me.role} />} />
-                  <Route
-                    path="/access"
-                    element={
-                      <Authorization key={expired ? 'expired' : 'current'} active={!expired} />
-                    }
-                  />
-                </Routes>
-              )}
-            </main>
-          </div>
-        </InteractionProvider>
-      </ConfirmationProvider>
+                {expired ? (
+                  <p role="status" className="page-layout">
+                    Sign in again to reload your permitted configuration.
+                  </p>
+                ) : (
+                  <Routes>
+                    <Route
+                      path="/change-requests"
+                      element={me.manageChanges ? <Requests /> : <Navigate to="/" replace />}
+                    />
+                    <Route path="/change-requests/:id" element={<RequestDetail />} />
+                    <Route
+                      path="/plugins/*"
+                      element={
+                        <ConfigurationRoute>
+                          <Plugins />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/omni"
+                      element={
+                        <ConfigurationRoute>
+                          <Omni />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/tool-grants"
+                      element={
+                        <ConfigurationRoute>
+                          <ToolAccess />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/ownership"
+                      element={
+                        <ConfigurationRoute>
+                          <Ownership />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/connections"
+                      element={
+                        <ConfigurationRoute>
+                          <Connections />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/setup"
+                      element={
+                        <ConfigurationRoute>
+                          <ConnectionSetup />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/upstreams/new"
+                      element={
+                        <ConfigurationRoute>
+                          <UpstreamDetail key="new" create />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/upstreams/:slug"
+                      element={
+                        <ConfigurationRoute>
+                          <UpstreamDetail key="detail" showHistory={me.role === 'admin'} />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/virtual-servers/new"
+                      element={
+                        <ConfigurationRoute>
+                          <VirtualServerEdit create />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/virtual-servers/:slug/edit"
+                      element={
+                        <ConfigurationRoute>
+                          <VirtualServerEdit />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/virtual-servers/:slug/:view?"
+                      element={
+                        <ConfigurationRoute>
+                          <VirtualServerDetail showHistory={me.role === 'admin'} />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route path="/" element={<Navigate to="/connections" replace />} />
+                    <Route
+                      path="/upstreams"
+                      element={
+                        <ConfigurationRoute>
+                          <ManagementRoute page={Upstreams} detailBase="/upstreams" />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/virtual-servers"
+                      element={
+                        <ConfigurationRoute>
+                          <ManagementRoute page={VirtualServers} detailBase="/virtual-servers" />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/changes"
+                      element={
+                        me.role === 'admin' ? <History /> : <p>Administrator access required.</p>
+                      }
+                    />
+                    <Route
+                      path="/audit"
+                      element={<AuditRoute owner={JSON.stringify([me.issuer, me.id, me.name])} />}
+                    />
+                    <Route
+                      path="/agent-keys"
+                      element={
+                        <ConfigurationRoute>
+                          <ManagementRoute page={AgentKeys} />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/identities"
+                      element={
+                        <ConfigurationRoute>
+                          <ManagementRoute page={Identities} />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route
+                      path="/invocation-security"
+                      element={
+                        <ConfigurationRoute>
+                          <InvocationSecurity />
+                        </ConfigurationRoute>
+                      }
+                    />
+                    <Route path="/settings/*" element={<SettingsPage role={me.role} />} />
+                    <Route
+                      path="/access"
+                      element={
+                        <Authorization key={expired ? 'expired' : 'current'} active={!expired} />
+                      }
+                    />
+                  </Routes>
+                )}
+              </main>
+            </div>
+          </InteractionProvider>
+        </ConfirmationProvider>
+      </ChangeMode.Provider>
     </RoleContext.Provider>
   )
 }

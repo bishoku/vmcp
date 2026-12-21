@@ -1,3 +1,4 @@
+import { ReviewClosed } from '../changes'
 import { useConfirm } from '../confirmation'
 import MetadataEditor from '../connections/UpstreamMetadata'
 import {
@@ -569,6 +570,14 @@ export default function VirtualServerEditor({
         savedSlug = draft.slug
         if (!onSaved) await load()
       } catch (e) {
+        if (e instanceof ReviewClosed) {
+          if (e.submitted) {
+            resetDraft(null)
+            savedSlug = draft.isNew ? undefined : draft.slug
+            if (draft.isNew) onCancel?.()
+          }
+          return
+        }
         validation.fail(e)
       }
     })

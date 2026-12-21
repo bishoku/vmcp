@@ -4,6 +4,7 @@ export const sections = [
   ['configuration', 'Configuration', Settings],
   ['tools', 'Tools', Wrench],
   ['access', 'Tool access', ShieldCheck],
+  ['requests', 'Change Requests', History],
   ['changes', 'Changes', History],
 ] as const
 type View = (typeof sections)[number][0]

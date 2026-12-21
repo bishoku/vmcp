@@ -1,3 +1,4 @@
+import { useChangeMode } from '../changes'
 import { Save } from 'lucide-react'
 import Button from '../Button'
 
@@ -22,6 +23,7 @@ export default function EditorSaveBar({
   busyLabel?: string
   saveLabel?: string
 }) {
+  const enabled = useChangeMode()
   return (
     <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 surface-card panel-inset py-4 shadow-floating">
       <div className="min-w-0">
@@ -42,7 +44,7 @@ export default function EditorSaveBar({
           onClick={onSave}
         >
           <Save aria-hidden="true" className="icon-inline" />
-          {saveLabel}
+          {enabled ? 'Submit for approval' : saveLabel}
         </Button>
       </div>
     </div>

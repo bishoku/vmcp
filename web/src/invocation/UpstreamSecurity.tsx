@@ -1,3 +1,4 @@
+import { ReviewClosed } from '../changes'
 import { useUpstreamView } from '../pages/upstream-view'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ShieldCheck } from 'lucide-react'
@@ -174,6 +175,7 @@ function Editor({
       setSaved(result)
       resetPolicy(result.policy)
     } catch (reason) {
+      if (reason instanceof ReviewClosed) throw reason
       const message =
         reason instanceof ApiError && reason.status === 412
           ? 'This policy changed since you opened it. Your draft is still visible. Review it before reloading.'

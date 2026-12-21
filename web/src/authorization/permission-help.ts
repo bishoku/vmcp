@@ -154,6 +154,12 @@ group('identity_bindings', {
 group('tool_catalog', {
   read: ['View available tools', 'Browse the tool catalog within the assigned scope.'],
 })
+group('change_requests', {
+  manage: [
+    'Manage change requests',
+    'Review, approve, reject and cancel requests within this scope. Only a signed-in platform administrator can approve their own request.',
+  ],
+})
 group('tool_grants', {
   read: ['View tool grants', 'View tool access grants and requests.'],
   request: ['Request tool access', 'Submit requests for access to tools.'],
@@ -315,6 +321,7 @@ export const permissionGroupNames: Record<string, string> = {
   identity_bindings: 'Identity bindings',
   control_tokens: 'Control tokens',
   tool_catalog: 'Tool catalog',
+  change_requests: 'Change requests',
   tool_grants: 'Tool access',
   connections: 'Connection tests',
   rest: 'REST import',

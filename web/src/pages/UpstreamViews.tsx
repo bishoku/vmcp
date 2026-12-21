@@ -1,3 +1,5 @@
+import { useChangeMode } from '../changes'
+import { Requests } from '../ChangeRequests'
 import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Context, sections, useUpstreamView } from './upstream-view'
@@ -55,12 +57,15 @@ function SavedViews({
   )
 }
 export function UpstreamTabs() {
+  const supported = useChangeMode() !== undefined
   const { active, slug, history, access, pending } = useUpstreamView()
   return (
     <>
       <nav aria-label="Upstream views" className="flex gap-5 overflow-x-auto border-b border-line">
         {sections.map(([id, label, Icon]) =>
-          (id === 'changes' && !history) || (id === 'access' && !access) ? null : (
+          (id === 'requests' && !supported) ||
+          (id === 'changes' && !history) ||
+          (id === 'access' && !access) ? null : (
             <Link
               key={id}
               aria-current={active === id ? 'page' : undefined}
@@ -88,6 +93,7 @@ export function UpstreamTabs() {
           <ToolAccess upstream={slug} />
         </ConfigurationFields.Provider>
       )}
+      {active === 'requests' && <Requests target={{ kind: 'upstream', slug }} />}
       {active === 'changes' && <RecentChanges type="upstream" />}
     </>
   )

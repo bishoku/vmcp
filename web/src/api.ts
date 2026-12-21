@@ -1,3 +1,4 @@
+import { requiresReview, reviewWrite, type ChangeRequest } from './changes'
 import type { RoleAssignment, AssignmentInput } from './authorization/client'
 export type TokenGrant = Omit<AssignmentInput, 'principal' | 'mappingId'>
 type TokenRef = Pick<RoleAssignment, 'id' | 'version'>
@@ -720,6 +721,8 @@ export interface ValidationProblem {
 }
 
 export interface Me {
+  changeManagement?: boolean
+  manageChanges?: boolean
   permissionDiscovery?: boolean
   id?: string
   issuer?: string
@@ -809,10 +812,30 @@ async function request<T>(
   extraHeaders: Record<string, string> = {},
 ): Promise<T> {
   const identityRevision = configurationIdentityRevision
+  const changeWrite =
+    method !== 'GET' &&
+    /^\/(upstreams|virtual-servers|composite-upstreams)(\/[^/?]+(\/(invocation-security|rest-quota))?)?(\?.*)?$/.test(
+      path,
+    )
+  if (
+    changeWrite &&
+    requiresReview() &&
+    !extraHeaders['X-VMCP-Change-Preview'] &&
+    !extraHeaders['X-VMCP-Apply-At']
+  ) {
+    return reviewWrite((headers) => {
+      ensureIdentity(identityRevision)
+      return request<ChangeRequest>(method, path, body, version, signal, 'json', {
+        ...extraHeaders,
+        ...headers,
+      })
+    })
+  }
   const protectedConfiguration =
+    !/^\/upstreams\/[^/]+\/impact$/.test(path) &&
     !/^\/admin-tokens\/[^/]+\/assignments$/.test(path) &&
     !(method === 'POST' && path === '/local-tool-preview') &&
-    !/^\/(me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
+    !/^\/(change-requests|me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
     )
   const family = collection(path)
@@ -880,6 +903,8 @@ async function request<T>(
     session = newSession()
   if (
     res.ok &&
+    !extraHeaders['X-VMCP-Change-Preview'] &&
+    res.status !== 202 &&
     method !== 'GET' &&
     /^\/(upstreams|virtual-servers|composite-upstreams)(\/|$)/.test(path)
   )
@@ -1108,6 +1133,21 @@ export interface CertificateInspection {
   reason?: string
 }
 export const api = {
+  changes: (params: string) =>
+    request<{ items: ChangeRequest[]; more: boolean }>('GET', '/change-requests?' + params),
+  change: (id: string) =>
+    request<ChangeRequest>('GET', '/change-requests/' + encodeURIComponent(id)),
+  decide: (id: string, action: string, comment: string, confirmImmediate: boolean) =>
+    request('POST', '/change-requests/' + encodeURIComponent(id) + '/decision', {
+      action,
+      comment,
+      confirmImmediate,
+    }),
+  impact: (slug: string) =>
+    request<{ items: { slug: string; project: string; tools: number }[] }>(
+      'GET',
+      '/upstreams/' + encodeURIComponent(slug) + '/impact',
+    ),
   certificates: () =>
     request<{ enabled: boolean; items: ManagedCertificate[] }>('GET', '/certificates'),
   certificateExpiry: () =>

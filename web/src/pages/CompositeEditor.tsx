@@ -1,3 +1,6 @@
+import { useOpenRequest } from '../useOpenRequest'
+import { Locked, Impact } from '../ChangeRequests'
+import { ReviewClosed, requiresReview } from '../changes'
 import { slugFromName } from '../form-validation'
 import { UpstreamTabs } from './UpstreamViews'
 import { useUpstreamView } from './upstream-view'
@@ -231,6 +234,10 @@ export function CompositeEditor({
     )
       return
     fail('')
+    if (requiresReview() && activationChanged && writeMappings) {
+      fail('Submit mappings and availability separately.')
+      return
+    }
     let latest = saved,
       partial = ''
     await run(async () => {
@@ -250,6 +257,11 @@ export function CompositeEditor({
         }
         if (activationChanged && enabled) await activation()
       } catch (e) {
+        if (e instanceof ReviewClosed) {
+          latest = undefined
+          if (e.submitted) navigate('/upstreams')
+          return
+        }
         if (partial && latest) onPartial?.(latest)
         fail(partial + problem(e))
         document.getElementById('main-content')?.scrollTo?.({ top: 0 })
@@ -284,6 +296,7 @@ export function CompositeEditor({
         busy={busy}
         close={() => void cancel(true)}
       />
+      {saved && !requiresReview() && <Impact slug={saved.definition.slug} />}
       <EditorSaveBar
         status={saved ? 'Editing draft of saved version ' + saved.version : 'New upstream draft'}
         detail={detail}
@@ -549,6 +562,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
   const { notify } = useNotifications()
   const [draft, set] = useState<CompositeDraft>(),
     [editing, edit] = useState(false)
+  const pendingChange = useOpenRequest('upstream', upstream.slug)
   const slug = encodeURIComponent(upstream.slug)
   const enabled = draft?.enabled ?? upstream.enabled
   const { allowed } = useConfigurationChecks([
@@ -600,7 +614,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
         enabled={enabled}
         version={draft?.version ?? upstream.version}
         editing={false}
-        canEdit={!!(allowed[0] || allowed[1]) && !!draft && !readError}
+        canEdit={!pendingChange && !!(allowed[0] || allowed[1]) && !!draft && !readError}
         onEdit={() => edit(true)}
         close={() => navigate('/upstreams')}
         busy={loading}
@@ -611,6 +625,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
           </Button>
         }
       />
+      {pendingChange && <Locked change={pendingChange} />}
       <UpstreamTabs />
       {readError && (
         <ErrorBox onRetry={load} busy={loading}>
