@@ -25,6 +25,7 @@ func buildCatalog() []Permission {
 	add("teams", "read", []string{"tenant", "team"})
 	add("projects", "read manage", []string{"tenant", "team", "project"})
 	add("ownership", "transfer", append(append([]string{}, upstream...), "project", "virtual_server"))
+	add("change_requests", "manage", []string{"tenant", "team", "project", "upstream", "virtual_server", "unmanaged"})
 	add("upstreams", "create", []string{"tenant", "team", "unmanaged"})
 	add("upstreams", "read update delete connection.update activation.update invocation_security.read invocation_security.manage catalog.read catalog.refresh test rest.execute mock.read mock.sync", upstream)
 	add("virtual_servers", "create", []string{"tenant", "team", "project", "unmanaged"})

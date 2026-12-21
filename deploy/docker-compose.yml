@@ -46,6 +46,7 @@ services:
       VMCP_AUDIT_MODE: ${VMCP_AUDIT_MODE:-relax}
       VMCP_CP_ADDR: ":8081"
       # DEV ONLY default; set VMCP_ADMIN_TOKEN to a strong secret in real deployments.
+      VMCP_CHANGE_MANAGEMENT_ENABLED: ${VMCP_CHANGE_MANAGEMENT_ENABLED:-false}
       VMCP_ADMIN_TOKEN: ${VMCP_ADMIN_TOKEN:-dev-admin-token}
       VMCP_DATABASE_URL: postgres://vmcp:vmcp@postgres:5432/vmcp?sslmode=disable
     ports:

@@ -206,3 +206,15 @@ aynı betik servisleri yeniden oluşturur. Plugin projesi ve CLI kurulumu ayrıd
 ## Yönetilen sertifikaları deneme
 
 Settings → Certificates sayfasında tek sertifika veya Chrome’dan zincir olarak dışa aktarılan PEM dosyasını yükleyin. Zincirde kaydetmek istediğiniz sertifikaları seçip adlandırın. Her seçim ayrı kayıt olur. Details düğmesi sertifika bilgilerini modalda açar. İzin verilen HTTPS hedeflerinin sunduğu sertifikaları da inceleyebilirsiniz. Manuel ortamda özellik açıktır. Veritabanı mevcut `pgdata` volume’unda kalır. Kaydedilmiş güven değişikliğini uygulamak için bu dizinde `./start.sh` çalıştırın. Script migration ve hazırlık adımlarından sonra servisleri yeniden oluşturur. Uygulama verilerini korumak için volume silme işlemi gerekmez.
+
+## Değişiklik yönetimini deneme
+
+`deploy/manual` dizininde `VMCP_CHANGE_MANAGEMENT_ENABLED=true ./start.sh` çalıştır.
+İlk oturumda admin token ile bir upstream değişikliği oluştur. Gerekçe, tarih
+ve saat gir. İkinci oturumda yalnızca `change_requests.manage` yetkisine sahip
+bir restricted token ile [Change Requests](http://127.0.0.1:15173/change-requests)
+sayfasını aç. Talebi onayla ve planlanan saate kadar canlı kaydın değişmediğini
+kontrol et. Tarih geçtiyse hemen uygulama uyarısını doğrula.
+
+`./start.sh` varsayılan olarak doğrudan kaydı açar. Bekleyen talepler kaynaklarını
+kilitlemeye devam eder ve onaylı talepler planlandığı saatte uygulanır.

@@ -293,3 +293,30 @@ including ID and version, or `remove` with ID and version pairs. Include
 unchanged. The server supplies the principal. Choose explicit capture scopes
 for payload roles. Only active restricted tokens can be edited here.
 On 412 reload roles and assignments before reviewing and retrying.
+
+## Change requests
+
+Set `VMCP_CHANGE_MANAGEMENT_ENABLED=true` on every control-plane replica to require approval for upstream and virtual server writes. Deploy the migration and the same flag on all replicas before accepting management traffic. The default is false. Changing the flag leaves existing requests, reservations and scheduled jobs intact. Check `GET /me` for `changeManagement` and `manageChanges`.
+
+With approval enabled, send the usual JSON and conditional headers to the existing write endpoint. This covers create, replace, patch, delete, composite definitions, REST quota and upstream invocation security. Submit separately versioned sections individually. For a preview, send `X-VMCP-Change-Preview: true` without the scheduling headers. The preview returns the masked difference without reserving the resource.
+
+For submission include both headers below.
+
+- `X-VMCP-Change-Reason` carries the standard Base64 encoding of a nonblank UTF-8 reason, up to 4096 decoded bytes. Do not include secrets.
+- `X-VMCP-Apply-At` is an RFC 3339 date and time with an explicit offset, for example `2027-02-12T20:00:00+03:00`.
+
+A 202 response returns the request ID and a Location header. Live data stays unchanged. An open request blocks another submission or direct save with 409 until cancelled, rejected, applied or failed. Remove dependent selections before submitting an upstream deletion. Protected bulk apply and prune operations are rejected when approval is enabled. Dry runs remain available. Discovery, connection testing and tool access grants have independent lifecycles.
+
+Use `GET /change-requests?status=pending_approval` to find requests within the caller's management scope. Use `kind=virtual_server&slug=example` or `kind=upstream&slug=example` for readable resource history. Lists return up to 50 items and a `more` flag. Advance `offset` by 50. Status accepts `open`, `history` or an individual state. Read `GET /change-requests/{id}` for masked differences, actions and events. `GET /upstreams/{slug}/impact` returns visible virtual servers with direct or composite dependencies in either mode.
+
+A reviewer can send the following JSON to `POST /change-requests/{id}/decision`.
+
+```json
+{"action":"approve","comment":"Maintenance window confirmed","externalReference":"CHG-1042"}
+```
+
+Other actions are `reject` and `cancel`. The external reference is optional. A late approval returns 409 with code `apply_time_passed`. Confirm that immediate execution is intended before retrying with `confirmImmediate: true`. A successful decision acknowledges the decision only. Check the request for the application outcome.
+
+Each replica scans scheduled work every 30 seconds using database time. The scheduler rechecks the resource, permissions and dependencies, then commits the configuration and outcome together. Late approval also triggers an immediate attempt. Separate replicas can select the same ID, but only one can commit it. A failed request releases the reservation. Submit a corrected request after reviewing its events.
+
+Keep the encryption keys needed to read pending payloads. A terminal transition clears the encrypted payload. Request metadata, masked differences and events remain in the history.

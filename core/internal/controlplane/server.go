@@ -191,6 +191,10 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/v1/mock-provider", s.mockProvider)
 	api("GET /api/v1/upstreams/{slug}/mock/status", s.mockAction)
 	api("POST /api/v1/upstreams/{slug}/mock/{action}", s.mockAction)
+	api("GET /api/v1/change-requests", s.changes)
+	api("GET /api/v1/change-requests/{id}", s.changes)
+	api("POST /api/v1/change-requests/{id}/decision", s.changes)
+	api("GET /api/v1/upstreams/{slug}/impact", s.changeImpact)
 	api("GET /api/v1/upstreams", s.listUpstreams)
 	api("POST /api/v1/upstreams", s.createUpstream)
 	api("GET /api/v1/upstreams/{slug}", s.getUpstream)
@@ -349,6 +353,9 @@ func (s *Server) wrap(h handlerFunc) http.Handler {
 			r = r.WithContext(store.WithManagementActor(r.Context(), a, r.Pattern))
 		}
 		selected := h
+		if (s.Store.ChangeManagement || r.Header.Get("X-VMCP-Change-Preview") != "" || r.Header.Get("X-VMCP-Apply-At") != "") && s.changeHandler(r.Pattern) != nil {
+			selected = s.submitChange
+		}
 		if configurationActive && (r.Method == "GET" || r.Method == "HEAD" || permissionInspection(r.Pattern)) {
 			selected = func(w http.ResponseWriter, r *http.Request) error {
 				return s.Store.ConfigurationRead(r.Context(), func(ctx context.Context) error { return h(w, r.WithContext(ctx)) })
@@ -414,8 +421,10 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	return writeJSON(w, http.StatusOK, struct {
 		principal
+		ChangeManagement    bool `json:"changeManagement"`
+		ManageChanges       bool `json:"manageChanges"`
 		PermissionDiscovery bool `json:"permissionDiscovery"`
-	}{p, true})
+	}{p, s.Store.ChangeManagement, store.CanManageChanges(r.Context()), true})
 }
 
 func (s *Server) authConfig(w http.ResponseWriter, _ *http.Request) {

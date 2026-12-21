@@ -29,14 +29,16 @@ type dbtx interface {
 
 // Store is the control plane's data access layer.
 type Store struct {
-	policyCache configurationCache
-	WireMockURL string
-	Pool        *pgxpool.Pool
-	Box         *secrets.Box
+	ChangeManagement bool
+	policyCache      configurationCache
+	WireMockURL      string
+	Pool             *pgxpool.Pool
+	Box              *secrets.Box
 }
 
 // Tx runs queries either inside a transaction (Do) or directly on the pool (Reader).
 type Tx struct {
+	changeManagement                   bool
 	metadataServers, metadataUpstreams []string
 	history                            *historyWrite
 	// Optional fact staged by background discovery only when its catalog changes.
@@ -59,7 +61,7 @@ func (s *Store) Do(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after Commit
-	handle := &Tx{q: tx, box: s.Box, wireMockURL: s.WireMockURL, targets: map[string]bool{}}
+	handle := &Tx{changeManagement: s.ChangeManagement, q: tx, box: s.Box, wireMockURL: s.WireMockURL, targets: map[string]bool{}}
 	// Consistent lock order prevents apply revision checks and row mutations from deadlocking.
 	if _, err := handle.LockRevision(ctx); err != nil {
 		return err
@@ -79,8 +81,17 @@ func (s *Store) Do(ctx context.Context, fn func(*Tx) error) error {
 	if req, ok := ctx.Value(managementKey{}).(managementRequest); ok {
 		handle.history = &historyWrite{request: req, before: map[historyTarget]historyState{}}
 	}
-	if err := fn(handle); err != nil {
+	if change, ok := ctx.Value(changeKey{}).(*ChangeWrite); ok {
+		if err := handle.runChange(ctx, change, fn); err != nil {
+			return err
+		}
+	} else if err := fn(handle); err != nil {
 		return err
+	}
+	if ctx.Value(changeKey{}) == nil {
+		if err := handle.guardWrites(ctx, s.ChangeManagement); err != nil {
+			return err
+		}
 	}
 	if err := handle.CheckVirtualMetadata(ctx); err != nil {
 		return err

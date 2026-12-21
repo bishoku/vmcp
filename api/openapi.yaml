@@ -61,6 +61,64 @@ tags:
     description: Server information.
 
 paths:
+  /api/v1/change-requests:
+    get:
+      operationId: listChangeRequests
+      summary: List scoped decisions or requests for one readable resource
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [upstream, virtual_server] } }
+        - { name: slug, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: Up to 50 visible requests with a more flag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ChangeRequest' } }
+                  more: { type: boolean }
+  /api/v1/change-requests/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getChangeRequest
+      summary: Review a change and its decision history
+      responses:
+        "200": { $ref: '#/components/responses/ChangeRequest' }
+  /api/v1/change-requests/{id}/decision:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: decideChangeRequest
+      summary: Approve, reject or cancel a change
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [approve, reject, cancel] }
+                comment: { type: string }
+                externalReference: { type: string }
+                confirmImmediate: { type: boolean, default: false }
+      responses:
+        "200": { description: Decision recorded. Read the request for application status. }
+        "409": { description: Conflicting state or late approval requiring explicit confirmation. }
+  /api/v1/upstreams/{slug}/impact:
+    parameters:
+      - $ref: "#/components/parameters/Slug"
+    get:
+      operationId: upstreamImpact
+      summary: List visible virtual servers using this upstream directly or through a composite
+      responses:
+        "200": { description: Visible virtual servers and tool counts. }
   /api/v1/certificates:
     get:
       operationId: listManagedCertificates
@@ -334,6 +392,10 @@ paths:
                 $ref: "#/components/schemas/UpstreamInvocationSecurity"
     put:
       operationId: putUpstreamInvocationSecurity
+      parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
       summary: Replace an upstream's invocation policy and local services
       description: Requires upstream-scoped upstreams.invocation_security.manage. The upstream ID and revision must match. Omitted tokens retain their current value at the same endpoint. New tool rules must use names from this upstream's catalog.
       requestBody:
@@ -343,6 +405,7 @@ paths:
             schema:
               $ref: "#/components/schemas/UpstreamInvocationUpdate"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "200": *upstreamInvocationResponse
         "412":
           description: The upstream or policy revision changed.
@@ -746,6 +809,10 @@ paths:
   /api/v1/composite-upstreams:
     post:
       operationId: createCompositeUpstream
+      parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
       summary: Save a disabled composite REST draft and pin its dependency contracts
       description: Requires upstream create and connection update rights plus read and catalog access to each target. A team draft can bind its own providers. Omit ownerTeam for tenant scope. Binding team providers from tenant scope requires tenant-wide upstreams.connection.update. No tool is published.
       requestBody:
@@ -754,6 +821,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CompositeDefinition" }
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "201": { $ref: "#/components/responses/CompositeDraft" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -775,6 +843,9 @@ paths:
       summary: Replace the complete definition and revalidate every selected tool
       description: Keep the same slug and owner. Send the definition object from GET with any edits. Omitted tools are removed. Activation is preserved. Changing the package or pinned dependencies revokes affected pending and approved grants. Delete through the ordinary upstream endpoint.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - { name: If-Match, in: header, required: true, schema: { type: string } }
       requestBody:
         required: true
@@ -782,6 +853,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CompositeDefinition" }
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "200": { $ref: "#/components/responses/CompositeDraft" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -804,6 +876,9 @@ paths:
       summary: Set limits shared by all calls to this REST upstream
       description: Requires upstreams.read and upstreams.connection.update. Changes take effect on snapshot refresh.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - { name: If-Match, in: header, required: true, schema: { type: string } }
       requestBody:
         required: true
@@ -811,6 +886,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/RESTQuotaInput" }
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "200": { $ref: "#/components/responses/RESTQuota" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1335,6 +1411,8 @@ paths:
                 properties:
                   name: { type: string }
                   role: { type: string, enum: [ viewer, editor, admin, team, custom ] }
+                  changeManagement: { type: boolean }
+                  manageChanges: { type: boolean }
                   permissionDiscovery: { type: boolean, description: Supports session and target permission discovery. }
                   claimsFresh: { type: boolean, description: Whether fresh server-held claim data is available; raw claims are never returned. }
                   claimsExpire: { type: string, format: date-time, description: Deadline for mapping-derived permissions; direct subject and platform administrator rights have independent lifetimes. }
@@ -1504,6 +1582,7 @@ paths:
             schema:
               $ref: "#/components/schemas/UpstreamCreate"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "201":
@@ -1523,6 +1602,9 @@ paths:
         "422":
           $ref: "#/components/responses/Unprocessable"
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/CSRF"
 
   /api/v1/upstreams/{slug}:
@@ -1555,6 +1637,9 @@ paths:
         Full replacement of the writable fields. `headers` semantics: omitted keeps the stored
         headers; `{}` clears them; an object replaces them entirely.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
@@ -1564,6 +1649,7 @@ paths:
             schema:
               $ref: "#/components/schemas/UpstreamInput"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "200":
@@ -1600,6 +1686,9 @@ paths:
         Composite REST accepts only `enabled`. Enabling requests publication through the
         selected virtual servers. Discovery requires valid bindings and a prepared plugin on the serving gateway.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
@@ -1609,6 +1698,7 @@ paths:
             schema:
               $ref: "#/components/schemas/UpstreamPatch"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "200":
@@ -1636,6 +1726,9 @@ paths:
         Fails with 409 `in_use` while virtual servers still select its tools, unless `force=true`,
         which also removes those selections.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - name: force
           in: query
@@ -1644,6 +1737,7 @@ paths:
             default: false
         - $ref: "#/components/parameters/CSRF"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "204":
@@ -1804,6 +1898,7 @@ paths:
             schema:
               $ref: "#/components/schemas/VirtualServerCreate"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "201":
@@ -1823,6 +1918,9 @@ paths:
         "422":
           $ref: "#/components/responses/Unprocessable"
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/CSRF"
 
   /api/v1/virtual-servers/{slug}/tools/{tool}:
@@ -1888,6 +1986,9 @@ paths:
         and a tool in its cached schema (`unknown_upstream`, `unknown_tool`), and exposed names
         must be unique (`duplicate_exposed_name`). Each upstream and tool pair may appear only once, even with different aliases.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
@@ -1897,6 +1998,7 @@ paths:
             schema:
               $ref: "#/components/schemas/VirtualServerInput"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "200":
@@ -1929,6 +2031,9 @@ paths:
       summary: Partially update a virtual server (JSON Merge Patch, RFC 7396)
       description: Merge-patch replaces arrays wholesale, so a patched `tools` list is the new list.
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
@@ -1938,6 +2043,7 @@ paths:
             schema:
               $ref: "#/components/schemas/VirtualServerPatch"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "200":
@@ -1962,9 +2068,13 @@ paths:
       operationId: deleteVirtualServer
       summary: Delete a virtual server
       parameters:
+        - $ref: "#/components/parameters/ChangeReason"
+        - $ref: "#/components/parameters/ApplyAt"
+        - $ref: "#/components/parameters/ChangePreview"
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRF"
       responses:
+        "202": { $ref: "#/components/responses/ChangeRequest" }
         "503":
           $ref: "#/components/responses/AuditUnavailable"
         "204":
@@ -3924,6 +4034,21 @@ components:
       description: Signed server-session reference only. Sensitive typed claims remain encrypted in PostgreSQL. Old vmcp_session cookies require sign-in again. Unsafe methods require X-VMCP-CSRF.
 
   parameters:
+    ChangeReason:
+      name: X-VMCP-Change-Reason
+      in: header
+      description: Base64-encoded UTF-8 reason, required for submission when change management is enabled.
+      schema: { type: string }
+    ApplyAt:
+      name: X-VMCP-Apply-At
+      in: header
+      description: Scheduled timestamp with explicit time zone, required for submission when change management is enabled.
+      schema: { type: string, format: date-time }
+    ChangePreview:
+      name: X-VMCP-Change-Preview
+      in: header
+      description: Validate and preview changes without submitting. Requires change management.
+      schema: { type: boolean }
     Slug:
       name: slug
       in: path
@@ -3969,6 +4094,11 @@ components:
       schema: { type: integer, format: int64 }
 
   responses:
+    ChangeRequest:
+      description: Change request with masked differences
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ChangeRequest' }
     RESTQuota:
       description: Current limits with their own revision and provider identity.
       headers:
@@ -4078,6 +4208,24 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    ChangeRequest:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [upstream, virtual_server] }
+        slug: { type: string }
+        operation: { type: string }
+        reason: { type: string }
+        status: { type: string }
+        requestedBy: { type: string }
+        applyAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        appliedAt: { type: string, format: date-time }
+        canManage: { type: boolean }
+        canApprove: { type: boolean }
+        canCancel: { type: boolean }
+        changes: { type: object }
+        events: { type: array, items: { type: object } }
     ManagedCertificate:
       type: object
       properties:

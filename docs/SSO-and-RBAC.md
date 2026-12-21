@@ -268,3 +268,15 @@ ETags, trusted issuer checks and assignment scope checks remain enforced. The la
 named administrator token may also be revoked: deployment bootstrap access is the
 independent recovery root, not a database assignment counter. See the
 [administrator recovery procedure](SECURITY_OPERATIONS.md#administrator-recovery).
+
+## Change management
+
+Existing resource and field permissions authorize submission. Users with `upstreams.read` or `virtual_servers.read` can inspect requests in that resource's Change Requests tab. Requesters can follow the submission link and cancel their own pending or scheduled requests.
+
+Assign `change_requests.manage` to review, approve, reject and cancel requests from the central Change Requests page or the [REST API](REST-API.md#change-requests). The permission grants masked review access without granting general resource editing. A single approval is sufficient. Only an administrator signed in through SSO may approve their own request. Bootstrap and full-access tokens need a separate approver.
+
+Tenant assignments cover the installation. Team assignments cover owned upstreams and virtual servers in owned projects. A project assignment covers its virtual servers only. Individual upstream, virtual server and unmanaged scopes are supported. For creation the target scope determines access. A transfer requires access to both scopes.
+
+For external review, give a restricted control-plane token a role containing only `change_requests.manage` in the required scope. The integration can perform its own approval steps and send the final decision. The event identifies the token. A supplied reference does not authenticate the external reviewer.
+
+At application time the service reloads current assignments and checks named token validity. SSO administrator privileges and claim-based assignments require a verifiable session and, for mappings, fresh claims. If the service cannot establish the required permissions, the scheduled write fails. For longer schedules, consider a scoped automation identity with sufficient lifetime.

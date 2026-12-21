@@ -81,6 +81,18 @@ func (t *Tx) SaveInvocationSecurity(ctx context.Context, s invocation.Settings) 
 		}
 	}
 	if len(changed) > 0 {
+		if ctx.Value(changeKey{}) == nil && t.history != nil {
+			if t.changeManagement && !isDryRun(ctx) {
+				return apierror.New(409, "change_required", "Approval required", "Submit upstream security changes individually.")
+			}
+			var open bool
+			if err := t.q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM change_requests WHERE kind='upstream' AND resource_id::text=ANY($1) AND status IN ('pending_approval','scheduled'))", changed).Scan(&open); err != nil {
+				return err
+			}
+			if open {
+				return conflict()
+			}
+		}
 		if _, err := t.q.Exec(ctx, `UPDATE upstreams SET invocation_security_revision=$1 WHERE id::text=ANY($2) AND tenant_id=`+tenantSQL, s.Revision+1, changed); err != nil {
 			return err
 		}
