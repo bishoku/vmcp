@@ -490,6 +490,7 @@ export default function VirtualServerEditor({
   }
   const [saved, setSaved] = useState('')
   const save = async () => {
+    let submittedNew = false
     let savedSlug: string | undefined
     await run(async () => {
       if (!draft || !canEdit) return
@@ -574,14 +575,15 @@ export default function VirtualServerEditor({
           if (e.submitted) {
             resetDraft(null)
             savedSlug = draft.isNew ? undefined : draft.slug
-            if (draft.isNew) onCancel?.()
+            submittedNew = draft.isNew
           }
           return
         }
         validation.fail(e)
       }
     })
-    if (savedSlug && onSaved) onSaved(savedSlug)
+    if (submittedNew) onCancel?.()
+    else if (savedSlug && onSaved) onSaved(savedSlug)
   }
 
   const selectedServer = servers.find((server) => server.slug === draft?.slug)

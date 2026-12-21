@@ -76,6 +76,7 @@ for (const width of [390, 1440]) {
     await expect(dialog.getByRole('link')).toHaveAttribute('href', '/change-requests/' + item.id)
     expect(submitted).toBe(true)
     await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page).toHaveURL(/\/upstreams$/)
     await expect(dialog).toHaveCount(0)
     await page.goto('/change-requests')
     await page.getByLabel('Admin token').fill('test')

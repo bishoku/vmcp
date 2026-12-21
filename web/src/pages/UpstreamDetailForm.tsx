@@ -346,6 +346,7 @@ export default function UpstreamDetailForm({
   const { notify } = useNotifications()
   const validation = useFormValidation()
   const save = async () => {
+    let submitted = false
     let saved: Upstream | undefined
     let completed: string[] = []
     await run(async () => {
@@ -484,9 +485,7 @@ export default function UpstreamDetailForm({
           if (e.submitted) {
             unsaved.clean()
             session?.discardSections()
-            setEditing(false)
-            if (upstream) onSaved(upstream)
-            else close()
+            submitted = true
           }
           return
         }
@@ -497,6 +496,13 @@ export default function UpstreamDetailForm({
           )
       }
     })
+    if (submitted) {
+      if (upstream) {
+        setEditing(false)
+        onSaved(upstream)
+      } else onClose()
+      return
+    }
     if (saved) {
       setEditing(false)
       notify({ title: upstream ? 'Upstream saved' : 'Upstream created', description: saved.name })

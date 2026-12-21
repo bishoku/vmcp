@@ -238,6 +238,7 @@ export function CompositeEditor({
       fail('Submit mappings and availability separately.')
       return
     }
+    let submitted = false
     let latest = saved,
       partial = ''
     await run(async () => {
@@ -259,7 +260,11 @@ export function CompositeEditor({
       } catch (e) {
         if (e instanceof ReviewClosed) {
           latest = undefined
-          if (e.submitted) navigate('/upstreams')
+          if (e.submitted) {
+            reset(d)
+            resetEnabled(enabled)
+            submitted = true
+          }
           return
         }
         if (partial && latest) onPartial?.(latest)
@@ -268,6 +273,10 @@ export function CompositeEditor({
         latest = undefined
       }
     })
+    if (submitted) {
+      navigate('/upstreams')
+      return
+    }
     if (!latest) return
     if (onSaved) onSaved(latest)
     else navigate('/upstreams/' + encodeURIComponent(latest.definition.slug), { replace: true })
