@@ -52,6 +52,11 @@ type changeKey struct{}
 func WithChange(ctx context.Context, w *ChangeWrite) context.Context {
 	return context.WithValue(ctx, changeKey{}, w)
 }
+func (c configurationPolicy) canSelfApproveChange() bool {
+	return c.Operation.GlobalAdmin && (c.Who.Kind == "oidc" ||
+		c.Who == (authz.Principal{Kind: "control_token", ID: "bootstrap"}))
+}
+
 func CanManageChanges(ctx context.Context) bool {
 	c, ok := configurationFrom(ctx)
 	return ok && c.any(changePermission)
@@ -311,7 +316,7 @@ func (t *Tx) Changes(ctx context.Context, f ChangeFilter, decision bool) ([]Chan
 			f.Offset--
 			continue
 		}
-		v.Approve = v.Manage && (!own || c.Operation.GlobalAdmin && c.Who.Kind == "oidc") && v.Status == "pending_approval"
+		v.Approve = v.Manage && (!own || c.canSelfApproveChange()) && v.Status == "pending_approval"
 		v.Cancel = (own || v.Manage) && (v.Status == "pending_approval" || v.Status == "scheduled")
 		if !v.Manage && !read {
 			v.Changes = nil
@@ -371,8 +376,8 @@ func (t *Tx) DecideChange(ctx context.Context, id string, d Decision) (bool, err
 	if status == "" {
 		return false, apierror.Validation([]apierror.FieldError{{Message: "expected approve, reject or cancel"}})
 	}
-	if d.Action == "approve" && v.requester == c.Who && !(c.Operation.GlobalAdmin && c.Who.Kind == "oidc") {
-		return false, apierror.Forbidden("only a signed-in platform administrator may self-approve")
+	if d.Action == "approve" && v.requester == c.Who && !c.canSelfApproveChange() {
+		return false, apierror.Forbidden("only an SSO platform administrator or the bootstrap token may self-approve")
 	}
 	if v.Status == status || v.Status == "applied" && status == "scheduled" {
 		return false, nil

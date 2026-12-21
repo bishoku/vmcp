@@ -71,6 +71,27 @@ for (const width of [390, 1440]) {
     await expect(submit).toBeDisabled()
     await dialog.getByLabel('Reason for change').fill(item.reason)
     await expect(submit).toBeDisabled()
+    await expect(dialog.locator('.panel-body').locator('..')).toHaveCSS(
+      'background-color',
+      'rgb(255, 255, 255)',
+    )
+    await dialog.getByRole('button', { name: 'Choose apply at date and time' }).click()
+    const picker = page.getByRole('dialog', { name: 'Apply at date and time' })
+    await picker.locator('[data-day]').first().click()
+    await page.locator('dialog').evaluate((node) => {
+      node.addEventListener('animationstart', (event) => {
+        if (event.animationName.startsWith('motion-backdrop'))
+          node.dataset.backdropRestarted = 'true'
+      })
+    })
+    await picker.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(picker).toHaveCount(0)
+    await expect(dialog).not.toHaveAttribute('data-backdrop-restarted', 'true')
+    await expect(dialog.getByLabel('Reason for change')).toHaveValue(item.reason)
+    await expect(submit).toBeEnabled()
+    await dialog.locator('summary').click()
+    await expect(dialog.getByText('Example', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Before', { exact: true })).toHaveCount(0)
     await dialog.locator('input[type=datetime-local]').fill('2020-01-02T12:30')
     await submit.click()
     await expect(dialog.getByRole('link')).toHaveAttribute('href', '/change-requests/' + item.id)
@@ -81,11 +102,17 @@ for (const width of [390, 1440]) {
     await page.goto('/change-requests')
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await page.getByRole('button', { name: 'All', exact: true }).click()
     await page.locator('a[href="/change-requests/' + item.id + '"]').click()
     await page.getByRole('button', { name: 'Approve', exact: true }).click()
     await dialog.getByRole('button', { name: 'Approve and apply now' }).click()
     await expect(page.getByText('applied', { exact: true })).toBeVisible()
     expect(decision).toBe('approve')
+    await page.getByRole('button', { name: 'Back to requests' }).click()
+    await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     )

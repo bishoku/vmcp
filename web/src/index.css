@@ -1330,7 +1330,10 @@ body:has(dialog[open]) #main-content {
   .motion-modal[open]::backdrop {
     animation: motion-backdrop-enter var(--motion-duration-enter) var(--motion-ease);
   }
-  .motion-modal:has([data-motion-closing='true'])::backdrop {
+  /* A nested popover can close without dismissing its parent dialog. */
+  .motion-modal:has(
+      > div > :is(.surface-dialog, .surface-drawer)[data-motion-closing='true']
+    )::backdrop {
     animation: motion-backdrop-exit var(--motion-duration-exit) ease-in forwards;
   }
   .motion-spin {

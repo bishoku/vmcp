@@ -67,6 +67,7 @@ export function Modal({
   busy = false,
   readOnly = false,
   size = 'standard',
+  whiteBody = false,
   description,
   tone,
   initialFocus,
@@ -81,6 +82,7 @@ export function Modal({
   variant?: 'modal' | 'drawer'
   busy?: boolean
   readOnly?: boolean
+  whiteBody?: boolean
   size?: 'standard' | 'wide' | 'audit'
   description?: string
   tone?: 'danger' | 'warning'
@@ -199,7 +201,12 @@ export function Modal({
               </button>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+          <div
+            className={clsx(
+              'min-h-0 flex-1 overflow-y-auto overscroll-y-contain',
+              whiteBody && 'bg-surface',
+            )}
+          >
             <fieldset disabled={busy || readOnly} className="min-w-0 border-0 m-0 panel-body">
               {children}
             </fieldset>

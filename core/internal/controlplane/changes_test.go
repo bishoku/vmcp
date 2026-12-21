@@ -45,8 +45,10 @@ func TestChangeRequests(t *testing.T) {
 	}
 	call(409, "POST", "upstreams", body, headers)
 	approve := map[string]any{"action": "approve"}
-	call(403, "POST", path+"/decision", approve, nil)
-	call(200, "POST", path+"/decision", approve, auth)
+	if call(200, "GET", path, nil, nil)["canApprove"] != true {
+		t.Fatal("bootstrap token cannot approve its own request")
+	}
+	call(200, "POST", path+"/decision", approve, nil)
 	call(404, "GET", "upstreams/demo", nil, nil)
 	if revision() != before {
 		t.Fatal("pending write changed revision")
@@ -107,7 +109,7 @@ func TestScopedChanges(t *testing.T) {
 	}
 	reader := restricted("read-crm", "upstreams.read")
 	manager := restricted("manage-crm", "change_requests.manage")
-	editor := restricted("edit-crm", "upstreams.update", "upstreams.read")
+	editor := restricted("edit-crm", "upstreams.update", "upstreams.read", "change_requests.manage")
 	a.control.Store.ChangeManagement = true
 	call := func(want int, m, path string, b any, h map[string]string) map[string]any {
 		t.Helper()
@@ -143,6 +145,11 @@ func TestScopedChanges(t *testing.T) {
 	decision := "change-requests/" + first + "/decision"
 	cancel := map[string]string{"action": "cancel"}
 	call(403, "POST", decision, cancel, reader)
+	own := call(200, "GET", "change-requests/"+first, nil, editor)
+	if own["canManage"] != true || own["canApprove"] != false {
+		t.Fatal("restricted token must not be able to self-approve", own)
+	}
+	call(403, "POST", decision, map[string]string{"action": "approve"}, editor)
 	call(200, "POST", decision, map[string]string{"action": "approve", "externalReference": "review-1"}, manager)
 	call(200, "POST", decision, cancel, editor)
 	replacement := call(202, "PATCH", "upstreams/crm", patch, editor)

@@ -273,7 +273,7 @@ independent recovery root, not a database assignment counter. See the
 
 Existing resource and field permissions authorize submission. Users with `upstreams.read` or `virtual_servers.read` can inspect requests in that resource's Change Requests tab. Requesters can follow the submission link and cancel their own pending or scheduled requests.
 
-Assign `change_requests.manage` to review, approve, reject and cancel requests from the central Change Requests page or the [REST API](REST-API.md#change-requests). The permission grants masked review access without granting general resource editing. A single approval is sufficient. Only an administrator signed in through SSO may approve their own request. Bootstrap and full-access tokens need a separate approver.
+Assign `change_requests.manage` to review, approve, reject and cancel requests from the central Change Requests page or the [REST API](REST-API.md#change-requests). The permission grants masked review access without granting general resource editing. A single approval is sufficient. Only platform administrators signed in through SSO and the bootstrap token may approve their own requests. All other tokens, including full-access and restricted tokens, need a separate approver.
 
 Tenant assignments cover the installation. Team assignments cover owned upstreams and virtual servers in owned projects. A project assignment covers its virtual servers only. Individual upstream, virtual server and unmanaged scopes are supported. For creation the target scope determines access. A transfer requires access to both scopes.
 
