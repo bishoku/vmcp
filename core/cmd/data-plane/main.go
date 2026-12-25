@@ -230,7 +230,12 @@ func run(sdk *telemetry.SDK) error {
 		return telemetry.Startup("VMCP_TRUSTED_PROXIES", err, "")
 	}
 	var jwt *agentauth.Verifier
+	var scopes []string
 	if issuer := config.Env("VMCP_AGENT_OIDC_ISSUER", ""); issuer != "" {
+		scopes, err = parseAgentScopes(config.Env("VMCP_AGENT_OIDC_SCOPES", ""))
+		if err != nil {
+			return telemetry.StartupConfig(err)
+		}
 		var algs []string
 		for _, a := range strings.Split(config.Env("VMCP_AGENT_OIDC_ALGS", ""), ",") {
 			if a = strings.TrimSpace(a); a != "" {
@@ -269,7 +274,7 @@ func run(sdk *telemetry.SDK) error {
 		}
 		return nil
 	}, Snap: syncer, Sessions: sessions, Delivery: deliveryStore, Log: log, TrustedProxies: trusted, Audit: auditor, Breakers: breakers, Limiter: limiter,
-		JWT: jwt, PublicURL: config.Env("VMCP_PUBLIC_URL", "")}
+		JWT: jwt, OAuthScopes: scopes, PublicURL: config.Env("VMCP_PUBLIC_URL", "")}
 	if runtime != nil {
 		virtualHandler.CompositeLookup = runtime.Lookup
 		run, stop := context.WithCancel(ctx)
@@ -395,4 +400,26 @@ func compositeConfig() (uint64, int, error) {
 		return 0, 0, errors.New("VMCP_COMPOSITE_MIN_IDLE must be non-negative and requires a memory budget when positive")
 	}
 	return memory << 20, idle, nil
+}
+
+// parseAgentScopes accepts a comma-separated list of RFC 6749 scope tokens.
+// Only these validated values may be interpolated into the Bearer challenge.
+func parseAgentScopes(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var scopes []string
+	for item := range strings.SplitSeq(raw, ",") {
+		scope := strings.Trim(item, " ")
+		if scope == "" {
+			return nil, errors.New("VMCP_AGENT_OIDC_SCOPES contains an empty scope")
+		}
+		for _, c := range scope {
+			if c < '!' || c > '~' || c == '"' || c == '\\' {
+				return nil, errors.New("VMCP_AGENT_OIDC_SCOPES contains an invalid scope token")
+			}
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
 }

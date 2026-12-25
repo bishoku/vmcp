@@ -219,6 +219,10 @@
             "audience": {
               "type": "string"
             },
+            "scopes": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "pattern": "^[^, ]+$" }
+            },
             "algorithms": {
               "type": "array",
               "items": {

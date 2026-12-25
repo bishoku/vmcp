@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,11 @@ import (
 const oauthAud = "vmcp-gateway"
 
 func TestOAuthBindings(t *testing.T) {
+	t.Run("default", func(t *testing.T) { testOAuthBindings(t, nil) })
+	t.Run("advertised", func(t *testing.T) { testOAuthBindings(t, []string{"openid", "mcp.read"}) })
+}
+
+func testOAuthBindings(t *testing.T, scopes []string) {
 	e := setup(t)
 	idp := testidp.New(t)
 	ver, err := agentauth.NewVerifier(e.ctx, agentauth.Config{Issuer: idp.URL(), DiscoveryURL: idp.URL(), Audience: oauthAud})
@@ -34,7 +40,7 @@ func TestOAuthBindings(t *testing.T) {
 	t.Cleanup(func() { auditCancel(); <-aw.Done() })
 	mux := http.NewServeMux()
 	(&virtual.Handler{Snap: e.syncer, Sessions: virtual.NewManager(), Log: log, JWT: ver, Limiter: ratelimit.NewLocal(),
-		Audit: aw, PublicURL: "https://gw.example.com"}).Register(mux)
+		OAuthScopes: scopes, Audit: aw, PublicURL: "https://gw.example.com"}).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	url := srv.URL + "/mcp/v1/virtual/agent"
@@ -85,8 +91,21 @@ func TestOAuthBindings(t *testing.T) {
 		!strings.Contains(ch, `resource_metadata="https://gw.example.com/.well-known/oauth-protected-resource/mcp/v1/virtual/agent"`) {
 		t.Fatalf("wrong-audience: %d %q", r.StatusCode, ch)
 	}
-	if r, _ := post("", initBody); r.StatusCode != 401 || strings.Contains(r.Header.Get("WWW-Authenticate"), "invalid_token") {
+	r, _ = post("", initBody)
+	if r.StatusCode != 401 || strings.Contains(r.Header.Get("WWW-Authenticate"), "invalid_token") {
 		t.Fatalf("missing credentials: %d %q", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+
+	wantScope := ""
+	if len(scopes) > 0 {
+		wantScope = `, scope="openid mcp.read"`
+	}
+	wantChallenge := `Bearer realm="vmcp", resource_metadata="https://gw.example.com/.well-known/oauth-protected-resource/mcp/v1/virtual/agent"` + wantScope
+	if ch != wantChallenge+`, error="invalid_token"` {
+		t.Fatalf("unexpected invalid token challenge %q", ch)
+	}
+	if got := r.Header.Get("WWW-Authenticate"); got != wantChallenge {
+		t.Fatalf("unexpected challenge %q", got)
 	}
 
 	// Protected-resource metadata.
@@ -95,12 +114,13 @@ func TestOAuthBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var meta struct {
+		Scopes               []string `json:"scopes_supported"`
 		Resource             string   `json:"resource"`
 		AuthorizationServers []string `json:"authorization_servers"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&meta)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || meta.Resource != "https://gw.example.com/mcp/v1/virtual/agent" || len(meta.AuthorizationServers) != 1 {
+	if resp.StatusCode != 200 || meta.Resource != "https://gw.example.com/mcp/v1/virtual/agent" || len(meta.AuthorizationServers) != 1 || !slices.Equal(meta.Scopes, scopes) || (scopes == nil && meta.Scopes != nil) {
 		t.Fatalf("metadata: %d %+v", resp.StatusCode, meta)
 	}
 	if resp, _ := http.Get(srv.URL + "/.well-known/oauth-protected-resource/mcp/v1/virtual/nope"); resp.StatusCode != 404 {

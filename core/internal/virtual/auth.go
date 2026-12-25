@@ -81,6 +81,9 @@ func (h *Handler) credentialDenial(r *http.Request, vs config.VirtualServer, sna
 		ch := `Bearer realm="vmcp"`
 		if h.JWT != nil {
 			ch += `, resource_metadata="` + h.publicBase(r) + "/.well-known/oauth-protected-resource/mcp/v1/virtual/" + vs.Slug + `"`
+			if len(h.OAuthScopes) > 0 {
+				ch += `, scope="` + strings.Join(h.OAuthScopes, " ") + `"`
+			}
 			if invalidToken {
 				ch += `, error="invalid_token"`
 			}
@@ -234,9 +237,13 @@ func (h *Handler) resourceMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	metadata := map[string]any{
 		"resource":                 h.publicBase(r) + "/mcp/v1/virtual/" + vs.Slug,
 		"authorization_servers":    []string{h.JWT.Issuer()},
 		"bearer_methods_supported": []string{"header"},
-	})
+	}
+	if len(h.OAuthScopes) > 0 {
+		metadata["scopes_supported"] = h.OAuthScopes
+	}
+	_ = json.NewEncoder(w).Encode(metadata)
 }
