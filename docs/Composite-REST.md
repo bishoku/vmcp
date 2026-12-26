@@ -6,6 +6,10 @@ The agent calls a normal virtual-server tool. The gateway runs the WebAssembly
 module locally and makes the HTTP requests with the provider's credentials,
 TLS settings, policy and shared quota.
 
+For a complete Go project with ten dependencies, follow the
+[Composite REST developer guide](Composite-REST-Developer-Guide.md). It uses
+CLI v2 to generate clients, test a WASM package and publish it to the catalog.
+
 ## Example — customer overview
 
 The [gateway example](../tests/composite/customer) includes two tools
@@ -46,34 +50,51 @@ and import [customers](../deploy/manual/customers.json) and
 
 ## 2. Build and verify the exact artifact
 
-Use [CLI v1.1.0](https://github.com/bishoku/vmcp-tools/releases/tag/cli/v1.1.0)
-with Go 1.27.4 or later, TinyGo 0.45.0 and Binaryen 134.a. Put `tinygo`,
-`wasm-opt` and your Go binary directory on PATH. Run from the vMCP checkout root. The example pins
-SDK v1.0.0 independently. Updating the CLI leaves existing go.mod pins intact.
-For older instructions, move plugin commands under `vmcp-tools composite-rest`.
+Install [CLI v2.0.2](https://github.com/bishoku/vmcp-tools/releases/tag/cli/v2.0.2)
+with Go 1.27.5. The CLI module path includes `/cli/v2`. The fixture pins
+SDK v1.0.0 separately and uses ABI `c1`. These commands explicitly select
+the Go compiler for both checking and building, so this walkthrough runs
+without TinyGo or Binaryen.
+
+Run from the vMCP checkout root. Work on a temporary copy to keep the
+fixture clean. Use the printed path for the upload in step 3.
 
 ```sh
 set -e
-go install github.com/bishoku/vmcp-tools/cli/cmd/vmcp-tools@v1.1.0
+go install github.com/bishoku/vmcp-tools/cli/v2/cmd/vmcp-tools@v2.0.2
+bindir=$(go env GOBIN)
+export PATH="${bindir:-$(go env GOPATH)/bin}:$PATH"
 vmcp-tools version
-cp -R tests/composite/customer customer-demo
-cd customer-demo
-go mod tidy
-vmcp-tools composite-rest test
-vmcp-tools composite-rest check
-vmcp-tools composite-rest mock
-vmcp-tools composite-rest build
-vmcp-tools composite-rest validate plugin.vmcp
-vmcp-tools composite-rest mock --package plugin.vmcp
+demo=$(mktemp -d)
+cp -R tests/composite/customer "$demo/customer"
+(
+  cd "$demo/customer"
+  export GOWORK=off
+  go mod tidy
+  vmcp-tools composite-rest test
+  vmcp-tools composite-rest check --compiler go
+  vmcp-tools composite-rest build --compiler go
+  vmcp-tools composite-rest validate plugin.vmcp
+  vmcp-tools composite-rest mock --package plugin.vmcp
+)
+echo "$demo/customer/plugin.vmcp"
 ```
 
-For a new managed project use `vmcp-tools composite-rest initialize example.org/myplugin`
-and then `vmcp-tools composite-rest tool add lookup` inside it. The CLI generates
-schemas and exports from handlers. The gateway example keeps its explicit c1
-manifest to test compatibility with existing projects.
+Expect three passing scenarios from `mock.json` — `overview paid`,
+`overview overdue` and `account lookup`. The mock executes the compiled
+package against the scripted responses before you upload it.
 
-In the example, declare tools, schemas and dependency names in `plugin.json`. Keep provider
-URLs and credentials out of the plugin. Test success, conditional skips,
+| Project | Tool definitions | Package path |
+|---|---|---|
+| Customer gateway fixture | Explicit `plugin.json` manifest and WASI exports | `plugin.vmcp` |
+| [New CLI v2 project](Composite-REST-Developer-Guide.md) | `vmcp.yaml`, Go handlers and generated exports | `dist/plugin.vmcp` |
+
+For a new project, follow the developer guide to initialize the module,
+pin provider contracts and publish with `vmcp-tools composite-rest publish`.
+If you already published through the CLI, skip the manual upload below and
+select the registered version. Either workflow still requires runtime bindings.
+
+Keep provider URLs and credentials out of the plugin. Test conditional skips,
 provider errors and repeated calls with different inputs. Keep request data
 local to the handler. The SDK reset cannot erase arbitrary globals or guarantee
 memory isolation between successive callers. Only load reviewed code.
