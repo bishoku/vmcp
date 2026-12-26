@@ -29,6 +29,7 @@ agent connects to. An upstream supplies capabilities you can publish there.
 - [Map a REST operation](REST-Operations.md)
 - [Mock a REST provider](Mock-Upstreams.md)
 - [Combine REST calls](Composite-REST.md)
+- [Build a Composite REST plugin](Composite-REST-Developer-Guide.md)
 - [Compose a virtual server](Virtual-Servers.md)
 - [Resources and prompts](MCP_CATALOGS.md)
 - [Search across servers](Omni-MCP.md)
