@@ -23,7 +23,10 @@ func restIdentity(owner Owner, tenant, server string) restapi.Identity {
 // caller has prepared headers, enforced invocation policy and admitted audit.
 // Consume runs inside the measured operation so encoding errors still count
 // towards metrics and breaker health. The guard retains its existing session freshness checks.
-func (h *Handler) runREST(ctx context.Context, up config.Upstream, name string, args json.RawMessage, identity restapi.Identity, consume func(restapi.OperationResult) error) error {
+func (h *Handler) runREST(ctx context.Context, up config.Upstream, name string, args json.RawMessage, identity restapi.Identity, consume func(restapi.OperationResult) error) (callErr error) {
+	ctx, span := startUpstream(ctx, up, name)
+	var status string
+	defer func() { endUpstream(span, status, callErr) }()
 	ctx = audit.WithProvider(ctx, up.Slug, up.AuditDomain)
 	if err := checkAuthorization(ctx); err != nil {
 		return err
@@ -50,7 +53,8 @@ func (h *Handler) runREST(ctx context.Context, up config.Upstream, name string, 
 	if err == nil {
 		err = consume(result)
 	}
-	done(operationStatus(ctx, result.IsError(), err))
+	status = operationStatus(ctx, result.IsError(), err)
+	done(status)
 	complete(breakerOutcome(ctx, err))
 	return err
 }

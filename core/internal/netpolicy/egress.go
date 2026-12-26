@@ -170,6 +170,14 @@ type guarded struct {
 	policy   *Policy
 }
 
+type routeTemplateKey struct{}
+
+// WithRouteTemplate labels only the prepared operation request. Never supply
+// a resolved URL, a query string, or a path containing caller values.
+func WithRouteTemplate(ctx context.Context, template string) context.Context {
+	return context.WithValue(ctx, routeTemplateKey{}, template)
+}
+
 func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := ValidateURL(r.URL.String()); err != nil {
 		return nil, err
@@ -192,6 +200,13 @@ func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch req.Method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
 		span.SetAttributes(attribute.String("http.request.method", req.Method))
+		if span.IsRecording() {
+			name := "HTTP " + req.Method
+			if template, _ := ctx.Value(routeTemplateKey{}).(string); template != "" {
+				name += " " + template
+			}
+			span.SetName(name)
+		}
 	}
 	start := time.Now()
 	res, err := g.base.RoundTrip(req)

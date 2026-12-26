@@ -18,7 +18,7 @@ func (r *Registry) MCPRequest(ctx context.Context, method string) (context.Conte
 		method = "_OTHER"
 	}
 	attr := attribute.String("mcp.method.name", method)
-	ctx, span := otel.Tracer("vmcp/mcp").Start(ctx, "mcp "+method, trace.WithAttributes(attr))
+	ctx, span := otel.Tracer("vmcp/mcp").Start(ctx, "MCP "+method, trace.WithAttributes(attr))
 	if r != nil {
 		r.mcpRequests.Add(ctx, 1, metric.WithAttributes(attr))
 	}

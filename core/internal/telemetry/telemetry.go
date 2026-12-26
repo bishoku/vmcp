@@ -127,6 +127,9 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 					pattern = traced.Pattern
 				}
 				span.SetAttributes(attribute.String("http.route", pattern))
+				if class == "mcp" && req.Method == http.MethodPost {
+					span.SetName("POST " + pattern)
+				}
 			}
 			span.SetAttributes(attribute.Int("http.response.status_code", code))
 			r.httpActive.Add(ctx, -1, attrs)

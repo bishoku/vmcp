@@ -18,7 +18,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/bishoku/vmcp/core/internal/admission"
 	"github.com/bishoku/vmcp/core/internal/agentauth"
@@ -440,13 +440,28 @@ func (h *Handler) ipString(r *http.Request) string {
 }
 
 func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.Message, vs config.VirtualServer, sess *Session, snap *config.Snapshot, ip string, incoming http.Header) {
-	ctx, span := otel.Tracer("vmcp/virtual").Start(ctx, "tools/call")
+	dispatch := trace.SpanFromContext(ctx)
+	ctx, span := otel.Tracer("vmcp/virtual").Start(ctx, "Virtual tool")
+	mode := "stateful"
+	if sess.version == mcp.ProtocolVersion20260728 {
+		mode = "stateless"
+	}
+	viaOmni, _ := ctx.Value(omniContextKey{}).(bool)
+	if !viaOmni {
+		dispatch.SetAttributes(attribute.String("vmcp.session.mode", mode), attribute.String("mcp.protocol.version", sess.version))
+	}
+	outcome := func(status, code string) {
+		traceOutcome(span, status, code)
+		if !viaOmni {
+			traceOutcome(dispatch, status, code)
+		}
+	}
 	defer span.End()
 	span.SetAttributes(attribute.String("vmcp.virtual_server", vs.Slug), attribute.Int64("vmcp.config_revision", snap.Revision))
 	start := time.Now()
 	ev := audit.Event{RequestID: telemetry.RequestID(ctx), Access: snap.ConsumerAudit(vs), Time: start, VirtualServer: vs.Slug, AgentKey: sess.keySlug, ClientIP: ip, Subject: subjectFrom(ctx), Method: msg.Method,
 		ActorType: sess.owner.Mode, ActorID: sess.owner.CredentialID, Issuer: sess.owner.Issuer, Revision: snap.Revision, Action: "tools/call", Target: vs.Slug, TraceID: audit.TraceFrom(ctx)}
-	if via, _ := ctx.Value(omniContextKey{}).(bool); via {
+	if viaOmni {
 		ev.Action = "omni/tools/call"
 	}
 	ev.Scope = "virtual"
@@ -470,11 +485,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		ev.RequestID = requestID
 	}
 	var responsePayload json.RawMessage
-	finish := func(status, reason string) bool {
-		span.SetAttributes(attribute.String("vmcp.outcome", status))
-		if status == "error" || status == "tool_error" {
-			span.SetStatus(codes.Error, "tool call failed")
-		}
+	finish := func(status, reason, code string) bool {
 		ev.Status, ev.Reason, ev.DurationMS = status, reason, int(time.Since(start).Milliseconds())
 		if status == "error" || status == "denied" {
 			ev.RawPayload, _ = json.Marshal(map[string]string{"error": reason})
@@ -487,16 +498,18 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			defer cancel()
 			if err := durable.Complete(completion, ev); err != nil {
 				ev.Status = "error"
+				outcome("error", "audit_completion")
 				h.Log.ErrorContext(ctx, "audit outcome unavailable; operation incomplete", "err", err, "operation_id", ev.OperationID)
 				return false
 			}
 		} else {
 			h.record(ctx, ev)
 		}
+		outcome(status, code)
 		return true
 	}
 	if paramsErr != nil || p.Name == "" {
-		if !finish("error", "invalid params") {
+		if !finish("error", "invalid params", "invalid_params") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -504,9 +517,11 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 	if reason, blocked := vs.Blocked[p.Name]; blocked {
+		// Membership in the configured block list bounds this alias.
+		traceAlias(span, vs.Slug, p.Name)
 		done := h.Metrics.BeginOperation(telemetry.Operation{Family: "virtual_tool_calls", VirtualServer: vs.Slug, Tool: p.Name})
 		defer func() { done(ev.Status) }()
-		if !finish("denied", reason) {
+		if !finish("denied", reason, "tool_blocked") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -515,7 +530,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 	vt, ok := vs.Lookup(p.Name)
 	if !ok {
-		if !finish("error", "unknown tool") {
+		if !finish("error", "unknown tool", "unknown_tool") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -523,12 +538,12 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 	ev.Tool = vt.Tool.Name
-	span.SetAttributes(attribute.String("vmcp.tool", vt.Tool.Name))
+	traceAlias(span, vs.Slug, vt.Tool.Name)
 	done := h.Metrics.BeginOperation(telemetry.Operation{Family: "virtual_tool_calls", VirtualServer: vs.Slug, Tool: vt.Tool.Name})
 	defer func() { done(ev.Status) }()
 	if retry, limited := h.rateLimited(ctx, vs, snap, sess.keySlug); limited {
 		secs := int(math.Ceil(retry.Seconds()))
-		if !finish("denied", "rate limit") {
+		if !finish("denied", "rate limit", "rate_limit") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -538,7 +553,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 	up, ok := snap.Upstreams[vt.UpstreamID]
 	if !ok {
-		if !finish("error", "upstream unavailable") {
+		if !finish("error", "upstream unavailable", "upstream_unavailable") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -547,10 +562,10 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 
-	span.SetAttributes(attribute.String("vmcp.upstream", up.Slug))
+	traceTarget(span, up, vt.UpstreamName)
 	target, contextErr := prepareTarget(vs, up, p.Meta, incoming)
 	if contextErr != nil {
-		if !finish("error", contextErr.Error()) {
+		if !finish("error", contextErr.Error(), "target_context") {
 			http.Error(w, "audit outcome unavailable", 503)
 			return
 		}
@@ -567,7 +582,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			return false
 		}
 		if err := vs.ValidateArguments(vt.Tool, raw); err != nil {
-			if !finish("denied", "invalid tool arguments") {
+			if !finish("denied", "invalid tool arguments", "invalid_arguments") {
 				http.Error(w, "audit outcome unavailable", 503)
 				return true
 			}
@@ -583,7 +598,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	if vs.PII != nil && vs.PII.MaskArguments {
 		masked, n, err := vs.PII.MaskJSON(args)
 		if err != nil {
-			if !finish("error", "invalid arguments") {
+			if !finish("error", "invalid arguments", "invalid_arguments") {
 				http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 				return
 			}
@@ -598,7 +613,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	rule, decisionErr := h.decideInvocation(ctx, msg, snap, vs, sess.owner, up.ID, vt.UpstreamName, args, p.Meta, &target)
 	if decisionErr != nil {
 		writeDenial(w, decisionErr)
-		span.SetAttributes(attribute.String("vmcp.outcome", "denied"))
+		outcome("denied", "invocation_policy")
 		return
 	}
 	ctx = invocationGuard(ctx, msg, rule)
@@ -613,8 +628,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			w.Header().Set("X-Request-Id", ev.RequestID)
 		}
 		if err != nil {
-			span.SetAttributes(attribute.String("vmcp.outcome", "error"))
-			span.SetStatus(codes.Error, "audit admission unavailable")
+			outcome("error", "audit_admission")
 			http.Error(w, "audit admission unavailable", 503)
 			return
 		}
@@ -636,7 +650,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			if errors.Is(err, errCompositeInterrupted) {
 				reason = errCompositeInterrupted.Error()
 			}
-			if !finish("error", reason) {
+			if !finish("error", reason, "composite_error") {
 				http.Error(w, "audit outcome unavailable", 503)
 				return
 			}
@@ -649,7 +663,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	callDuration := time.Since(callStarted)
 	if err != nil {
 		if limited, ok := err.(*targetLimitError); ok {
-			if !finish("denied", limited.Error()) {
+			if !finish("denied", limited.Error(), "target_limit") {
 				http.Error(w, "audit outcome unavailable", 503)
 				return
 			}
@@ -664,12 +678,12 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 			return
 		}
 		if errors.Is(err, errAuthorizationChanged) {
-			_ = finish("denied", "authorization changed before dispatch")
+			_ = finish("denied", "authorization changed before dispatch", "authorization_changed")
 			writeDenial(w, err)
 			return
 		}
 		if errors.Is(err, errCircuitOpen) {
-			if !finish("error", "circuit open") {
+			if !finish("error", "circuit open", "circuit_open") {
 				http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 				return
 			}
@@ -696,14 +710,14 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 				rpcErr, ev.Redactions = &masked, ev.Redactions+n
 			}
 			responsePayload, _ = json.Marshal(map[string]any{"error": rpcErr})
-			if !finish("error", "upstream rpc error") {
+			if !finish("error", "upstream rpc error", "upstream_rpc_error") {
 				http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 				return
 			}
 			writeMessage(w, http.StatusOK, &mcp.Message{JSONRPC: mcp.JSONRPCVersion, ID: msg.ID, Error: rpcErr})
 			return
 		}
-		if !finish("error", "upstream unavailable") {
+		if !finish("error", "upstream unavailable", "upstream_error") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -732,7 +746,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		masked, n, err := vs.PII.MaskJSON(result)
 		if err != nil {
 			// Never forward a result we could not inspect.
-			if !finish("error", "result could not be masked") {
+			if !finish("error", "result could not be masked", "result_masking") {
 				http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 				return
 			}
@@ -747,12 +761,12 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	_ = json.Unmarshal(result, &res)
 	ev.RawPayload = result
 	if res.IsError {
-		if !finish("tool_error", "") {
+		if !finish("tool_error", "", "tool_error") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
 	} else {
-		if !finish("ok", "") {
+		if !finish("ok", "", "") {
 			http.Error(w, "audit outcome unavailable; operation may have completed", 503)
 			return
 		}
@@ -817,20 +831,31 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 		}
 		return json.Marshal(map[string]any{"content": []map[string]string{{"type": "text", "text": text}}})
 	}
+	return h.callMCP(ctx, sess, up, vt, args)
+}
+
+func (h *Handler) callMCP(ctx context.Context, sess *Session, up config.Upstream, vt config.VirtualTool, args json.RawMessage) (res json.RawMessage, err error) {
+	ctx, span := startUpstream(ctx, up, vt.UpstreamName)
+	var status string
+	retries := 0
+	defer func() {
+		span.SetAttributes(attribute.Int("vmcp.retry.count", retries))
+		endUpstream(span, status, err)
+	}()
 	br := h.Breakers.Get(up.ID)
 	attempts := 1
 	if approved, _ := ctx.Value(approvedInvocationKey{}).(bool); !approved && ctx.Value(retryInvocationKey{}) == "once" {
 		attempts = 2
 		// The outer loop owns the one permitted replay, including OAuth 401s.
 	}
-	var res json.RawMessage
-	var err error
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
+			delay := 50*time.Millisecond + rand.N(200*time.Millisecond)
+			span.AddEvent("retry scheduled", trace.WithAttributes(attribute.Int("vmcp.attempt", i+1), attribute.Int64("vmcp.retry.delay_ms", delay.Milliseconds())))
 			select {
 			case <-ctx.Done():
 				return nil, err
-			case <-time.After(50*time.Millisecond + rand.N(200*time.Millisecond)):
+			case <-time.After(delay):
 			}
 			// A replay must still see remote termination even within the
 			// longer request-local session window.
@@ -843,7 +868,11 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 		if !allowed {
 			return nil, errCircuitOpen
 		}
+		retries = i
+		done := h.Metrics.BeginOperation(telemetry.Operation{Family: "upstream_requests", Upstream: up.Slug, Method: mcp.MethodToolsCall, Tool: vt.UpstreamName})
 		res, err = h.callUpstream(ctx, sess, up, vt.UpstreamName, args)
+		status = operationOutcome(ctx, res, err)
+		done(status)
 		outcome := breakerOutcome(ctx, err)
 		complete(outcome)
 		if outcome != resilience.Failed {
@@ -855,9 +884,7 @@ func (h *Handler) callResilient(ctx context.Context, sess *Session, up config.Up
 }
 
 // callUpstream dispatches once. Retire expired sessions before the caller considers replay.
-func (h *Handler) callUpstream(ctx context.Context, sess *Session, up config.Upstream, tool string, args json.RawMessage) (result json.RawMessage, callErr error) {
-	done := h.Metrics.BeginOperation(telemetry.Operation{Family: "upstream_requests", Upstream: up.Slug, Method: mcp.MethodToolsCall, Tool: tool})
-	defer func() { done(operationOutcome(ctx, result, callErr)) }()
+func (h *Handler) callUpstream(ctx context.Context, sess *Session, up config.Upstream, tool string, args json.RawMessage) (json.RawMessage, error) {
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
