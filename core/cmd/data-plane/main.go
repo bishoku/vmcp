@@ -301,8 +301,6 @@ func run(sdk *telemetry.SDK) error {
 	virtualHandler.RegisterOmni(mux, omniSecret)
 	defer virtualHandler.StopWorkers()
 
-	pendingMetrics, stopRefresh := audit.StartPendingMetrics(ctx, pool)
-	defer stopRefresh()
 	metrics.SetGauges(func() map[string]float64 {
 		status := syncer.Status()
 		stats := pool.Stat()
@@ -330,7 +328,6 @@ func run(sdk *telemetry.SDK) error {
 		if denylist != nil {
 			denylist.AppendTo(gauges)
 		}
-		pendingMetrics.AppendTo(gauges)
 		if redis, ok := limiter.(*ratelimit.FailOpen); ok {
 			gauges["redis_failures_total"] = float64(redis.Failures.Load())
 			if redis.Degraded.Load() {

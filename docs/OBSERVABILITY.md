@@ -10,12 +10,10 @@ families below use configured virtual-server/upstream/tool names. Active HTTP re
 MCP calls; `streams_active` reports downstream SSE streams. Data-plane
 metrics include sessions, snapshot confirmation age/revision and last refresh
 latency, listener reconnects, aggregate breaker states, pool acquisition counts,
-cumulative wait time, audit failures/loss/queue and durable incomplete age.
-Each plane samples the exact incomplete-operation count at startup. After
-each attempt it waits 30 times the query duration, bounded to 30–120 seconds.
-The query timeout is five seconds. Prometheus and OTLP read the same in-memory
-sample. A failed refresh removes both backlog gauges. Monitor the last successful
-sample timestamp and failure counter alongside backlog age.
+cumulative wait time, audit failures, loss and queue depth. Use the
+[audit status endpoints](AUDIT_DURABILITY.md#incomplete-operations-and-diagnostics)
+to check durable admissions without outcomes on demand. Each request queries
+the shared audit history. Frequent polling can be expensive on large databases.
 
 Exporters log receipt counts once a minute. Set `VMCP_AUDIT_EXPORT_METRICS_ADDR`
 on a private listener to expose receipt counts, oldest undelivered age and sample

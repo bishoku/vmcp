@@ -26,3 +26,17 @@ do not maintain these counters. Do not run a mixed-version rolling upgrade.
   an empty list and retain their last successful list on read failure. A
   revoked token may be accepted until a successful refresh. Monitor the
   [denylist metrics](../docs/OBSERVABILITY.md#agent-jwt-denylist) on every pod.
+
+## Background database activity
+
+- Both planes stop sampling durable incomplete operations. This removes
+  `vmcp_audit_incomplete`, `vmcp_audit_oldest_incomplete_seconds`, the two
+  `vmcp_audit_pending_sample_*` series and the bundled `VMCPAuditIncomplete`
+  alert and panels. Update external monitoring rules. Audit status endpoints
+  and the incomplete filter still query persisted events on demand.
+- The control plane refreshes idle MCP catalogs after 10 minutes by default.
+  Set `VMCP_MCP_DISCOVERY_INTERVAL` to change the age threshold. The scheduler
+  checks every 30 seconds. Manual refresh and list changes remain immediate
+  triggers. Idle changes can take longer to appear.
+- Data planes skip subscription polling when the published catalog contains
+  no subscribable resources or resource templates.

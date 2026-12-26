@@ -121,14 +121,22 @@ func run(sdk *telemetry.SDK) error {
 	if err != nil {
 		return telemetry.StartupConfig(errors.New("VMCP_CHANGE_MANAGEMENT_ENABLED must be a boolean"))
 	}
+	var discoveryInterval time.Duration
+	if raw := os.Getenv("VMCP_MCP_DISCOVERY_INTERVAL"); raw != "" {
+		discoveryInterval, err = time.ParseDuration(raw)
+		if err != nil || discoveryInterval <= 0 {
+			return telemetry.StartupConfig(errors.New("VMCP_MCP_DISCOVERY_INTERVAL must be a positive duration"))
+		}
+	}
 	api := &controlplane.Server{ManagedCertificates: managed,
-		AuditMode:      mode,
-		OIDC:           provider,
-		Store:          &store.Store{ChangeManagement: changes, Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
-		AdminToken:     adminToken,
-		Version:        gatewayVersion,
-		Log:            log,
-		TrustedProxies: trusted,
+		DiscoveryInterval: discoveryInterval,
+		AuditMode:         mode,
+		OIDC:              provider,
+		Store:             &store.Store{ChangeManagement: changes, Pool: pool, Box: box, WireMockURL: strings.TrimSuffix(os.Getenv("VMCP_WIREMOCK_URL"), "/")},
+		AdminToken:        adminToken,
+		Version:           gatewayVersion,
+		Log:               log,
+		TrustedProxies:    trusted,
 	}
 	defer func() { cancelBg(); bgWg.Wait(); api.CloseAudit() }()
 	metrics := sdk.Metrics
@@ -153,8 +161,7 @@ func run(sdk *telemetry.SDK) error {
 			api.RunMockUpstreams(ctx)
 		}()
 	}
-	pendingMetrics, stopRefresh := audit.StartPendingMetrics(ctx, pool)
-	defer stopRefresh()
+
 	readAudit := api.AuditCounters()
 	metrics.SetGauges(func() map[string]float64 {
 		a := readAudit()
@@ -167,7 +174,6 @@ func run(sdk *telemetry.SDK) error {
 			"pool_cancelled_acquires_total": float64(stats.CanceledAcquireCount()),
 		}
 		a.AppendTo(gauges)
-		pendingMetrics.AppendTo(gauges)
 		retention.AppendTo(gauges)
 		return gauges
 	})

@@ -151,10 +151,16 @@ func (s *Server) runDiscovery(parent context.Context, job discoveryJob) {
 }
 
 func (s *Server) enqueueDiscovery(ctx context.Context) error {
+	interval := s.DiscoveryInterval
+	if interval == 0 {
+		interval = 10 * time.Minute
+	}
+	// Only age out previously fetched catalogs. New upstreams and queued
+	// list-change notifications do not wait for the fallback interval.
 	_, err := s.Store.Pool.Exec(ctx, `INSERT INTO mcp_discovery_requests(upstream_id)
  SELECT u.id FROM upstreams u LEFT JOIN upstream_status status ON status.upstream_id=u.id
- WHERE u.kind='mcp' AND u.enabled AND (status.last_refresh_at IS NULL OR status.last_refresh_at<now()-interval '30 seconds')
- ON CONFLICT(upstream_id) DO NOTHING`)
+ WHERE u.kind='mcp' AND u.enabled AND (status.last_refresh_at IS NULL OR status.last_refresh_at<=now()-$1 * interval '1 second')
+ ON CONFLICT(upstream_id) DO NOTHING`, interval.Seconds())
 	return err
 }
 

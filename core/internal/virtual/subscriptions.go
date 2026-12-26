@@ -21,8 +21,33 @@ func (h *Handler) RunSubscriptions(ctx context.Context) {
 	go func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
-		dispatchSubscriptions(ctx, tick.C, h.claimSubscription)
+		dispatchSubscriptions(ctx, tick.C, subscriptionPoller(h.Snap, h.claimSubscription))
 	}()
+}
+
+// Only the dispatcher calls this closure. Recheck capabilities when the
+// immutable snapshot changes. Active workers still revalidate independently.
+func subscriptionPoller(provider SnapshotProvider, claim func(context.Context) func()) func(context.Context) func() {
+	var last *config.Snapshot
+	var enabled bool
+	return func(ctx context.Context) func() {
+		snap := provider.Snapshot()
+		if snap != last {
+			last, enabled = snap, false
+			if snap != nil {
+				for _, v := range snap.VirtualServers {
+					if resources := v.CatalogCapabilities().Resources; resources != nil && resources.Subscribe {
+						enabled = true
+						break
+					}
+				}
+			}
+		}
+		if !enabled {
+			return nil
+		}
+		return claim(ctx)
+	}
 }
 
 // One dispatcher per replica searches for available work. Workers keep their own

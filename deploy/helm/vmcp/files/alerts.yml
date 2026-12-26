@@ -6,11 +6,6 @@ groups:
         for: 10s
         labels: {severity: critical}
         annotations: {summary: "Authorization confirmation approaches the default 30s limit"}
-      - alert: VMCPAuditIncomplete
-        expr: vmcp_audit_oldest_incomplete_seconds > 90
-        for: 1m
-        labels: {severity: critical}
-        annotations: {summary: "Durable admissions lack outcomes beyond the drain budget"}
       - alert: VMCPAuditLoss
         expr: increase(vmcp_audit_dropped_total[5m]) > 0
         labels: {severity: critical}

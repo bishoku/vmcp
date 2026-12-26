@@ -32,6 +32,7 @@ and the [embedded runtime](composite-embedded.md).
 | `VMCP_WIREMOCK_URL` | unset | Internal WireMock origin. Enables [mock upstream management](Mock-Upstreams.md). |
 | `VMCP_ADMIN_TOKEN` | required | Bootstrap admin token (admin role) |
 | `VMCP_CP_ADDR` | `:8081` | Listen address |
+| `VMCP_MCP_DISCOVERY_INTERVAL` | `10m` | Minimum catalog age for periodic MCP rediscovery. Use a positive Go duration. The scheduler checks eligibility every 30 seconds. Manual refresh and queued list changes bypass the age check. |
 | `VMCP_AUDIT_RETENTION_DAYS` | `90` | Audit events older than this are deleted; `0` keeps forever |
 | `VMCP_OIDC_ISSUER` | unset | Enables SSO when set |
 | `VMCP_OIDC_DISCOVERY_URL` | unset | Where to fetch the discovery document when it is not reachable at the issuer URL (containers, split-horizon). The issuer stays the public value tokens carry |

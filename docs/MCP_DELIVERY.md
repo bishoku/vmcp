@@ -75,7 +75,10 @@ enqueue reconciliation. Each control-plane replica checks for work once a
 second when it has capacity. A single statement leases up to two jobs and
 reads their configuration revision. Publication rechecks the revision. A
 notification arriving during discovery remains queued for another pass.
-Enabled catalogs also refresh on a 30-second polling cycle.
+Every 30 seconds the control plane queues enabled MCP upstreams with no
+refresh timestamp or a catalog at least `VMCP_MCP_DISCOVERY_INTERVAL` old
+(default `10m`). Manual refresh and list-change notifications bypass this
+age check. Allow for the next scheduler tick and worker queue time.
 The gateway does not open idle upstream GET streams, so unsolicited physical
 changes while idle rely on polling. This latency must not be described as
 instant upstream push synchronization.

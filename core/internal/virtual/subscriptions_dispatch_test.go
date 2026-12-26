@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bishoku/vmcp/core/internal/config"
 )
 
 func TestSubscriptionDispatcherBoundsAndRecovery(t *testing.T) {
@@ -100,4 +102,32 @@ func TestSubscriptionDispatcherEmptyPollIsBounded(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("dispatcher ignored cancellation")
 	}
+}
+
+func TestSubscriptionPollerFollowsSnapshotChanges(t *testing.T) {
+	provider := &staticSnap{}
+	claims := 0
+	poll := subscriptionPoller(provider, func(context.Context) func() { claims++; return nil })
+	check := func(s *config.Snapshot, want int) {
+		t.Helper()
+		provider.s = s
+		poll(t.Context())
+		if claims != want {
+			t.Fatalf("got %d claims, want %d", claims, want)
+		}
+	}
+	catalog := func(kind string, subscribe bool) *config.Snapshot {
+		v := config.VirtualServer{Catalog: []config.VirtualCatalogObject{{Kind: kind, Subscribe: subscribe}}}
+		return &config.Snapshot{VirtualServers: map[string]config.VirtualServer{"v": v.WithPreparedMetadata()}}
+	}
+	check(nil, 0)
+	check(&config.Snapshot{}, 0)
+	check(catalog("prompt", true), 0)
+	check(catalog("resource", false), 0)
+	active := catalog("resource", true)
+	check(active, 1)
+	check(active, 2)
+	check(catalog("resource", false), 2)
+	check(catalog("template", true), 3)
+	check(nil, 3)
 }
