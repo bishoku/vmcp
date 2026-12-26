@@ -159,7 +159,7 @@ func (c *SSEClient) applyHeaders(req *http.Request) {
 
 func (c *SSEClient) connect(ctx context.Context) error {
 	// The stream outlives the request that opened it, so it gets its own context.
-	sctx, cancel := context.WithCancel(context.Background())
+	sctx, cancel := context.WithCancel(netpolicy.DetachedContext(ctx))
 	req, err := http.NewRequestWithContext(sctx, http.MethodGet, c.url, nil)
 	if err != nil {
 		cancel()
@@ -306,7 +306,7 @@ func (c *SSEClient) post(ctx context.Context, msg *mcp.Message) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(netpolicy.WithMCPMethod(ctx, mcp.TelemetryMethod(msg.Method)), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

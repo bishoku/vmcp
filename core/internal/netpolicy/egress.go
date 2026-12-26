@@ -171,6 +171,27 @@ type guarded struct {
 }
 
 type routeTemplateKey struct{}
+type mcpMethodKey struct{}
+type suppressTraceKey struct{}
+
+// WithoutHTTPTracing keeps egress controls and metrics active for periodic health checks.
+func WithoutHTTPTracing(ctx context.Context) context.Context {
+	return context.WithValue(trace.ContextWithSpanContext(ctx, trace.SpanContext{}), suppressTraceKey{}, true)
+}
+
+// DetachedContext drops request data but preserves health-check suppression for
+// independently cancelled streams and protocol cleanup.
+func DetachedContext(parent context.Context) context.Context {
+	if parent.Value(suppressTraceKey{}) == true {
+		return WithoutHTTPTracing(context.Background())
+	}
+	return context.Background()
+}
+
+// WithMCPMethod labels a protocol POST. An empty method clears the label for nested token requests.
+func WithMCPMethod(ctx context.Context, method string) context.Context {
+	return context.WithValue(ctx, mcpMethodKey{}, method)
+}
 
 // WithRouteTemplate labels only the prepared operation request. Never supply
 // a resolved URL, a query string, or a path containing caller values.
@@ -185,8 +206,12 @@ func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := g.policy.checkHost(r.URL.Hostname()); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("vmcp/http").Start(r.Context(), "outbound HTTP", trace.WithSpanKind(trace.SpanKindClient))
-	defer span.End()
+	ctx := r.Context()
+	span := trace.SpanFromContext(ctx)
+	if ctx.Value(suppressTraceKey{}) != true {
+		ctx, span = otel.Tracer("vmcp/http").Start(ctx, "outbound HTTP", trace.WithSpanKind(trace.SpanKindClient))
+		defer span.End()
+	}
 	req := r.Clone(ctx)
 	for key := range req.Header {
 		if strings.EqualFold(key, "traceparent") || strings.EqualFold(key, "tracestate") || strings.EqualFold(key, "baggage") {
@@ -204,6 +229,10 @@ func (g *guarded) RoundTrip(r *http.Request) (*http.Response, error) {
 			name := "HTTP " + req.Method
 			if template, _ := ctx.Value(routeTemplateKey{}).(string); template != "" {
 				name += " " + template
+			}
+			if method, _ := ctx.Value(mcpMethodKey{}).(string); method != "" && req.Method == http.MethodPost {
+				name += " · " + method
+				span.SetAttributes(attribute.String("mcp.method.name", method))
 			}
 			span.SetName(name)
 		}

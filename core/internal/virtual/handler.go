@@ -197,6 +197,12 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, dispatchSpan := h.Metrics.MCPRequest(ctx, msg.Method)
 	defer dispatchSpan.End()
+	switch msg.Method {
+	case mcp.MethodToolsList, mcp.MethodDiscover, "resources/list", "resources/templates/list", "prompts/list", "resources/read", "resources/subscribe", "resources/unsubscribe", "prompts/get", "completion/complete":
+		var virtual trace.Span
+		ctx, virtual = otel.Tracer("vmcp/virtual").Start(ctx, "Virtual: "+vs.Slug, trace.WithAttributes(attribute.String("vmcp.virtual_server", vs.Slug), attribute.Int64("vmcp.config_revision", snap.Revision)))
+		defer virtual.End()
+	}
 	r = r.WithContext(ctx)
 	ctx, guard := h.dispatchContext(ctx, r, snap, vs, owner)
 	if owner.Mode == discoveryOwnerMode && !discoveryMethodAllowed(msg) {

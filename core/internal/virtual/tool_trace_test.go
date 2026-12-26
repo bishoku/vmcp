@@ -55,12 +55,12 @@ func TestToolTraceRouting(t *testing.T) {
 			}
 			byName[s.Name()] = s
 		}
-		for _, name := range []string{root, dispatch, virtual, upstream, "HTTP POST"} {
+		for _, name := range []string{root, dispatch, virtual, upstream, "HTTP POST · tools/call"} {
 			if byName[name] == nil {
 				t.Fatalf("missing %s in %v", name, byName)
 			}
 		}
-		for child, parent := range map[string]string{dispatch: root, virtual: dispatch, upstream: virtual, "HTTP POST": upstream} {
+		for child, parent := range map[string]string{dispatch: root, virtual: dispatch, upstream: virtual, "HTTP POST · tools/call": upstream} {
 			if byName[child].Parent().SpanID() != byName[parent].SpanContext().SpanID() {
 				t.Fatalf("%s not under %s", child, parent)
 			}

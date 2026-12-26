@@ -125,6 +125,7 @@ func (s *Source) fetchLocked(ctx context.Context) (string, error) {
 	// Detached from the caller: the result is shared, so one caller giving up must not fail the rest.
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 	defer cancel()
+	fctx = netpolicy.WithMCPMethod(fctx, "")
 	fctx = context.WithValue(fctx, oauth2.HTTPClient, s.http)
 	s.fetches++
 	tok, err := s.cfg.Token(fctx)

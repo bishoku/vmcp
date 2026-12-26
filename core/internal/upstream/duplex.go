@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/bishoku/vmcp/core/internal/mcp"
+	"github.com/bishoku/vmcp/core/internal/netpolicy"
 	"sync"
 	"time"
 )
@@ -55,7 +56,7 @@ func cancelRequest(ctx context.Context, method string, id mcp.ID, send func(cont
 	if ctx.Err() == nil || method == mcp.MethodInitialize {
 		return
 	}
-	cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	cancelCtx, cancel := context.WithTimeout(netpolicy.DetachedContext(ctx), 3*time.Second)
 	defer cancel()
 	notification, _ := mcp.NewRequest(mcp.ID{}, mcp.MethodCancelled, map[string]any{"requestId": id})
 	_ = send(cancelCtx, notification)

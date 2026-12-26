@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/bishoku/vmcp/core/internal/audit"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
@@ -90,11 +92,17 @@ func (s *Server) discoverOne(ctx context.Context) {
 	}
 }
 
+// The slug must come from a claimed job or an existing upstream lookup.
+func startDiscovery(ctx context.Context, slug, trigger string) (context.Context, trace.Span) {
+	return otel.Tracer("vmcp/control").Start(ctx, "Discover: "+slug, trace.WithAttributes(
+		attribute.String("vmcp.upstream", slug), attribute.String("vmcp.discovery.trigger", trigger)))
+}
+
 func (s *Server) runDiscovery(parent context.Context, job discoveryJob) {
 	ctx, cancel := context.WithTimeout(parent, 65*time.Second)
 	defer cancel()
 	owner, id, slug, requested, revision := job.owner, job.id, job.slug, job.requested, job.revision
-	ctx, span := otel.Tracer("vmcp/control").Start(ctx, "upstream catalog discovery")
+	ctx, span := startDiscovery(ctx, slug, "background")
 	defer span.End()
 	conn, connErr := s.Store.Reader().UpstreamConnInfo(ctx, slug)
 	if connErr == nil && (conn.Kind == "rest" || conn.Kind == "local" || conn.Kind == "composite_rest") {
@@ -106,6 +114,9 @@ func (s *Server) runDiscovery(parent context.Context, job discoveryJob) {
 	outcome, phase := "error", "probe"
 	defer func() {
 		span.SetAttributes(attribute.String("vmcp.outcome", outcome), attribute.String("vmcp.phase", phase))
+		if outcome == "error" {
+			span.SetStatus(codes.Error, "discovery failed")
+		}
 		s.Metrics.Background("discovery", outcome)
 	}()
 	var changes store.DiscoveryChanges
