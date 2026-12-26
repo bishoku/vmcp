@@ -32,5 +32,7 @@ export function auditDateErrors(filters: { from?: string; to?: string }): {
     return { to: 'Enter a valid end date and time.' }
   if (filters.from && filters.to && Date.parse(filters.from) > Date.parse(filters.to))
     return { to: 'End time must be on or after the start time.' }
+  if (filters.from && filters.to && Date.parse(filters.to) - Date.parse(filters.from) > 3600000)
+    return { to: 'Select a range of at most one hour.' }
   return {}
 }

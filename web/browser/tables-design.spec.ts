@@ -128,9 +128,7 @@ test('card pagination shares numbered controls and sorting resets to the first p
   expect(writes).toEqual([])
 })
 
-test('audit sorting preserves operation groups and numbered pages replace rows', async ({
-  page,
-}) => {
+test('audit sorting preserves operation groups and cursor pages replace rows', async ({ page }) => {
   let reads = 0
   const base = {
     virtualServer: 'demo',
@@ -150,7 +148,7 @@ test('audit sorting preserves operation groups and numbered pages replace rows',
     if (path.endsWith('/me')) return route.fulfill({ json: { name: 'Tester', role: 'viewer' } })
     if (path.endsWith('/audit-events')) {
       reads++
-      const more = new URL(route.request().url()).searchParams.get('page') === '2'
+      const more = new URL(route.request().url()).searchParams.get('cursor') === '100.50'
       return route.fulfill({
         json: more
           ? {
@@ -171,7 +169,7 @@ test('audit sorting preserves operation groups and numbered pages replace rows',
                   durationMs: 30,
                 },
               ],
-              total: 51,
+              nextCursor: null,
             }
           : {
               items: [
@@ -192,7 +190,7 @@ test('audit sorting preserves operation groups and numbered pages replace rows',
                   durationMs: 0,
                 },
               ],
-              total: 51,
+              nextCursor: '100.50',
             },
       })
     }

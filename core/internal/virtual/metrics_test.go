@@ -67,6 +67,7 @@ func TestMetricsCountGatewayRetriesSeparately(t *testing.T) {
 		attempts int
 	}{{"", 1}, {"never", 1}, {"once", 2}} {
 		t.Run("policy="+tc.policy, func(t *testing.T) {
+			recorder := recordToolSpans(t)
 			r := newRig(t)
 			metrics := telemetry.New()
 			r.handler.Metrics = metrics
@@ -84,6 +85,21 @@ func TestMetricsCountGatewayRetriesSeparately(t *testing.T) {
 			_, reply := r.rpc(t, "support", sid, mcp.MethodToolsCall, mcp.CallToolParams{Name: "github__create_issue"})
 			if reply.Error == nil {
 				t.Fatal("failed upstream succeeded")
+			}
+			logical, retries := 0, 0
+			for _, span := range recorder.Ended() {
+				if span.Name() != "MCP: github / create_issue" {
+					continue
+				}
+				logical++
+				for _, event := range span.Events() {
+					if event.Name == "retry scheduled" {
+						retries++
+					}
+				}
+			}
+			if logical != 1 || retries != tc.attempts-1 {
+				t.Fatalf("logical spans %d, retries %d", logical, retries)
 			}
 			out := httptest.NewRecorder()
 			metrics.ServeHTTP(out, httptest.NewRequest("GET", "/metrics", nil))

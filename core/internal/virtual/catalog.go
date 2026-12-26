@@ -356,8 +356,13 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 	writeMessage(w, 200, &mcp.Message{JSONRPC: mcp.JSONRPCVersion, ID: msg.ID, Result: result})
 }
 func (h *Handler) callCatalogUpstream(ctx context.Context, sess *Session, up config.Upstream, method string, params json.RawMessage) (result json.RawMessage, callErr error) {
+	ctx, span := startUpstream(ctx, up, mcp.TelemetryMethod(method))
 	done := h.Metrics.BeginOperation(telemetry.Operation{Family: "upstream_requests", Upstream: up.Slug, Method: method})
-	defer func() { done(operationOutcome(ctx, result, callErr)) }()
+	defer func() {
+		status := operationOutcome(ctx, result, callErr)
+		done(status)
+		endUpstream(span, status, callErr)
+	}()
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}

@@ -230,12 +230,18 @@ func run(sdk *telemetry.SDK) error {
 		return telemetry.Startup("VMCP_TRUSTED_PROXIES", err, "")
 	}
 	var jwt *agentauth.Verifier
+	var denylist *agentauth.Denylist
 	var scopes []string
 	if issuer := config.Env("VMCP_AGENT_OIDC_ISSUER", ""); issuer != "" {
 		scopes, err = parseAgentScopes(config.Env("VMCP_AGENT_OIDC_SCOPES", ""))
 		if err != nil {
 			return telemetry.StartupConfig(err)
 		}
+		interval, err := time.ParseDuration(config.Env("VMCP_JWT_REVOCATION_REFRESH_INTERVAL", "1m"))
+		if err != nil || interval <= 0 {
+			return telemetry.StartupConfig(errors.New("VMCP_JWT_REVOCATION_REFRESH_INTERVAL must be a positive duration"))
+		}
+		denylist = new(agentauth.Denylist)
 		var algs []string
 		for _, a := range strings.Split(config.Env("VMCP_AGENT_OIDC_ALGS", ""), ",") {
 			if a = strings.TrimSpace(a); a != "" {
@@ -245,7 +251,7 @@ func run(sdk *telemetry.SDK) error {
 		jwt, err = agentauth.NewVerifier(ctx, agentauth.Config{
 			Issuer: issuer, DiscoveryURL: config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", ""),
 			Audience: config.Env("VMCP_AGENT_OIDC_AUDIENCE", ""), Algs: algs,
-			Revocations: agentauth.PostgresRevocations{Pool: pool},
+			Revocations: denylist,
 		})
 		if err != nil {
 			if errors.Is(err, agentauth.ErrAudienceRequired) || errors.Is(err, agentauth.ErrAlgorithmNotAllowed) {
@@ -253,12 +259,20 @@ func run(sdk *telemetry.SDK) error {
 			}
 			return telemetry.Startup("agent_oidc_setup", err, config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", issuer))
 		}
+		go func() {
+			defer lifecycle.Guard(ctx, "JWT denylist refresh")
+			denylist.Run(ctx, pool, interval, log)
+		}()
 		log.Info("accepting access tokens from an identity provider", "issuer", issuer)
 	}
 
 	go func() {
-		defer lifecycle.Guard(ctx, "delivery maintenance")
+		defer lifecycle.Guard(ctx, "catalog publication")
 		deliveryStore.Run(ctx)
+	}()
+	go func() {
+		defer lifecycle.Guard(ctx, "delivery cleanup")
+		deliveryStore.RunCleanup(ctx)
 	}()
 	if config.Env("VMCP_APPROVAL_URL", "") != "" {
 		return telemetry.StartupConfig(errors.New("VMCP_APPROVAL_URL was removed; configure invocation-security policies"))
@@ -296,8 +310,6 @@ func run(sdk *telemetry.SDK) error {
 	virtualHandler.RegisterOmni(mux, omniSecret)
 	defer virtualHandler.StopWorkers()
 
-	pendingMetrics, stopRefresh := audit.StartPendingMetrics(ctx, pool)
-	defer stopRefresh()
 	metrics.SetGauges(func() map[string]float64 {
 		status := syncer.Status()
 		stats := pool.Stat()
@@ -322,7 +334,9 @@ func run(sdk *telemetry.SDK) error {
 			gauges["audit_pool_max"] = float64(js.MaxConns())
 			gauges["audit_pool_empty_acquires_total"] = float64(js.EmptyAcquireCount())
 		}
-		pendingMetrics.AppendTo(gauges)
+		if denylist != nil {
+			denylist.AppendTo(gauges)
+		}
 		if redis, ok := limiter.(*ratelimit.FailOpen); ok {
 			gauges["redis_failures_total"] = float64(redis.Failures.Load())
 			if redis.Degraded.Load() {

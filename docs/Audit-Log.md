@@ -11,16 +11,18 @@ The browser remembers the last successful search separately for each signed-in
 identity. Filter values can include identifiers. Clear the filters and submit
 another search to replace them on a shared computer.
 
-The default **Last 30 minutes** window advances on Search. Editing either date
+The default **Last 5 minutes** window advances on Search. Presets cover
+5, 15, 30 or 60 minutes. The maximum explicit range is one hour. Editing either date
 fixes the range in local time. The start is inclusive and the end is exclusive.
 Filter links carry the selected timestamps. A detail link opens the dialog
 directly after authorization. The recipient sees only records they can read.
 **Copy JSON** copies visible metadata without separately fetched payload bodies.
 
-Pages contain up to 50 rows. The total counts matching conversations, linked
-operations or individual events according to the selected view. Sorting applies
-within the page. New records or retention can change results between requests.
-Narrow the time range on large journals to reduce the work of exact counting.
+Pages contain up to 50 rows. Previous and Next follow cursors without
+counting all matches. Sorting applies within the page. Operation pages retain
+the first page’s upper event ID and expand links among matching, authorized
+events. Retention and permission changes can still affect later pages.
+Search again to include new activity.
 
 ## Investigate one call
 
@@ -98,7 +100,14 @@ establish its origin. Legacy/unclassified records remain visible under All
 activity; an upstream record whose parent has been removed cannot be attributed
 to a virtual/control operation by this filter.
 
-`GET /api/v1/audit-events` supports cursor pagination or one-based `page` with `limit` and an exact `total`. Use `groupBy=operation` with numbered pages or `groupBy=conversation` with either mode. Exact filters include `upstream`, `method`, `eventId` and `traceId`. Use `incomplete=true` for admissions without outcomes; this includes currently running calls. The Audit UI exposes this filter. `GET /api/v1/audit-status` reports durability counters and the persisted incomplete backlog.
+`GET /api/v1/audit-events` supports cursor pagination or one-based `page` with `limit` and an exact `total`. Both `groupBy=operation` and `groupBy=conversation` support either mode.
+For cursor reads omit `page`, pass the returned `nextCursor` unchanged as
+`cursor` with the same filters and stop when it is null. Operation cursors
+are opaque strings. Supply fixed RFC 3339 timestamps for stable pagination.
+Broad reads without dates default to the last five minutes. A single date
+anchors a one-hour window. Direct `eventId`, `operationId`, `requestId` and
+`traceId` searches allow omitted dates to find older activity. Explicit
+intervals over one hour return HTTP 422. Exact filters include `upstream`, `method`, `eventId` and `traceId`. Use `incomplete=true` for admissions without outcomes; this includes currently running calls. The Audit UI exposes this filter. `GET /api/v1/audit-status` reports durability counters and the persisted incomplete backlog.
 
 The **Operations** view groups a tool call and its explicitly linked upstream
 operations using `parentOperationId`. The parent tool outcome supplies the row's

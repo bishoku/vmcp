@@ -245,7 +245,7 @@ func TestRESTTracePropagationAndPrivacy(t *testing.T) {
 		hdr := <-captured
 		spans := recorder.Ended()
 		span := spans[len(spans)-1]
-		if span.Parent().SpanID() != parent.SpanContext().SpanID() || span.Name() != "outbound HTTP" {
+		if span.Parent().SpanID() != parent.SpanContext().SpanID() || span.Name() != "HTTP GET /items/{id}" {
 			t.Fatal("missing client child span")
 		}
 		want := ""

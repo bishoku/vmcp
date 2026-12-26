@@ -93,10 +93,7 @@ func TestDurableRoutingFencingReplayAndIsolation(t *testing.T) {
 	if err := s.Append(ctx, op, []byte(`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}`), false); err != nil {
 		t.Fatal(err)
 	}
-	owner := UUID()
-	if err := s.Claim(ctx, "a", op.Stream, owner); err != nil {
-		t.Fatal(err)
-	}
+	owner := op.StreamOwner
 	if err := s.Claim(ctx, "a", op.Stream, UUID()); err == nil {
 		t.Fatal("duplicate live stream owner")
 	}

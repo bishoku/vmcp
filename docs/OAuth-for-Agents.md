@@ -19,6 +19,7 @@ To enable OAuth on the data plane, configure these environment variables on the 
 | `VMCP_AGENT_OIDC_AUDIENCE` | Expected `aud` claim in incoming JWTs (e.g. `vmcp-gateway`). **Mandatory** when OAuth is configured. | None |
 | `VMCP_AGENT_OIDC_SCOPES` | Comma-separated OAuth scopes advertised by protected virtual servers, e.g. `openid,mcp.read`. Does not enforce scopes. | None |
 | `VMCP_AGENT_OIDC_ALGS` | Allowed signing algorithms, comma-separated | `RS256,ES256` |
+| `VMCP_JWT_REVOCATION_REFRESH_INTERVAL` | Interval between local denylist refreshes. [Review startup and failure behavior](SECURITY_OPERATIONS.md) before deployment. | `1m` |
 | `VMCP_PUBLIC_URL` | Canonical public base URL of the data plane (e.g. `https://gateway.example.com`). Used for RFC 9728 metadata. | Inferred from `X-Forwarded-*` / `Host` |
 
 > [!IMPORTANT]

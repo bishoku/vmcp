@@ -24,9 +24,9 @@ export const labels: Partial<Record<keyof AuditQuery, string>> = {
 }
 
 export type View = 'operations' | 'raw' | 'conversation'
-export function recent() {
+export function recent(minutes = 5) {
   const now = Date.now()
-  return { from: new Date(now - 1800000).toISOString(), to: new Date(now).toISOString() }
+  return { from: new Date(now - minutes * 60000).toISOString(), to: new Date(now).toISOString() }
 }
 export function paramsFor(filters: AuditQuery) {
   return new URLSearchParams(
@@ -39,7 +39,7 @@ export function restore(
   key: string,
   params: URLSearchParams,
   initial: AuditQuery,
-): { filters: AuditQuery; rolling: boolean; view: View } {
+): { filters: AuditQuery; rolling: number; view: View } {
   let source = params
   if (!params.size && !Object.keys(initial).length) {
     try {
@@ -49,12 +49,19 @@ export function restore(
     }
   }
   const view = source.get('view')
-  const rolling = source.get('range') === 'recent' || (!source.size && !Object.keys(initial).length)
   const filters: AuditQuery = {
     ...Object.fromEntries(paramsFor(Object.fromEntries(source))),
     ...initial,
-    ...(rolling ? recent() : {}),
   }
+  const exact = filters.operationId || filters.traceId || filters.requestId || filters.eventId
+  const minutes = Number(source.get('minutes'))
+  const rolling =
+    !filters.from && !filters.to && (!exact || source.get('range') === 'recent')
+      ? [5, 15, 30, 60].includes(minutes)
+        ? minutes
+        : 5
+      : 0
+  if (rolling) Object.assign(filters, recent(rolling))
   return {
     filters,
     rolling,

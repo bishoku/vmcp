@@ -235,7 +235,7 @@ func (h *Handler) streamCall(requestCtx context.Context, w http.ResponseWriter, 
 	if telemetry.RequestID(requestCtx) == "" {
 		w.Header().Set("X-Request-Id", op.ID)
 	}
-	h.serveStream(w, r, sess, op.Stream, 0, true)
+	h.serveStream(w, r, sess, op.Stream, op.StreamOwner, 0, true)
 }
 
 func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
@@ -291,14 +291,15 @@ func (h *Handler) getStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown or expired replay cursor", 400)
 		return
 	}
-	h.serveStream(w, r, sess, stream, seq, operation)
-}
-func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream string, seq int64, operation bool) {
-	owner := delivery.UUID()
-	if err := h.Delivery.Claim(r.Context(), sess.id, stream, owner); err != nil {
+	streamOwner := delivery.UUID()
+	if err := h.Delivery.Claim(r.Context(), sess.id, stream, streamOwner); err != nil {
 		http.Error(w, "stream already owned or unavailable", 409)
 		return
 	}
+	h.serveStream(w, r, sess, stream, streamOwner, seq, operation)
+}
+
+func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, sess *Session, stream, owner string, seq int64, operation bool) {
 	h.activeStreams.Add(1)
 	defer h.activeStreams.Add(-1)
 	defer func() {

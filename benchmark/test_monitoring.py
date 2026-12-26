@@ -44,7 +44,8 @@ def main():
     eventually(targets_ready)
     rules = get('http://localhost:9090/api/v1/rules')['data']['groups']
     names = {r['name'] for group in rules for r in group['rules']}
-    assert {'VMCPAuthorizationStale', 'VMCPAuditIncomplete', 'VMCPAuditLoss', 'VMCPPoolSaturation', 'VMCPRedisDegraded'} <= names, names
+    assert {'VMCPAuthorizationStale', 'VMCPAuditLoss', 'VMCPPoolSaturation', 'VMCPRedisDegraded'} <= names, names
+    assert 'VMCPAuditIncomplete' not in names, names
     datasource = eventually(lambda: get('http://localhost:3301/api/datasources/uid/vmcp-prometheus', True))
     assert datasource['url'] == 'http://prometheus:9090', datasource
     for uid in ['vmcp-operations', 'vmcp-mcp']:

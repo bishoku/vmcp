@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -96,23 +97,33 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		attrs := metric.WithAttributes(attribute.String("route", class))
 
 		start := time.Now()
-		ctx := propagation.TraceContext{}.Extract(req.Context(), propagation.HeaderCarrier(req.Header))
-		ctx, span := otel.Tracer("vmcp/http").Start(ctx, class, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attribute.String("vmcp.route_class", class)))
-		defer span.End()
-		r.httpActive.Add(ctx, 1, attrs)
-		if span.IsRecording() {
-			method := req.Method
-			switch method {
-			case "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT":
-			default:
-				method = "_OTHER"
-			}
-			span.SetAttributes(attribute.String("http.request.method", method))
+		ctx := req.Context()
+		var span trace.Span
+		method := req.Method
+		switch method {
+		case "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT":
+		default:
+			method = "_OTHER"
 		}
+		if class == "probe" {
+			// Do not let an inbound parent cause pgx to trace readiness queries.
+			ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+			span = trace.SpanFromContext(ctx)
+		} else {
+			ctx = propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(req.Header))
+			ctx, span = otel.Tracer("vmcp/http").Start(ctx, class, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attribute.String("vmcp.route_class", class), attribute.String("http.request.method", method)))
+			defer span.End()
+		}
+		r.httpActive.Add(ctx, 1, attrs)
 		id := uuid.NewString()
 		ctx = context.WithValue(ctx, requestIDKey{}, id)
 		w.Header().Set("X-Request-Id", id)
 		span.SetAttributes(attribute.String("vmcp.request_id", id))
+		var completion *atomic.Pointer[ToolCompletion]
+		if class == "mcp" && method == "POST" {
+			completion = new(atomic.Pointer[ToolCompletion])
+			ctx = context.WithValue(ctx, toolCompletionKey{}, completion)
+		}
 		rw := &writer{ResponseWriter: w}
 		traced := req.WithContext(ctx)
 		defer func() {
@@ -127,6 +138,9 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 					pattern = traced.Pattern
 				}
 				span.SetAttributes(attribute.String("http.route", pattern))
+				if class == "mcp" || class == "api" {
+					span.SetName(method + " " + pattern)
+				}
 			}
 			span.SetAttributes(attribute.Int("http.response.status_code", code))
 			r.httpActive.Add(ctx, -1, attrs)
@@ -139,16 +153,31 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 			level := slog.LevelInfo
 			if class == "probe" {
 				level = slog.LevelDebug
+				if code >= 400 {
+					level = slog.LevelWarn
+				}
 			}
 			if code >= 500 {
 				level = slog.LevelError
 				span.SetStatus(codes.Error, "server error")
 				span.SetAttributes(attribute.String("error.type", strconv.Itoa(code)))
 			}
-			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", time.Since(start).Milliseconds())
+			ms := time.Since(start).Milliseconds()
+			if completion != nil {
+				if call := completion.Load(); call != nil {
+					call.log(ctx, level, class, code, ms)
+					return
+				}
+			}
+			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", ms)
 		}()
 		traced.Header = req.Header.Clone()
-		propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(traced.Header))
+		if class == "probe" {
+			traced.Header.Del("Traceparent")
+			traced.Header.Del("Tracestate")
+		} else {
+			propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(traced.Header))
+		}
 		next.ServeHTTP(rw, traced)
 
 	})

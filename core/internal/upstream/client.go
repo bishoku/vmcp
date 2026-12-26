@@ -298,7 +298,7 @@ func (c *Client) send(ctx context.Context, msg *mcp.Message) (*mcp.Message, erro
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(netpolicy.WithMCPMethod(ctx, mcp.TelemetryMethod(msg.Method)), http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

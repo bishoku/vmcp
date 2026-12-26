@@ -302,7 +302,7 @@ func acceptanceSummarizeSLO(phase *acceptancePhase) {
 	}
 }
 func acceptanceMetricValues(raw string) map[string]float64 {
-	names := map[string]bool{"vmcp_pool_acquired": true, "vmcp_pool_max": true, "vmcp_pool_acquire_seconds_total": true, "vmcp_pool_empty_acquires_total": true, "vmcp_pool_cancelled_acquires_total": true, "vmcp_snapshot_age_seconds": true, "vmcp_snapshot_refresh_seconds": true, "vmcp_snapshot_revision": true, "vmcp_sessions_active": true, "vmcp_streams_active": true, "vmcp_audit_failed_writes_total": true, "vmcp_audit_dropped_total": true, "vmcp_audit_incomplete": true, "vmcp_redis_failures_total": true, "vmcp_redis_degraded": true, "vmcp_operation_label_overflows_total": true}
+	names := map[string]bool{"vmcp_pool_acquired": true, "vmcp_pool_max": true, "vmcp_pool_acquire_seconds_total": true, "vmcp_pool_empty_acquires_total": true, "vmcp_pool_cancelled_acquires_total": true, "vmcp_snapshot_age_seconds": true, "vmcp_snapshot_refresh_seconds": true, "vmcp_snapshot_revision": true, "vmcp_sessions_active": true, "vmcp_streams_active": true, "vmcp_audit_failed_writes_total": true, "vmcp_audit_dropped_total": true, "vmcp_redis_failures_total": true, "vmcp_redis_degraded": true, "vmcp_operation_label_overflows_total": true}
 	result := map[string]float64{}
 	for _, line := range strings.Split(raw, "\n") {
 		fields := strings.Fields(line)

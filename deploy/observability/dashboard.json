@@ -2,7 +2,7 @@
   "title": "vMCP operations",
   "uid": "vmcp-operations",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "templating": {
     "list": [
       {
@@ -102,54 +102,12 @@
       ]
     },
     {
-      "id": 5,
-      "title": "Audit incomplete",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 16,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "targets": [
-        {
-          "expr": "vmcp_audit_incomplete",
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "title": "Oldest incomplete admission",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 16,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "targets": [
-        {
-          "expr": "vmcp_audit_oldest_incomplete_seconds",
-          "refId": "A"
-        }
-      ]
-    },
-    {
       "id": 7,
       "title": "Pool utilization",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -170,7 +128,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -191,7 +149,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -212,7 +170,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -233,7 +191,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -254,7 +212,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -281,7 +239,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -303,7 +261,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -330,7 +288,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -352,7 +310,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 56,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -374,7 +332,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -406,7 +364,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 64,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -428,7 +386,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 72,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -460,7 +418,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 72,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -502,7 +460,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 80,
+        "y": 72,
         "w": 12,
         "h": 8
       },
@@ -539,7 +497,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 80,
+        "y": 72,
         "w": 12,
         "h": 8
       },

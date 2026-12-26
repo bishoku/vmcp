@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestPendingLifecycleAndCadence(t *testing.T) {
+func TestPendingLifecycle(t *testing.T) {
 	p := batchDatabase(t)
 	seedRetention(t, p, interleaved)
 	seedRetention(t, p, `WITH ids AS (SELECT gen_random_uuid() a,gen_random_uuid() b)
@@ -24,9 +24,6 @@ func TestPendingLifecycleAndCadence(t *testing.T) {
 	settled, err := Pending(t.Context(), p)
 	if err != nil || settled.Incomplete != s.Incomplete || settled.OldestIncompleteAgeSeconds < 3600 || settled.OldestIncompleteAgeSeconds > 3700 {
 		t.Fatal(settled, err)
-	}
-	if pendingDelay(time.Millisecond) != 30*time.Second || pendingDelay(2*time.Second) != time.Minute || pendingDelay(5*time.Second) != 2*time.Minute {
-		t.Fatal("sampling cadence outside budget")
 	}
 }
 

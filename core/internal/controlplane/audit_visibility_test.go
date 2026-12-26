@@ -56,6 +56,11 @@ func TestAuditMetadataVisibilityAndEventCapabilities(t *testing.T) {
 			t.Fatalf("numbered visibility %s: %s", query, data)
 		}
 	}
+	code, _, grouped := a.do("GET", "/api/v1/audit-events?groupBy=operation", nil, hdr)
+	data, _ := json.Marshal(grouped)
+	if code != 200 || grouped["total"] != nil || len(grouped["items"].([]any)) != 2 || strings.Contains(string(data), hidden) || strings.Contains(string(data), "private-") {
+		t.Fatalf("cursor visibility: %s", data)
+	}
 	code, h, page := a.do("GET", "/api/v1/audit-events?limit=1", nil, hdr)
 	if code != 200 || h.Get("Cache-Control") != "no-store" {
 		t.Fatal(code, page, h)

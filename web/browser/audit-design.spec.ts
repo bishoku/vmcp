@@ -150,7 +150,7 @@ async function login(page: Page) {
         return route.fulfill({
           json: { capabilities: { canFilterIdentities: true }, items: [outcome, base] },
         })
-      if (url.searchParams.get('page') === '2')
+      if (url.searchParams.get('cursor') === '100.50')
         return route.fulfill({
           json: { capabilities: { canFilterIdentities: true }, items: [pending, mutation] },
         })
@@ -158,7 +158,7 @@ async function login(page: Page) {
         json: {
           capabilities: { canFilterIdentities: true },
           items: [outcome, base, pending],
-          total: 52,
+          nextCursor: '100.50',
         },
       })
     }
@@ -256,6 +256,7 @@ test('correlation filters copy exact query state and clear without losing the vi
   await page.getByLabel('Request ID', { exact: true }).fill('request-123')
   await page.getByLabel('Stage', { exact: true }).selectOption('outcome')
   await page.getByLabel('From', { exact: true }).fill('2026-10-15T09:30')
+  await page.getByLabel('To', { exact: true }).fill('2026-10-15T10:00')
   await page.getByRole('button', { name: 'Copy audit filter link', exact: true }).click()
   const link = new URL(await page.evaluate(() => navigator.clipboard.readText()))
   expect(link.searchParams.get('requestId')).toBe('request-123')
@@ -422,28 +423,35 @@ test('shared operation links reopen authorized details and JSON contains only vi
   await expect(page.getByRole('dialog')).toContainText('lookup')
 })
 
-test('page jump aligns with navigation on desktop and stays together on mobile', async ({
+test('audit cursors keep the query fixed and navigation fits desktop and mobile', async ({
   page,
 }) => {
   await login(page)
-  await page.route('**/api/v1/audit-events?*', (route) =>
-    route.fulfill({ json: { items: [base], total: 1322 } }),
-  )
-  await page.setViewportSize({ width: 1440, height: 900 })
   const nav = page.getByRole('navigation', { name: 'Audit pagination' })
-  const field = nav.getByLabel('Go to page')
-  const go = nav.getByRole('button', { name: 'Go', exact: true })
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(nav).toContainText('Page 1 of 27')
-  await field.fill('15')
-  const read = page.waitForResponse((r) => new URL(r.url()).searchParams.get('page') === '15')
-  await go.click()
-  await read
-  await expect(nav).toContainText('Page 15 of 27')
+  const previous = nav.getByRole('button', { name: 'Previous' })
+  const next = nav.getByRole('button', { name: 'Next' })
+  await expect(previous).toBeDisabled()
+  await expect(nav.getByText('Page 1', { exact: true })).toBeVisible()
+  const read = () => page.waitForRequest((r) => new URL(r.url()).pathname.endsWith('/audit-events'))
+  const forward = read()
+  await next.click()
+  const query = new URL((await forward).url()).searchParams
+  expect(query.get('cursor')).toBe('100.50')
+  expect(query.has('page')).toBe(false)
+  expect(query.get('groupBy')).toBe('operation')
+  await expect(nav.getByText('Page 2', { exact: true })).toBeVisible()
+  await expect(next).toBeDisabled()
+  const back = read()
+  await previous.click()
+  query.delete('cursor')
+  expect(Object.fromEntries(new URL((await back).url()).searchParams)).toEqual(
+    Object.fromEntries(query),
+  )
+  await expect(previous).toBeDisabled()
+  await expect(next).toBeEnabled()
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    const controls = [field, go, nav.getByText('Go to page', { exact: true })]
-    if (width === 1440) controls.push(nav.getByRole('button', { name: 'Next' }), nav.locator('p'))
+    const controls = [previous, nav.getByText('Page 1', { exact: true }), next]
     const centers = await Promise.all(
       controls.map((el) =>
         el.evaluate((node) => {

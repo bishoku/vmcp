@@ -205,7 +205,7 @@ func (c *Compiled) ExecuteOperation(ctx context.Context, base, name string, args
 	callercontext.ApplyHeaders(ctx, req)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Config.TimeoutSeconds)*time.Second)
 	defer cancel()
-	req = req.WithContext(ctx)
+	req = req.WithContext(netpolicy.WithRouteTemplate(ctx, op.Definition.Path))
 	attempt, err := audit.BeginObservation(ctx, req.Method, func() any {
 		return map[string]any{"operation": name, "path": req.URL.Path, "query": req.URL.Query(), "body": prepared.body}
 	})

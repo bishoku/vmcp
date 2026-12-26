@@ -64,8 +64,32 @@ func TestAuditActivityFilterKeepsLinkedAttemptsAndPagination(t *testing.T) {
 			t.Fatalf("%s: %v", tc.query, out)
 		}
 	}
-	for _, q := range []string{"page=0", "page=1&cursor=1", "groupBy=operation", "eventId=invalid"} {
+	for _, q := range []string{"page=0", "page=1&cursor=1", "groupBy=operation&cursor=1", "eventId=invalid", "from=2026-10-01T00:00:00Z&to=2026-10-01T01:00:01Z", "from=2026-10-01T01:00:00Z&to=2026-10-01T00:00:00Z"} {
 		a.expect(422, "GET", "/api/v1/audit-events?"+q, nil)
+	}
+	base := "/api/v1/audit-events?groupBy=operation&traceId=same-trace&limit=1"
+	seen := map[string]bool{}
+	url := base
+	for page := 1; page <= 6; page++ {
+		_, out := a.expect(200, "GET", url, nil)
+		events := out["items"].([]any)
+		if out["total"] != nil || len(events) == 0 || (out["nextCursor"] == nil) != (page == 6) {
+			t.Fatalf("page %d: %v", page, out)
+		}
+		for _, item := range events {
+			tool := item.(map[string]any)["tool"].(string)
+			if seen[tool] {
+				t.Fatalf("duplicate %s", tool)
+			}
+			seen[tool] = true
+		}
+		if seen["virtual-root"] != seen["virtual-child"] || seen["control-root"] != seen["control-child"] {
+			t.Fatal("split operation")
+		}
+		url = fmt.Sprint(base, "&cursor=", out["nextCursor"])
+	}
+	if len(seen) != len(rows) {
+		t.Fatal(seen)
 	}
 	_, first := a.expect(200, "GET", "/api/v1/audit-events?activity=virtual&limit=1", nil)
 	_, second := a.expect(200, "GET", fmt.Sprint("/api/v1/audit-events?activity=virtual&limit=1&cursor=", first["nextCursor"]), nil)
@@ -110,5 +134,36 @@ func TestOmniActivityIncludesOnlyExplicitDescendants(t *testing.T) {
 		if len(result["items"].([]any)) != 5 {
 			t.Fatalf("Omni descendants: %v", result)
 		}
+	}
+}
+
+func TestAuditCursorExpandsLargeOperationsAndPinsHeads(t *testing.T) {
+	a := setup(t)
+	ctx := context.Background()
+	mustExec := func(query string) {
+		t.Helper()
+		if _, err := a.pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`INSERT INTO audit_events(virtual_server,method,status,operation_id,ts) VALUES
+ ('demo','wide','ok','10000000-0000-4000-8000-000000000001',now()-interval '2 hours'),
+ ('demo','wide','ok','10000000-0000-4000-8000-000000000002',now()),
+ ('demo','wide','ok','10000000-0000-4000-8000-000000000003',now())`)
+	mustExec(`INSERT INTO audit_events(virtual_server,method,status,operation_id,parent_operation_id)
+ SELECT 'demo','wide','ok',gen_random_uuid(),'10000000-0000-4000-8000-000000000003' FROM generate_series(1,20)`)
+	base := "/api/v1/audit-events?groupBy=operation&limit=1&method=wide"
+	_, first := a.expect(200, "GET", base, nil)
+	if len(first["items"].([]any)) != 21 || first["nextCursor"] == nil {
+		t.Fatal(first)
+	}
+	mustExec(`INSERT INTO audit_events(virtual_server,method,status,operation_id) VALUES ('demo','wide','ok','10000000-0000-4000-8000-000000000002')`)
+	_, second := a.expect(200, "GET", fmt.Sprint(base, "&cursor=", first["nextCursor"]), nil)
+	if len(second["items"].([]any)) != 1 || second["nextCursor"] != nil {
+		t.Fatal(second)
+	}
+	_, exact := a.expect(200, "GET", base+"&operationId=10000000-0000-4000-8000-000000000001", nil)
+	if len(exact["items"].([]any)) != 1 {
+		t.Fatal(exact)
 	}
 }

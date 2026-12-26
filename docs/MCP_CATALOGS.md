@@ -98,8 +98,16 @@ the accepted subscription grant until its expiry or binding/session revocation;
 every client GET/reply still revalidates its current JWT. Arbitrary provider JWT
 early revocation is not supplied by catalog support.
 
-Catalog changes observed during active calls enqueue control-plane discovery;
-the existing 30-second catalog polling fallback covers idle upstreams. Changes to visible lists trigger
+Catalog changes observed during active calls enqueue control-plane discovery.
+For idle upstreams, the control plane checks every 30 seconds for new or
+outdated catalogs. The default refresh age is 10 minutes. Operators with
+`catalog.refresh` can use **Refresh capabilities** on the upstream list or
+**Discover from upstream** in the detail view. **Reload discovery snapshots**
+reads the stored catalog without contacting the upstream.
+
+Data planes skip subscription claims while no exposed resource or resource
+template supports subscriptions. Existing workers keep their authorization
+and lease checks. Changes to visible lists trigger
 [refresh hints](MCP_DELIVERY.md#discovery-and-shutdown) on GET streams.
 Replicas can send duplicate hints as their catalogs converge.
 Review [client permissions](MCP_CLIENT_FEATURES.md) and

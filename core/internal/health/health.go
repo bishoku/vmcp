@@ -16,6 +16,7 @@ import (
 	"github.com/bishoku/vmcp/core/internal/config"
 	"github.com/bishoku/vmcp/core/internal/lifecycle"
 	"github.com/bishoku/vmcp/core/internal/logdiag"
+	"github.com/bishoku/vmcp/core/internal/netpolicy"
 	"github.com/bishoku/vmcp/core/internal/resilience"
 	"github.com/bishoku/vmcp/core/internal/upstream"
 )
@@ -57,6 +58,7 @@ func (c *Checker) Run(ctx context.Context) {
 
 // CheckOnce probes all upstreams concurrently and records the results.
 func (c *Checker) CheckOnce(ctx context.Context) {
+	ctx = netpolicy.WithoutHTTPTracing(ctx)
 	snapshot := c.Snap.Snapshot()
 	var targets []config.Upstream
 	for _, up := range snapshot.Upstreams {
@@ -132,12 +134,17 @@ type observation struct {
 }
 
 func (c *Checker) check(ctx context.Context, up config.Upstream) observation {
+	started := time.Now()
 	url, took, err := Probe(ctx, up)
 	br := c.Breakers.Get(up.ID)
 	state, breaker := "healthy", "closed"
 	var msg *string
 	if err != nil {
 		state = "unhealthy"
+		if c.Log != nil && ctx.Err() == nil {
+			reason, _ := netpolicy.Diagnostic(err)
+			c.Log.WarnContext(ctx, "upstream health check failed", "upstream", up.Slug, "reason", reason, "duration_ms", time.Since(started).Milliseconds())
+		}
 		s := strings.ReplaceAll(strings.ToValidUTF8(err.Error(), "�"), "\x00", "�")
 		msg = &s
 		if br != nil && resilience.Classify(ctx, err) == resilience.Failed {

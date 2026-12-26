@@ -3,6 +3,7 @@ package controlplane
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bishoku/vmcp/core/internal/apierror"
@@ -60,8 +61,8 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 			errs = append(errs, apierror.FieldError{Field: name, Code: apierror.CodeValidationFailed, Message: "maximum 256 bytes"})
 		}
 	}
-	if q.Get("groupBy") != "" && q.Get("groupBy") != "conversation" && !(numbered && q.Get("groupBy") == "operation") {
-		errs = append(errs, apierror.FieldError{Field: "groupBy", Code: apierror.CodeValidationFailed, Message: "use conversation or operation with numbered pages"})
+	if q.Get("groupBy") != "" && q.Get("groupBy") != "conversation" && q.Get("groupBy") != "operation" {
+		errs = append(errs, apierror.FieldError{Field: "groupBy", Code: apierror.CodeValidationFailed, Message: "use conversation or operation"})
 	}
 	f.Stage = q.Get("stage")
 	f.OperationID = q.Get("operationId")
@@ -92,7 +93,34 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 			*dst = &t
 		}
 	}
-	if v := q.Get("cursor"); v != "" {
+	// Bound broad reads, including old clients that omit one or both dates.
+	if f.TraceID == "" && f.EventID == "" && f.OperationID == "" && f.RequestID == "" {
+		if f.From == nil && f.To == nil {
+			end := time.Now().UTC()
+			start := end.Add(-5 * time.Minute)
+			f.From, f.To = &start, &end
+		} else if f.From == nil {
+			start := f.To.Add(-time.Hour)
+			f.From = &start
+		} else if f.To == nil {
+			end := f.From.Add(time.Hour)
+			f.To = &end
+		}
+	}
+	if f.From != nil && f.To != nil && (f.From.After(*f.To) || f.To.Sub(*f.From) > time.Hour) {
+		errs = append(errs, apierror.FieldError{Field: "to", Code: apierror.CodeValidationFailed, Message: "use a time range of at most one hour"})
+	}
+	group := q.Get("groupBy")
+	var cursor store.OperationCursor
+	if v := q.Get("cursor"); v != "" && group == "operation" {
+		a, b, _ := strings.Cut(v, ".")
+		snapshot, err1 := strconv.ParseInt(a, 10, 64)
+		before, err2 := strconv.ParseInt(b, 10, 64)
+		if err1 != nil || err2 != nil || before < 1 || snapshot < before {
+			errs = append(errs, apierror.FieldError{Field: "cursor", Code: apierror.CodeValidationFailed, Message: "invalid operation cursor"})
+		}
+		cursor = store.OperationCursor{Snapshot: snapshot, Before: before}
+	} else if v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id < 1 {
 			errs = append(errs, apierror.FieldError{Field: "cursor", Code: apierror.CodeValidationFailed, Message: "invalid cursor"})
@@ -103,7 +131,7 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 		return apierror.Validation(errs)
 	}
 	ctx := r.Context()
-	group := q.Get("groupBy")
+
 	response := map[string]any{"capabilities": caps, "authorizationRevision": visibility.Policy.Revision, "nextCursor": nil}
 	read := func(reader *store.Tx) error {
 		if numbered && group != "operation" {
@@ -125,7 +153,16 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		var items []store.AuditEvent
-		if group == "operation" {
+		if group == "operation" && !numbered {
+			page, next, err := reader.ListAuditOperations(ctx, f, cursor, limit)
+			if err != nil {
+				return err
+			}
+			items = page
+			if next.Before > 0 {
+				response["nextCursor"] = strconv.FormatInt(next.Snapshot, 10) + "." + strconv.FormatInt(next.Before, 10)
+			}
+		} else if group == "operation" {
 			page, total, err := reader.AuditOperationPage(ctx, f, limit)
 			if err != nil {
 				return err
@@ -150,7 +187,7 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// Keep totals and rows consistent even while the journal is being written.
-	if numbered {
+	if numbered || group == "operation" {
 		err = s.Store.View(ctx, read)
 	} else {
 		err = read(s.Store.Reader())

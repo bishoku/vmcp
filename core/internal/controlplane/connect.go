@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/bishoku/vmcp/core/internal/apierror"
 	"github.com/bishoku/vmcp/core/internal/mcp"
 	"github.com/bishoku/vmcp/core/internal/oauthtoken"
@@ -47,7 +50,7 @@ func probe(ctx context.Context, url, transport string, headers map[string]string
 
 	start := time.Now()
 	defer func() {
-		closeCtx, done := context.WithTimeout(context.Background(), 3*time.Second)
+		closeCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer done()
 		_ = c.Close(closeCtx)
 	}()
@@ -77,7 +80,7 @@ func probe(ctx context.Context, url, transport string, headers map[string]string
 	}, nil
 }
 
-func (s *Server) refreshTools(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) refreshTools(w http.ResponseWriter, r *http.Request) (refreshErr error) {
 	slug := r.PathValue("slug")
 	conn, err := s.Store.Reader().UpstreamConnInfo(r.Context(), slug)
 	if err != nil {
@@ -86,6 +89,17 @@ func (s *Server) refreshTools(w http.ResponseWriter, r *http.Request) error {
 	if conn.Kind == "local" {
 		return apierror.Validation([]apierror.FieldError{{Field: "/kind", Message: "local tools have no remote endpoint"}})
 	}
+	ctx, span := startDiscovery(r.Context(), slug, "manual")
+	defer func() {
+		defer span.End()
+		outcome := "ok"
+		if refreshErr != nil {
+			outcome = "error"
+			span.SetStatus(codes.Error, "discovery failed")
+		}
+		span.SetAttributes(attribute.String("vmcp.outcome", outcome))
+	}()
+	r = r.WithContext(ctx)
 	if conn.Kind == "rest" {
 		var result *store.RefreshResult
 		if err := s.Store.Do(r.Context(), func(tx *store.Tx) error {

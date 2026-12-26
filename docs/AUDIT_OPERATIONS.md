@@ -115,10 +115,9 @@ Use the control-plane OpenTelemetry series with prefixes
 | `cursor_lag_seconds` | Distance from the current position to the fixed cutoff. Includes protected rows. Resets to zero between passes. |
 
 Zero cursor lag alone cannot prove that all expired evidence was removed.
-Monitor disk, WAL and vacuum alongside these signals. If incomplete-operation
-gauges disappear, check `vmcp_audit_pending_sample_failures_total` and
-`vmcp_audit_pending_sample_last_success_timestamp_seconds`. A failed sample
-does not mean zero incomplete operations. Metric reads execute no SQL.
+Monitor disk, WAL and vacuum alongside these signals. Use the
+[audit status endpoints](AUDIT_DURABILITY.md#incomplete-operations-and-diagnostics)
+for an on-demand count of admissions without outcomes. Metric reads execute no SQL.
 
 Indexes cover `(ts,id)` retention selection, `(operation_id,stage)` lifecycle
 lookups, event UUIDs and due consumer deliveries. Evaluate `EXPLAIN (ANALYZE,

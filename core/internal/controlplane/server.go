@@ -35,6 +35,7 @@ const (
 // Server is the control plane HTTP API.
 type Server struct {
 	ManagedCertificates bool
+	DiscoveryInterval   time.Duration
 	certInspectionOnce  sync.Once
 	certInspections     chan struct{}
 	AuditMode           string
