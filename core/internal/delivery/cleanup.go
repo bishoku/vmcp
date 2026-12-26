@@ -20,7 +20,13 @@ func (s *Store) purgeBatch(ctx context.Context) (bool, error) {
  RETURNING 1
  ), expired AS (
  DELETE FROM mcp_streams WHERE id IN
- (SELECT id FROM mcp_streams WHERE expires_at<now() ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+ -- Leave streams of eligible operations to ON DELETE CASCADE. Taking
+ -- their locks independently could pit a replica against another one
+ -- deleting the same pairs in the opposite order.
+ (SELECT s.id FROM mcp_streams s WHERE s.expires_at<now()
+ AND NOT EXISTS (SELECT FROM mcp_operations o WHERE o.id=s.operation_id
+                 AND o.state<>'running' AND o.created_at<now()-interval '15 minutes')
+ ORDER BY s.expires_at LIMIT $1 FOR UPDATE OF s SKIP LOCKED)
  RETURNING 1
  ), finished AS (
  DELETE FROM mcp_operations WHERE id IN

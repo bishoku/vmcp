@@ -66,3 +66,46 @@ func TestCleanupLimitsEachQueue(t *testing.T) {
 		}
 	}
 }
+
+// All replicas can reach the same expired POSTs at once. An operation
+// deletion cascades through its stream to its events.
+func TestConcurrentCleanupWithReplay(t *testing.T) {
+	s, _ := tracedStore(t)
+	ctx := t.Context()
+	_, err := s.Pool.Exec(ctx, `
+ INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('batch','v','','2025-06-18');
+ INSERT INTO mcp_operations(id,session_id,client_request_id,principal_hash,virtual_server,fence,lease_until,state,created_at)
+ SELECT gen_random_uuid(),'batch',i::text,'p','v',gen_random_uuid(),now()-interval '15 min','done',now()-interval '16 min' + i*interval '1 ms'
+ FROM generate_series(1,6000) i;
+ INSERT INTO mcp_streams(id,session_id,operation_id,expires_at)
+ SELECT gen_random_uuid(),session_id,id,created_at+interval '15 min' FROM mcp_operations;
+ INSERT INTO mcp_events(id,stream_id,payload,terminal)
+ SELECT gen_random_uuid(),id,'payload',true FROM mcp_streams;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 4)
+	for range cap(results) {
+		go func() {
+			<-start
+			for {
+				full, err := s.purgeBatch(ctx)
+				if err != nil || !full {
+					results <- err
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	var remaining int
+	if err := s.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM mcp_operations)+(SELECT count(*) FROM mcp_streams)+(SELECT count(*) FROM mcp_events)`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("remaining rows=%d: %v", remaining, err)
+	}
+}
