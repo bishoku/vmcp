@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "vMCP Control Plane API",
-    "version": "3.2.0",
+    "version": "3.2.1",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -5561,12 +5561,12 @@
         ],
         "operationId": "listAuditEvents",
         "summary": "List audit events, newest first",
-        "description": "Returns authorized metadata only, never payload bodies. Event domains are always filtered before pagination and conversation aggregation. Sensitive identity/details fields are omitted without their permissions; identity filters require identity permission. Each event includes direction-specific payload capabilities. Responses use no-store.",
+        "description": "Returns authorized metadata only, never payload bodies. Event domains are always filtered before pagination and conversation aggregation. Sensitive identity/details fields are omitted without their permissions; identity filters require identity permission. Each event includes direction-specific payload capabilities. Responses use no-store. Explicit time ranges are limited to one hour. Without an eventId, operationId, requestId or traceId, omitting both dates selects the last five minutes and supplying one date selects an hour from that bound. For stable cursor pagination, keep both timestamps and filters fixed and pass nextCursor unchanged.",
         "parameters": [
           {
             "name": "groupBy",
             "in": "query",
-            "description": "Conversation summaries exclude uncorrelated events. Operation grouping requires page and returns all matching events for each selected operation.",
+            "description": "Conversation summaries exclude uncorrelated events. Operation grouping supports cursor or numbered pages and returns matching authorized events for each selected operation.",
             "schema": {
               "type": "string",
               "enum": [
