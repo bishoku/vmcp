@@ -76,6 +76,9 @@ type Handler struct {
 	// JWT verifies access tokens from an external identity provider. Optional (nil = agent keys only).
 	JWT *agentauth.Verifier
 
+	// OAuthScopes are advertised to clients and do not change authorization.
+	OAuthScopes []string
+
 	// PublicURL is the externally visible base URL, used in OAuth resource metadata. Optional.
 	PublicURL     string
 	activeStreams atomic.Int64

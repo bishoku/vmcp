@@ -44,7 +44,7 @@ runtime:
     adminGroups: []
     editorGroups: []
     viewerGroups: []
-  agentOIDC: {issuer: "", discoveryURL: "", audience: "", algorithms: [RS256, ES256]}
+  agentOIDC: {issuer: "", discoveryURL: "", audience: "", algorithms: [RS256, ES256], scopes: []}
   auditRetentionDays: 90
   auditMode: relax
   # Per gateway pod. Zero disables embedded execution. Reserve additional RSS headroom.

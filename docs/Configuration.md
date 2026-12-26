@@ -62,6 +62,7 @@ and the [embedded runtime](composite-embedded.md).
 | `VMCP_AGENT_OIDC_ISSUER` | unset | Enables OAuth for agents on the data plane when set. Expected `iss` claim |
 | `VMCP_AGENT_OIDC_DISCOVERY_URL` | unset | OIDC discovery base URL if different from issuer (e.g. internal network) |
 | `VMCP_AGENT_OIDC_AUDIENCE` | required with issuer | Mandatory expected `aud` claim for incoming agent JWTs |
+| `VMCP_AGENT_OIDC_SCOPES` | unset | Comma-separated OAuth scopes advertised by protected virtual servers, e.g. `openid,mcp.read`. Does not enforce scopes. |
 | `VMCP_AGENT_OIDC_ALGS` | `RS256,ES256` | Allowed JWT signing algorithms (asymmetric only) |
 | `VMCP_PUBLIC_URL` | unset | Canonical public base URL of the data plane (e.g. `https://gateway.example.com`). Used for RFC 9728 protected resource metadata |
 

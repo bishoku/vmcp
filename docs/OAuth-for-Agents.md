@@ -17,6 +17,7 @@ To enable OAuth on the data plane, configure these environment variables on the 
 | `VMCP_AGENT_OIDC_ISSUER` | Expected `iss` claim in incoming JWTs (e.g. `https://auth.example.com/realms/prod`) | None (OAuth disabled) |
 | `VMCP_AGENT_OIDC_DISCOVERY_URL` | OpenID Connect discovery base URL if different from issuer (split-horizon / Docker networks) | `VMCP_AGENT_OIDC_ISSUER` |
 | `VMCP_AGENT_OIDC_AUDIENCE` | Expected `aud` claim in incoming JWTs (e.g. `vmcp-gateway`). **Mandatory** when OAuth is configured. | None |
+| `VMCP_AGENT_OIDC_SCOPES` | Comma-separated OAuth scopes advertised by protected virtual servers, e.g. `openid,mcp.read`. Does not enforce scopes. | None |
 | `VMCP_AGENT_OIDC_ALGS` | Allowed signing algorithms, comma-separated | `RS256,ES256` |
 | `VMCP_PUBLIC_URL` | Canonical public base URL of the data plane (e.g. `https://gateway.example.com`). Used for RFC 9728 metadata. | Inferred from `X-Forwarded-*` / `Host` |
 
@@ -123,6 +124,12 @@ curl http://localhost:8080/.well-known/oauth-protected-resource/mcp/v1/virtual/d
   "bearer_methods_supported": ["header"]
 }
 ```
+
+### Scope discovery
+
+Set `VMCP_AGENT_OIDC_SCOPES=openid,mcp.read` on the data plane (Helm `runtime.agentOIDC.scopes: [openid, mcp.read]`) to add `scope="openid mcp.read"` to the Bearer challenge and `"scopes_supported": ["openid", "mcp.read"]` to the metadata above. Leaving the setting empty omits both fields. Use comma-separated OAuth scope tokens. Invalid tokens in this setting prevent startup when agent OIDC is enabled.
+
+Choose the minimum scopes common to all protected virtual servers on this data plane. Existing JWT verification and identity bindings are unchanged. Clients that obtain their own tokens with fixed scopes can keep doing so. Clients that discover scopes may request the advertised set when obtaining a new token. Check that their IdP registrations allow it, especially for client credentials grants that may reject `openid`. Use identity binding conditions to enforce access.
 
 ---
 
