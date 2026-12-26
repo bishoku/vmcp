@@ -271,7 +271,7 @@ func nullableID(id string) any {
 }
 
 func (s *Store) Run(ctx context.Context) {
-	var publication, cleanup logdiag.Dependency
+	var publication logdiag.Dependency
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -282,11 +282,6 @@ func (s *Store) Run(ctx context.Context) {
 			bounded, cancel := context.WithTimeout(ctx, time.Second)
 			if err := s.publish(bounded); ctx.Err() == nil {
 				publication.Observe(ctx, slog.Default(), slog.LevelWarn, "catalog publication", err, "retry", true)
-			}
-			cancel()
-			bounded, cancel = context.WithTimeout(ctx, time.Second)
-			if err := s.Purge(bounded); ctx.Err() == nil {
-				cleanup.Observe(ctx, slog.Default(), slog.LevelWarn, "delivery cleanup", err)
 			}
 			cancel()
 		}

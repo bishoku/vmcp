@@ -53,6 +53,26 @@ func TestResourceHintsAreFencedSessionScopedAndRevocable(t *testing.T) {
 	if _, _, _, err := s.Resume(ctx, "b", events[0].ID); err == nil {
 		t.Fatal("cross-session resource replay")
 	}
+	// A notification can arrive after expiry but before the minute sweep.
+	if _, err := pool.Exec(ctx, `UPDATE mcp_streams SET expires_at=now()-interval '1 second' WHERE id=$1`, stream); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResourceUpdated(ctx, "a", "vmcp://hints/public", owner); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.GetStream(ctx, "a")
+	if err != nil || next == stream {
+		t.Fatalf("expired stream reused: %v", err)
+	}
+	if err := s.Claim(ctx, "a", next, reader); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := s.Events(ctx, "a", next, reader, 0); err != nil || len(fresh) != 1 {
+		t.Fatalf("replacement stream: %d hints, %v", len(fresh), err)
+	}
+	if _, _, _, err := s.Resume(ctx, "a", events[0].ID); err == nil {
+		t.Fatal("expired event revived")
+	}
 	if _, err := pool.Exec(ctx, `UPDATE sessions SET terminated_at=now() WHERE id='a'`); err != nil {
 		t.Fatal(err)
 	}

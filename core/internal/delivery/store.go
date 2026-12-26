@@ -150,10 +150,20 @@ func (s *Store) Append(ctx context.Context, op Operation, payload []byte, termin
 	s.NotifyLocal(op.Session)
 	return nil
 }
+
+// Retire expired GET streams before reusing the partial unique index slot.
+// A late cleanup must neither block a new hint nor revive expired replay.
+const openGETStream = `WITH retired AS (
+ UPDATE mcp_streams SET closed=true WHERE session_id=$2
+ AND operation_id IS NULL AND NOT closed AND expires_at<=now() RETURNING id
+) INSERT INTO mcp_streams(id,session_id)
+ SELECT $1,$2 FROM (SELECT count(*) FROM retired) AS barrier
+ ON CONFLICT(session_id) WHERE operation_id IS NULL AND NOT closed `
+
 func (s *Store) GetStream(ctx context.Context, session string) (string, error) {
 	var id string
 	var initial bool
-	err := s.Pool.QueryRow(ctx, `INSERT INTO mcp_streams(id,session_id) VALUES($1,$2) ON CONFLICT(session_id) WHERE operation_id IS NULL AND NOT closed DO UPDATE SET expires_at=now()+interval '15 minutes' RETURNING id::text,last_revision=0`, UUID(), session).Scan(&id, &initial)
+	err := s.Pool.QueryRow(ctx, openGETStream+`DO UPDATE SET expires_at=now()+interval '15 minutes' RETURNING id::text,last_revision=0`, UUID(), session).Scan(&id, &initial)
 	if err == nil && initial {
 		s.catalog.opened(id)
 	}
@@ -257,18 +267,6 @@ func (s *Store) WaitReply(ctx context.Context, op Operation, id string) ([]byte,
 		}
 	}
 }
-func (s *Store) Purge(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `WITH abandoned AS (
- UPDATE mcp_operations SET state='abandoned' WHERE id IN
- (SELECT id FROM mcp_operations WHERE state='running' AND lease_until<now() ORDER BY lease_until LIMIT 200 FOR UPDATE SKIP LOCKED)
- ), expired AS (
- DELETE FROM mcp_streams WHERE id IN
- (SELECT id FROM mcp_streams WHERE expires_at<now() ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)
- ) DELETE FROM mcp_operations WHERE id IN
- (SELECT id FROM mcp_operations WHERE state<>'running' AND created_at<now()-interval '15 minutes' ORDER BY created_at LIMIT 200 FOR UPDATE SKIP LOCKED)`)
-	return err
-}
-
 func (s *Store) CancelPending(ctx context.Context, op Operation, id string, response []byte) error {
 	sealed, err := s.Box.SealBound(response, id, "mcp.response")
 	if err != nil {

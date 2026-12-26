@@ -19,7 +19,7 @@ func (s *Store) ResourceUpdated(ctx context.Context, session, uri, owner string)
 	if err := tx.QueryRow(ctx, `SELECT revision FROM mcp_resource_subscriptions WHERE session_id=$1 AND uri=$2 AND owner=$3 AND lease_until>now() AND expires_at>now() AND NOT failed AND EXISTS(SELECT 1 FROM sessions WHERE id=$1 AND terminated_at IS NULL AND initialized) FOR UPDATE`, session, uri, owner).Scan(&revision); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO mcp_streams(id,session_id) VALUES($1,$2) ON CONFLICT(session_id) WHERE operation_id IS NULL AND NOT closed DO NOTHING`, UUID(), session); err != nil {
+	if _, err := tx.Exec(ctx, openGETStream+`DO NOTHING`, UUID(), session); err != nil {
 		return err
 	}
 	var stream string

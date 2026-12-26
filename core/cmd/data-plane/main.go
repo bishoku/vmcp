@@ -262,8 +262,12 @@ func run(sdk *telemetry.SDK) error {
 	}
 
 	go func() {
-		defer lifecycle.Guard(ctx, "delivery maintenance")
+		defer lifecycle.Guard(ctx, "catalog publication")
 		deliveryStore.Run(ctx)
+	}()
+	go func() {
+		defer lifecycle.Guard(ctx, "delivery cleanup")
+		deliveryStore.RunCleanup(ctx)
 	}()
 	if config.Env("VMCP_APPROVAL_URL", "") != "" {
 		return telemetry.StartupConfig(errors.New("VMCP_APPROVAL_URL was removed; configure invocation-security policies"))

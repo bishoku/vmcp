@@ -40,3 +40,6 @@ do not maintain these counters. Do not run a mixed-version rolling upgrade.
   triggers. Idle changes can take longer to appear.
 - Data planes skip subscription polling when the published catalog contains
   no subscribable resources or resource templates.
+- Each data plane runs delivery cleanup once a minute, processing up to
+  1,000 rows per category. A full category schedules another batch after
+  100 ms. Replay expiry and the catalog publication interval are unchanged.

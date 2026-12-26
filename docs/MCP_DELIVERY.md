@@ -48,9 +48,14 @@ limited to 2MiB and all events to 12MiB per operation. Upstream frames remain
 limited to 10MiB. Capacity exhaustion fails closed. GET streams also use HTTP
 admission budgets. Wake channels contain one coalesced signal.
 
-Replay expires after 15 minutes; cleanup removes at most 200 streams and 200
-terminal operations per tick. Capacity bounds are safety limits, not a measured
-throughput guarantee. Monitor PostgreSQL storage, WAL and latency under load.
+Replay expires after 15 minutes. Each data plane checks for cleanup once
+a minute, independently of catalog publication. One statement can abandon
+up to 1,000 expired leases, delete up to 1,000 expired streams and delete
+up to 1,000 finished operations older than 15 minutes. Related rows can
+also be deleted by cascade. When any limit is reached the next batch starts
+after 100 ms. A partial batch or an error returns to the one-minute delay.
+An expired GET stream can be replaced before physical cleanup.
+Monitor PostgreSQL storage, WAL and latency under load.
 Payloads use the configured AES-GCM box; use the [keyring and rotation procedure](SECURITY_OPERATIONS.md#encryption-upgrades-and-recovery)
 when changing encryption keys. Event payloads do not appear in audit metadata.
 
