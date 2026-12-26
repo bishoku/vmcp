@@ -165,8 +165,8 @@ func (h *Handler) checkDispatch(ctx context.Context, g *dispatchGuard, r *http.R
 		}
 		now = g.now()
 	}
-	// Key expiry and assignment are local. Only JWT revocation needs a
-	// database lookup. Expiry and step-up never inherit the session window.
+	// Key expiry and assignment are local. JWT revocation uses the pod denylist.
+	// Expiry and step-up never inherit the session window.
 	if owner.Mode == "oauth" && !now.Before(g.expiry) {
 		return h.credentialDenial(r.WithContext(ctx), vs, current, 401, "invalid access token", "", true)
 	}

@@ -292,6 +292,23 @@ control plane, data plane, Omni and audit exporters. Invalid values fail startup
 Request-scoped logs carry the request ID and available trace and span IDs.
 OTLP uses native trace and span fields. Keep these IDs when reporting a failure.
 
+### Agent JWT denylist
+
+OAuth-enabled data planes expose three per-process series. Use the pod target
+label to identify replicas that have fallen behind.
+
+| Metric | Meaning |
+| --- | --- |
+| `vmcp_jwt_denylist_entries` | Entries in the last complete snapshot. Entries that expire between reads are ignored immediately and removed on the next successful read. |
+| `vmcp_jwt_denylist_refresh_errors_total` | Failed reads since process startup. |
+| `vmcp_jwt_denylist_last_success_timestamp_seconds` | Unix time of the last complete read, or zero before the first success. |
+
+Use `vmcp_jwt_denylist_last_success_timestamp_seconds == 0` to detect pods
+without a successful read. For other pods, compute the age in seconds with
+`time() - (vmcp_jwt_denylist_last_success_timestamp_seconds > 0)`.
+The default refresh interval is one minute. A failed refresh keeps the previous
+list, even if that list is empty. See [security operations](SECURITY_OPERATIONS.md#agent-jwt-revocation).
+
 ### Diagnosing operational errors
 
 Look for `error` or the existing `err` field in JSON and OTLP logs. These fields
@@ -304,6 +321,8 @@ old listener warning, update the filter.
 | --- | --- |
 | PostgreSQL configuration listener failed | Inspect `stage` (configuration parsing, connection, LISTEN or notification wait), `error`, `attempt_ms`, `fallback`, `poll_interval_ms` and `retry_in_ms`. Polling continues independently. A closed socket alone cannot identify which peer or intermediary closed it. |
 | snapshot refresh failed | Check PostgreSQL access, the observed revision and `max_stale_ms`. Monitor `/readyz` for expired authorization data. |
+| JWT denylist refreshed | Check the loaded `entries` count and `duration_ms` at INFO. |
+| JWT denylist refresh failed | Inspect `error` and `duration_ms` at WARN. When `initial` is true the pod has never loaded the denylist. |
 | access token verification dependency failed | Check `stage` for `jwks_fetch` or `revocation_check` and compare `duration_ms` with dependency timeouts. A 401 alone does not distinguish these cases. |
 | virtual server access denied | For JWT rejections inspect the verification stage and cause at INFO. The caller still receives a generic denial. |
 | Redis shared quota check failed | `fallback` shows whether this check used per-node limits or denied access. |

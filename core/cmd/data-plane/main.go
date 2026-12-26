@@ -230,7 +230,13 @@ func run(sdk *telemetry.SDK) error {
 		return telemetry.Startup("VMCP_TRUSTED_PROXIES", err, "")
 	}
 	var jwt *agentauth.Verifier
+	var denylist *agentauth.Denylist
 	if issuer := config.Env("VMCP_AGENT_OIDC_ISSUER", ""); issuer != "" {
+		interval, err := time.ParseDuration(config.Env("VMCP_JWT_REVOCATION_REFRESH_INTERVAL", "1m"))
+		if err != nil || interval <= 0 {
+			return telemetry.StartupConfig(errors.New("VMCP_JWT_REVOCATION_REFRESH_INTERVAL must be a positive duration"))
+		}
+		denylist = new(agentauth.Denylist)
 		var algs []string
 		for _, a := range strings.Split(config.Env("VMCP_AGENT_OIDC_ALGS", ""), ",") {
 			if a = strings.TrimSpace(a); a != "" {
@@ -240,7 +246,7 @@ func run(sdk *telemetry.SDK) error {
 		jwt, err = agentauth.NewVerifier(ctx, agentauth.Config{
 			Issuer: issuer, DiscoveryURL: config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", ""),
 			Audience: config.Env("VMCP_AGENT_OIDC_AUDIENCE", ""), Algs: algs,
-			Revocations: agentauth.PostgresRevocations{Pool: pool},
+			Revocations: denylist,
 		})
 		if err != nil {
 			if errors.Is(err, agentauth.ErrAudienceRequired) || errors.Is(err, agentauth.ErrAlgorithmNotAllowed) {
@@ -248,6 +254,10 @@ func run(sdk *telemetry.SDK) error {
 			}
 			return telemetry.Startup("agent_oidc_setup", err, config.Env("VMCP_AGENT_OIDC_DISCOVERY_URL", issuer))
 		}
+		go func() {
+			defer lifecycle.Guard(ctx, "JWT denylist refresh")
+			denylist.Run(ctx, pool, interval, log)
+		}()
 		log.Info("accepting access tokens from an identity provider", "issuer", issuer)
 	}
 
@@ -316,6 +326,9 @@ func run(sdk *telemetry.SDK) error {
 			gauges["audit_pool_acquire_seconds_total"] = js.AcquireDuration().Seconds()
 			gauges["audit_pool_max"] = float64(js.MaxConns())
 			gauges["audit_pool_empty_acquires_total"] = float64(js.EmptyAcquireCount())
+		}
+		if denylist != nil {
+			denylist.AppendTo(gauges)
 		}
 		pendingMetrics.AppendTo(gauges)
 		if redis, ok := limiter.(*ratelimit.FailOpen); ok {

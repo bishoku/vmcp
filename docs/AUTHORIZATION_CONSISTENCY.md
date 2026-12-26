@@ -50,7 +50,9 @@ This window covers only session existence and ownership. Each dispatch
 still checks the confirmed snapshot and its revision. Agent key expiry,
 verified token expiry and OAuth step-up remain local checks. The short
 interval for repeated JWT revocation checks within a virtual request
-remains 50 ms. Omni retains its own credential checks. The SSE delivery
+remains 50 ms. These checks consult the pod's [local JWT denylist](SECURITY_OPERATIONS.md#agent-jwt-revocation).
+It starts empty and refreshes independently of `VMCP_AUTH_MAX_STALE`.
+Omni retains its own credential checks. The SSE delivery
 poll and reconnect checks are independent of the dispatch window.
 
 Ownership is persisted as authentication mode, principal, immutable key/binding ID, and, for OAuth, verified issuer and subject. Two subjects sharing a binding cannot use each other's sessions. A new token for the same identity can resume the session. Changing authentication mode or deleting/recreating a key or binding with the same slug requires a new session. Credentials, expiry, grants and IP restrictions are checked again on each request.

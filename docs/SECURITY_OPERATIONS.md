@@ -46,14 +46,27 @@ where `subject` equals the verified account ID. Existing cookies without a
 session ID require sign-in after upgrade. Group/role changes require session
 revocation and fresh sign-in. Identity-provider logout alone is insufficient.
 
-Production JWT verification checks `revoked_jwts` on each authentication, using
-SHA-256 of the exact encoded token. An authorized incident operator inserts the
-32-byte digest and the token's verified expiry. Store failures deny access;
-there is no propagation cache. Remove entries only after token expiry. This
-mechanism neither introspects arbitrary JWTs nor replaces issuer, JWKS,
-signature, audience, expiry and not-before validation. Active physical resource
-subscriptions must also be terminated/revoked through their gateway session or
-binding; the denylist affects subsequent bearer authentication.
+### Agent JWT revocation
+
+Operators with tenant permission `runtime_jwts.revoke` can submit the exact token
+or its SHA-256 digest to `POST /api/v1/revocations/jwts`. Set `expiresAt` to the
+verified token expiry. Omitting it selects 24 hours. Keep the record until the
+token expires.
+
+Each OAuth-enabled data plane starts with an empty denylist and reads active
+digests and expirations from `revoked_jwts` in the background immediately and
+every `VMCP_JWT_REVOCATION_REFRESH_INTERVAL` (default `1m`). A successful read
+replaces the entire in-memory list. Verification compares the exact digest and
+checks the entry expiry locally. Signature, issuer, audience, expiration,
+not-before, identity binding and session checks still apply.
+
+**A revoked JWT can be accepted before the first successful read or while
+refreshes fail.** Each pod retains its last successful list indefinitely on
+failure. This includes an empty list after a restart. A denylist error alone
+does not block startup or change readiness. The authorization snapshot has
+its own freshness limit. Monitor refreshes on every replica and verify successful
+reads after an incident. Active physical resource subscriptions also need
+termination through their gateway session or binding.
 
 ## Privacy and approvals
 

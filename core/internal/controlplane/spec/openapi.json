@@ -5421,7 +5421,7 @@
         ],
         "operationId": "revokeJWT",
         "summary": "Revoke an IdP-issued agent JWT by raw token or SHA-256 hex digest",
-        "description": "Requires tenant runtime_jwts.revoke. Immediately invalidates the token across data-plane nodes on next sync.",
+        "description": "Requires tenant runtime_jwts.revoke. Each data-plane node enforces the revocation after its next successful denylist refresh (default interval 1m). Nodes start with an empty list and retain the last successful list on refresh failure.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CSRF"

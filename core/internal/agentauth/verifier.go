@@ -115,9 +115,7 @@ func (v *Verifier) Issuer() string { return v.issuer }
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	hash := sha256.Sum256([]byte(raw))
 	if v.revocations != nil {
-		check, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		revoked, err := v.revocations.Revoked(check, hash[:])
+		revoked, err := v.revocations.Revoked(ctx, hash[:])
 		if err != nil {
 			return nil, &VerificationError{"revocation_check", err}
 		}

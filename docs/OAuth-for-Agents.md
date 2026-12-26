@@ -18,6 +18,7 @@ To enable OAuth on the data plane, configure these environment variables on the 
 | `VMCP_AGENT_OIDC_DISCOVERY_URL` | OpenID Connect discovery base URL if different from issuer (split-horizon / Docker networks) | `VMCP_AGENT_OIDC_ISSUER` |
 | `VMCP_AGENT_OIDC_AUDIENCE` | Expected `aud` claim in incoming JWTs (e.g. `vmcp-gateway`). **Mandatory** when OAuth is configured. | None |
 | `VMCP_AGENT_OIDC_ALGS` | Allowed signing algorithms, comma-separated | `RS256,ES256` |
+| `VMCP_JWT_REVOCATION_REFRESH_INTERVAL` | Interval between local denylist refreshes. [Review startup and failure behavior](SECURITY_OPERATIONS.md) before deployment. | `1m` |
 | `VMCP_PUBLIC_URL` | Canonical public base URL of the data plane (e.g. `https://gateway.example.com`). Used for RFC 9728 metadata. | Inferred from `X-Forwarded-*` / `Host` |
 
 > [!IMPORTANT]
