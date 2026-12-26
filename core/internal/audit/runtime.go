@@ -196,7 +196,7 @@ func (r *Runtime) Stats() Counters {
 		s.Mode = r.fallback
 	}
 	s.PolicyRevision = settings.Revision
-	s.PendingBytes += r.Relax.pendingBytes.Load()
+	s.PendingBytes += b.PendingBytes
 	s.Dropped = b.Dropped
 	s.PayloadsOmitted = b.PayloadsOmitted
 	s.FailedWrites += b.FailedWrites

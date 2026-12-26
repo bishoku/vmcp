@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,20 +80,22 @@ func (Nop) Record(Event) {}
 // Writer batches events into Postgres on a background goroutine. When the buffer is
 // full, events are dropped (and counted) rather than slowing agents down.
 type Writer struct {
-	pool            *pgxpool.Pool
-	log             *slog.Logger
-	ch              chan Event
-	dropped         atomic.Int64
-	omitted         atomic.Int64
-	omitLarge       bool // protected by mu
-	done            chan struct{}
-	mu              sync.Mutex
-	stopped         bool
-	failed          atomic.Int64
-	dead            atomic.Int64
-	pending         atomic.Int64
-	pendingBytes    atomic.Int64
-	oldest          atomic.Int64
+	pool         *pgxpool.Pool
+	log          *slog.Logger
+	ch           chan Event
+	dropped      atomic.Int64
+	omitted      atomic.Int64
+	omitLarge    bool // protected by mu
+	done         chan struct{}
+	mu           sync.Mutex
+	stopped      bool
+	failed       atomic.Int64
+	dead         atomic.Int64
+	pending      atomic.Int64
+	pendingBytes atomic.Int64
+	// In-flight batch followed by buffered events, in channel order.
+	// Protected by mu. Store only timestamps, never a second copy of payloads.
+	pendingTimes    []int64
 	write           func(context.Context, []Event) error
 	shutdownTimeout time.Duration
 }
@@ -182,7 +185,7 @@ func (w *Writer) RecordContext(ctx context.Context, e Event) {
 		if omitted {
 			w.omitted.Add(1)
 		}
-		w.oldest.CompareAndSwap(0, e.Time.UnixNano())
+		w.pendingTimes = append(w.pendingTimes, e.Time.UnixNano())
 	default:
 		w.pending.Add(-1)
 		w.pendingBytes.Add(-size)
@@ -197,8 +200,12 @@ func (w *Writer) dropFull(limit string) {
 }
 
 func (w *Writer) Stats() Counters {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	s := Counters{PayloadsOmitted: w.omitted.Load(), Mode: "best_effort", PendingBytes: w.pendingBytes.Load(), Dropped: w.dropped.Load(), FailedWrites: w.failed.Load(), DeadLetters: w.dead.Load(), Pending: w.pending.Load()}
-	if oldest := w.oldest.Load(); oldest != 0 {
+	// Concurrent producers may enqueue events out of timestamp order.
+	if len(w.pendingTimes) > 0 {
+		oldest := slices.Min(w.pendingTimes)
 		s.OldestPendingAgeSeconds = max(0, time.Since(time.Unix(0, oldest)).Seconds())
 	}
 	return s
@@ -266,14 +273,17 @@ func (w *Writer) run(ctx context.Context) {
 		w.mu.Lock()
 		w.pending.Add(-int64(len(batch) - len(kept)))
 		w.pendingBytes.Add(remaining - batchBytes)
+		// Isolation can retain a non-contiguous subset of the batch.
+		// Keep its timestamps ahead of events queued during the write.
+		for i, e := range kept {
+			w.pendingTimes[i] = e.Time.UnixNano()
+		}
+		w.pendingTimes = slices.Delete(w.pendingTimes, len(kept), len(batch))
 		clear(batch[len(kept):])
 		batch = kept
 		batchBytes = remaining
 		if len(batch) == 0 {
 			markedPermanent = false
-		}
-		if w.pending.Load() == 0 {
-			w.oldest.Store(0)
 		}
 		w.mu.Unlock()
 		return shared
@@ -333,9 +343,12 @@ func (w *Writer) run(ctx context.Context) {
 				return
 			}
 			if err := retry(final); err != nil {
+				w.mu.Lock()
 				lost := w.pending.Swap(0)
 				w.pendingBytes.Store(0)
+				w.pendingTimes = nil
 				w.dropped.Add(lost)
+				w.mu.Unlock()
 				w.log.Error("best-effort audit shutdown incomplete", "unpersisted_events", lost)
 				return
 			}
