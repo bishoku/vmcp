@@ -2,7 +2,7 @@ import AuditConversations from '../connections/AuditConversations'
 import { Badge } from '../Badge'
 import { auditDateErrors, parseLocalDateTime } from '../date-time'
 import { RadioGroup } from '../SelectionControls'
-import { DataTable, Pagination } from '../DataTable'
+import { DataTable } from '../DataTable'
 import { useTableSort } from '../table-sorting'
 import { btn } from '../styles'
 import { EmptyState, LoadingState } from '../Feedback'
@@ -23,7 +23,8 @@ type Result = {
   filters: AuditQuery
   view: View
   page: number
-  total: number
+  cursors: string[]
+  next?: string | null
   items: AuditEvent[]
   conversations: AuditConversation[]
 }
@@ -91,7 +92,9 @@ export default function Audit({
     setLoading(true)
     setSelected(null)
     setError('')
-    const query = { ...q, page: String(page), limit: String(size) }
+    const cursors = page === 1 ? [] : [...(result?.cursors ?? [])]
+    if (result && page > result.page && result.next) cursors[page - 2] = result.next
+    const query = { ...q, cursor: cursors[page - 2], limit: String(size) }
     try {
       let next: Result
       let identities = false
@@ -104,7 +107,8 @@ export default function Audit({
           page,
           items: [],
           conversations: r.items,
-          total: r.total ?? r.items.length,
+          cursors,
+          next: r.nextCursor,
         }
       } else {
         const r = await api.listAudit(
@@ -121,7 +125,8 @@ export default function Audit({
           page,
           items: events,
           conversations: [],
-          total: r.total ?? (mode === 'raw' ? events.length : groupAuditOperations(events).length),
+          cursors,
+          next: r.nextCursor,
         }
       }
       if (c.signal.aborted) return
@@ -141,6 +146,7 @@ export default function Audit({
         saved.set('view', mode)
         if (rolling) {
           saved.set('range', 'recent')
+          saved.set('minutes', String(rolling))
           saved.delete('from')
           saved.delete('to')
         }
@@ -184,11 +190,11 @@ export default function Audit({
       setLoading(false)
       if (result) setView(result.view)
     }
-    if (k === 'from' || k === 'to') setRolling(false)
+    if (k === 'from' || k === 'to') setRolling(0)
     setFilters((f) => ({ ...f, [k]: v || undefined }))
   }
   function search() {
-    const q = rolling ? { ...filters, ...recent() } : filters
+    const q = rolling ? { ...filters, ...recent(rolling) } : filters
     if (Object.keys(auditDateErrors(q)).length) return
     setFilters(q)
     void load(q, view, 1, true)
@@ -238,13 +244,13 @@ export default function Audit({
         canFilterIdentities={identityFilters}
         permissions={permissions}
         rolling={rolling}
-        recent={() => {
-          setRolling(true)
-          setFilters((f) => ({ ...f, ...recent() }))
+        recent={(minutes) => {
+          setRolling(minutes)
+          setFilters((f) => ({ ...f, ...recent(minutes) }))
         }}
         reset={() => {
-          setRolling(false)
-          setFilters({})
+          setRolling(5)
+          setFilters(recent())
         }}
         search={search}
         busy={loading}
@@ -306,7 +312,7 @@ export default function Audit({
             identityFilters={identityFilters}
             open={(id) => {
               const q = { ...result.filters, conversationGroupId: id }
-              setRolling(false)
+              setRolling(0)
               setFilters(q)
               void load(q, 'operations')
             }}
@@ -418,16 +424,27 @@ export default function Audit({
             ) : null}
           </div>
         )}
-        {result && result.total > 0 && (
-          <Pagination
-            page={result.page - 1}
-            pageSize={size}
-            total={result.total}
-            onPage={go}
-            label="Audit pagination"
-            allowJump
-            busy={loading}
-          />
+        {result && (result.next || result.page > 1) && (
+          <nav
+            aria-label="Audit pagination"
+            className="flex items-center justify-end gap-3 border-t border-line px-4 py-2"
+          >
+            <button
+              className={btn}
+              disabled={loading || result.page === 1}
+              onClick={() => go(result.page - 2)}
+            >
+              Previous
+            </button>
+            <span className="text-sm">Page {result.page}</span>
+            <button
+              className={btn}
+              disabled={loading || !result.next}
+              onClick={() => go(result.page)}
+            >
+              Next
+            </button>
+          </nav>
         )}
       </section>
       {result?.view === 'operations' && (

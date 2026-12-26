@@ -70,7 +70,7 @@ test('page navigation requests only the selected page and replaces previous rows
   let finish!: (value: { items: AuditEvent[] }) => void
   const list = vi
     .spyOn(api, 'listAudit')
-    .mockResolvedValueOnce({ items: [event(1, 'first')], total: 51 })
+    .mockResolvedValueOnce({ items: [event(1, 'first')], nextCursor: '99.52' })
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -83,7 +83,7 @@ test('page navigation requests only the selected page and replaces previous rows
   fireEvent.click(more)
   expect(list).toHaveBeenCalledTimes(2)
   await act(async () => finish({ items: [event(2, 'second')] }))
-  expect(list.mock.calls[1][0]).toMatchObject({ page: '2', limit: '50' })
+  expect(list.mock.calls[1][0]).toMatchObject({ cursor: '99.52', limit: '50' })
   expect(screen.queryByText('first')).toBeNull()
   expect(screen.getByText('second')).toBeTruthy()
 })
@@ -224,7 +224,12 @@ test('correlation filters preserve supported request and stage fields and clear 
   search()
   await waitFor(() =>
     expect(list).toHaveBeenLastCalledWith(
-      { page: '1', limit: '50', groupBy: 'operation' },
+      expect.objectContaining({
+        limit: '50',
+        groupBy: 'operation',
+        from: expect.any(String),
+        to: expect.any(String),
+      }),
       expect.any(AbortSignal),
     ),
   )
@@ -409,7 +414,7 @@ test('opens collapsed without reading events, remembers only submitted filters a
   search()
   await screen.findByText('No events match.')
   const q = list.mock.calls[0][0]
-  expect(Date.parse(q.to!) - Date.parse(q.from!)).toBe(1800000)
+  expect(Date.parse(q.to!) - Date.parse(q.from!)).toBe(300000)
   fireEvent.change(screen.getByLabelText('Tool'), { target: { value: 'unsaved' } })
   first.unmount()
   const second = mount('a')
@@ -421,10 +426,10 @@ test('opens collapsed without reading events, remembers only submitted filters a
   expect(list).toHaveBeenCalledTimes(1)
 })
 
-test('jumps to a distant server page with the applied dates and restores fixed dates without a read', async () => {
+test('moves between cursor pages with the applied dates and restores fixed dates without a read', async () => {
   const list = vi
     .spyOn(api, 'listAudit')
-    .mockResolvedValue({ items: [event(1, 'result')], total: 5000 })
+    .mockResolvedValue({ items: [event(1, 'result')], nextCursor: '200.100' })
   const fixed = { from: '2026-10-01T12:00:00Z', to: '2026-10-01T12:30:00Z' }
   const first = renderUI(
     <MemoryRouter>
@@ -432,19 +437,33 @@ test('jumps to a distant server page with the applied dates and restores fixed d
     </MemoryRouter>,
   )
   search()
-  await screen.findByLabelText('Go to page')
-  fireEvent.change(screen.getByLabelText('Go to page'), { target: { value: '87' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Go' }))
-  await waitFor(() =>
-    expect(list.mock.lastCall?.[0]).toMatchObject({ ...fixed, page: '87', limit: '50' }),
-  )
+  fireEvent.click(await screen.findByText('Next'))
+  await screen.findByText('Page 2')
+  expect(list.mock.lastCall?.[0]).toMatchObject({ ...fixed, cursor: '200.100', limit: '50' })
+  fireEvent.click(screen.getByText('Previous'))
+  await screen.findByText('Page 1')
+  expect(list.mock.lastCall?.[0].cursor).toBeUndefined()
+  expect(list.mock.lastCall?.[0].page).toBeUndefined()
   first.unmount()
   renderUI(
     <MemoryRouter>
       <Audit />
     </MemoryRouter>,
   )
-  expect(list).toHaveBeenCalledTimes(2)
+  expect(list).toHaveBeenCalledTimes(3)
   search()
-  await waitFor(() => expect(list.mock.lastCall?.[0]).toMatchObject({ ...fixed, page: '1' }))
+  await waitFor(() => expect(list.mock.lastCall?.[0]).toMatchObject(fixed))
+})
+
+test('presets refresh the requested time range and oversized windows block search', async () => {
+  const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [] })
+  render(<Audit initialQuery={{ from: '2026-10-01T10:00:00Z', to: '2026-10-01T12:00:00Z' }} />)
+  expect(list).not.toHaveBeenCalled()
+  for (const minutes of [5, 15, 30, 60]) {
+    fireEvent.click(screen.getByRole('button', { name: 'Last ' + minutes + ' minutes' }))
+    search()
+    await waitFor(() => expect(screen.getByText('Search').closest('button')?.disabled).toBe(false))
+    const q = list.mock.lastCall![0]
+    expect(Date.parse(q.to!) - Date.parse(q.from!)).toBe(minutes * 60000)
+  }
 })

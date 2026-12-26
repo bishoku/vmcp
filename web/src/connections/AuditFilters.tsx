@@ -35,8 +35,8 @@ export default function AuditFilters({
   search: () => void
   busy: boolean
   permissions: () => void
-  recent: () => void
-  rolling: boolean
+  recent: (minutes: number) => void
+  rolling: number
   canFilterIdentities?: boolean
   filters: AuditQuery
   set: (key: keyof AuditQuery, value: string) => void
@@ -165,9 +165,20 @@ export default function AuditFilters({
               ))}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2">
-              <button className={btn} onClick={recent}>
-                Last 30 minutes
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {[5, 15, 30, 60].map((minutes) => (
+                  <button
+                    key={minutes}
+                    className={btn}
+                    disabled={busy}
+                    aria-pressed={rolling === minutes}
+                    onClick={() => recent(minutes)}
+                  >
+                    Last {minutes} minutes
+                  </button>
+                ))}
+                <span className="text-xs text-ink-muted">Maximum range 1 hour</span>
+              </div>
               <Checkbox
                 variant="plain"
                 label="Incomplete operations only"
@@ -220,9 +231,9 @@ export default function AuditFilters({
             )}
           </div>
         )}
-        {rolling && (
+        {rolling > 0 && (
           <p className="text-xs text-ink-muted">
-            Last 30 minutes · Updated when you search · {zone}
+            Last {rolling} minutes · Updated when you search · {zone}
           </p>
         )}
         <ActiveFilters
