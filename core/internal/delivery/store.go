@@ -23,7 +23,7 @@ type Store struct {
 	watchMu  sync.Mutex
 	watchers map[string]map[string]chan struct{}
 }
-type Operation struct{ ID, Fence, Stream, Session string }
+type Operation struct{ ID, Fence, Stream, Session, StreamOwner string }
 type Event struct {
 	Seq      int64
 	ID       string
@@ -42,6 +42,28 @@ func UUID() string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
+// A missing session returns no row. Check expiration only on conflict, in
+// the original statement snapshot. A live or not-yet-visible competitor must
+// never become eligible for retry while we wait for a connection.
+const admitOperation = `WITH live AS (
+    SELECT id FROM sessions WHERE id=$2 AND terminated_at IS NULL
+), admitted AS (
+    INSERT INTO mcp_operations(id,session_id,client_request_id,principal_hash,virtual_server,fence,lease_until)
+    SELECT $1,id,$3,$4,$5,$6,now()+interval '15 seconds' FROM live
+    ON CONFLICT (session_id,client_request_id) WHERE state='running' DO NOTHING
+    RETURNING id,session_id,lease_until
+), opened AS (
+    INSERT INTO mcp_streams(id,session_id,operation_id,owner,lease_until)
+    SELECT $7,session_id,id,$8,lease_until FROM admitted RETURNING id
+) SELECT CASE
+    WHEN EXISTS (SELECT FROM opened) THEN 'opened'
+    WHEN EXISTS (SELECT FROM mcp_operations WHERE session_id=$2 AND client_request_id=$3
+                 AND state='running' AND lease_until<now()) THEN 'expired'
+    ELSE 'busy'
+END FROM live`
+
+// Begin admits the operation and claims its initial POST stream atomically.
+// The caller must release StreamOwner when the response stream closes.
 func (s *Store) Begin(ctx context.Context, session, request, server string, principal []byte) (Operation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -49,30 +71,42 @@ func (s *Store) Begin(ctx context.Context, session, request, server string, prin
 	if id == "" {
 		id = UUID()
 	}
-	op := Operation{ID: id, Fence: UUID(), Stream: UUID(), Session: session}
+	op := Operation{ID: id, Fence: UUID(), Stream: UUID(), Session: session, StreamOwner: UUID()}
 	if len(request) > 1024 {
 		return op, ErrCapacity
 	}
+	args := []any{op.ID, session, request, principal, server, op.Fence, op.Stream, op.StreamOwner}
+	var result string
+	if err := s.Pool.QueryRow(ctx, admitOperation, args...).Scan(&result); err != nil {
+		return op, ErrCapacity
+	}
+	switch result {
+	case "opened":
+		return op, nil
+	case "expired":
+		// Reclaim and replace in one transaction below.
+	default:
+		return op, ErrCapacity
+	}
+
+	// Purge may already have freed the slot. In either case the unique
+	// index still arbitrates concurrent replacements.
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return op, err
 	}
 	defer tx.Rollback(ctx)
-	// Release any expired operation holding the same (session_id, client_request_id) slot.
-	if _, err := tx.Exec(ctx, `UPDATE mcp_operations SET state='abandoned' WHERE session_id=$1 AND client_request_id=$2 AND state='running' AND lease_until<now()`, session, request); err != nil {
+	_, err = tx.Exec(ctx, `UPDATE mcp_operations SET state='abandoned'
+        WHERE session_id=$1 AND client_request_id=$2 AND state='running' AND lease_until<now()`, session, request)
+	if err != nil {
 		return op, err
 	}
-	// The stream is created only from the operation admitted by this statement.
-	tag, err := tx.Exec(ctx, `WITH admitted AS (
-        INSERT INTO mcp_operations(id,session_id,client_request_id,principal_hash,virtual_server,fence,lease_until)
-        SELECT $1,$2,$3,$4,$5,$6,now()+interval '15 seconds' FROM sessions WHERE id=$2 AND terminated_at IS NULL
-        RETURNING id,session_id
-    ) INSERT INTO mcp_streams(id,session_id,operation_id) SELECT $7,session_id,id FROM admitted`, op.ID, session, request, principal, server, op.Fence, op.Stream)
-	if err != nil || tag.RowsAffected() != 1 {
+	if err := tx.QueryRow(ctx, admitOperation, args...).Scan(&result); err != nil || result != "opened" {
 		return op, ErrCapacity
 	}
 	return op, tx.Commit(ctx)
 }
+
 func (s *Store) Renew(ctx context.Context, op Operation) (bool, error) {
 	var cancelled bool
 	err := s.Pool.QueryRow(ctx, `UPDATE mcp_operations SET lease_until=now()+interval '15 seconds' WHERE id=$1 AND fence=$2 AND state='running' AND lease_until>now() RETURNING cancelled`, op.ID, op.Fence).Scan(&cancelled)
