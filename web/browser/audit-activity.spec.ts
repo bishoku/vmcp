@@ -69,7 +69,12 @@ for (const width of [390, 1440])
                       },
                     ]
                   : [],
-            total: activity === 'virtual' ? 51 : 1,
+            nextCursor:
+              activity === 'virtual' && !url.searchParams.has('cursor')
+                ? url.searchParams.get('groupBy') === 'operation'
+                  ? '100.50'
+                  : '50'
+                : null,
           },
         })
       }
@@ -89,7 +94,9 @@ for (const width of [390, 1440])
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toContain('activity=virtual')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
-    await expect.poll(() => queries.at(-1)?.get('page')).toBe('2')
+    await expect.poll(() => queries.at(-1)?.get('cursor')).toBe('50')
+    expect(queries.at(-1)?.has('page')).toBe(false)
+    expect(queries.at(-1)?.get('activity')).toBe('virtual')
     await page.getByLabel('Activity', { exact: true }).selectOption('system')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(1)

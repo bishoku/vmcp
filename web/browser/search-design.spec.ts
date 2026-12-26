@@ -176,13 +176,14 @@ test('Escape and reset clear modal search without dismissing the modal or changi
   expect(writes).toHaveLength(0)
 })
 
-test('audit chips remove only their filter and counts refer to matching operations', async ({
+test('audit chips remove only their filter and searches start on the first cursor page', async ({
   page,
 }) => {
   const { writes, queries } = await setup(page)
   await page.goto('/audit?virtualServer=workspace-0&actorId=agent-1')
   await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('of 1')
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('Page 1')
+  expect(queries.at(-1)!.searchParams.has('cursor')).toBe(false)
   const chips = page.getByRole('group', { name: 'Active audit filters', exact: true })
   await chips.getByRole('button', { name: 'Remove Virtual server filter', exact: true }).click()
   await page.getByRole('button', { name: 'Search', exact: true }).click()
@@ -191,8 +192,14 @@ test('audit chips remove only their filter and counts refer to matching operatio
   await page.getByRole('button', { name: 'Clear all filters', exact: true }).click()
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect.poll(() => queries.at(-1)?.searchParams.has('actorId')).toBe(false)
-  await expect(chips).toHaveCount(0)
-  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('of 1')
+  await expect(chips.getByRole('button')).toHaveCount(2)
+  await expect(chips.getByRole('button', { name: 'Remove From filter' })).toBeVisible()
+  await expect(chips.getByRole('button', { name: 'Remove To filter' })).toBeVisible()
+  const reset = queries.at(-1)!.searchParams
+  expect(reset.has('virtualServer')).toBe(false)
+  expect(Date.parse(reset.get('to')!) - Date.parse(reset.get('from')!)).toBe(5 * 60_000)
+  await expect(page.getByRole('navigation', { name: 'Audit pagination' })).toContainText('Page 1')
+  expect(queries.at(-1)!.searchParams.has('cursor')).toBe(false)
   expect(writes).toHaveLength(0)
 })
 
