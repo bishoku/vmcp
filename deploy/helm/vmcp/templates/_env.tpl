@@ -63,6 +63,9 @@
 - {name: VMCP_AGENT_OIDC_ISSUER, value: {{ .issuer | quote }}}
 - {name: VMCP_AGENT_OIDC_DISCOVERY_URL, value: {{ .discoveryURL | quote }}}
 - {name: VMCP_AGENT_OIDC_AUDIENCE, value: {{ required "agent OIDC audience is required" .audience | quote }}}
+{{- with .scopes }}
+- {name: VMCP_AGENT_OIDC_SCOPES, value: {{ join "," . | quote }}}
+{{- end }}
 - {name: VMCP_AGENT_OIDC_ALGS, value: {{ join "," .algorithms | quote }}}
 {{- end }}{{- end }}
 {{- end }}

@@ -53,6 +53,7 @@ services:
     environment:
       VMCP_AGENT_OIDC_ISSUER: http://localhost:8180/realms/vmcp
       VMCP_AGENT_OIDC_DISCOVERY_URL: http://keycloak:8080/realms/vmcp
+      VMCP_AGENT_OIDC_SCOPES: "${VMCP_AGENT_OIDC_SCOPES:-}"
       VMCP_AGENT_OIDC_AUDIENCE: vmcp-gateway
       VMCP_PUBLIC_URL: http://localhost:8080
     depends_on:
