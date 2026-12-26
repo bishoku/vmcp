@@ -2,7 +2,9 @@ package delivery
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"github.com/bishoku/vmcp/core/internal/secrets"
 	"sync/atomic"
 	"testing"
 
@@ -28,7 +30,8 @@ func (q *admissionQueries) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQu
 	}
 }
 
-func TestAdmissionSQLBudgetAndOwnership(t *testing.T) {
+func tracedStore(t *testing.T) (*Store, *admissionQueries) {
+	t.Helper()
 	ctx := t.Context()
 	url := testdb.New(t)
 	if err := store.Migrate(ctx, url); err != nil {
@@ -45,8 +48,18 @@ func TestAdmissionSQLBudgetAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	s := &Store{Pool: pool}
+	t.Cleanup(pool.Close)
+	box, err := secrets.NewBox(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Store{Pool: pool, Box: box}, queries
+}
+
+func TestAdmissionSQLBudgetAndOwnership(t *testing.T) {
+	ctx := t.Context()
+	s, queries := tracedStore(t)
+	pool := s.Pool
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -134,5 +147,64 @@ func TestAdmissionSQLBudgetAndOwnership(t *testing.T) {
         (SELECT count(*) FROM mcp_streams WHERE owner IS NOT NULL AND lease_until>now())
         FROM mcp_operations`, op.ID).Scan(&abandoned, &live, &streams); err != nil || abandoned != 1 || live != 1 || streams != 3 {
 		t.Fatalf("abandoned=%d live=%d owned streams=%d err=%v", abandoned, live, streams, err)
+	}
+}
+
+func TestAppendSQLBudgetAndAtomicity(t *testing.T) {
+	ctx := t.Context()
+	s, q := tracedStore(t)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := s.Pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('s','v','','2025-06-18')")
+	op, err := s.Begin(ctx, "s", "42", "v", []byte("principal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("message")
+	exec("ALTER TABLE mcp_events ADD CONSTRAINT reject_terminal CHECK (NOT terminal)")
+	if err := s.Append(ctx, op, payload, true); err == nil || errors.Is(err, ErrCapacity) {
+		t.Fatalf("expected insert failure, got %v", err)
+	}
+	exec("ALTER TABLE mcp_events DROP CONSTRAINT reject_terminal")
+	q.count.Store(0)
+	for range 254 {
+		if err := s.Append(ctx, op, payload, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := q.count.Load(); n != 254 {
+		t.Fatalf("254 progress writes used %d statements", n)
+	}
+	for _, terminal := range []bool{false, true} {
+		start := make(chan struct{})
+		results := make(chan error, 8)
+		q.count.Store(0)
+		for range cap(results) {
+			go func() { <-start; results <- s.Append(ctx, op, payload, terminal) }()
+		}
+		close(start)
+		wins := 0
+		for range cap(results) {
+			if err := <-results; err == nil {
+				wins++
+			} else if !errors.Is(err, ErrCapacity) {
+				t.Fatal(err)
+			}
+		}
+		if n := q.count.Load(); wins != 1 || n != 8 {
+			t.Fatalf("terminal=%v: %d accepted, %d statements", terminal, wins, n)
+		}
+	}
+	var valid bool
+	err = s.Pool.QueryRow(ctx, `SELECT state='done' AND event_count=256 AND event_count=count(*)
+ AND event_bytes=sum(octet_length(payload)) AND count(*) FILTER(WHERE terminal)=1
+ FROM mcp_operations o JOIN mcp_streams s ON s.operation_id=o.id JOIN mcp_events e ON e.stream_id=s.id
+ WHERE o.id=$1 GROUP BY o.id`, op.ID).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("event totals disagree: %v", err)
 	}
 }

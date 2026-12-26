@@ -122,35 +122,30 @@ func (s *Store) Append(ctx context.Context, op Operation, payload []byte, termin
 	if err != nil {
 		return err
 	}
-	tx, err := s.Pool.Begin(ctx)
+	// Reserve the final slot and the remaining bytes for the terminal event.
+	// Concurrent writers recheck both limits on the same operation row. The
+	// INSERT consumes only a successful reservation and rolls it back on error.
+	maxEvents, maxBytes := 255, 2<<20
+	if terminal {
+		maxEvents, maxBytes = 256, 12<<20
+	}
+	tag, err := s.Pool.Exec(ctx, `WITH reserved AS (
+    UPDATE mcp_operations o
+    SET event_count = o.event_count + 1,
+        event_bytes = o.event_bytes + octet_length($3::bytea),
+        state = CASE WHEN $4 THEN 'done' ELSE o.state END
+    FROM mcp_streams s
+    WHERE o.id=$1 AND o.fence=$2 AND o.state='running' AND o.lease_until>now()
+      AND s.id=$5 AND s.operation_id=o.id AND s.session_id=o.session_id
+      AND o.event_count < $6 AND o.event_bytes + octet_length($3::bytea) <= $7
+    RETURNING s.id
+) INSERT INTO mcp_events(id,stream_id,payload,terminal)
+  SELECT $8,id,$3,$4 FROM reserved`, op.ID, op.Fence, sealed, terminal, op.Stream, maxEvents, maxBytes, eventID)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	var count, totalBytes int
-	// Lock/fence the operation before accepting an event from a possibly superseded worker.
-	if err := tx.QueryRow(ctx, `SELECT bounds.count,bounds.bytes FROM mcp_operations o CROSS JOIN LATERAL (SELECT count(*) AS count,COALESCE(sum(octet_length(payload)),0) AS bytes FROM mcp_events WHERE stream_id=$3) bounds WHERE o.id=$1 AND o.fence=$2 AND o.state='running' AND o.lease_until>now() FOR UPDATE OF o`, op.ID, op.Fence, op.Stream).Scan(&count, &totalBytes); err != nil {
-		return err
-	}
-	if (terminal && count >= 256) || (!terminal && count >= 255) || (!terminal && totalBytes+len(sealed) > 2<<20) || totalBytes+len(sealed) > 12<<20 {
+	if tag.RowsAffected() != 1 {
 		return ErrCapacity
-	}
-	if terminal {
-		// A terminal event and its completion state remain one atomic durable write.
-		tag, err := tx.Exec(ctx, `WITH inserted AS (
-            INSERT INTO mcp_events(id,stream_id,payload,terminal) VALUES($1,$2,$3,true) RETURNING id
-        ) UPDATE mcp_operations SET state='done' WHERE id=$4 AND fence=$5 AND EXISTS(SELECT 1 FROM inserted)`, eventID, op.Stream, sealed, op.ID, op.Fence)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrCapacity
-		}
-	} else if _, err := tx.Exec(ctx, `INSERT INTO mcp_events(id,stream_id,payload,terminal) VALUES($1,$2,$3,false)`, eventID, op.Stream, sealed); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
 	}
 	s.NotifyLocal(op.Session)
 	return nil

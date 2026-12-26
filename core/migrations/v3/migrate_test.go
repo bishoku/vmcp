@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -372,5 +373,48 @@ func TestManagerUpgradePreservesSingleRoleAssignments(t *testing.T) {
  AND NOT EXISTS(SELECT 1 FROM authorization_permissions WHERE id='rest.import')`).Scan(&preserved)
 	if err != nil || !preserved {
 		t.Fatal("legacy assignment or retired permission", err)
+	}
+}
+
+func TestBackfillOperationEventBudgets(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file >= "00012" {
+			break
+		}
+		sql, err := migrations.FS.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = pool.Exec(ctx, `UPDATE vmcp_schema SET version=11;
+ INSERT INTO sessions(id,virtual_server,key_slug,protocol_version) VALUES('s','v','','2025-06-18');
+ INSERT INTO mcp_operations(id,session_id,client_request_id,principal_hash,virtual_server,fence,lease_until)
+ SELECT gen_random_uuid(),'s',req,'hash','v',gen_random_uuid(),now() FROM (VALUES ('empty'),('full')) AS r(req);
+ INSERT INTO mcp_streams(id,session_id,operation_id) SELECT gen_random_uuid(),'s',id FROM mcp_operations;
+ INSERT INTO mcp_events(id,stream_id,payload)
+ SELECT gen_random_uuid(),s.id,decode(bytes,'hex') FROM mcp_streams s
+ JOIN mcp_operations o ON o.id=s.operation_id CROSS JOIN (VALUES ('0001'),('020304')) AS p(bytes)
+ WHERE o.client_request_id='full'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	var valid bool
+	err = pool.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(CASE client_request_id
+ WHEN 'full' THEN event_count=2 AND event_bytes=5 ELSE event_count=0 AND event_bytes=0 END)
+ FROM mcp_operations`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("incorrect backfill: %v", err)
 	}
 }
