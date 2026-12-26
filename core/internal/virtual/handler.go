@@ -456,10 +456,13 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	if !viaOmni {
 		dispatch.SetAttributes(attribute.String("vmcp.session.mode", mode), attribute.String("mcp.protocol.version", sess.version))
 	}
+	completion := telemetry.ToolCompletion{Server: vs.Slug}
 	outcome := func(status, code string) {
 		traceOutcome(span, status, code)
 		if !viaOmni {
 			traceOutcome(dispatch, status, code)
+			completion.Outcome, completion.Reason = status, code
+			completion.Complete(ctx)
 		}
 	}
 	defer span.End()
@@ -524,6 +527,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 	}
 	if reason, blocked := vs.Blocked[p.Name]; blocked {
 		// Membership in the configured block list bounds this alias.
+		completion.Alias = p.Name
 		traceAlias(span, vs.Slug, p.Name)
 		done := h.Metrics.BeginOperation(telemetry.Operation{Family: "virtual_tool_calls", VirtualServer: vs.Slug, Tool: p.Name})
 		defer func() { done(ev.Status) }()
@@ -544,6 +548,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 	ev.Tool = vt.Tool.Name
+	completion.Alias = vt.Tool.Name
 	traceAlias(span, vs.Slug, vt.Tool.Name)
 	done := h.Metrics.BeginOperation(telemetry.Operation{Family: "virtual_tool_calls", VirtualServer: vs.Slug, Tool: vt.Tool.Name})
 	defer func() { done(ev.Status) }()
@@ -568,6 +573,7 @@ func (h *Handler) callTool(ctx context.Context, w http.ResponseWriter, msg *mcp.
 		return
 	}
 
+	completion.Kind, completion.Upstream, completion.Operation = upstreamKind(up), up.Slug, vt.UpstreamName
 	traceTarget(span, up, vt.UpstreamName)
 	target, contextErr := prepareTarget(vs, up, p.Meta, incoming)
 	if contextErr != nil {

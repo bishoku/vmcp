@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -118,6 +119,11 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, requestIDKey{}, id)
 		w.Header().Set("X-Request-Id", id)
 		span.SetAttributes(attribute.String("vmcp.request_id", id))
+		var completion *atomic.Pointer[ToolCompletion]
+		if class == "mcp" && method == "POST" {
+			completion = new(atomic.Pointer[ToolCompletion])
+			ctx = context.WithValue(ctx, toolCompletionKey{}, completion)
+		}
 		rw := &writer{ResponseWriter: w}
 		traced := req.WithContext(ctx)
 		defer func() {
@@ -156,7 +162,14 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 				span.SetStatus(codes.Error, "server error")
 				span.SetAttributes(attribute.String("error.type", strconv.Itoa(code)))
 			}
-			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", time.Since(start).Milliseconds())
+			ms := time.Since(start).Milliseconds()
+			if completion != nil {
+				if call := completion.Load(); call != nil {
+					call.log(ctx, level, class, code, ms)
+					return
+				}
+			}
+			slog.Log(ctx, level, "HTTP request completed", "route", class, "status", code, "duration_ms", ms)
 		}()
 		traced.Header = req.Header.Clone()
 		if class == "probe" {
