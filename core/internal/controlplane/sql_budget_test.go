@@ -44,6 +44,7 @@ func TestSQLBudget(t *testing.T) {
 	var writes atomic.Int64
 	// Leave the fixture pool untraced so statistics queries do not count.
 	a, _, _ := seedControlAudit(t, setup(t, func(s *controlplane.Server) {
+		s.ManagementMCP = true
 		cfg := s.Store.Pool.Config()
 		build := cfg.ConnConfig.BuildFrontend
 		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend { return build(r, countedWriter{w, &writes}) }
@@ -135,6 +136,11 @@ func TestSQLBudget(t *testing.T) {
 	if _, err := a.pool.Exec(ctx, `INSERT INTO upstream_tools(upstream_id,name) SELECT id,'tool'||n FROM upstreams CROSS JOIN generate_series(1,100) n WHERE slug='crm'`); err != nil {
 		t.Fatal(err)
 	}
+	_, agent := a.expect(201, "POST", "/api/v1/admin-tokens", map[string]string{"slug": "budget-mcp", "scope": "admin"})
+	h, _ := a.expect(200, "GET", "/api/v1/access/management-mcp", nil)
+	if code, _, _ := a.do("PUT", "/api/v1/access/management-mcp", map[string]any{"grants": map[string][]string{"platform-administrator": {"diagnose"}}}, map[string]string{"If-Match": h.Get("ETag")}); code != 204 {
+		t.Fatal(code)
+	}
 	for _, size := range []int{1, 10, 100} {
 		measure(fmt.Sprintf("patch-%d", size), limits{32, 33, 30}, func(i int) {
 			tools := make([]any, size)
@@ -144,6 +150,14 @@ func TestSQLBudget(t *testing.T) {
 			_, out := a.expect(200, "PATCH", "/api/v1/virtual-servers/chat", map[string]any{"tools": tools})
 			if len(out["tools"].([]any)) != size {
 				t.Fatal("incorrect selection count")
+			}
+		})
+		measure(fmt.Sprintf("management-diagnose-%d", size), limits{30, 30, 30}, func(int) {
+			headers := map[string]string{"Authorization": "Bearer " + agent["token"].(string), "Mcp-Method": "tools/call", "Mcp-Name": "diagnose", "Mcp-Protocol-Version": "2026-07-28"}
+			params := map[string]any{"name": "diagnose", "arguments": map[string]any{"problem": "configuration_issues", "target": map[string]string{"kind": "virtual_server", "slug": "chat"}}, "_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}
+			code, _, v := a.do("POST", "/api/v1/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}, headers)
+			if code != 200 || v["result"] == nil || v["result"].(map[string]any)["structuredContent"] == nil {
+				t.Fatal(code, v)
 			}
 		})
 	}

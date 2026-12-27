@@ -172,6 +172,7 @@ func (t *Tx) flushHistory(ctx context.Context) error {
 // Each projection explicitly selects displayable fields. Fields prefixed with !
 // are used for equality only and never serialized into the history row.
 var historyQueries = map[string]string{
+	"management-mcp":   `SELECT $1::text id, 'Management MCP' slug, grants FROM management_mcp_settings WHERE singleton`,
 	"jwt":              `SELECT encode(sha256(token_hash),'hex') id,'JWT' slug,expires_at FROM revoked_jwts WHERE token_hash=decode($1,'hex')`,
 	"sessions":         `SELECT $1::text id,(($1::text)::jsonb->>1) slug,count(*) active FROM browser_sessions WHERE issuer=(($1::text)::jsonb->>0) AND subject=(($1::text)::jsonb->>1) AND revoked_at IS NULL`,
 	"team":             "SELECT id,slug,name,issuer,group_value FROM teams WHERE slug=$1",

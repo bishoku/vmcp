@@ -1,3 +1,4 @@
+import ManagementMCP from './ManagementMCP'
 import Certificates from './Certificates'
 import { settingsSections } from '../settings-sections'
 import { useConfigurationChecks } from '../configuration-access'
@@ -70,7 +71,21 @@ export default function SettingsPage({ role }: Props) {
   const access = useConfigurationChecks(
     settingsSections.map(({ path }) => ({ method: 'GET', path })),
   )
-  const visible = settingsSections.filter((_, i) => access.allowed[i])
+  const visible = [
+    ...settingsSections.filter((_, i) => access.allowed[i]),
+    ...(role === 'admin'
+      ? [
+          {
+            group: 'Access and security',
+            to: '/settings/management-mcp',
+            path: '/management-mcp',
+            title: 'MCP for VMCP',
+            description: 'Choose which read-only tools each role can use.',
+            icon: Code2,
+          },
+        ]
+      : []),
+  ]
   if (path === '/settings' && bookmarks[hash])
     return <Navigate replace to={'/settings/' + bookmarks[hash]} />
   if (!access.ready)
@@ -152,6 +167,7 @@ export default function SettingsPage({ role }: Props) {
   return (
     <div className="page-layout">
       {back}
+      {section.to === '/settings/management-mcp' && <ManagementMCP />}
       {section.to === '/settings/certificates' && <Certificates />}
       {section.to === '/settings/tokens' && <Tokens role={role} />}
       {section.to === '/settings/configuration' && <GitOps />}

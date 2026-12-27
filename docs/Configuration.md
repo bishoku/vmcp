@@ -17,6 +17,7 @@ and the [embedded runtime](composite-embedded.md).
 | Variable | Default | Used by | Meaning |
 |---|---|---|---|
 | `VMCP_MCP_20260728` | unset | both and Omni | Set to `1` consistently for [modern tools and Virtual Server catalogs](MCP_PROTOCOL_CONTRACT.md). The default supports 2025-06-18. |
+| `VMCP_MANAGEMENT_MCP_ENABLED` | false | control plane | Enable [MCP for VMCP](Management-MCP.md) with `true`. Role access starts closed. |
 | `VMCP_OMNI_SECRET` | unset | both and Omni | Shared private bridge credential when using Omni. See [Omni deployment](Omni-MCP.md#deployment). |
 | `VMCP_OMNI_ALLOW_ANONYMOUS` | `false` | data plane and Omni | Explicit opt-in for anonymous access to published anonymous servers. |
 | `VMCP_AUDIT_MODE` | `relax` | both | Both planes use best-effort asynchronous recording by default. Records can be lost. Use `strict` for durable admission and atomic configuration audit. Explicit stored policy overrides the environment. `best_effort` aliases `relax`. |
