@@ -33,6 +33,7 @@ agent connects to. An upstream supplies capabilities you can publish there.
 - [Compose a virtual server](Virtual-Servers.md)
 - [Resources and prompts](MCP_CATALOGS.md)
 - [Search across servers](Omni-MCP.md)
+- [Inspect VMCP with management agents](Management-MCP.md)
 
 ## Manage access
 
