@@ -64,9 +64,13 @@ func testToolCallSQLBudget(t *testing.T, limited bool) {
 		if _, _, err := tx.PutUpstream(e.ctx, "rest", store.UpstreamInput{Kind: "rest", REST: &cfg, Name: "REST", URL: api.URL, Transport: "streamable_http", Enabled: true}, nil, true); err != nil {
 			return err
 		}
-		_, _, err := tx.PutVirtualServer(e.ctx, "budget", store.VirtualServerInput{Name: "Budget", Enabled: true, AuthRequired: true, Tools: []store.ToolSelection{
-			{Upstream: "rest", Tool: "answer", Alias: "answer"}, {Upstream: "rest", Tool: "fail", Alias: "fail"}, {Upstream: "alpha", Tool: "add", Alias: "add"},
-		}}, nil, true)
+		_, _, err := tx.PutVirtualServer(e.ctx, "budget", store.VirtualServerInput{Name: "Budget", Enabled: true, AuthRequired: true,
+			Guidance: &config.Guidance{
+				Resources: []config.LocalResource{{Name: "guide", Enabled: true, MimeType: "text/plain", Text: "Welcome"}},
+				Prompts:   []config.LocalPrompt{{Name: "hello", Enabled: true, Messages: []config.PromptMessage{{Role: "user", Text: "Hello"}}}},
+			}, Tools: []store.ToolSelection{
+				{Upstream: "rest", Tool: "answer", Alias: "answer"}, {Upstream: "rest", Tool: "fail", Alias: "fail"}, {Upstream: "alpha", Tool: "add", Alias: "add"},
+			}}, nil, true)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -180,6 +184,29 @@ func testToolCallSQLBudget(t *testing.T, limited bool) {
 			defer client.Close(ctx)
 			if (client.SessionID() == "") != (profile.modern == "1") {
 				t.Fatal("unexpected session mode")
+			}
+			if profile.modern == "1" {
+				for _, op := range []struct {
+					method string
+					params map[string]string
+				}{
+					{"resources/list", map[string]string{}}, {"prompts/list", map[string]string{}},
+					{"resources/read", map[string]string{"uri": config.LocalResourceURI("guide")}},
+					{"prompts/get", map[string]string{"name": config.LocalPromptName("hello")}},
+				} {
+					q, a := queries.queries.Load(), pool.Stat().AcquireCount()
+					if _, err := client.Call(ctx, op.method, op.params); err != nil {
+						t.Fatalf("%s: %v", op.method, err)
+					}
+					sql, acquires := queries.queries.Load()-q, pool.Stat().AcquireCount()-a
+					var limit int64
+					if len(op.params) > 0 {
+						limit = profile.restSQL
+					}
+					if sql > limit || acquires > limit {
+						t.Fatalf("%s SQL=%d acquires=%d budget=%d", op.method, sql, acquires, limit)
+					}
+				}
 			}
 			for _, tc := range []struct {
 				name, args          string

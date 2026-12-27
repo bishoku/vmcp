@@ -3,6 +3,10 @@
 vMCP uses **2025-06-18** by default. Set
 `VMCP_MCP_20260728=1` on the control plane, every data-plane replica and
 Omni MCP to enable **2026-07-28** for synchronous tool discovery and invocation.
+Virtual Servers also expose [published resources and prompts](MCP_CATALOGS.md)
+to modern clients. If the flag is already enabled, upgrading exposes existing
+selections and Agent Guidance to authorized modern clients without another save.
+Keep all replicas on the same build during rollout.
 
 ## Versions and transports
 
@@ -36,6 +40,34 @@ usual authentication, JSON content type and accepted response types.
 
 Keep session clients on the default handshake when they need subscriptions,
 SSE replay or negotiated client features.
+
+## Virtual Server resources and prompts
+
+Use the same request metadata for `resources/list`, `resources/read`,
+`prompts/list` and `prompts/get`. Set `Mcp-Name` to the exposed URI for a
+read or the exposed prompt name for a get. For example, to read a local guide,
+use `Mcp-Method: resources/read` and `Mcp-Name: vmcp://guidance/resource/guide`
+with the following body and the version header above.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "resources/read",
+  "params": {
+    "uri": "vmcp://guidance/resource/guide",
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+    }
+  }
+}
+```
+
+Discovery and lists use the current snapshot. Local reads and prompts need
+no upstream. Each remote read or get uses the selected upstream revision,
+opening a temporary session for a legacy upstream. Tool discovery keys
+remain restricted to tool discovery. Omni keeps its own workflow resources.
 
 ## Tool calls across revisions
 

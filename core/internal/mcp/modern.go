@@ -114,7 +114,7 @@ func CompleteResult(method string, msg *Message) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(msg.Result, &fields) == nil && fields != nil {
 		switch method {
-		case MethodDiscover, MethodToolsList, "resources/list", "resources/read", "resources/templates/list":
+		case MethodDiscover, MethodToolsList, "prompts/list", "resources/list", "resources/read", "resources/templates/list":
 			fields["ttlMs"] = json.RawMessage("0")
 			fields["cacheScope"] = json.RawMessage(`"private"`)
 		}

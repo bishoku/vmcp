@@ -1,6 +1,13 @@
 # Resources and prompts
 
-Use the [2025-06-18 session contract](MCP_PROTOCOL_CONTRACT.md) for selected resources, URI templates and prompts. Native MCP upstreams can supply these catalogs. REST and Composite REST publish tools. You can also define [local guidance](Virtual-Servers.md#agent-guidance). Tool selection grants no resource or prompt access. The implementation
+Virtual Servers support published resources and prompts on both the default
+2025-06-18 session contract and [opt-in 2026-07-28 requests](MCP_PROTOCOL_CONTRACT.md#virtual-server-resources-and-prompts).
+Use the session contract for URI templates, subscriptions and argument completion.
+Modern discovery advertises resources only when concrete resources are present.
+The modern template list is empty when resources are advertised, and reads cannot
+expand templates.
+
+Native MCP upstreams can supply these catalogs. REST and Composite REST publish tools. You can also define [local guidance](Virtual-Servers.md#agent-guidance). Tool selection grants no resource or prompt access. The implementation
 is in `core/internal/virtual/catalog.go`, `config/catalog.go`, and `store/catalog.go`. Protocol reference:
 [resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources),
 [prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts),

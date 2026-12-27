@@ -228,10 +228,10 @@ func TestDiscoveryOnlyKey(t *testing.T) {
 	}
 	delete(headers, "Mcp-Session-Id")
 	headers["Mcp-Protocol-Version"] = "2026-07-28"
-	for _, method := range []string{"server/discover", "tools/list", "tools/call"} {
+	for _, method := range []string{"server/discover", "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get"} {
 		headers["Mcp-Method"] = method
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"id":3,"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`, method)
-		if method == "tools/call" {
+		if method != "server/discover" && method != "tools/list" {
 			check("locked", body, 403, "discovery key")
 		} else {
 			check("locked", body, 200, `"result"`)

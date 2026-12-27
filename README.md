@@ -71,7 +71,8 @@ For an older release, read `docs/` at its tag.
 
 Clients use Streamable HTTP. The default revision is **2025-06-18**.
 [Optional 2026-07-28 support](docs/MCP_PROTOCOL_CONTRACT.md) covers synchronous
-tool discovery and calls. vMCP does not launch stdio servers.
+tool discovery and calls, plus published Virtual Server resources and prompts.
+vMCP does not launch stdio servers.
 
 Audit defaults to asynchronous **relax** mode. Choose
 [strict admission](docs/AUDIT_DURABILITY.md) when protected dispatch must wait

@@ -176,9 +176,9 @@ owned by a virtual server. This is additive: selected upstream resources, resour
 templates, prompts, description overrides and tool routing continue to work as before.
 Enabled local resources and prompts also appear in the Capabilities detail list.
 
-- **Server instructions** are returned in the MCP initialization response. They
-  provide a short introduction, not an enforced system prompt. Clients need to
-  initialize again to receive changed instructions.
+- **Server instructions** are returned by legacy MCP initialization and modern `server/discover`. They
+  provide a short introduction, not an enforced system prompt. Repeat the
+  corresponding request to receive changed instructions.
 - **Local resources** publish plain text or Markdown at
   `vmcp://guidance/resource/<name>`. Agents discover them with `resources/list`
   and read them with `resources/read`.

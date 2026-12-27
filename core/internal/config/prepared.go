@@ -182,6 +182,19 @@ func (v VirtualServer) safeCatalog(o VirtualCatalogObject) (mcp.CatalogObject, e
 	return safe, nil
 }
 
+// HasCatalogKind distinguishes concrete resources from template-only catalogs.
+func (v VirtualServer) HasCatalogKind(kind string) bool {
+	if v.prepared != nil {
+		return len(v.prepared.lists[kind]) > 0
+	}
+	for _, item := range v.Catalog {
+		if item.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // ListedCatalog is read-only, like the snapshot itself. Metadata errors remain
 // whole-kind errors before pagination, matching the original handler behavior.
 func (v VirtualServer) ListedCatalog(kind string) ([]mcp.CatalogObject, error) {

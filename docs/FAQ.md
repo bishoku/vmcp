@@ -82,7 +82,7 @@ No. Keep the original instance and keys. Follow the
 
 ## Known limitations
 
-- Default protocol is 2025-06-18. Optional 2026-07-28 support covers synchronous tools. See [protocol scope](MCP_PROTOCOL_CONTRACT.md).
+- Default protocol is 2025-06-18. Optional 2026-07-28 support covers synchronous tools and published Virtual Server resources and prompts. See [protocol scope](MCP_PROTOCOL_CONTRACT.md).
 - Resource update hints can be missed during physical watcher reconnection; durable gateway replay does not make upstream events exactly once.
 - Unsafe calls with ambiguous outcomes are not automatically repeated.
 - Circuit-breaker state and local fallback rate limits are per node; shared strict rate limits require Redis.
