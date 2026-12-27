@@ -45,6 +45,8 @@ func checkRevisionPair(t *testing.T, endpoint, in, out string) {
 
 	rig := newRig(t)
 	defer rig.handler.Sessions.Close()
+	caps := mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}, Resources: &mcp.ResourcesCapability{}, Prompts: &mcp.ToolsCapability{}}
+	var reads, prompts atomic.Int64
 	var requests, calls, opened, peak, arrived atomic.Int64
 	var active sync.Map
 	var activeCount atomic.Int64
@@ -79,7 +81,7 @@ func checkRevisionPair(t *testing.T, endpoint, in, out string) {
 		}
 		switch msg.Method {
 		case mcp.MethodDiscover:
-			result = mcp.DiscoverServer("fixture", "", mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}})
+			result = mcp.DiscoverServer("fixture", "", caps)
 		case mcp.MethodInitialize:
 			if out != "legacy" {
 				t.Error("modern handshake")
@@ -90,10 +92,32 @@ func checkRevisionPair(t *testing.T, endpoint, in, out string) {
 			for prev := peak.Load(); prev < n && !peak.CompareAndSwap(prev, n); prev = peak.Load() {
 			}
 			w.Header().Set("Mcp-Session-Id", sid)
-			result = mcp.InitializeResult{ProtocolVersion: mcp.ProtocolVersion20250618, ServerInfo: mcp.Implementation{Name: "fixture", Version: "1"}, Capabilities: mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}}}
+			result = mcp.InitializeResult{ProtocolVersion: mcp.ProtocolVersion20250618, ServerInfo: mcp.Implementation{Name: "fixture", Version: "1"}, Capabilities: caps}
 		case mcp.MethodInitialized:
 			w.WriteHeader(202)
 			return
+		case "resources/read", "prompts/get":
+			var p struct{ URI, Name string }
+			if err := json.Unmarshal(msg.Params, &p); err != nil {
+				t.Error(err)
+			}
+			_, live := active.Load(r.Header.Get("Mcp-Session-Id"))
+			if out == "legacy" && !live {
+				t.Error("catalog request without legacy session")
+			}
+			if msg.Method == "resources/read" {
+				reads.Add(1)
+				if p.URI != "doc://physical" || (out == "modern" && r.Header.Get("Mcp-Name") != p.URI) {
+					t.Error("incorrect resource routing")
+				}
+				result = map[string]any{"contents": []map[string]string{{"uri": p.URI, "text": "remote guide"}}}
+			} else {
+				prompts.Add(1)
+				if p.Name != "physical" || (out == "modern" && r.Header.Get("Mcp-Name") != p.Name) {
+					t.Error("incorrect prompt routing")
+				}
+				result = map[string]any{"messages": []any{map[string]any{"role": "user", "content": map[string]string{"type": "text", "text": "remote review"}}}}
+			}
 		case mcp.MethodToolsCall:
 			var p mcp.CallToolParams
 			_ = json.Unmarshal(msg.Params, &p)
@@ -133,6 +157,17 @@ func checkRevisionPair(t *testing.T, endpoint, in, out string) {
 	snap.Upstreams["u-pg"] = up
 	v := snap.VirtualServers["support"]
 	v.OmniEnabled = true
+	if endpoint == "virtual" {
+		v.Guidance = config.Guidance{
+			Resources: []config.LocalResource{{Enabled: true, Name: "guide", MimeType: "text/plain", Text: "local guide"}},
+			Prompts:   []config.LocalPrompt{{Enabled: true, Name: "hello", Arguments: []config.PromptArgument{{Name: "who", Required: true}}, Messages: []config.PromptMessage{{Role: "user", Text: "Hello {{arg:who}}"}}}},
+		}
+		v.Catalog = []config.VirtualCatalogObject{
+			{Kind: "resource", UpstreamID: "u-pg", Original: "doc://physical", Exposed: "vmcp://postgres/alias/guide", Definition: mcp.CatalogObject{}.With("name", "guide").With("uri", "vmcp://postgres/alias/guide")},
+			{Kind: "prompt", UpstreamID: "u-pg", Original: "physical", Exposed: "review", Definition: mcp.CatalogObject{}.With("name", "review")},
+		}
+		v = v.WithGuidance(snap.Upstreams).WithPreparedMetadata()
+	}
 	snap.VirtualServers["support"] = v
 	snap.AgentKeys = map[string]config.AgentKey{string(store.HashKey("runtime-key")): {ID: "matrix", Slug: "agent", Servers: map[string]bool{"support": true}}}
 	mux := http.NewServeMux()
@@ -158,6 +193,9 @@ func checkRevisionPair(t *testing.T, endpoint, in, out string) {
 	output, err := exec.CommandContext(ctx, "node", "../../../web/scripts/mcp-revision-matrix.mjs", url, in, endpoint).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, output)
+	}
+	if endpoint == "virtual" && (reads.Load() != 1 || prompts.Load() != 1) {
+		t.Fatalf("unexpected upstream reads=%d prompts=%d", reads.Load(), prompts.Load())
 	}
 	if calls.Load() != 25 {
 		t.Fatalf("upstream calls %d", calls.Load())
@@ -243,6 +281,12 @@ func TestModernPrimaryLegacyFallback(t *testing.T) {
 }
 
 func TestModernCancellationClosesLegacySession(t *testing.T) {
+	for _, method := range []string{mcp.MethodToolsCall, "resources/read"} {
+		t.Run(method, func(t *testing.T) { checkModernCancellation(t, method) })
+	}
+}
+
+func checkModernCancellation(t *testing.T, method string) {
 	t.Setenv("VMCP_MCP_20260728", "1")
 	t.Setenv("VMCP_EGRESS_ALLOW_CIDRS", "127.0.0.0/8")
 	started := make(chan struct{})
@@ -256,7 +300,7 @@ func TestModernCancellationClosesLegacySession(t *testing.T) {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		if msg, err := mcp.Decode(raw); err == nil && msg.Method == mcp.MethodToolsCall {
+		if msg, err := mcp.Decode(raw); err == nil && msg.Method == method {
 			close(started)
 			select {
 			case <-r.Context().Done():
@@ -270,6 +314,9 @@ func TestModernCancellationClosesLegacySession(t *testing.T) {
 	defer physical.Close()
 	rig := newRig(t)
 	snap := rig.handler.Snap.Snapshot()
+	vs := snap.VirtualServers["support"]
+	vs.Catalog = []config.VirtualCatalogObject{{Kind: "resource", Original: "doc://guide", Exposed: "vmcp://postgres/alias/guide", UpstreamID: "u-pg"}}
+	snap.VirtualServers["support"] = vs
 	up := snap.Upstreams["u-pg"]
 	up.URL = physical.URL
 	snap.Upstreams["u-pg"] = up
@@ -279,18 +326,17 @@ func TestModernCancellationClosesLegacySession(t *testing.T) {
 	defer gw.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", gw.URL+"/mcp/v1/virtual/support", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tables","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json,text/event-stream")
-	req.Header.Set("Mcp-Method", "tools/call")
-	req.Header.Set("Mcp-Name", "tables")
-	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+	client := upstream.NewClient(gw.URL+"/mcp/v1/virtual/support", nil, nil)
+	if _, err := client.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"name": "tables", "arguments": map[string]any{}}
+	if method == "resources/read" {
+		params = map[string]any{"uri": "vmcp://postgres/alias/guide"}
+	}
 	done := make(chan error, 1)
 	go func() {
-		resp, err := http.DefaultClient.Do(req)
-		if resp != nil {
-			resp.Body.Close()
-		}
+		_, err := client.Call(ctx, method, params)
 		done <- err
 	}()
 	select {
@@ -306,5 +352,77 @@ func TestModernCancellationClosesLegacySession(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("legacy cleanup timed out")
+	}
+}
+
+func TestModernTemplateOnlyServer(t *testing.T) {
+	t.Setenv("VMCP_MCP_20260728", "1")
+	rig := newRig(t)
+	defer rig.handler.Sessions.Close()
+	snap := rig.handler.Snap.Snapshot()
+	vs := snap.VirtualServers["support"]
+	vs.Catalog = []config.VirtualCatalogObject{{Kind: "template", Original: "doc://items/{id}", Exposed: "vmcp://postgres/template/doc://items/{id}", UpstreamID: "u-pg", Subscribe: true, Complete: true}}
+	snap.VirtualServers["support"] = vs.WithPreparedMetadata()
+	client := upstream.NewClient(rig.gw.URL+"/mcp/v1/virtual/support", nil, nil)
+	info, err := client.Initialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ProtocolVersion != mcp.ProtocolVersion20260728 || info.Capabilities.Resources != nil || info.Capabilities.Completions != nil {
+		t.Fatalf("unexpected capabilities: %+v", info)
+	}
+	for _, method := range []string{"resources/list", "resources/templates/list", "completion/complete", "resources/subscribe"} {
+		if _, err := client.Call(t.Context(), method, map[string]string{}); err == nil {
+			t.Fatalf("%s accepted", method)
+		}
+	}
+	if _, err := client.Call(t.Context(), "resources/read", map[string]string{"uri": "vmcp://postgres/template/doc://items/42"}); err == nil {
+		t.Fatal("template expanded")
+	}
+	if rig.handler.Sessions.Len() != 0 {
+		t.Fatal("modern methods persisted a session")
+	}
+}
+
+func TestModernCatalogPagesAcrossReplicas(t *testing.T) {
+	t.Setenv("VMCP_MCP_20260728", "1")
+	vs := config.VirtualServer{Slug: "support"}
+	for i := 0; i < listPageSize; i++ {
+		name := fmt.Sprintf("remote_%d", i)
+		vs.Catalog = append(vs.Catalog, config.VirtualCatalogObject{Kind: "prompt", Exposed: name, Original: name, UpstreamID: "u-pg", Definition: mcp.CatalogObject{}.With("name", name)})
+	}
+	vs.Guidance = config.Guidance{Prompts: []config.LocalPrompt{{Name: "local", Enabled: true, Messages: []config.PromptMessage{{Role: "user", Text: "Hi"}}}}}
+	replica := func(revision int64) *upstream.Client {
+		rig := newRig(t)
+		t.Cleanup(rig.handler.Sessions.Close)
+		snap := rig.handler.Snap.Snapshot()
+		snap.Revision = revision
+		snap.VirtualServers["support"] = vs.WithGuidance(snap.Upstreams).WithPreparedMetadata()
+		client := upstream.NewClient(rig.gw.URL+"/mcp/v1/virtual/support", nil, nil)
+		if _, err := client.Initialize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	first, second := replica(1), replica(1)
+	raw, err := first.Call(t.Context(), "prompts/list", map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Prompts                            []mcp.CatalogObject
+		NextCursor, CacheScope, ResultType string
+		TTL                                *int `json:"ttlMs"`
+	}
+	if json.Unmarshal(raw, &page) != nil || len(page.Prompts) != listPageSize || page.NextCursor == "" || page.CacheScope != "private" || page.TTL == nil || *page.TTL != 0 || page.ResultType != "complete" {
+		t.Fatalf("invalid first page: %s", raw)
+	}
+	params := map[string]string{"cursor": page.NextCursor}
+	raw, err = second.Call(t.Context(), "prompts/list", params)
+	if err != nil || !strings.Contains(string(raw), "vmcp_local__local") || strings.Contains(string(raw), "nextCursor") {
+		t.Fatalf("invalid second page: %s %v", raw, err)
+	}
+	if _, err := replica(2).Call(t.Context(), "prompts/list", params); err == nil {
+		t.Fatal("stale cursor accepted")
 	}
 }

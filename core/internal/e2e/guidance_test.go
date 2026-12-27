@@ -20,6 +20,13 @@ import (
 	"time"
 )
 
+func TestModernGuidance(t *testing.T) {
+	t.Setenv("VMCP_MCP_20260728", "1")
+	t.Run("standalone", TestStandaloneGuidance)
+	t.Run("policy_and_audit", TestLocalGuidanceProtocolPolicyAndAudit)
+	t.Run("mixed", TestMixedGuidanceAcrossNodesAndAccessRevocation)
+}
+
 func TestLocalGuidanceProtocolPolicyAndAudit(t *testing.T) {
 	e := setup(t)
 	db := &store.Store{Pool: e.pool, Box: e.syncer.Box}
@@ -169,13 +176,31 @@ func TestMixedGuidanceAcrossNodesAndAccessRevocation(t *testing.T) {
 		c := upstream.NewClient(url, nil, nil)
 		clients = append(clients, c)
 		defer c.Close(context.Background())
-		if _, err := c.Initialize(e.ctx); err != nil {
+		info, err := c.Initialize(e.ctx)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if mcp.ModernEnabled() {
+			caps := info.Capabilities
+			if info.ProtocolVersion != mcp.ProtocolVersion20260728 || caps.Resources == nil || caps.Prompts == nil || caps.Resources.Subscribe || caps.Resources.ListChanged || caps.Prompts.ListChanged || caps.Completions != nil {
+				t.Fatalf("unexpected modern discovery: %+v", info)
+			}
+			for _, uri := range []string{"doc://public", "vmcp://catalog/template/doc://items/1"} {
+				if _, err := c.Call(e.ctx, "resources/read", map[string]string{"uri": uri}); err == nil {
+					t.Fatalf("unexpected modern access: %s", uri)
+				}
+			}
 		}
 		for _, method := range []string{"resources/list", "resources/templates/list", "prompts/list"} {
 			raw, err := c.Call(e.ctx, method, map[string]any{})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if mcp.ModernEnabled() && method == "resources/templates/list" {
+				if !strings.Contains(string(raw), `"resourceTemplates":[]`) {
+					t.Fatalf("unexpected templates: %s", raw)
+				}
+				continue
 			}
 			if !strings.Contains(string(raw), "catalog") {
 				t.Fatalf("upstream capability lost: %s", raw)

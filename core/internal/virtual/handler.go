@@ -221,10 +221,40 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 		w = modernResultWriter{w, msg.Method}
 		switch msg.Method {
 		case mcp.MethodDiscover:
-			h.reply(w, msg.ID, mcp.DiscoverServer("vmcp:"+slug, vs.Instructions, mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}}))
+			caps := mcp.ServerCapabilities{Tools: &mcp.ToolsCapability{}}
+			if owner.Mode != discoveryOwnerMode {
+				// Legacy catalog flags also cover templates, subscriptions and completion.
+				if vs.HasCatalogKind("resource") {
+					caps.Resources = &mcp.ResourcesCapability{}
+				}
+				if vs.HasCatalogKind("prompt") {
+					caps.Prompts = &mcp.ToolsCapability{}
+				}
+			}
+			h.reply(w, msg.ID, mcp.DiscoverServer("vmcp:"+slug, vs.Instructions, caps))
 		case mcp.MethodToolsList:
 			h.listTools(w, msg, vs, snap.Revision)
-		case mcp.MethodToolsCall:
+		case "prompts/list":
+			h.listCatalog(w, msg, vs, snap.Revision, "prompt", "prompts")
+		case "resources/list", "resources/templates/list":
+			if !vs.HasCatalogKind("resource") {
+				writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeMethodNotFound, "catalog capability unavailable"))
+				return
+			}
+			if msg.Method == "resources/list" {
+				h.listCatalog(w, msg, vs, snap.Revision, "resource", "resources")
+				return
+			}
+			// Clients may query templates whenever resources are advertised.
+			var params struct {
+				Cursor string `json:"cursor"`
+			}
+			if json.Unmarshal(msg.Params, &params) != nil || params.Cursor != "" {
+				writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeInvalidParams, "invalid pagination"))
+				return
+			}
+			h.reply(w, msg.ID, map[string]any{"resourceTemplates": []any{}})
+		case mcp.MethodToolsCall, "resources/read", "prompts/get":
 			sess, err := h.Sessions.newSession(slug, mcp.ProtocolVersion20260728)
 			if err != nil {
 				http.Error(w, "execution context unavailable", 503)
@@ -233,7 +263,11 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request) {
 			defer sess.closeUpstreams()
 			sess.owner = owner
 			sess.keySlug = owner.Principal
-			h.callTool(ctx, w, msg, vs, sess, snap, h.ipString(r), r.Header)
+			if msg.Method == mcp.MethodToolsCall {
+				h.callTool(ctx, w, msg, vs, sess, snap, h.ipString(r), r.Header)
+			} else {
+				h.catalogCall(ctx, w, msg, vs, sess, snap, h.ipString(r))
+			}
 		default:
 			writeMessage(w, 200, mcp.NewErrorResponse(msg.ID, mcp.CodeMethodNotFound, "unsupported method"))
 		}

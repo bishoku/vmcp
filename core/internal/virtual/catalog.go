@@ -206,9 +206,14 @@ func (h *Handler) catalogCall(ctx context.Context, w http.ResponseWriter, msg *m
 		fail(mcp.CodeInvalidParams, "missing catalog identity")
 		return
 	}
-	object, original, ok := catalogRoute(vs, kind, exposed, !completion)
+	modern := sess.version == mcp.ProtocolVersion20260728
+	object, original, ok := catalogRoute(vs, kind, exposed, !completion && !modern)
 	if !ok {
-		fail(-32002, "catalog object not found or not permitted")
+		code := -32002
+		if modern {
+			code = mcp.CodeInvalidParams
+		}
+		fail(code, "catalog object not found or not permitted")
 		return
 	}
 	if msg.Method == "prompts/get" {
@@ -374,9 +379,11 @@ func (h *Handler) callCatalogUpstream(ctx context.Context, sess *Session, up con
 	if err := checkAuthorization(ctx); err != nil {
 		return nil, err
 	}
-	h.notifyRoots(ctx, sess)
-	if err := h.configureLogging(ctx, sess, c); err != nil {
-		return nil, err
+	if sess.version != mcp.ProtocolVersion20260728 {
+		h.notifyRoots(ctx, sess)
+		if err := h.configureLogging(ctx, sess, c); err != nil {
+			return nil, err
+		}
 	}
 	ctx = upstream.WithOrigin(ctx, up.Slug)
 	return upstream.Call(ctx, c, method, params)
