@@ -34,6 +34,7 @@ const (
 
 // Server is the control plane HTTP API.
 type Server struct {
+	ManagementMCP       bool
 	ManagedCertificates bool
 	DiscoveryInterval   time.Duration
 	certInspectionOnce  sync.Once
@@ -58,6 +59,9 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 func (s *Server) Handler() http.Handler {
 	s.certInspectionOnce.Do(func() { s.certInspections = make(chan struct{}, 4) })
 	mux := http.NewServeMux()
+	if s.ManagementMCP {
+		mux.Handle(managementRoute, s.managementHandler())
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.Pool.Ping(r.Context()); err != nil {
@@ -164,6 +168,8 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE /api/v1/identity-mappings/{id}", s.authorizationMappings)
 	api("POST /api/v1/access/evaluate", s.evaluateAuthorization)
 	api("GET /api/v1/access/status", s.authorizationStatus)
+	api("GET /api/v1/access/management-mcp", s.managementSettings)
+	api("PUT /api/v1/access/management-mcp", s.managementSettings)
 	api("GET /api/v1/access/changes", s.managementHistory)
 	api("GET /api/v1/access/changes/{id}", s.managementHistory)
 	api("GET /api/v1/role-assignments", s.authorizationAssignments)

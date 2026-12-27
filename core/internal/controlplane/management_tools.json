@@ -1,0 +1,2378 @@
+{
+  "tools": [
+    {
+      "name": "search",
+      "description": "Find visible VMCP records by kind. Returns summaries and targets for further inspection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "team",
+              "project",
+              "upstream",
+              "virtual_server",
+              "catalog_tool",
+              "change_request",
+              "tool_approval"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "ownerTeam": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "upstream": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "virtualServer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "team"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {},
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "project"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "ownerTeam": {}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "upstream"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "ownerTeam": {},
+                    "enabled": {}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "virtual_server"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "ownerTeam": {},
+                    "project": {},
+                    "enabled": {}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "catalog_tool"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "upstream": {}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "change_request"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "upstream": {},
+                    "virtualServer": {},
+                    "status": {}
+                  },
+                  "additionalProperties": false,
+                  "not": {
+                    "required": [
+                      "upstream",
+                      "virtualServer"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "tool_approval"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "filters": {
+                  "properties": {
+                    "upstream": {},
+                    "virtualServer": {},
+                    "status": {}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/summary"
+            },
+            "maxItems": 50
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "requestId",
+          "observedAt",
+          "items"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "team"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "project"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "upstream"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "virtual_server"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "catalog_tool"
+                    ]
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "change_request"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "tool_approval"
+                    ]
+                  },
+                  "virtualServer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "virtualServer",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/target"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "ownerTeam": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "name": "inspect",
+      "description": "Read one visible target and one view. Use summary to discover permitted views.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "changes",
+              "configuration",
+              "dependencies",
+              "diff",
+              "guidance",
+              "history",
+              "impact",
+              "projects",
+              "prompts",
+              "resources",
+              "schema",
+              "summary",
+              "tools",
+              "upstreams",
+              "virtual_servers"
+            ],
+            "default": "summary"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "standard",
+              "detailed"
+            ],
+            "default": "standard"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "team"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "projects",
+                    "upstreams"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "project"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "virtual_servers"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "upstream"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "configuration",
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "impact",
+                    "changes",
+                    "approvals"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "virtual_server"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "configuration",
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "guidance",
+                    "dependencies",
+                    "changes",
+                    "approvals"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "catalog_tool"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "schema"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "change_request"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "diff",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "tool_approval"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "name"
+              ]
+            },
+            "then": {
+              "required": [
+                "view"
+              ],
+              "properties": {
+                "view": {
+                  "enum": [
+                    "tools",
+                    "resources",
+                    "prompts"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "cursor"
+              ]
+            },
+            "then": {
+              "required": [
+                "view"
+              ],
+              "properties": {
+                "view": {
+                  "enum": [
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "projects",
+                    "upstreams",
+                    "virtual_servers",
+                    "impact",
+                    "dependencies",
+                    "changes",
+                    "approvals",
+                    "diff",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "limit"
+              ]
+            },
+            "then": {
+              "required": [
+                "view"
+              ],
+              "properties": {
+                "view": {
+                  "enum": [
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "projects",
+                    "upstreams",
+                    "virtual_servers",
+                    "impact",
+                    "dependencies",
+                    "changes",
+                    "approvals",
+                    "diff",
+                    "history"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "team"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "project"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "upstream"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "virtual_server"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "catalog_tool"
+                    ]
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "change_request"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "tool_approval"
+                    ]
+                  },
+                  "virtualServer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "virtualServer",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "changes",
+              "configuration",
+              "dependencies",
+              "diff",
+              "guidance",
+              "history",
+              "impact",
+              "projects",
+              "prompts",
+              "resources",
+              "schema",
+              "summary",
+              "tools",
+              "upstreams",
+              "virtual_servers"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "standard",
+              "detailed"
+            ]
+          },
+          "availableViews": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "approvals",
+                "changes",
+                "configuration",
+                "dependencies",
+                "diff",
+                "guidance",
+                "history",
+                "impact",
+                "projects",
+                "prompts",
+                "resources",
+                "schema",
+                "summary",
+                "tools",
+                "upstreams",
+                "virtual_servers"
+              ]
+            },
+            "maxItems": 50
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "requestId",
+          "observedAt",
+          "target",
+          "view",
+          "detail",
+          "availableViews",
+          "data"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "team"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "projects",
+                    "upstreams"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "project"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "virtual_servers"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "upstream"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "configuration",
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "impact",
+                    "changes",
+                    "approvals"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "virtual_server"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "configuration",
+                    "tools",
+                    "resources",
+                    "prompts",
+                    "guidance",
+                    "dependencies",
+                    "changes",
+                    "approvals"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "catalog_tool"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "schema"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "change_request"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "diff",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "tool_approval"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "summary",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "summary"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/summary"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "configuration"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "transport": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "upstreamType": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "project": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "ownerTeam": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "authRequired": {
+                      "type": "boolean"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "guidance"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "hasInstructions": {
+                      "type": "boolean"
+                    },
+                    "resources": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "prompts": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "hasInstructions",
+                    "resources",
+                    "prompts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "schema"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "inputSchema": {
+                      "type": "object"
+                    },
+                    "outputSchema": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "inputSchema"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "approvals"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "changes"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "dependencies"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "diff"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "add",
+                              "remove",
+                              "replace"
+                            ]
+                          },
+                          "before": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          },
+                          "after": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "operation"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "history"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "status": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "action"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "impact"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "projects"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "prompts"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/entry"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "resources"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/entry"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "tools"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/entry"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "upstreams"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "view": {
+                  "const": "virtual_servers"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/summary"
+                      },
+                      "maxItems": 50
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "team"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "project"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "upstream"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "virtual_server"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "catalog_tool"
+                    ]
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "change_request"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "tool_approval"
+                    ]
+                  },
+                  "virtualServer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "upstream": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "virtualServer",
+                  "upstream",
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/target"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "ownerTeam": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "project": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          "entry": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "uri": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "upstream"
+                ]
+              },
+              "target": {
+                "$ref": "#/$defs/target"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "name": "diagnose",
+      "description": "Explain a publication, approval or configuration problem from authorized stored evidence. No live probes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "virtual_server"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "upstream"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "problem": {
+            "type": "string",
+            "enum": [
+              "tool_not_available",
+              "approval_status",
+              "configuration_issues"
+            ]
+          },
+          "tool": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "target",
+          "problem"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "problem": {
+                  "type": "string",
+                  "enum": [
+                    "tool_not_available",
+                    "approval_status"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "virtual_server"
+                      ]
+                    },
+                    "slug": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "slug"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "tool"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "tool"
+                ]
+              }
+            }
+          }
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "virtual_server"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "upstream"
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slug"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "problem": {
+            "type": "string",
+            "enum": [
+              "tool_not_available",
+              "approval_status",
+              "configuration_issues"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "no_findings",
+              "partial",
+              "inconclusive"
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "SERVER_DISABLED",
+                    "TOOL_NOT_SELECTED",
+                    "POLICY_DENIED",
+                    "APPROVAL_REQUIRED",
+                    "APPROVAL_PENDING",
+                    "APPROVAL_APPROVED",
+                    "APPROVAL_REJECTED",
+                    "APPROVAL_REVOKED",
+                    "APPROVAL_NOT_REQUIRED",
+                    "UPSTREAM_DISABLED",
+                    "ORPHANED_SELECTION",
+                    "CATALOG_UNAVAILABLE",
+                    "INVALID_REFERENCE"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warning",
+                    "error"
+                  ]
+                },
+                "evidence": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "recommendation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "code",
+                "severity",
+                "evidence"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "requestId",
+          "observedAt",
+          "target",
+          "problem",
+          "status",
+          "findings"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    }
+  ]
+}

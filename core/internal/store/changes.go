@@ -243,6 +243,7 @@ func (t *Tx) guardWrites(ctx context.Context, enabled bool) error {
 }
 
 type ChangeFilter struct {
+	Query                  string
 	ID, Kind, Slug, Status string
 	Offset                 int
 }
@@ -273,11 +274,11 @@ func (t *Tx) Changes(ctx context.Context, f ChangeFilter, decision bool) ([]Chan
 	}
 	query := `SELECT id::text,kind,slug,operation,reason,actor,status,apply_at,created_at,applied_at,requester,scopes,CASE WHEN $1<>'' THEN changes END
  FROM change_requests WHERE ($1='' OR id=NULLIF($1,'')::uuid) AND ($2='' OR (kind=$2 AND slug=$3 AND resource_id=NULLIF($4,'')::uuid)) AND ($5='' OR status=$5 OR ($5='open' AND status IN ('scheduled','pending_approval')) OR ($5='history' AND status NOT IN ('scheduled','pending_approval')))
- ORDER BY created_at DESC,id`
+ AND ($6='' OR strpos(lower(slug),lower($6))>0) ORDER BY created_at DESC,id`
 	if decision {
 		query += " FOR UPDATE"
 	}
-	rows, err := t.q.Query(ctx, query, f.ID, f.Kind, f.Slug, target.ID, f.Status)
+	rows, err := t.q.Query(ctx, query, f.ID, f.Kind, f.Slug, target.ID, f.Status, f.Query)
 	if err != nil {
 		return nil, err
 	}

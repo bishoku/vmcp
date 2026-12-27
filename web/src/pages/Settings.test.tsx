@@ -287,3 +287,22 @@ test('removing the last assignment requires confirmation and uses the snapshot E
     ),
   )
 })
+
+test('only administrators can edit named role access for management MCP', async () => {
+  const read = vi.spyOn(api, 'managementMCP').mockResolvedValue({
+    enabled: false,
+    roles: [{ id: 'r', name: 'Reader' }],
+    version: 3,
+    grants: { r: ['inspect'] },
+  })
+  const save = vi.spyOn(api, 'saveManagementMCP').mockResolvedValue()
+  const path = '/settings/management-mcp'
+  const viewer = render(<Settings role="viewer" />, path)
+  await screen.findByText('Settings unavailable')
+  expect(read).not.toHaveBeenCalled()
+  viewer.unmount()
+  render(<Settings role="admin" />, path)
+  fireEvent.click(await screen.findByLabelText('Reader search'))
+  fireEvent.click(screen.getByRole('button', { name: 'Save access' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ r: ['inspect', 'search'] }, 3))
+})

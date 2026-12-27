@@ -128,7 +128,7 @@ func run(sdk *telemetry.SDK) error {
 			return telemetry.StartupConfig(errors.New("VMCP_MCP_DISCOVERY_INTERVAL must be a positive duration"))
 		}
 	}
-	api := &controlplane.Server{ManagedCertificates: managed,
+	api := &controlplane.Server{ManagementMCP: os.Getenv("VMCP_MANAGEMENT_MCP_ENABLED") == "true", ManagedCertificates: managed,
 		DiscoveryInterval: discoveryInterval,
 		AuditMode:         mode,
 		OIDC:              provider,

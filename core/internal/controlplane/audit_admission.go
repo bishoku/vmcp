@@ -219,7 +219,7 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	if strings.HasPrefix(r.URL.Path, "/api/v1/virtual-servers/") {
 		e.VirtualServer = r.PathValue("slug")
 	}
-	excluded := strings.HasPrefix(r.URL.Path, "/api/v1/certificates") || strings.HasPrefix(r.URL.Path, "/api/v1/composite-") || pluginRoute(r) || r.Pattern == "GET /api/v1/upstreams/{slug}/plugin-options" || r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
+	excluded := r.Pattern == managementRoute || strings.HasPrefix(r.URL.Path, "/api/v1/certificates") || strings.HasPrefix(r.URL.Path, "/api/v1/composite-") || pluginRoute(r) || r.Pattern == "GET /api/v1/upstreams/{slug}/plugin-options" || r.Pattern == "POST /api/v1/regex-preview" || r.URL.Path == "/api/v1/local-tool-preview" || r.URL.Path == "/api/v1/rest-schema-checks" || strings.Contains(r.Pattern, "/{slug}/audit-settings") || authorizationManagementRoute(r) || r.URL.Path == "/api/v1/audit-preview" || strings.HasPrefix(r.URL.Path, "/api/v1/audit-events") || r.URL.Path == "/api/v1/audit-settings"
 	if excluded {
 		e.Scope = ""
 	}
@@ -249,6 +249,13 @@ func (s *Server) audited(h handlerFunc, w http.ResponseWriter, r *http.Request, 
 	start := time.Now()
 	err = h(response, r)
 	e.Status = "ok"
+	if m, ok := r.Context().Value(managementAuditKey{}).(*managementAudit); ok {
+		e.Target = m.target
+		if m.failed {
+			e.Status = "error"
+			e.Reason = "invalid_or_forbidden"
+		}
+	}
 	if err != nil {
 		e.Status = "error"
 		e.Reason = "administrative operation failed"

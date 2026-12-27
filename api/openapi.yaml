@@ -3998,6 +3998,49 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {description: Platform admin required}
         "404": {description: Unknown change}
+  /api/v1/access/management-mcp:
+    get:
+      operationId: getManagementMCP
+      summary: Read the management MCP role matrix (platform admin)
+      responses:
+        "200":
+          description: Deployment state and current matrix
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, version, roles, grants]
+                properties:
+                  enabled: { type: boolean }
+                  version: { type: integer }
+                  roles:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                  grants: { $ref: "#/components/schemas/ManagementMCPGrants" }
+    put:
+      operationId: replaceManagementMCP
+      summary: Set allowed read-only tools per role (platform admin)
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grants]
+              properties:
+                grants: { $ref: "#/components/schemas/ManagementMCPGrants" }
+      responses:
+        "204": { description: Saved }
+        "412": { description: Stale version }
+        "428": { description: Missing If-Match }
   /api/v1/access/status:
     get:
       operationId: getAuthorizationStatus
@@ -4211,6 +4254,13 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    ManagementMCPGrants:
+      type: object
+      description: Allowed tools keyed by role ID or platform-administrator
+      additionalProperties:
+        type: array
+        uniqueItems: true
+        items: { type: string, enum: [search, inspect, diagnose] }
     ChangeRequest:
       type: object
       properties:

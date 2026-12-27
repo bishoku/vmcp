@@ -1132,7 +1132,16 @@ export interface CertificateInspection {
   verifiedPath?: ManagedCertificate[]
   reason?: string
 }
+export type ManagementMCPSettings = {
+  enabled: boolean
+  version: number
+  roles: { id: string; name: string }[]
+  grants: Record<string, string[]>
+}
 export const api = {
+  managementMCP: () => request<ManagementMCPSettings>('GET', '/access/management-mcp'),
+  saveManagementMCP: (grants: ManagementMCPSettings['grants'], version: number) =>
+    request<void>('PUT', '/access/management-mcp', { grants }, version),
   changes: (params: string) =>
     request<{ items: ChangeRequest[]; more: boolean }>('GET', '/change-requests?' + params),
   change: (id: string) =>
