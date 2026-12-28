@@ -1,3 +1,5 @@
+import OperationActions from './OperationActions'
+import type { ReactNode } from 'react'
 import { canonical, responseProjection, effectivePaths } from './response-projection'
 import { returnedSummary } from './rest-operation-summary'
 import { useState, useMemo } from 'react'
@@ -18,10 +20,12 @@ function mask(key: string, value: unknown) {
   return ['default', 'example', 'examples'].includes(key) ? '[omitted]' : value
 }
 export default function RESTDefinitionTransfer({
+  openApi,
   operations,
   apply,
   changedNames,
 }: {
+  openApi: ReactNode
   operations: RESTOperation[]
   changedNames: Set<string>
   apply?: (ops: RESTOperation[], summary: string) => void
@@ -149,26 +153,28 @@ export default function RESTDefinitionTransfer({
     .filter(({ op, error }) => !error && !byName.has(op.name))
     .map(({ op }) => op.name)
   const hidden = selected.length - visible.filter(({ op }) => selected.includes(op.name)).length
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        className={btn}
-        disabled={!operations.length}
-        onClick={() => {
-          const url = URL.createObjectURL(
-            new Blob([encodeOperations(operations)], {
-              type: 'application/json',
-            }),
-          )
-          const link = document.createElement('a')
-          link.href = url
-          link.download = 'rest-operations.json'
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }}
-      >
-        Export operations
-      </button>
+  const actions = (
+    <>
+      {openApi}
+      {operations.length > 0 && (
+        <button
+          className={btn}
+          onClick={() => {
+            const url = URL.createObjectURL(
+              new Blob([encodeOperations(operations)], {
+                type: 'application/json',
+              }),
+            )
+            const link = document.createElement('a')
+            link.href = url
+            link.download = 'rest-operations.json'
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(url), 1000)
+          }}
+        >
+          Export operations
+        </button>
+      )}
       {apply && (
         <label className={btn}>
           Import operations file
@@ -202,6 +208,11 @@ export default function RESTDefinitionTransfer({
           />
         </label>
       )}
+    </>
+  )
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {apply && operations.length ? <OperationActions>{actions}</OperationActions> : actions}
       {error && <p role="alert">{error}</p>}
       {incoming && apply && (
         <Modal

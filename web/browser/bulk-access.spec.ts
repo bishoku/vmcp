@@ -1,3 +1,4 @@
+import { virtualSection } from './editor-section'
 import { typeGrantReason } from './grant-reason'
 import { configurationFixture } from './configuration-fixtures'
 import { expect, test } from '@playwright/test'
@@ -91,7 +92,7 @@ for (const width of [390, 1440])
       return route.fulfill({ json: { items: [] } })
     })
     await page.goto('/virtual-servers/demo/edit')
-    await page.locator('summary').filter({ hasText: 'Capability composition' }).click()
+    await virtualSection(page, 'capabilities')
     const approvals = page.getByRole('region', { name: 'Upstream tool approvals' })
     await expect(approvals).toContainText('2 awaiting request')
     await approvals.getByRole('button', { name: 'Request all missing approvals (2)' }).click()

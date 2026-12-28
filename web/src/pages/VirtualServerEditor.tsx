@@ -1,5 +1,8 @@
-import { ReviewClosed } from '../changes'
+import ServerHeader from '../connections/ServerHeader'
+import { ToolTabs } from '../connections/ToolViews'
+import { ReviewClosed, useChangeMode } from '../changes'
 import { useConfirm } from '../confirmation'
+import { lookupRequirements, useMetadataRequirements } from '../connections/useMetadataRequirements'
 import MetadataEditor from '../connections/UpstreamMetadata'
 import {
   metadataRows,
@@ -15,7 +18,7 @@ import {
   configurationPatch,
   configurationCreate,
 } from '../configuration-access'
-import ToolPicker from './ToolPicker'
+import ToolPicker, { type ToolGroup } from './ToolPicker'
 import ServerToolAccess from '../ownership/ServerToolAccess'
 import { approvalLabel } from '../ownership/grants'
 import { ProjectSelect } from '../OwnershipSelect'
@@ -72,12 +75,10 @@ import {
   Fingerprint,
   GripVertical,
   ChevronDown,
-  Layers,
   ListChecks,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
-  Wrench,
   X,
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -94,7 +95,8 @@ import {
 
 import { btn, input } from '../styles'
 
-import { ServerPanel, SummaryTile } from '../connections/ServerPanels'
+import { ServerPanel } from '../connections/ServerPanels'
+import { focusEditorField, revealEditorError } from '../connections/editor-focus'
 import EditorSaveBar from '../connections/EditorSaveBar'
 
 const key = (s: ToolSelection) => `${s.upstream}\u0000${s.tool}`
@@ -254,11 +256,37 @@ export default function VirtualServerEditor({
   const [servers, setServers] = useState<VirtualServer[]>([])
   const [upstreams, setUpstreams] = useState<Upstream[]>([])
   const [sharedTools, setSharedTools] = useState<import('../api').ToolCatalogEntry[]>([])
-  const [catalog, setCatalog] = useState<Record<string, Tool[]>>({})
+  const [catalog, setCatalog] = useState(new Map<string, Tool[]>())
   const [customSlug, setCustomSlug] = useState(false)
   const [draft, setDraft, resetDraft, openDraft, dirty] = useDraft<Draft | null>(
     initialSelection ? null : blank,
     (d) => (d ? (d.isNew ? 'new' : d.slug) : null),
+  )
+  const { discovery, retry } = useMetadataRequirements(draft?.tools ?? [])
+  const metadataStatus = !draft?.tools.length ? null : !discovery ? (
+    <p role="status" className="text-sm text-ink-muted">
+      Checking metadata requirements…
+    </p>
+  ) : discovery.failed ? (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+    >
+      <span>Could not load metadata requirements. You can enter fields manually.</span>
+      <button type="button" className={btn} onClick={retry}>
+        Retry
+      </button>
+    </div>
+  ) : null
+  const requirements = discovery?.items ?? []
+  const missing = requirements.flatMap(({ target, fields }) =>
+    fields
+      .filter(
+        (f) =>
+          f.required &&
+          !draft?.metadata.some((row) => row.target === target && row.name === f.name && row.value),
+      )
+      .map((f) => target + '/' + f.name),
   )
   const creationAccess = useConfigurationPermissions('virtual_servers', '', ['create'])
   const access = useConfigurationPermissions(
@@ -296,15 +324,47 @@ export default function VirtualServerEditor({
     )
   const validation = useFormValidation()
   const problems = validation.issues.map((issue) => issue.message)
+  const filterRef = useRef<HTMLSelectElement>(null)
   const compositionHeading = useRef<HTMLHeadingElement>(null)
-  const catalogHeading = useRef<HTMLDivElement>(null)
+  const metadataHeading = useRef<HTMLElement>(null)
+  const review = useChangeMode()
+  const [section, setSection] = useState(
+    ['capabilities', 'guidance', 'protection'].includes(sourceView) ? sourceView : 'identity',
+  )
+  const sectionVisible = (id: string) => section === 'all' || section === id
   const identityHeading = useRef<HTMLElement>(null)
-  const jump = (target: HTMLElement | null) => {
-    if (!target) return
-    const group = target.closest('details')
-    if (group) group.open = true
-    target.focus({ preventScroll: true })
-    target.scrollIntoView?.({ block: 'start' })
+  const needsMetadata = !!(
+    draft?.enabled &&
+    (!draft.isNew || access.can('publication.update')) &&
+    missing.length
+  )
+  function navigateTo(id: string) {
+    setSection(id)
+    requestAnimationFrame(() => {
+      const target =
+        id === 'metadata'
+          ? metadataHeading.current
+          : id === 'identity'
+            ? identityHeading.current
+            : compositionHeading.current
+      if (!target) return
+      const group = target.closest('details')
+      if (group) group.open = true
+      const field =
+        id === 'metadata' ? group?.querySelector<HTMLInputElement>('input[data-missing]') : null
+      const identity =
+        id === 'identity'
+          ? group?.querySelector<HTMLInputElement>(
+              draft?.name ? '[data-validation-field="slug"]' : '[data-validation-field="name"]',
+            )
+          : null
+      const destination =
+        field ?? identity ?? (id === 'capabilities' ? filterRef.current : null) ?? target
+      focusEditorField(destination)
+    })
+  }
+  function configureMetadata() {
+    navigateTo('metadata')
   }
   const [toolPage, setToolPage] = useState(0)
   const [toolQuery, setToolQuery] = useState('')
@@ -322,49 +382,83 @@ export default function VirtualServerEditor({
     setSourceFilter('')
     setToolFilter('')
   }
+  function resolveDuplicates() {
+    clearFilters()
+    setToolFilter('duplicates')
+    navigateTo('capabilities')
+  }
   const { busy, run } = useOperation()
 
-  const [scope, setScope] = useState('')
-  const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState('')
-  const selectedSources = useMemo(
-    () => new Set(draft?.tools.map((t) => t.upstream)),
-    [draft?.tools],
-  )
-  const wanted = JSON.stringify(
-    upstreams
-      .filter((u) => scope === 'all' || scope === u.slug || selectedSources.has(u.slug))
-      .map((u) => u.slug),
-  )
+  const [pending, setPending] = useState(0)
+  const requests = useRef(new Map<string, AbortController>())
   useEffect(() => {
-    const controller = new AbortController()
-    const missing = JSON.parse(wanted) as string[]
-    const timer = setTimeout(() => {
-      setCatalog({})
-      setCatalogLoading(missing.length > 0)
-      setCatalogError('')
-    }, 0)
-    void Promise.allSettled(
-      missing.map(async (slug) => {
-        const tools = await api.listTools(slug, controller.signal)
-        return [slug, tools] as const
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return
-      clearTimeout(timer)
-      setCatalog(
-        Object.fromEntries(results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))),
-      )
-      setCatalogError('')
-      setCatalogLoading(false)
-      if (results.some((r) => r.status === 'rejected'))
-        setCatalogError('Some tool catalogs could not be loaded.')
-    })
+    const active = requests.current
     return () => {
-      clearTimeout(timer)
-      controller.abort()
+      for (const request of active.values()) request.abort()
+      active.clear()
     }
-  }, [wanted, upstreams])
+  }, [])
+  // The tenant catalog contains public descriptions for both managed and shared tools.
+  // Only load private details on demand, for example to inspect a read-only hint.
+  const groups = useMemo(() => {
+    const bySlug = new Map<string, ToolGroup>()
+    for (const u of upstreams)
+      bySlug.set(u.slug, {
+        slug: u.slug,
+        name: u.name,
+        team: u.ownerTeam,
+        shared: false,
+        count: u.toolCount,
+        tools: [],
+      })
+    for (const t of sharedTools) {
+      const g = bySlug.get(t.upstream) ?? {
+        slug: t.upstream,
+        name: t.upstream,
+        shared: true,
+        tools: [],
+        team: t.ownerTeam,
+      }
+      g.tools.push(t)
+      g.team ||= t.ownerTeam
+      g.count = g.tools.length
+      bySlug.set(t.upstream, g)
+    }
+    for (const [slug, tools] of catalog) {
+      const g = bySlug.get(slug)
+      if (g && !g.shared) {
+        g.tools = tools
+        g.count = tools.length
+      }
+    }
+    return [...bySlug.values()]
+  }, [catalog, sharedTools, upstreams])
+  const browse = async (slug: string, details = false) => {
+    const group = groups.find((g) => g.slug === slug)
+    if (
+      !group ||
+      group.shared ||
+      (!details && group.tools.length) ||
+      catalog.has(slug) ||
+      requests.current.has(slug)
+    )
+      return
+    const controller = new AbortController()
+    requests.current.set(slug, controller)
+    setPending(requests.current.size)
+    try {
+      const tools = await api.listTools(slug, controller.signal)
+      if (!controller.signal.aborted) setCatalog((prev) => new Map(prev).set(slug, tools))
+    } catch {
+      if (!controller.signal.aborted) setCatalogError(slug)
+    } finally {
+      if (!controller.signal.aborted) {
+        requests.current.delete(slug)
+        setPending(requests.current.size)
+      }
+    }
+  }
   const { load, loading, readError } = useSources(() => [
     source(
       'Virtual servers',
@@ -376,7 +470,7 @@ export default function VirtualServerEditor({
       },
       setServers,
     ),
-    source('Shared tools', (signal) => api.toolCatalog(signal), setSharedTools),
+    optionalSource('Tool catalog', (signal) => api.toolCatalog(signal), setSharedTools, []),
     {
       name: 'Upstreams',
       load: async (signal) => {
@@ -391,7 +485,11 @@ export default function VirtualServerEditor({
         ).load(signal)
         if (signal.aborted) return
         setUpstreams(us)
-        setCatalog({})
+        for (const request of requests.current.values()) request.abort()
+        requests.current.clear()
+        setPending(0)
+        setCatalogError('')
+        setCatalog(new Map())
       },
     },
   ])
@@ -459,33 +557,91 @@ export default function VirtualServerEditor({
       }),
     )
   const confirmRemoval = useConfirm()
-  const removeTool = async (k: string) => {
-    if (!draft) return
-    const refs = draft.guidance.toolReferences.filter((r) => key(r) === k)
+  const removeTools = async (removed: ToolSelection[]) => {
+    if (!draft || !removed.length) return
+    const ids = new Set(removed.map(key))
+    const remaining = draft.tools.filter((t) => !ids.has(key(t)))
+    const refs = draft.guidance.toolReferences.filter((r) => ids.has(key(r)))
+    const warnings: string[] = []
+    if (removed.length > 1)
+      warnings.push(
+        'This removes the matching tools across all pages, including their aliases and policy overrides.',
+      )
     if (refs.length) {
       const affected = refs.flatMap((r) => usages(draft.guidance, r.key))
-      if (
-        !(await confirmRemoval({
-          title: 'Remove referenced tool?',
-          description: affected.length
-            ? 'Review these uses in Agent guidance before saving: ' + affected.join(', ')
-            : 'Remove the unused reference in Advanced before saving.',
-          confirmLabel: 'Remove tool',
-        }))
+      warnings.push(
+        affected.length
+          ? 'Review these uses in Agent guidance before saving: ' + affected.join(', ')
+          : 'Remove unused references in Advanced before saving.',
       )
-        return
     }
-
-    setDraft(
-      resolveNames({
-        ...draft,
-        shortNames: draft.shortNames?.filter((id) => id !== k),
-        tools: draft.tools.filter((t) => key(t) !== k),
-        policy: {
-          ...draft.policy,
-          tools: Object.fromEntries(Object.entries(draft.policy.tools).filter(([id]) => id !== k)),
-        },
-      }),
+    let metadata = draft.metadata
+    if (metadata.length) {
+      const candidates = new Set(requirements.map((item) => item.target))
+      const retained = new Set(remaining.map((t) => t.upstream))
+      const mayHaveDependencies = (tool: ToolSelection) =>
+        !upstreams.some((u) => u.slug === tool.upstream && u.kind !== 'composite_rest')
+      // Discovery omits unmapped targets. A remaining composite or shared tool
+      // may still use their manual values. Leave unchanged values to bindMetadata.
+      const checkRemaining = remaining.some(mayHaveDependencies)
+      if (!checkRemaining) {
+        for (const tool of removed) candidates.add(tool.upstream)
+      }
+      if (remaining.length) {
+        try {
+          if ((!discovery || discovery.failed) && removed.some(mayHaveDependencies)) {
+            for (const item of await lookupRequirements(removed)) candidates.add(item.target)
+          }
+          if (checkRemaining) {
+            for (const item of await lookupRequirements(remaining)) retained.add(item.target)
+          }
+        } catch {
+          // Keep manual values when the remaining dependency set cannot be verified.
+          candidates.clear()
+        }
+      }
+      const lost = new Set(
+        metadata
+          .filter(
+            (row) => !remaining.length || (candidates.has(row.target) && !retained.has(row.target)),
+          )
+          .map((row) => row.target),
+      )
+      if (lost.size) {
+        warnings.push('Remove metadata for targets no longer selected: ' + [...lost].join(', '))
+        metadata = metadata.filter((row) => !lost.has(row.target))
+      }
+    }
+    const label =
+      removed.length > 1
+        ? 'Remove ' + removed.length + ' tools'
+        : metadata !== draft.metadata
+          ? 'Remove tool and metadata'
+          : 'Remove tool'
+    if (
+      warnings.length &&
+      !(await confirmRemoval({
+        title: refs.length && removed.length === 1 ? 'Remove referenced tool?' : label + '?',
+        description: warnings.join(' '),
+        confirmLabel: label,
+      }))
+    )
+      return
+    setDraft((current) =>
+      current !== draft
+        ? current
+        : resolveNames({
+            ...draft,
+            shortNames: draft.shortNames?.filter((id) => !ids.has(id)),
+            tools: remaining,
+            metadata,
+            policy: {
+              ...draft.policy,
+              tools: Object.fromEntries(
+                Object.entries(draft.policy.tools).filter(([id]) => !ids.has(id)),
+              ),
+            },
+          }),
     )
   }
   const [saved, setSaved] = useState('')
@@ -497,7 +653,9 @@ export default function VirtualServerEditor({
       if (
         !validation.check({
           guidance: guidanceError(draft.guidance, draft.tools),
-          upstreamMetadata: metadataError(draft.metadata),
+          upstreamMetadata:
+            metadataError(draft.metadata) ??
+            (needsMetadata ? 'Enter required metadata for ' + missing.join(', ') : undefined),
           name: requiredText(draft.name, 'Name', 120),
           slug: slugError(draft.slug),
           description:
@@ -505,8 +663,10 @@ export default function VirtualServerEditor({
           rateLimitPerMinute: rateError(draft.rateLimit),
           tools: dupes.size ? 'Resolve duplicate exposed tool names before saving.' : undefined,
         })
-      )
+      ) {
+        setSection('all')
         return
+      }
       try {
         const body = {
           project: draft.project,
@@ -579,6 +739,7 @@ export default function VirtualServerEditor({
           }
           return
         }
+        setSection('all')
         validation.fail(e)
       }
     })
@@ -594,11 +755,11 @@ export default function VirtualServerEditor({
   const discovered = useMemo(
     () =>
       new Map(
-        Object.entries(catalog).flatMap(([upstream, tools]) =>
+        groups.flatMap(({ slug: upstream, tools }) =>
           tools.map((tool) => [key({ upstream, tool: tool.name }), tool] as const),
         ),
       ),
-    [catalog],
+    [groups],
   )
   const toolErrors = validation.issues.some((issue) => issue.field?.startsWith('tools.'))
   const filtering = !!(toolQuery.trim() || sourceFilter || toolFilter)
@@ -632,8 +793,7 @@ export default function VirtualServerEditor({
         invalid,
       }
     }) ?? []
-  const matches = rows.filter(({ t, id, mode, attention, upstreamDesc }) => {
-    if (toolErrors || id === editingTool) return true
+  const filteredRows = rows.filter(({ t, mode, attention, upstreamDesc }) => {
     if (sourceFilter && sourceFilter !== t.upstream) return false
     if (
       toolFilter === 'attention'
@@ -649,10 +809,14 @@ export default function VirtualServerEditor({
       .toLowerCase()
     return terms.every((term) => text.includes(term))
   })
+  const matches = toolErrors ? rows : [...filteredRows]
+  const editing = editingTool && filtering && rows.find((r) => r.id === editingTool)
+  if (!toolErrors && editing && !matches.includes(editing))
+    matches.splice(matches.filter((r) => r.index < editing.index).length, 0, editing)
   const start = toolErrors ? 0 : pageStart(toolPage, matches.length)
   const visible = toolErrors ? matches : matches.slice(start, start + pageSize)
   const originalServer = servers.find((v) => v.slug === draft?.slug)
-  const baseline = originalServer && fromServer(originalServer)
+  const baseline = draft?.isNew ? blank : originalServer && fromServer(originalServer)
   const changed = (...keys: (keyof Draft)[]) =>
     !!(
       dirty &&
@@ -660,9 +824,63 @@ export default function VirtualServerEditor({
       baseline &&
       keys.some((key) => JSON.stringify(draft[key]) !== JSON.stringify(baseline[key]))
     )
-  const startSection = ['capabilities', 'guidance', 'protection'].includes(sourceView)
-    ? sourceView
-    : 'identity'
+  const hasIssue = (pattern: RegExp) =>
+    validation.issues.some((issue) => pattern.test(issue.field ?? ''))
+  const tabs = draft
+    ? [
+        {
+          id: 'identity',
+          label: 'General',
+          modified: changed(
+            'name',
+            'slug',
+            'project',
+            'description',
+            'enabled',
+            'omniEnabled',
+            'authRequired',
+          ),
+          error: hasIssue(/^(name|slug|project|description)/),
+        },
+        {
+          id: 'capabilities',
+          label: 'Tools (' + draft.tools.length + ')',
+          modified:
+            changed('tools', 'shortNames') ||
+            (changed('policy') &&
+              JSON.stringify(baseline?.policy.tools) !== JSON.stringify(draft.policy.tools)),
+          error: dupes.size > 0 || hasIssue(/^tools/),
+        },
+        {
+          id: 'metadata',
+          label: 'Metadata',
+          modified: changed('metadata'),
+          error: needsMetadata || hasIssue(/^upstreamMetadata/),
+        },
+        {
+          id: 'catalog',
+          label: 'Resources & prompts',
+          modified: changed('catalog'),
+          error: hasIssue(/^catalog/),
+        },
+        {
+          id: 'guidance',
+          label: 'Instructions',
+          modified: changed('guidance'),
+          error: hasIssue(/^guidance/),
+        },
+        {
+          id: 'protection',
+          label: 'Security & access',
+          modified:
+            changed('clientFeatures', 'rateLimit', 'pii') ||
+            !!(dirty && baseline && baseline.policy.default !== draft.policy.default),
+          error: hasIssue(/^(pii|rateLimit|clientFeatures|policy)/),
+        },
+        { id: 'all', label: 'All sections' },
+      ]
+    : []
+  const pendingSections = tabs.filter((t) => t.modified).map((t) => t.label)
   const endpointPath =
     draft && !draft.isNew ? (servers.find((v) => v.slug === draft.slug)?.endpoint ?? '') : ''
   const endpoint = connectionEndpoint(endpointPath)
@@ -673,32 +891,59 @@ export default function VirtualServerEditor({
     <ConfigurationFields.Provider value={fieldAllowed}>
       <FormScope validation={validation}>
         <div className="page-layout">
-          <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h1 className="page-title">
-                {initialSelection ? 'Edit virtual server' : 'New virtual server'}
-              </h1>
-              <p className="page-description mt-1 text-sm text-ink-muted">
-                Compose capabilities and configure access protection.
-              </p>
-            </div>
-            <Link
-              className={btn}
-              to={initialSelection ? serverPath(initialSelection, sourceView) : '/virtual-servers'}
-            >
-              {initialSelection ? 'View saved configuration' : 'Back to virtual servers'}
-            </Link>
-          </header>
+          <ServerHeader
+            editing
+            canEdit={canEdit}
+            busy={busy}
+            title={initialSelection ? 'Edit virtual server' : 'New virtual server'}
+            description={
+              originalServer?.name || 'Compose capabilities and configure access protection.'
+            }
+            slug={initialSelection || undefined}
+            version={draft?.version}
+            enabled={!!draft?.enabled && (!draft.isNew || access.can('publication.update'))}
+            back={{
+              to: initialSelection ? serverPath(initialSelection, sourceView) : '/virtual-servers',
+              label: initialSelection ? 'View saved configuration' : 'Back to virtual servers',
+            }}
+          />
           {draft && (
             <EditorSaveBar
-              status={`${draft.isNew ? 'New unsaved draft' : `Editing draft of saved version ${draft.version}`}. ${dirty ? '' : 'No unsaved changes.'}`}
-              dirty={dirty}
-              detail={
+              status={
+                draft.isNew
+                  ? 'New virtual server draft'
+                  : 'Editing draft of saved version ' +
+                    draft.version +
+                    (dirty ? '' : ' · No unsaved changes')
+              }
+              dirty={!draft.isNew && dirty}
+              attention={
                 dupes.size
-                  ? 'Resolve duplicate exposed tool names before saving.'
-                  : !draft.name || !draft.slug
-                    ? 'Enter a name and identifier before saving.'
-                    : 'Review capability selections and access protection before saving.'
+                  ? {
+                      message: 'Resolve duplicate exposed tool names (' + dupes.size + ')',
+                      go: resolveDuplicates,
+                    }
+                  : needsMetadata
+                    ? {
+                        message:
+                          missing.length +
+                          ' required metadata ' +
+                          (missing.length === 1 ? 'field' : 'fields') +
+                          ' missing',
+                        go: configureMetadata,
+                      }
+                    : !draft.name || !draft.slug
+                      ? { message: 'Enter a name and identifier', go: () => navigateTo('identity') }
+                      : undefined
+              }
+              detail={
+                (pendingSections.length ? 'Pending · ' + pendingSections.join(', ') + ' · ' : '') +
+                draft.tools.length +
+                ' tools · ' +
+                new Set([...draft.tools, ...draft.catalog].map((t) => t.upstream)).size +
+                ' upstreams · ' +
+                draft.metadata.filter((m) => m.value).length +
+                ' metadata values'
               }
               busy={busy}
               disabled={
@@ -714,7 +959,14 @@ export default function VirtualServerEditor({
               }}
             />
           )}
-          <FormErrors validation={validation} />
+          <FormErrors
+            validation={validation}
+            onNavigate={(field) => {
+              if (/^upstreamMetadata(\.|$)/.test(field)) return configureMetadata()
+              if (field === 'tools' && dupes.size) return resolveDuplicates()
+              revealEditorError(validation.root.current, field, setSection)
+            }}
+          />
           {draft && (
             <StaleRecovery
               message={problems.join('; ')}
@@ -741,472 +993,471 @@ export default function VirtualServerEditor({
           <div className="mt-6">
             {draft ? (
               <div className="layout-stack">
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <SummaryTile
-                    label="Selected tools"
-                    value={draft.tools.length}
-                    detail={
-                      <button
-                        type="button"
-                        className="text-accent-700 underline"
-                        onClick={() => {
-                          jump(compositionHeading.current)
-                        }}
-                      >
-                        Go to capability composition
-                      </button>
-                    }
-                    icon={Wrench}
-                  />
-                  <SummaryTile
-                    label="Resources & prompts"
-                    value={draft.catalog.length}
-                    detail={
-                      <button
-                        type="button"
-                        className="text-accent-700 underline"
-                        onClick={() => jump(catalogHeading.current)}
-                      >
-                        Resources, templates and prompt selections
-                      </button>
-                    }
-                    icon={ListChecks}
-                  />
-                  <SummaryTile
-                    label="Upstream servers"
-                    value={
-                      new Set([...draft.tools, ...draft.catalog].map((item) => item.upstream)).size
-                    }
-                    detail={
-                      <button
-                        type="button"
-                        className="text-accent-700 underline"
-                        onClick={() => jump(compositionHeading.current)}
-                      >
-                        Sources composed into this draft
-                      </button>
-                    }
-                    icon={Layers}
-                  />
-                  <SummaryTile
-                    label="Authentication"
-                    value={draft.authRequired ? 'Required' : 'Anonymous'}
-                    detail={
-                      draft.isNew ? (
-                        'Draft client access requirement'
-                      ) : (
-                        <button
-                          type="button"
-                          className="text-accent-700 underline"
-                          onClick={() => jump(identityHeading.current)}
-                        >
-                          Draft client access requirement
-                        </button>
-                      )
-                    }
-                    icon={Fingerprint}
-                  />
-                </div>
-                <fieldset
-                  disabled={!canEdit || busy}
-                  className="min-w-0 layout-stack border-0 p-0 m-0"
+                <ToolTabs
+                  responsive
+                  label="Virtual server editor"
+                  tabs={tabs}
+                  select={setSection}
+                  active={section}
                 >
-                  <ConfigurationGroup
-                    title="Server identity"
-                    region
-                    summaryRef={identityHeading}
-                    defaultOpen={draft.isNew || startSection === 'identity'}
-                    modified={changed(
-                      'project',
-                      'name',
-                      'description',
-                      'enabled',
-                      'omniEnabled',
-                      'authRequired',
-                    )}
-                    description={
-                      draft.isNew
-                        ? 'Name, stable identifier and client access settings'
-                        : `${draft.name} · ${draft.enabled ? 'Enabled' : 'Disabled'} · ${draft.authRequired ? 'Authenticated' : 'Anonymous'}`
-                    }
+                  <fieldset
+                    disabled={!canEdit || busy}
+                    className="min-w-0 space-y-6 border-0 p-0 m-0"
                   >
-                    <div className="space-y-4">
-                      <fieldset
-                        disabled={!fieldAllowed('project')}
-                        className="m-0 min-w-0 border-0 p-0"
-                      >
-                        <ProjectSelect
-                          value={draft.project}
-                          onChange={(project) => setDraft({ ...draft, project })}
-                        />
-                      </fieldset>
-                      <p className="text-xs text-ink-muted">
-                        Tools from another owner team require approval. Save first, then use the
-                        approval actions under Exposed tools to request access.
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <FormField
-                          name="name"
-                          label="Name"
-                          required
-                          hint="Display name shown to users; up to 120 characters."
-                        >
-                          <input
-                            className={clsx(input, 'mt-1')}
-                            value={draft.name}
-                            onChange={(e) => {
-                              const suggest = draft.isNew && !customSlug
-                              if (suggest) validation.clear('slug')
-                              setDraft({
-                                ...draft,
-                                name: e.target.value,
-                                ...(suggest && { slug: slugFromName(e.target.value) }),
-                              })
-                            }}
-                          />
-                        </FormField>
-                        <FormField
-                          name="slug"
-                          label="Slug"
-                          required
-                          hint="Stable identifier used in the endpoint. It cannot be changed after creation."
-                        >
-                          <input
-                            className={clsx(input, 'mt-1')}
-                            disabled={!draft.isNew}
-                            value={draft.slug}
-                            onChange={(e) => {
-                              setCustomSlug(e.target.value !== '')
-                              setDraft({ ...draft, slug: e.target.value })
-                            }}
-                          />
-                        </FormField>
-                        <Switch
-                          className="self-start"
-                          label="Enabled"
-                          field="enabled"
-                          checked={
-                            (!draft.isNew || access.can('publication.update')) && draft.enabled
-                          }
-                          description={
-                            draft.isNew && !access.can('publication.update')
-                              ? 'This server will be created disabled. Publishing requires additional permission.'
-                              : undefined
-                          }
-                          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                        />
-                        <Switch
-                          className="sm:col-span-3"
-                          label="Publish through Omni MCP"
-                          field="omniEnabled"
-                          checked={draft.omniEnabled}
-                          onChange={(e) => setDraft({ ...draft, omniEnabled: e.target.checked })}
-                          description={
-                            draft.authRequired
-                              ? 'Allow authorized agents to discover and invoke this server through Omni. Existing tool approvals and runtime access still apply. The server description is used for semantic search.'
-                              : 'When anonymous Omni access is enabled by the platform, anonymous clients can discover this server, read its tool schemas and invoke its tools. Existing tool approvals still apply. The server description is used for semantic search.'
-                          }
-                        />
-                        <Switch
-                          className="sm:col-span-3"
-                          label="Require an agent key"
-                          field="authRequired"
-                          checked={draft.authRequired}
-                          onChange={(e) => setDraft({ ...draft, authRequired: e.target.checked })}
-                          description={
-                            !draft.authRequired ? (
-                              <span className="text-amber-700">
-                                Anyone who can reach the data plane can call these tools.
-                              </span>
-                            ) : (
-                              'Clients must authenticate before using this server.'
-                            )
-                          }
-                        />
-                      </div>
-                      <FormField
-                        name="description"
-                        label="Description"
-                        hint="Optional. Explain the purpose in up to 1,000 characters."
-                      >
-                        <input
-                          className={clsx(input, 'mt-1')}
-                          value={draft.description}
-                          onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                        />
-                      </FormField>
-                      {endpointPath && (
-                        <div className="mt-4 flex items-center gap-2 surface-inset px-3 py-2 text-xs">
-                          <code className="min-w-0 flex-1 break-all">
-                            {endpoint ?? endpointPath}
-                          </code>
-                          <CopyButton label="Copy endpoint" value={endpoint} />
-                        </div>
-                      )}
-
-                      {endpointPath && !endpoint && (
-                        <p role="status" className="mt-2 text-sm text-amber-700">
-                          Public gateway URL is not configured. Ask your administrator to configure
-                          the public gateway URL; the path above is not a complete connection URL.
-                        </p>
-                      )}
-                    </div>
-                  </ConfigurationGroup>
-                  <ConfigurationGroup
-                    plain={draft.isNew}
-                    title="Capability composition"
-                    modified={changed('tools', 'catalog', 'policy', 'shortNames')}
-                    defaultOpen={startSection === 'capabilities'}
-                    description={`${draft.tools.length} tools · ${new Set([...draft.tools, ...draft.catalog].map((item) => item.upstream)).size} upstreams · ${draft.catalog.length} resources, templates and prompts`}
-                  >
-                    <div>
-                      <h2
-                        ref={compositionHeading}
-                        tabIndex={-1}
-                        className={
-                          draft.isNew ? 'section-title scroll-mt-36' : 'sr-only scroll-mt-36'
+                    <div data-section="identity" hidden={!sectionVisible('identity')}>
+                      <ConfigurationGroup
+                        title="Server identity"
+                        region
+                        summaryRef={identityHeading}
+                        defaultOpen={draft.isNew || section === 'identity'}
+                        modified={changed(
+                          'project',
+                          'name',
+                          'description',
+                          'enabled',
+                          'omniEnabled',
+                          'authRequired',
+                        )}
+                        description={
+                          draft.isNew
+                            ? 'Name, stable identifier and client access settings'
+                            : `${draft.name} · ${draft.enabled ? 'Enabled' : 'Disabled'} · ${draft.authRequired ? 'Authenticated' : 'Anonymous'}`
                         }
                       >
-                        Capability composition
-                      </h2>
-                      <p className="section-description mt-1 text-sm text-ink-muted">
-                        Select tools, resources, templates and prompts from stored upstream
-                        discovery.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
-                      {catalogError && (
-                        <ErrorBox title="Tool discovery" onRetry={load} busy={loading}>
-                          {catalogError}
-                        </ErrorBox>
-                      )}
-                      <ToolPicker
-                        onScope={setScope}
-                        upstreams={upstreams}
-                        catalog={catalog}
-                        shared={sharedTools}
-                        selected={draft.tools}
-                        disabled={!canEdit || busy}
-                        loading={loading || catalogLoading}
-                        onAdd={(tools, prefix) => {
-                          clearFilters()
-                          setToolPage(Math.floor(draft.tools.length / pageSize))
-                          addTools(tools, prefix)
-                        }}
-                      />
-
-                      <ServerPanel
-                        title={`Exposed tools (${draft.tools.length})`}
-                        description="Open a tool to edit its alias, description or policy. Drag the handle or use the keyboard to reorder."
-                        icon={ListChecks}
-                      >
-                        {!draft.isNew && selectedServer && (
-                          <ServerToolAccess
-                            key={draft.slug}
-                            server={selectedServer}
-                            canEdit={canEdit && !dirty && !loading && !readError}
-                            onReload={load}
-                          />
-                        )}
-
-                        <div className="space-y-3 panel-body">
-                          {draft.tools.length > 0 && (
-                            <>
-                              <SearchField
-                                label="Search exposed tools"
-                                placeholder="Alias, original name, upstream or description"
-                                value={toolQuery}
-                                onChange={(v) => {
-                                  resetPage()
-                                  setToolQuery(v)
+                        <div className="space-y-4">
+                          <fieldset
+                            disabled={!fieldAllowed('project')}
+                            className="m-0 min-w-0 border-0 p-0"
+                          >
+                            <ProjectSelect
+                              value={draft.project}
+                              onChange={(project) => setDraft({ ...draft, project })}
+                            />
+                          </fieldset>
+                          <p className="text-xs text-ink-muted">
+                            Tool access is separate from configuration approval.{' '}
+                            {review ? 'After configuration approval' : 'After saving'}, request
+                            access for shared tools under Exposed tools.
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <FormField
+                              name="name"
+                              label="Name"
+                              required
+                              hint="Display name shown to users; up to 120 characters."
+                            >
+                              <input
+                                className={clsx(input, 'mt-1')}
+                                value={draft.name}
+                                onChange={(e) => {
+                                  const suggest = draft.isNew && !customSlug
+                                  if (suggest) validation.clear('slug')
+                                  setDraft({
+                                    ...draft,
+                                    name: e.target.value,
+                                    ...(suggest && { slug: slugFromName(e.target.value) }),
+                                  })
                                 }}
                               />
-                              <div className="grid gap-2 sm:grid-cols-2">
-                                <Select
-                                  aria-label="Exposed tool upstream"
-                                  value={sourceFilter}
-                                  onChange={(e) => {
-                                    resetPage()
-                                    setSourceFilter(e.target.value)
-                                  }}
-                                >
-                                  <option value="">All upstreams</option>
-                                  {[
-                                    ...new Set([
-                                      ...draft.tools.map((t) => t.upstream),
-                                      ...(sourceFilter ? [sourceFilter] : []),
-                                    ]),
-                                  ]
-                                    .sort()
-                                    .map((slug) => (
-                                      <option key={slug}>{slug}</option>
-                                    ))}
-                                </Select>
-                                <Select
-                                  aria-label="Exposed tool filter"
-                                  value={toolFilter}
-                                  onChange={(e) => {
-                                    resetPage()
-                                    setToolFilter(e.target.value)
-                                  }}
-                                >
-                                  <option value="">All tools</option>
-                                  <option value="attention">
-                                    Needs attention ({rows.filter((r) => r.attention).length})
-                                  </option>
-                                  <option value="duplicates">Duplicate names</option>
-                                  {MODES.map(([value, label]) => (
-                                    <option key={value} value={value}>
-                                      Policy · {label}
-                                    </option>
-                                  ))}
-                                </Select>
-                              </div>
-                              {filtering && (
-                                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                                  <button className={btn} onClick={clearFilters}>
-                                    Clear tool filters
-                                  </button>
-                                  Clear filters to reorder tools.
-                                </div>
-                              )}
-                              {dupes.size > 0 && (
-                                <p role="alert" className="text-sm text-amber-700">
-                                  Resolve duplicate exposed names before saving. Choose Duplicate
-                                  names to find them.
-                                </p>
-                              )}
-                              {toolErrors ? (
-                                <p className="text-sm">
-                                  Showing all tools to resolve validation errors.
-                                </p>
-                              ) : (
-                                <ListPage
-                                  label="exposed tools"
-                                  start={start}
-                                  total={rows.length}
-                                  matched={matches.length}
-                                  onPage={(page) => {
-                                    setEditingTool('')
-                                    setToolPage(page)
-                                  }}
-                                />
-                              )}
-                              {!matches.length && (
-                                <EmptyState
-                                  compact
-                                  title="No matching exposed tools"
-                                  description="Clear filters or try a different name."
-                                />
-                              )}
-                            </>
-                          )}
-                          <div
-                            key={start}
-                            className="space-y-2 md:max-h-[min(38rem,65vh)] md:overflow-y-auto md:p-1"
-                          >
-                            <DndContext
-                              sensors={sensors}
-                              collisionDetection={closestCenter}
-                              onDragEnd={onDragEnd}
+                            </FormField>
+                            <FormField
+                              name="slug"
+                              label="Slug"
+                              required
+                              hint="Stable identifier used in the endpoint. It cannot be changed after creation."
                             >
-                              <SortableContext
-                                items={visible.map((r) => r.id)}
-                                strategy={verticalListSortingStrategy}
-                              >
-                                {visible.map(
-                                  ({
-                                    t,
-                                    index,
-                                    id,
-                                    savedTool,
-                                    tool,
-                                    approval,
-                                    blocked,
-                                    mode,
-                                    upstreamDesc,
-                                    invalid,
-                                  }) => {
-                                    const open =
-                                      invalid ||
-                                      (expanded[id] ?? (rows.length <= 3 || editingTool === id))
-                                    return (
-                                      <div key={id} className="min-w-0">
-                                        {blocked && (
-                                          <p className="text-sm text-amber-700">
-                                            {approvalLabel(approval)}. This tool is not available to
-                                            agents.{' '}
-                                            <Link
-                                              to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
-                                              className="underline"
-                                            >
-                                              View requests and decisions
-                                            </Link>
-                                          </p>
-                                        )}
-                                        {savedTool?.orphaned && (
-                                          <p className="break-all text-sm text-amber-700">
-                                            Missing upstream tool: {t.upstream}/{t.tool}. Remove it
-                                            or restore discovery before saving.
-                                          </p>
-                                        )}
-                                        <Row
-                                          index={index}
-                                          id={id}
-                                          t={t}
-                                          mode={mode}
-                                          inherited={!(id in draft.policy.tools)}
-                                          open={open}
-                                          toggle={() => {
-                                            if (open && editingTool === id) setEditingTool('')
-                                            setExpanded((prev) => ({ ...prev, [id]: !open }))
-                                          }}
-                                          filtered={filtering}
-                                          count={rows.length}
-                                          move={(to) => {
-                                            setDraft({
-                                              ...draft,
-                                              tools: arrayMove(draft.tools, index, to),
-                                            })
-                                            setToolPage(Math.floor(to / pageSize))
-                                          }}
-                                          readOnlyHint={tool?.annotations?.readOnlyHint === true}
-                                          onMode={(m) => {
-                                            setEditingTool(id)
-                                            setMode(id, m)
-                                          }}
-                                          dup={dupes.has(exposed(t))}
-                                          upstreamDesc={upstreamDesc}
-                                          drift={!!savedTool?.descriptionDrift}
-                                          onDescription={(d) => {
-                                            setEditingTool(id)
-                                            patchTool(id, { description: d })
-                                          }}
-                                          onAlias={(a) => {
-                                            setEditingTool(id)
-                                            patchTool(id, { alias: a })
-                                          }}
-                                          onRemove={() => removeTool(id)}
-                                        />
-                                      </div>
-                                    )
-                                  },
-                                )}
-                              </SortableContext>
-                            </DndContext>
-                          </div>
-                          {draft.tools.length === 0 && (
-                            <EmptyState
-                              title="Add tools with the tool picker."
-                              description="Only selected tools are composed into this virtual server."
-                              compact
+                              <input
+                                className={clsx(input, 'mt-1')}
+                                disabled={!draft.isNew}
+                                value={draft.slug}
+                                onChange={(e) => {
+                                  setCustomSlug(e.target.value !== '')
+                                  setDraft({ ...draft, slug: e.target.value })
+                                }}
+                              />
+                            </FormField>
+                            <Switch
+                              className="self-start"
+                              label="Enabled"
+                              field="enabled"
+                              checked={
+                                (!draft.isNew || access.can('publication.update')) && draft.enabled
+                              }
+                              description={
+                                draft.isNew && !access.can('publication.update')
+                                  ? 'This server will be created disabled. Publishing requires additional permission.'
+                                  : undefined
+                              }
+                              onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
                             />
+                            <Switch
+                              className="sm:col-span-3"
+                              label="Publish through Omni MCP"
+                              field="omniEnabled"
+                              checked={draft.omniEnabled}
+                              onChange={(e) =>
+                                setDraft({ ...draft, omniEnabled: e.target.checked })
+                              }
+                              description={
+                                draft.authRequired
+                                  ? 'Allow authorized agents to discover and invoke this server through Omni. Existing tool approvals and runtime access still apply. The server description is used for semantic search.'
+                                  : 'When anonymous Omni access is enabled by the platform, anonymous clients can discover this server, read its tool schemas and invoke its tools. Existing tool approvals still apply. The server description is used for semantic search.'
+                              }
+                            />
+                            <Switch
+                              className="sm:col-span-3"
+                              label="Require an agent key"
+                              field="authRequired"
+                              checked={draft.authRequired}
+                              onChange={(e) =>
+                                setDraft({ ...draft, authRequired: e.target.checked })
+                              }
+                              description={
+                                !draft.authRequired ? (
+                                  <span className="text-amber-700">
+                                    Anyone who can reach the data plane can call these tools.
+                                  </span>
+                                ) : (
+                                  'Clients must authenticate before using this server.'
+                                )
+                              }
+                            />
+                          </div>
+                          <FormField
+                            name="description"
+                            label="Description"
+                            hint="Optional. Explain the purpose in up to 1,000 characters."
+                          >
+                            <input
+                              className={clsx(input, 'mt-1')}
+                              value={draft.description}
+                              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                            />
+                          </FormField>
+                          {endpointPath && (
+                            <div className="mt-4 flex items-center gap-2 surface-inset px-3 py-2 text-xs">
+                              <code className="min-w-0 flex-1 break-all">
+                                {endpoint ?? endpointPath}
+                              </code>
+                              <CopyButton label="Copy endpoint" value={endpoint} />
+                            </div>
+                          )}
+
+                          {endpointPath && !endpoint && (
+                            <p role="status" className="mt-2 text-sm text-amber-700">
+                              Public gateway URL is not configured. Ask your administrator to
+                              configure the public gateway URL; the path above is not a complete
+                              connection URL.
+                            </p>
                           )}
                         </div>
-                      </ServerPanel>
+                      </ConfigurationGroup>
                     </div>
+                    <div
+                      data-section="capabilities"
+                      hidden={!sectionVisible('capabilities')}
+                      className="layout-stack"
+                    >
+                      <ConfigurationGroup
+                        plain={draft.isNew}
+                        title="Capability composition"
+                        modified={changed('tools', 'catalog', 'policy', 'shortNames')}
+                        defaultOpen={section === 'capabilities'}
+                        description={`${draft.tools.length} tools · ${new Set([...draft.tools, ...draft.catalog].map((item) => item.upstream)).size} upstreams · ${draft.catalog.length} resources, templates and prompts`}
+                      >
+                        <div>
+                          <h2
+                            ref={compositionHeading}
+                            tabIndex={-1}
+                            className={
+                              draft.isNew ? 'section-title scroll-mt-36' : 'sr-only scroll-mt-36'
+                            }
+                          >
+                            Capability composition
+                          </h2>
+                          <p className="section-description mt-1 text-sm text-ink-muted">
+                            Select tools from managed or shared upstreams.
+                          </p>
+                        </div>
+                        <div className="relative grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
+                          {catalogError && (
+                            <div className="col-span-full">
+                              <ErrorBox
+                                title="Tool discovery"
+                                onRetry={() => {
+                                  setCatalogError('')
+                                  void browse(catalogError, true)
+                                }}
+                                busy={pending > 0}
+                              >
+                                Could not load tool details for {catalogError}.
+                              </ErrorBox>
+                            </div>
+                          )}
+                          <ToolPicker
+                            groups={groups}
+                            onBrowse={browse}
+                            onRemove={removeTools}
+                            selected={draft.tools}
+                            disabled={!canEdit || busy}
+                            loading={loading || pending > 0}
+                            onAdd={(tools, prefix) => {
+                              clearFilters()
+                              setToolPage(Math.floor(draft.tools.length / pageSize))
+                              addTools(tools, prefix)
+                            }}
+                          />
 
-                    <div tabIndex={-1} className="scroll-mt-36" ref={catalogHeading}>
+                          <ServerPanel
+                            title={`Exposed tools (${draft.tools.length})`}
+                            description="Open a tool to edit its alias, description or policy. Drag the handle or use the keyboard to reorder."
+                            icon={ListChecks}
+                          >
+                            {missing.length > 0 && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-amber-50 panel-inset py-3 text-sm text-amber-900">
+                                <div className="min-w-0 flex-1 basis-48 break-words" role="status">
+                                  <strong>Required metadata missing ({missing.length})</strong>
+                                  <p className="text-xs">
+                                    {missing.slice(0, 3).join(' · ')}
+                                    {missing.length > 3 ? ' …' : ''}
+                                  </p>
+                                </div>
+                                <button type="button" className={btn} onClick={configureMetadata}>
+                                  Configure metadata
+                                </button>
+                              </div>
+                            )}
+                            {!draft.isNew && selectedServer && (
+                              <ServerToolAccess
+                                key={draft.slug}
+                                server={selectedServer}
+                                canEdit={canEdit && !dirty && !loading && !readError}
+                                onReload={load}
+                              />
+                            )}
+
+                            <div className="space-y-3 panel-body">
+                              {draft.tools.length > 0 && (
+                                <>
+                                  <SearchField
+                                    label="Search exposed tools"
+                                    placeholder="Alias, original name, upstream or description"
+                                    value={toolQuery}
+                                    onChange={(v) => {
+                                      resetPage()
+                                      setToolQuery(v)
+                                    }}
+                                  />
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    <Select
+                                      aria-label="Exposed tool upstream"
+                                      value={sourceFilter}
+                                      onChange={(e) => {
+                                        resetPage()
+                                        setSourceFilter(e.target.value)
+                                      }}
+                                    >
+                                      <option value="">All upstreams</option>
+                                      {[
+                                        ...new Set([
+                                          ...draft.tools.map((t) => t.upstream),
+                                          ...(sourceFilter ? [sourceFilter] : []),
+                                        ]),
+                                      ]
+                                        .sort()
+                                        .map((slug) => (
+                                          <option key={slug}>{slug}</option>
+                                        ))}
+                                    </Select>
+                                    <Select
+                                      ref={filterRef}
+                                      aria-label="Exposed tool filter"
+                                      value={toolFilter}
+                                      onChange={(e) => {
+                                        resetPage()
+                                        setToolFilter(e.target.value)
+                                      }}
+                                    >
+                                      <option value="">All tools</option>
+                                      <option value="attention">
+                                        Needs attention ({rows.filter((r) => r.attention).length})
+                                      </option>
+                                      <option value="duplicates">Duplicate names</option>
+                                      {MODES.map(([value, label]) => (
+                                        <option key={value} value={value}>
+                                          Policy · {label}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </div>
+                                  {filtering && (
+                                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                                      <button className={btn} onClick={clearFilters}>
+                                        Clear tool filters
+                                      </button>
+                                      Clear filters to reorder tools.
+                                    </div>
+                                  )}
+                                  {canEdit && !toolErrors && filteredRows.length > 1 && (
+                                    <div className="flex justify-end">
+                                      <button
+                                        type="button"
+                                        className="text-xs font-medium text-red-700 hover:underline"
+                                        disabled={busy}
+                                        onClick={() => removeTools(filteredRows.map((r) => r.t))}
+                                      >
+                                        Remove {filtering ? 'matching' : 'all'} tools (
+                                        {filteredRows.length})
+                                      </button>
+                                    </div>
+                                  )}
+                                  {dupes.size > 0 && (
+                                    <p role="alert" className="text-sm text-amber-700">
+                                      Resolve duplicate exposed names before saving. Choose
+                                      Duplicate names to find them.
+                                    </p>
+                                  )}
+                                  {toolErrors ? (
+                                    <p className="text-sm">
+                                      Showing all tools to resolve validation errors.
+                                    </p>
+                                  ) : (
+                                    <ListPage
+                                      label="exposed tools"
+                                      start={start}
+                                      total={rows.length}
+                                      matched={matches.length}
+                                      onPage={(page) => {
+                                        setEditingTool('')
+                                        setToolPage(page)
+                                      }}
+                                    />
+                                  )}
+                                  {!matches.length && (
+                                    <EmptyState
+                                      compact
+                                      title="No matching exposed tools"
+                                      description="Clear filters or try a different name."
+                                    />
+                                  )}
+                                </>
+                              )}
+                              <div
+                                key={start}
+                                className="space-y-2 md:max-h-[min(38rem,65vh)] md:overflow-y-auto md:p-1"
+                              >
+                                <DndContext
+                                  sensors={sensors}
+                                  collisionDetection={closestCenter}
+                                  onDragEnd={onDragEnd}
+                                >
+                                  <SortableContext
+                                    items={visible.map((r) => r.id)}
+                                    strategy={verticalListSortingStrategy}
+                                  >
+                                    {visible.map(
+                                      ({
+                                        t,
+                                        index,
+                                        id,
+                                        savedTool,
+                                        tool,
+                                        approval,
+                                        blocked,
+                                        mode,
+                                        upstreamDesc,
+                                        invalid,
+                                      }) => {
+                                        const open = invalid || (expanded[id] ?? editingTool === id)
+                                        return (
+                                          <div key={id} className="min-w-0">
+                                            {blocked && (
+                                              <p className="text-sm text-amber-700">
+                                                {approvalLabel(approval)}. This tool is not
+                                                available to agents.{' '}
+                                                <Link
+                                                  to={`/tool-grants?server=${encodeURIComponent(draft.slug)}`}
+                                                  className="underline"
+                                                >
+                                                  View requests and decisions
+                                                </Link>
+                                              </p>
+                                            )}
+                                            {savedTool?.orphaned && (
+                                              <p className="break-all text-sm text-amber-700">
+                                                Missing upstream tool: {t.upstream}/{t.tool}. Remove
+                                                it or restore discovery before saving.
+                                              </p>
+                                            )}
+                                            <Row
+                                              index={index}
+                                              id={id}
+                                              t={t}
+                                              accessLabel={
+                                                savedTool
+                                                  ? approvalLabel(approval)
+                                                  : review
+                                                    ? 'Check tool access after configuration approval'
+                                                    : 'Save to check tool access'
+                                              }
+                                              blocked={blocked}
+                                              mode={mode}
+                                              inherited={!(id in draft.policy.tools)}
+                                              open={open}
+                                              toggle={() => {
+                                                if (!open) void browse(t.upstream, true)
+                                                if (open && editingTool === id) setEditingTool('')
+                                                setExpanded((prev) => ({ ...prev, [id]: !open }))
+                                              }}
+                                              filtered={filtering}
+                                              count={rows.length}
+                                              move={(to) => {
+                                                setDraft({
+                                                  ...draft,
+                                                  tools: arrayMove(draft.tools, index, to),
+                                                })
+                                                setToolPage(Math.floor(to / pageSize))
+                                              }}
+                                              readOnlyHint={
+                                                tool?.annotations?.readOnlyHint === true
+                                              }
+                                              onMode={(m) => {
+                                                setEditingTool(id)
+                                                setMode(id, m)
+                                              }}
+                                              dup={dupes.has(exposed(t))}
+                                              upstreamDesc={upstreamDesc}
+                                              drift={!!savedTool?.descriptionDrift}
+                                              onDescription={(d) => {
+                                                setEditingTool(id)
+                                                patchTool(id, { description: d })
+                                              }}
+                                              onAlias={(a) => {
+                                                setEditingTool(id)
+                                                patchTool(id, { alias: a })
+                                              }}
+                                              onRemove={() => removeTools([t])}
+                                            />
+                                          </div>
+                                        )
+                                      },
+                                    )}
+                                  </SortableContext>
+                                </DndContext>
+                              </div>
+                              {draft.tools.length === 0 && (
+                                <EmptyState
+                                  title="Add tools with the tool picker."
+                                  description="Only selected tools are composed into this virtual server."
+                                  compact
+                                />
+                              )}
+                            </div>
+                          </ServerPanel>
+                        </div>
+                      </ConfigurationGroup>
+                    </div>
+                    <div data-section="catalog" hidden={!sectionVisible('catalog')}>
                       <CatalogPicker
                         upstreams={upstreams}
                         value={draft.catalog}
@@ -1214,289 +1465,326 @@ export default function VirtualServerEditor({
                         onChange={(catalog) => setDraft({ ...draft, catalog })}
                       />
                     </div>
-                  </ConfigurationGroup>
-                  <ConfigurationGroup
-                    title="Upstream metadata"
-                    description={`${draft.metadata.length} values · REST tool calls`}
-                    modified={changed('metadata')}
-                  >
-                    <MetadataEditor
-                      rows={draft.metadata}
-                      tools={draft.tools}
-                      upstreams={upstreams}
-                      onChange={(metadata) => setDraft({ ...draft, metadata })}
-                    />
-                  </ConfigurationGroup>
-                  <ConfigurationGroup
-                    title="Agent guidance"
-                    defaultOpen={startSection === 'guidance'}
-                    modified={changed('guidance')}
-                    description={
-                      guidanceError(draft.guidance, draft.tools) ??
-                      `${draft.guidance.instructions ? 'Instructions configured' : 'No instructions'} · ${draft.guidance.resources.length} resources · ${draft.guidance.prompts.length} prompts`
-                    }
-                  >
-                    <GuidanceEditor
-                      value={draft.guidance}
-                      tools={draft.tools}
-                      catalog={draft.catalog}
-                      onChange={(guidance) => setDraft({ ...draft, guidance })}
-                    />
-                  </ConfigurationGroup>
-
-                  <ConfigurationGroup
-                    title="Access & protection"
-                    defaultOpen={startSection === 'protection'}
-                    modified={
-                      changed('clientFeatures', 'rateLimit', 'pii') ||
-                      (dirty && baseline?.policy.default !== draft.policy.default)
-                    }
-                    description={`${draft.authRequired ? 'Agent key required' : 'Anonymous'} · ${draft.rateLimit ? draft.rateLimit + ' calls/min' : 'No rate limit'} · PII masking ${draft.pii.enabled ? 'on' : 'off'}`}
-                  >
-                    {' '}
-                    <ServerPanel
-                      title="Client feature permissions"
-                      description="Requires client negotiation and client approval. Roots never expose gateway files."
-                      icon={Fingerprint}
-                    >
-                      <div className="grid gap-3 panel-body sm:grid-cols-3">
-                        {(['sampling', 'roots', 'elicitation'] as const).map((feature) => (
-                          <Checkbox
-                            key={feature}
-                            label={feature}
-                            field={`clientFeatures.${feature}`}
-                            checked={draft.clientFeatures[feature]}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                clientFeatures: {
-                                  ...draft.clientFeatures,
-                                  [feature]: e.target.checked,
-                                },
-                              })
-                            }
-                          />
-                        ))}
-                      </div>
-                    </ServerPanel>
-                    <fieldset
-                      className="m-0 min-w-0 border-0 p-0"
-                      disabled={!access.can('policy.update')}
-                    >
-                      <div className="grid items-start layout-grid xl:grid-cols-2">
+                    <div data-section="metadata" hidden={!sectionVisible('metadata')}>
+                      <ConfigurationGroup
+                        defaultOpen={section === 'metadata'}
+                        summaryRef={metadataHeading}
+                        title="Upstream metadata"
+                        description={`${draft.metadata.length} values · ${missing.length ? missing.length + ' required fields missing' : 'REST tool calls'}`}
+                        modified={changed('metadata')}
+                      >
+                        {metadataStatus}
+                        <MetadataEditor
+                          requirements={requirements}
+                          rows={draft.metadata}
+                          tools={draft.tools}
+                          upstreams={upstreams}
+                          onChange={(metadata) => {
+                            validation.clear('upstreamMetadata')
+                            setDraft({ ...draft, metadata })
+                          }}
+                        />
+                      </ConfigurationGroup>
+                    </div>
+                    <div data-section="guidance" hidden={!sectionVisible('guidance')}>
+                      <ConfigurationGroup
+                        title="Agent guidance"
+                        defaultOpen={section === 'guidance'}
+                        modified={changed('guidance')}
+                        description={
+                          guidanceError(draft.guidance, draft.tools) ??
+                          `${draft.guidance.instructions ? 'Instructions configured' : 'No instructions'} · ${draft.guidance.resources.length} resources · ${draft.guidance.prompts.length} prompts`
+                        }
+                      >
+                        <GuidanceEditor
+                          previewStatus={metadataStatus}
+                          previewIssues={[
+                            ...(dupes.size
+                              ? [
+                                  {
+                                    message: 'Duplicate tool names: ' + [...dupes].join(', '),
+                                    label: 'Resolve tool conflicts',
+                                    resolve: resolveDuplicates,
+                                  },
+                                ]
+                              : []),
+                            ...(needsMetadata
+                              ? [
+                                  {
+                                    message: 'Missing required metadata: ' + missing.join(', '),
+                                    label: 'Configure metadata',
+                                    resolve: configureMetadata,
+                                  },
+                                ]
+                              : []),
+                          ]}
+                          value={draft.guidance}
+                          tools={draft.tools}
+                          catalog={draft.catalog}
+                          onChange={(guidance) => setDraft({ ...draft, guidance })}
+                        />
+                      </ConfigurationGroup>
+                    </div>
+                    <div data-section="protection" hidden={!sectionVisible('protection')}>
+                      {' '}
+                      <ConfigurationGroup
+                        title="Access & protection"
+                        defaultOpen={section === 'protection'}
+                        modified={
+                          changed('clientFeatures', 'rateLimit', 'pii') ||
+                          (dirty && baseline?.policy.default !== draft.policy.default)
+                        }
+                        description={`${draft.authRequired ? 'Agent key required' : 'Anonymous'} · ${draft.rateLimit ? draft.rateLimit + ' calls/min' : 'No rate limit'} · PII masking ${draft.pii.enabled ? 'on' : 'off'}`}
+                      >
+                        {' '}
                         <ServerPanel
-                          title="Rate limit"
-                          description="Bound tool calls across client identities"
-                          icon={SlidersHorizontal}
+                          title="Client feature permissions"
+                          description="Requires client negotiation and client approval. Roots never expose gateway files."
+                          icon={Fingerprint}
                         >
-                          <div className="panel-body">
-                            <FormField
-                              name="rateLimitPerMinute"
-                              label="Rate limit"
-                              help="Server and credential limits can both apply. Empty means this configuration does not add a rate limit."
-                              hint="Optional. 1–1,000,000 calls per minute; empty means unlimited."
-                            >
-                              <input
-                                type="number"
-                                min={1}
-                                placeholder="unlimited"
-                                className={`${input} max-w-40`}
-                                value={draft.rateLimit}
-                                onChange={(e) => setDraft({ ...draft, rateLimit: e.target.value })}
-                              />
-                            </FormField>
-                            <p className="mt-1 text-xs text-ink-muted">
-                              Shared by all agents. Each agent key can have its own limit too.
-                              Excess calls get HTTP 429.
-                            </p>
-                          </div>
-                        </ServerPanel>
-
-                        <ServerPanel
-                          title="Tool policy"
-                          description="Default behavior for tools without an override"
-                          icon={ShieldCheck}
-                        >
-                          <div className="panel-body">
-                            <label className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-                              Default for tools without a rule
-                              <Select
-                                className={`${input} max-w-48`}
-                                value={draft.policy.default}
+                          <div className="grid gap-3 panel-body sm:grid-cols-3">
+                            {(['sampling', 'roots', 'elicitation'] as const).map((feature) => (
+                              <Checkbox
+                                key={feature}
+                                label={feature}
+                                field={`clientFeatures.${feature}`}
+                                checked={draft.clientFeatures[feature]}
                                 onChange={(e) =>
                                   setDraft({
                                     ...draft,
-                                    policy: {
-                                      ...draft.policy,
-                                      default: e.target.value as PolicyMode,
+                                    clientFeatures: {
+                                      ...draft.clientFeatures,
+                                      [feature]: e.target.checked,
                                     },
                                   })
                                 }
-                              >
-                                {MODES.map(([v, l]) => (
-                                  <option key={v} value={v}>
-                                    {l}
-                                  </option>
-                                ))}
-                              </Select>
-                            </label>
-                            <p className="mt-1 text-xs text-ink-muted">
-                              Read-only lets through only tools classified as read-only by an
-                              operator. REST operations inherit their saved classification unless
-                              overridden in invocation security. Upstream hints alone do not grant
-                              access.
-                            </p>
+                              />
+                            ))}
                           </div>
                         </ServerPanel>
-                      </div>
+                        <fieldset
+                          className="m-0 min-w-0 border-0 p-0"
+                          disabled={!access.can('policy.update')}
+                        >
+                          <div className="grid items-start layout-grid xl:grid-cols-2">
+                            <ServerPanel
+                              title="Rate limit"
+                              description="Bound tool calls across client identities"
+                              icon={SlidersHorizontal}
+                            >
+                              <div className="panel-body">
+                                <FormField
+                                  name="rateLimitPerMinute"
+                                  label="Rate limit"
+                                  help="Server and credential limits can both apply. Empty means this configuration does not add a rate limit."
+                                  hint="Optional. 1–1,000,000 calls per minute; empty means unlimited."
+                                >
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    placeholder="unlimited"
+                                    className={`${input} max-w-40`}
+                                    value={draft.rateLimit}
+                                    onChange={(e) =>
+                                      setDraft({ ...draft, rateLimit: e.target.value })
+                                    }
+                                  />
+                                </FormField>
+                                <p className="mt-1 text-xs text-ink-muted">
+                                  Shared by all agents. Each agent key can have its own limit too.
+                                  Excess calls get HTTP 429.
+                                </p>
+                              </div>
+                            </ServerPanel>
 
-                      <ServerPanel
-                        title="PII masking"
-                        description="Mask sensitive data in tool results and optionally in upstream arguments"
-                        icon={ShieldCheck}
-                      >
-                        <div className="panel-body">
-                          <Switch
-                            label="Mask sensitive data in tool results"
-                            field="pii.enabled"
-                            checked={draft.pii.enabled}
-                            onChange={(e) => setPii({ enabled: e.target.checked })}
-                          />
-                          {draft.pii.enabled && (
-                            <div className="mt-3 space-y-3">
-                              <p className="text-xs text-ink-muted">
-                                Leaving detectors unselected uses all built-in detectors.
-                              </p>
-                              <FormGroup name="pii.detectors" label="Built-in detectors">
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                  {DETECTORS.map(([id, label]) => (
-                                    <Checkbox
-                                      key={id}
-                                      label={label}
-                                      checked={draft.pii.detectors.includes(id)}
-                                      onChange={(e) =>
-                                        setPii({
-                                          detectors: e.target.checked
-                                            ? [...draft.pii.detectors, id]
-                                            : draft.pii.detectors.filter((d) => d !== id),
-                                        })
-                                      }
-                                    />
-                                  ))}
-                                </div>
-                              </FormGroup>
+                            <ServerPanel
+                              title="Tool policy"
+                              description="Default behavior for tools without an override"
+                              icon={ShieldCheck}
+                            >
+                              <div className="panel-body">
+                                <label className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+                                  Default for tools without a rule
+                                  <Select
+                                    className={`${input} max-w-48`}
+                                    value={draft.policy.default}
+                                    onChange={(e) =>
+                                      setDraft({
+                                        ...draft,
+                                        policy: {
+                                          ...draft.policy,
+                                          default: e.target.value as PolicyMode,
+                                        },
+                                      })
+                                    }
+                                  >
+                                    {MODES.map(([v, l]) => (
+                                      <option key={v} value={v}>
+                                        {l}
+                                      </option>
+                                    ))}
+                                  </Select>
+                                </label>
+                                <p className="mt-1 text-xs text-ink-muted">
+                                  Read-only lets through only tools classified as read-only by an
+                                  operator. REST operations inherit their saved classification
+                                  unless overridden in invocation security. Upstream hints alone do
+                                  not grant access.
+                                </p>
+                              </div>
+                            </ServerPanel>
+                          </div>
+
+                          <ServerPanel
+                            title="PII masking"
+                            description="Mask sensitive data in tool results and optionally in upstream arguments"
+                            icon={ShieldCheck}
+                          >
+                            <div className="panel-body">
                               <Switch
-                                label="Also mask tool arguments sent upstream"
-                                field="pii.maskArguments"
-                                checked={draft.pii.maskArguments}
-                                onChange={(e) => setPii({ maskArguments: e.target.checked })}
+                                label="Mask sensitive data in tool results"
+                                field="pii.enabled"
+                                checked={draft.pii.enabled}
+                                onChange={(e) => setPii({ enabled: e.target.checked })}
                               />
-                              <div className="space-y-2">
-                                {draft.pii.customRules.map((r, i) => (
-                                  <div key={i} className="flex flex-wrap gap-2">
-                                    <FormField
-                                      name={`pii.customRules.${i}.name`}
-                                      label={`Custom rule ${i + 1} name`}
-                                      className="w-full"
-                                      required
-                                      hint="Short identifier for this masking rule."
-                                    >
-                                      <input
-                                        aria-label={`Custom rule ${i + 1} name`}
-                                        className={input}
-                                        placeholder="Name"
-                                        value={r.name}
-                                        onChange={(e) =>
-                                          setPii({
-                                            customRules: draft.pii.customRules.map((x, j) =>
-                                              j === i ? { ...x, name: e.target.value } : x,
-                                            ),
-                                          })
-                                        }
-                                      />
-                                    </FormField>
-                                    <FormField
-                                      name={`pii.customRules.${i}.pattern`}
-                                      label={`Custom rule ${i + 1} pattern`}
-                                      className="w-full"
-                                      required
-                                      renderControl={(control) => (
-                                        <div className="flex gap-2">
-                                          {control}
-                                          <RegexEditor
-                                            kind="pii"
-                                            name={r.name}
-                                            pattern={r.pattern}
-                                            disabled={
-                                              (control.props as { disabled?: boolean }).disabled
-                                            }
-                                            onApply={(pattern) => {
-                                              validation.clear(`pii.customRules.${i}.pattern`)
+                              {draft.pii.enabled && (
+                                <div className="mt-3 space-y-3">
+                                  <p className="text-xs text-ink-muted">
+                                    Leaving detectors unselected uses all built-in detectors.
+                                  </p>
+                                  <FormGroup name="pii.detectors" label="Built-in detectors">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                      {DETECTORS.map(([id, label]) => (
+                                        <Checkbox
+                                          key={id}
+                                          label={label}
+                                          checked={draft.pii.detectors.includes(id)}
+                                          onChange={(e) =>
+                                            setPii({
+                                              detectors: e.target.checked
+                                                ? [...draft.pii.detectors, id]
+                                                : draft.pii.detectors.filter((d) => d !== id),
+                                            })
+                                          }
+                                        />
+                                      ))}
+                                    </div>
+                                  </FormGroup>
+                                  <Switch
+                                    label="Also mask tool arguments sent upstream"
+                                    field="pii.maskArguments"
+                                    checked={draft.pii.maskArguments}
+                                    onChange={(e) => setPii({ maskArguments: e.target.checked })}
+                                  />
+                                  <div className="space-y-2">
+                                    {draft.pii.customRules.map((r, i) => (
+                                      <div key={i} className="flex flex-wrap gap-2">
+                                        <FormField
+                                          name={`pii.customRules.${i}.name`}
+                                          label={`Custom rule ${i + 1} name`}
+                                          className="w-full"
+                                          required
+                                          hint="Short identifier for this masking rule."
+                                        >
+                                          <input
+                                            aria-label={`Custom rule ${i + 1} name`}
+                                            className={input}
+                                            placeholder="Name"
+                                            value={r.name}
+                                            onChange={(e) =>
                                               setPii({
                                                 customRules: draft.pii.customRules.map((x, j) =>
-                                                  j === i ? { ...x, pattern } : x,
+                                                  j === i ? { ...x, name: e.target.value } : x,
                                                 ),
                                               })
-                                            }}
+                                            }
                                           />
-                                        </div>
-                                      )}
-                                    >
-                                      <input
-                                        aria-label={`Custom rule ${i + 1} pattern`}
-                                        className={clsx(input, 'font-mono')}
-                                        placeholder="Regex (RE2)"
-                                        value={r.pattern}
-                                        onChange={(e) =>
-                                          setPii({
-                                            customRules: draft.pii.customRules.map((x, j) =>
-                                              j === i ? { ...x, pattern: e.target.value } : x,
-                                            ),
-                                          })
-                                        }
-                                      />
-                                    </FormField>
+                                        </FormField>
+                                        <FormField
+                                          name={`pii.customRules.${i}.pattern`}
+                                          label={`Custom rule ${i + 1} pattern`}
+                                          className="w-full"
+                                          required
+                                          renderControl={(control) => (
+                                            <div className="flex gap-2">
+                                              {control}
+                                              <RegexEditor
+                                                kind="pii"
+                                                name={r.name}
+                                                pattern={r.pattern}
+                                                disabled={
+                                                  (control.props as { disabled?: boolean }).disabled
+                                                }
+                                                onApply={(pattern) => {
+                                                  validation.clear(`pii.customRules.${i}.pattern`)
+                                                  setPii({
+                                                    customRules: draft.pii.customRules.map(
+                                                      (x, j) => (j === i ? { ...x, pattern } : x),
+                                                    ),
+                                                  })
+                                                }}
+                                              />
+                                            </div>
+                                          )}
+                                        >
+                                          <input
+                                            aria-label={`Custom rule ${i + 1} pattern`}
+                                            className={clsx(input, 'font-mono')}
+                                            placeholder="Regex (RE2)"
+                                            value={r.pattern}
+                                            onChange={(e) =>
+                                              setPii({
+                                                customRules: draft.pii.customRules.map((x, j) =>
+                                                  j === i ? { ...x, pattern: e.target.value } : x,
+                                                ),
+                                              })
+                                            }
+                                          />
+                                        </FormField>
+                                        <button
+                                          className={`${btn} action-danger-outline action-icon`}
+                                          aria-label="Remove rule"
+                                          onClick={() => {
+                                            validation.clear('pii.customRules')
+                                            setPii({
+                                              customRules: draft.pii.customRules.filter(
+                                                (_, j) => j !== i,
+                                              ),
+                                            })
+                                          }}
+                                        >
+                                          <X
+                                            aria-hidden="true"
+                                            className="icon-control text-ink-muted"
+                                          />
+                                        </button>
+                                      </div>
+                                    ))}
                                     <button
-                                      className={`${btn} action-danger-outline action-icon`}
-                                      aria-label="Remove rule"
-                                      onClick={() => {
-                                        validation.clear('pii.customRules')
+                                      className={btn}
+                                      disabled={draft.pii.customRules.length >= 20}
+                                      onClick={() =>
                                         setPii({
-                                          customRules: draft.pii.customRules.filter(
-                                            (_, j) => j !== i,
-                                          ),
+                                          customRules: [
+                                            ...draft.pii.customRules,
+                                            { name: '', pattern: '' },
+                                          ],
                                         })
-                                      }}
+                                      }
                                     >
-                                      <X
-                                        aria-hidden="true"
-                                        className="icon-control text-ink-muted"
-                                      />
+                                      <Plus aria-hidden="true" className="icon-control" /> Custom
+                                      rule
                                     </button>
                                   </div>
-                                ))}
-                                <button
-                                  className={btn}
-                                  disabled={draft.pii.customRules.length >= 20}
-                                  onClick={() =>
-                                    setPii({
-                                      customRules: [
-                                        ...draft.pii.customRules,
-                                        { name: '', pattern: '' },
-                                      ],
-                                    })
-                                  }
-                                >
-                                  <Plus aria-hidden="true" className="icon-control" /> Custom rule
-                                </button>
-                              </div>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      </ServerPanel>
-                    </fieldset>
-                  </ConfigurationGroup>
-                </fieldset>
+                          </ServerPanel>
+                        </fieldset>
+                      </ConfigurationGroup>
+                    </div>
+                  </fieldset>
+                </ToolTabs>
               </div>
             ) : (
               <div className="surface-card">
@@ -1533,6 +1821,8 @@ export default function VirtualServerEditor({
 }
 
 function Row({
+  accessLabel,
+  blocked,
   open,
   toggle,
   filtered,
@@ -1552,6 +1842,8 @@ function Row({
   onAlias,
   onRemove,
 }: {
+  accessLabel: string
+  blocked: boolean
   open: boolean
   toggle: () => void
   filtered: boolean
@@ -1580,7 +1872,7 @@ function Row({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={clsx('surface-inset p-4', dup ? 'border-red-300' : 'border-line')}
+      className={clsx('surface-inset p-3', dup ? 'border-red-300' : 'border-line')}
     >
       <div className="flex items-start gap-2">
         <button
@@ -1599,12 +1891,25 @@ function Row({
           onClick={toggle}
           className="flex flex-1 min-w-0 items-center gap-2 text-left"
         >
-          <span className="min-w-0 flex-1 break-all text-sm font-semibold">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-sm font-semibold">
             {index + 1}. {t.alias || t.upstream + '__' + t.tool}
             <span className="block text-xs font-normal text-ink-muted">
-              {t.upstream} / {t.tool} · {MODES.find(([v]) => v === mode)?.[1]}
-              {inherited ? ' (default)' : ' (override)'}
-              {t.description ? ' · Custom description' : ''}
+              {t.upstream} / {t.tool}
+            </span>
+            <span className="mt-1.5 flex flex-wrap gap-1.5 text-xs font-medium">
+              <span className="rounded-md bg-accent-50 px-2 py-0.5 text-accent-700">
+                Policy · {MODES.find(([v]) => v === mode)?.[1]}
+                {inherited ? ' (default)' : ' (override)'}
+              </span>
+              <span
+                className={clsx(
+                  'rounded-md px-2 py-0.5',
+                  blocked ? 'bg-amber-50 text-amber-900' : 'bg-canvas text-ink-muted',
+                )}
+              >
+                {accessLabel}
+              </span>
+              {t.description ? 'Custom description' : ''}
             </span>
             {dup && <span className="text-xs text-red-700">Duplicate exposed name</span>}
             {drift && <span className="text-xs text-amber-700">Upstream description changed</span>}

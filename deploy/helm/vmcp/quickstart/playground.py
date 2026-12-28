@@ -193,6 +193,61 @@ def seed_console_access(api, a, ledger, save_ledger):
             api.request('POST', '/api/v1/teams', team)
     seed_authorization(api, a, ledger, save_ledger)
 
+# Editable defaults can be replaced or expanded by an administrator. Never
+# grant a demo group unexpected permissions based on a matching slug alone.
+DEMO_ROLE_PERMISSIONS = {
+    'observer': {
+        'platform.info.read',
+        'projects.read',
+        'teams.read',
+        'upstreams.catalog.read',
+        'upstreams.read',
+        'virtual_servers.read',
+    },
+    'upstream-maintainer': {
+        'upstreams.catalog.read',
+        'upstreams.catalog.refresh',
+        'upstreams.read',
+        'upstreams.test',
+        'upstreams.update',
+    },
+    'virtual-server-editor': {
+        'projects.read',
+        'tool_catalog.read',
+        'tool_grants.read',
+        'tool_grants.request',
+        'virtual_servers.create',
+        'virtual_servers.read',
+        'virtual_servers.update',
+    },
+    'credential-manager': {
+        'agent_keys.access.update',
+        'agent_keys.constraints.update',
+        'agent_keys.create',
+        'agent_keys.read',
+        'agent_keys.revoke',
+        'agent_keys.rotate',
+        'agent_keys.update',
+        'identity_bindings.access.update',
+        'identity_bindings.constraints.update',
+        'identity_bindings.create',
+        'identity_bindings.read',
+        'identity_bindings.rules.update',
+        'identity_bindings.update',
+        'virtual_servers.read',
+    },
+    'access-approver': {
+        'tool_grants.approve',
+        'tool_grants.read',
+        'tool_grants.reject',
+        'tool_grants.revoke',
+    },
+    'auditor': {
+        'audit.events.read',
+    },
+}
+
+
 def seed_authorization(api, a, ledger, save_ledger):
     """Explicit console grants, separate from runtime identity bindings.
 
@@ -200,12 +255,18 @@ def seed_authorization(api, a, ledger, save_ledger):
     by the demo user. Existing disabled/edited records are never overwritten.
     """
     roles = {r['slug']: r for r in api.items('/api/v1/roles')}
+    for name, expected in DEMO_ROLE_PERMISSIONS.items():
+        if name not in roles or set(roles[name].get('permissions') or []) != expected:
+            print(f'Skipping new demo grants for missing or customized role: {name}')
+            roles.pop(name, None)
     mappings = api.items('/api/v1/identity-mappings')
     assignments = api.items('/api/v1/role-assignments')
     teams = {r['slug']: r for r in api.items('/api/v1/teams')}
     scopes = {r['slug']: r['id'] for r in api.items('/api/v1/access/scopes?kind=team')}
 
     def grant(group, role_names, scope):
+        role_names = [name for name in role_names if name in roles]
+        if not role_names: return
         key = 'console/mapping/' + group
         conditions = [dict(path='groups', operator='array_contains', value=group)]
         mapping = next((m for m in mappings if m['issuer'] == issuer(a) and

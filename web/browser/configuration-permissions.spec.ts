@@ -145,6 +145,12 @@ async function routes(
       return route.fulfill({
         json: { items: [{ slug: 'default', name: 'Default', ownerTeam: 'payments', version: 1 }] },
       })
+    if (
+      profile === 'vseditor' &&
+      path === '/tool-catalog/metadata-requirements' &&
+      method === 'POST'
+    )
+      return route.fulfill({ json: { items: [] } })
     if (profile === 'vseditor' && path === '/tool-catalog')
       return route.fulfill({ json: { items: [] } })
     if (profile === 'create' && path === '/teams')

@@ -13,7 +13,7 @@ import playground
 class FakeAPI:
     def __init__(self):
         self.data = {
-            '/api/v1/roles': [dict(slug=s, id=s) for s in ['observer', 'upstream-maintainer', 'virtual-server-editor', 'credential-manager', 'access-approver', 'auditor']],
+            '/api/v1/roles': [dict(slug=s, id=s, permissions=sorted(perms)) for s, perms in playground.DEMO_ROLE_PERMISSIONS.items()],
             '/api/v1/identity-mappings': [], '/api/v1/role-assignments': [],
             '/api/v1/teams': [dict(slug='one', group='one', issuer='http://localhost:8180/realms/vmcp-demo')],
             '/api/v1/access/scopes?kind=team': [dict(slug='one', id='team-uuid')],
@@ -38,6 +38,14 @@ class AuthorizationSeedTests(unittest.TestCase):
     def seed(self):
         with patch.dict(playground.catalog.TEAM, {'one': {}}, clear=True):
             playground.seed_authorization(self.api, self.args, self.ledger, lambda _: None)
+
+    def test_missing_and_expanded_roles_are_skipped(self):
+        roles = self.api.data['/api/v1/roles']
+        roles[:] = [r for r in roles if r['slug'] != 'observer']
+        next(r for r in roles if r['slug'] == 'auditor')['permissions'].append('audit.identities.read')
+        self.seed()
+        self.assertEqual({g['roleId'] for g in self.api.data['/api/v1/role-assignments']},
+                         {'credential-manager', 'upstream-maintainer', 'virtual-server-editor', 'access-approver'})
 
     def test_scoped_explicit_grants_and_metadata_only_auditor(self):
         self.seed()

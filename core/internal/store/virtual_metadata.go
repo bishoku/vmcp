@@ -9,9 +9,9 @@ import (
 
 // A composite can dispatch only to dependencies pinned for the selected tool.
 const restTargets = `
- SELECT u.id,u.slug WHERE u.kind='rest'
+ SELECT u.id,u.slug,NULL::uuid AS target_epoch WHERE u.kind='rest'
  UNION
- SELECT dep.id,dep.slug FROM composite_dependencies d
+ SELECT dep.id,dep.slug,d.target_epoch FROM composite_dependencies d
  JOIN upstreams dep ON dep.id=d.target_id AND dep.tenant_id=u.tenant_id AND dep.kind='rest'
  WHERE d.upstream_id=u.id AND d.tool=s.name`
 

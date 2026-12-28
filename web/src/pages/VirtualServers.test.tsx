@@ -41,9 +41,11 @@ beforeEach(() => {
     'matchMedia',
     vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
   )
+  vi.spyOn(api, 'metadataRequirements').mockResolvedValue({ items: [] })
   vi.spyOn(api, 'listVirtualServers').mockResolvedValue([server])
   vi.spyOn(api, 'getVirtualServer').mockResolvedValue(server)
   vi.spyOn(api, 'listUpstreams').mockResolvedValue([{ slug: 'alpha', name: 'Alpha' }] as Upstream[])
+  vi.spyOn(api, 'toolCatalog').mockResolvedValue([])
   vi.spyOn(api, 'listTools').mockResolvedValue([{ name: 'one' }, { name: 'two' }])
   vi.spyOn(api, 'listCatalog').mockResolvedValue({
     resources: [],
@@ -65,7 +67,10 @@ async function open() {
       <VirtualServerEditor initialSelection="demo" />
     </MemoryRouter>,
   )
-  await screen.findByLabelText('Alias for alpha/one')
+  fireEvent.click(await screen.findByRole('tab', { name: 'All sections' }))
+  fireEvent.click(await screen.findByLabelText('Configure alpha/one'))
+  const second = screen.queryByLabelText('Configure alpha/two')
+  if (second) fireEvent.click(second)
 }
 async function save() {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -211,12 +216,18 @@ test('tool upstream and description filters keep exposed tools and their policie
   )
   await open()
   fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value: 'beta' } })
-  expect(await screen.findByRole('button', { name: /external.*Other tool/ })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /one.*Find customer records/ })).toBeNull()
+  expect(
+    await screen.findByRole('checkbox', { name: 'external', description: 'Other tool' }),
+  ).toBeTruthy()
+  expect(
+    screen.queryByRole('checkbox', { name: 'one', description: 'Find customer records' }),
+  ).toBeNull()
   expect((screen.getByLabelText('Alias for alpha/one') as HTMLInputElement).value).toBe('first')
   fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value: 'alpha' } })
   fireEvent.change(screen.getByLabelText('Filter tools'), { target: { value: 'customer' } })
-  expect(screen.getByRole('button', { name: /one.*Find customer records/ })).toBeTruthy()
+  expect(
+    screen.getByRole('checkbox', { name: 'one', description: 'Find customer records' }),
+  ).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
   fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
     target: { value: 'Updated description' },
@@ -268,7 +279,7 @@ test('a filtered edit and a cross-page move preserve the entire selection and it
   })
   render(
     <MemoryRouter>
-      <VirtualServerEditor initialSelection="demo" />
+      <VirtualServerEditor sourceView="capabilities" initialSelection="demo" />
     </MemoryRouter>,
   )
   const search = await screen.findByLabelText('Search exposed tools')
@@ -318,8 +329,11 @@ test('shortens new names, protects saved aliases and optionally prefixes additio
   await open()
   fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value: 'alpha' } })
   for (const name of ['first', 'lookup', 'extra']) {
-    if (name === 'extra') fireEvent.click(screen.getByLabelText('Add upstream prefix to new tools'))
-    fireEvent.click(await screen.findByRole('button', { name }))
+    if (name === 'extra') {
+      fireEvent.click(screen.getByText(/Naming options/))
+      fireEvent.click(screen.getByLabelText('Add upstream prefix to new tools'))
+    }
+    fireEvent.click(await screen.findByRole('checkbox', { name }))
   }
   const [, body] = await save()
   expect((body.tools as VirtualServer['tools']).map((t) => t.alias)).toEqual([
@@ -339,7 +353,7 @@ test('prefixes both new matches until a manual alias resolves the collision', as
   await open()
   for (const value of ['alpha', 'beta']) {
     fireEvent.change(screen.getByLabelText('Tool upstream'), { target: { value } })
-    fireEvent.click(await screen.findByRole('button', { name: 'lookup' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'lookup' }))
   }
   const row = (slug: string) => screen.getByLabelText('Configure ' + slug + '/lookup')
   expect(row('alpha').textContent).toContain('alpha__lookup')
@@ -405,4 +419,136 @@ test('keeps matching field names on separate targets and uses mapped field sugge
     alpha: { channelCode: 'WEB' },
     beta: { channelCode: 'APP' },
   })
+})
+
+function sharedRequirements() {
+  vi.mocked(api.listUpstreams).mockResolvedValue([])
+  vi.mocked(api.metadataRequirements).mockResolvedValue({
+    items: [
+      {
+        target: 'ledger',
+        fields: [
+          { name: 'channel', required: true },
+          { name: 'memo', required: false },
+        ],
+      },
+    ],
+  })
+}
+test('shared tools discover required and optional dependency fields without provider access', async () => {
+  sharedRequirements()
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  await screen.findByDisplayValue('channel')
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Metadata value'), { target: { value: 'APP' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add memo' }))
+  fireEvent.change(screen.getAllByLabelText('Metadata value')[1], { target: { value: 'demo' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata).toEqual({ ledger: { channel: 'APP', memo: 'demo' } })
+})
+test('untouched required placeholders do not become metadata on disabled drafts', async () => {
+  sharedRequirements()
+  vi.mocked(api.getVirtualServer).mockResolvedValue({ ...server, enabled: false })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  await screen.findByDisplayValue('channel')
+  fireEvent.change(screen.getByLabelText('Alias for alpha/one'), { target: { value: 'renamed' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata ?? {}).toEqual({})
+})
+test('only removing the last reference prompts to drop shared dependency values', async () => {
+  sharedRequirements()
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    upstreamMetadata: { ledger: { channel: 'APP' } },
+  })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  await screen.findByRole('button', { name: 'Add memo' })
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+  await waitFor(() => expect(screen.queryByLabelText('Alias for alpha/one')).toBeNull())
+  expect(screen.getByDisplayValue('APP')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('ledger'))
+  expect(screen.getByDisplayValue('APP')).toBeTruthy()
+})
+
+test('catalog searches shared descriptions without requesting private tool lists', async () => {
+  vi.mocked(api.toolCatalog).mockResolvedValue([
+    { upstream: 'cards', name: 'balance', description: 'Available credit', ownerTeam: 'retail' },
+    { upstream: 'alpha', name: 'one', description: 'Find customers', ownerTeam: 'operations' },
+  ])
+  render(
+    <MemoryRouter>
+      <VirtualServerEditor sourceView="capabilities" initialSelection="demo" />
+    </MemoryRouter>,
+  )
+  await screen.findByLabelText('Configure alpha/one')
+  fireEvent.change(screen.getByLabelText('Filter tools'), { target: { value: 'credit' } })
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'balance' }))
+  const configure = screen.getByLabelText('Configure cards/balance')
+  expect(configure.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(configure)
+  expect(screen.getAllByText('Available credit').length).toBeGreaterThan(1)
+  fireEvent.change(screen.getByLabelText('Filter tools'), { target: { value: 'customers' } })
+  expect(screen.getAllByRole('checkbox', { name: 'one' })).toHaveLength(1)
+  expect(api.listTools).not.toHaveBeenCalled()
+  expect(api.toolCatalog).toHaveBeenCalledTimes(1)
+})
+
+test('bulk removal confirms once and only clears metadata and policy for filtered tools', async () => {
+  // Both targets are known REST upstreams, so beta cannot depend on alpha.
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { slug: 'alpha', name: 'Alpha', kind: 'rest' },
+    { slug: 'beta', name: 'Beta', kind: 'rest' },
+  ] as Upstream[])
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    tools: [
+      ...server.tools,
+      { ...server.tools[0], upstream: 'beta', alias: 'other', exposedName: 'other' },
+    ],
+    upstreamMetadata: { alpha: { channel: 'WEB' }, beta: { channel: 'APP' } },
+  })
+  await open()
+  fireEvent.change(screen.getByLabelText('Exposed tool upstream'), { target: { value: 'alpha' } })
+  const remove = screen.getByRole('button', { name: 'Remove matching tools (2)' })
+  fireEvent.click(remove)
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+  expect(confirm.mock.calls[0][0]).toContain('alpha')
+  expect(screen.getByLabelText('Configure alpha/one')).toBeTruthy()
+  fireEvent.click(remove)
+  await waitFor(() => expect(screen.queryByLabelText('Configure alpha/one')).toBeNull())
+  expect(confirm).toHaveBeenCalledTimes(2)
+  const [, body] = await save()
+  expect(body.tools).toHaveLength(1)
+  expect(body.upstreamMetadata).toEqual({ beta: { channel: 'APP' } })
+  expect(body.policy).toEqual({ default: 'allow', tools: {} })
+})
+
+test('bulk removal keeps edited manual fields when the remaining shared dependency is unknown', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    tools: [
+      ...server.tools,
+      { ...server.tools[0], upstream: 'beta', alias: 'other', exposedName: 'other' },
+    ],
+    upstreamMetadata: { alpha: { channel: 'WEB' } },
+  })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  fireEvent.change(screen.getByDisplayValue('WEB'), { target: { value: 'APP' } })
+  fireEvent.change(screen.getByLabelText('Exposed tool upstream'), { target: { value: 'alpha' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Remove matching tools (2)' }))
+  await waitFor(() => expect(screen.queryByLabelText('Configure alpha/one')).toBeNull())
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(confirm.mock.calls[0][0]).not.toContain('Remove metadata')
+  const [, body] = await save()
+  expect(body.tools).toHaveLength(1)
+  expect(body.upstreamMetadata).toEqual({ alpha: { channel: 'APP' } })
 })

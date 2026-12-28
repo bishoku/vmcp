@@ -12,7 +12,6 @@ import {
   scopeName,
   useAccessDirectory,
 } from './presentation'
-import { TagBadge } from '../Badge'
 import { CardFact } from '../connections/ServerPanels'
 import {
   ServerListFilters,
@@ -93,7 +92,7 @@ export default function Inventory({
           identifier: r.slug,
           description: r.description || '',
           status: '',
-          type: r.builtin ? 'Builtin' : 'Custom',
+          type: '',
           version: r.version,
           scope: '',
           facts: [
@@ -248,19 +247,21 @@ export default function Inventory({
             <option value="disabled">Disabled</option>
           </ServerListSelect>
         )}
-        <ServerListSelect
-          label="Access type"
-          value={type}
-          onChange={(value) => {
-            setType(value)
-            setPage(0)
-          }}
-        >
-          <option value="">All types</option>
-          {[...new Set(rows.map((r) => r.type))].map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </ServerListSelect>
+        {section !== 'roles' && (
+          <ServerListSelect
+            label="Access type"
+            value={type}
+            onChange={(value) => {
+              setType(value)
+              setPage(0)
+            }}
+          >
+            <option value="">All types</option>
+            {[...new Set(rows.map((r) => r.type))].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </ServerListSelect>
+        )}
         {section === 'assignments' && (
           <ServerListSelect
             label="Access scope"
@@ -333,13 +334,11 @@ export default function Inventory({
                     </p>
                   )}
                 </div>
-                {row.status ? (
+                {row.status && (
                   <Pill
                     status={row.warning ? 'warning' : row.status}
                     label={row.warning ? 'Enabled' : undefined}
                   />
-                ) : (
-                  <TagBadge label={row.type} />
                 )}
               </div>
               <div className="flex-1 space-y-2 px-4 pb-3 text-xs">

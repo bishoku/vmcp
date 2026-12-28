@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE /api/v1/projects/{slug}", s.deleteOwnership("project"))
 	api("POST /api/v1/tool-grants/bulk", s.bulkToolGrants)
 	api("GET /api/v1/tool-catalog", s.toolCatalog)
+	api(metadataRequirementsRoute, s.metadataRequirements)
 	api("GET /api/v1/me", s.getMe)
 
 	api("GET /api/v1/mock-provider", s.mockProvider)
@@ -363,7 +364,7 @@ func (s *Server) wrap(h handlerFunc) http.Handler {
 		if (s.Store.ChangeManagement || r.Header.Get("X-VMCP-Change-Preview") != "" || r.Header.Get("X-VMCP-Apply-At") != "") && s.changeHandler(r.Pattern) != nil {
 			selected = s.submitChange
 		}
-		if configurationActive && (r.Method == "GET" || r.Method == "HEAD" || permissionInspection(r.Pattern)) {
+		if configurationActive && (r.Method == "GET" || r.Method == "HEAD" || permissionInspection(r.Pattern) || r.Pattern == metadataRequirementsRoute) {
 			selected = func(w http.ResponseWriter, r *http.Request) error {
 				return s.Store.ConfigurationRead(r.Context(), func(ctx context.Context) error { return h(w, r.WithContext(ctx)) })
 			}

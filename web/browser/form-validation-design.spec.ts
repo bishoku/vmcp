@@ -80,7 +80,7 @@ async function expectPageScrollOnly(page: Page, allowPicker = false) {
             ['auto', 'scroll'].includes(getComputedStyle(el).overflowY) &&
             el.scrollHeight > el.clientHeight + 2 &&
             el.tagName !== 'TEXTAREA' &&
-            !(allow && el.getAttribute('role') === 'tabpanel'),
+            !(allow && el.getAttribute('aria-label') === 'Catalog results'),
         )
         .map((el) => el.tagName),
     allowPicker,
@@ -111,6 +111,8 @@ test('upstream local and server validation focus fields, keep drafts and never c
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Research workspace')
   await expect(page.getByTestId('toast')).toHaveCount(0)
   expect(writes).toHaveLength(1)
+  await page.getByRole('tab', { name: 'Metadata' }).click()
+  await expect(page.getByLabel('URL', { exact: true })).toBeHidden()
   await page
     .getByRole('button', { name: 'URL: This endpoint is not permitted by network policy.' })
     .click()
@@ -268,14 +270,10 @@ test('long capability editors bound tool browsing and retain progressive lists',
   await expect(
     available.getByRole('button', { name: 'Show 25 more tools', exact: true }),
   ).toBeVisible()
-  await expect(
-    available.getByRole('button', { name: 'tool-99 Tool definition 99', exact: true }),
-  ).toHaveCount(0)
+  await expect(available.getByRole('checkbox', { name: 'tool-99', exact: true })).toHaveCount(0)
   for (let i = 0; i < 3; i++)
     await available.getByRole('button', { name: 'Show 25 more tools', exact: true }).click()
-  await expect(
-    available.getByRole('button', { name: 'tool-99 Tool definition 99', exact: true }),
-  ).toBeVisible()
+  await expect(available.getByRole('checkbox', { name: 'tool-99', exact: true })).toBeVisible()
   await expectPageScrollOnly(page, true)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('summary').filter({ hasText: 'Access & protection' }).click()

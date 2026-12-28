@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { expect, test } from '@playwright/test'
 import { auditSettings } from './audit-fixtures'
@@ -61,6 +62,7 @@ for (const width of [390, 1440])
     await page.getByLabel('Name', { exact: true }).fill('Orders mock')
     await expect(page.getByLabel('URL', { exact: true })).toHaveValue('http://wiremock:8080')
     await expect(page.getByLabel('URL', { exact: true })).toHaveAttribute('readonly', '')
+    await upstreamSection(page, 'tools')
     await page.getByRole('button', { name: 'Quick mock operation', exact: true }).click()
     const quick = page.getByRole('dialog', { name: 'Quick mock operation', exact: true })
     await quick.getByLabel('Quick mock tool name').fill('sample')
@@ -178,7 +180,7 @@ for (const width of [390, 1440])
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
-    await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+    await expect(page.getByRole('region', { name: 'REST operations', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Edit operation sample', exact: true }).click()
     await operation.getByRole('tab', { name: 'Mock responses', exact: true }).click()
     await operation.getByRole('button', { name: 'WireMock JSON', exact: true }).click()
@@ -206,5 +208,49 @@ test('mock integration stays optional and unavailable provider does not block RE
     page.getByLabel('Upstream type', { exact: true }).locator('option[value="mock"]'),
   ).toBeDisabled()
   await page.getByLabel('Upstream type', { exact: true }).selectOption('rest')
+  await upstreamSection(page, 'tools')
   await expect(page.getByRole('button', { name: 'Add operation', exact: true })).toBeEnabled()
+})
+
+test('type picker and section navigation retain separate mock and REST drafts', async ({
+  page,
+}) => {
+  await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: true } }))
+  await page.route('**/api/v1/**', (r) => {
+    const capability = configurationFixture(r, 'administrator')
+    if (capability) return capability
+    const path = new URL(r.request().url()).pathname
+    if (path.endsWith('/me'))
+      return r.fulfill({ json: { name: 'Tester', role: 'admin', via: 'oidc' } })
+    if (path.endsWith('/mock-provider'))
+      return r.fulfill({ json: { enabled: true, url: 'http://wiremock:8080' } })
+    return r.fulfill({ json: { items: [] } })
+  })
+  await page.goto('/upstreams/new?choose=1')
+  await page.getByRole('link', { name: 'REST API', exact: true }).click()
+  const field = (name: string) => page.getByLabel(name, { exact: true })
+  const tab = async (name: string) => page.getByRole('tab', { name, exact: true }).click()
+  await field('Name').fill('Retail')
+  await field('URL').fill('https://retail.example/api')
+  await tab('Operations (0)')
+  await expect(page.getByLabel('Find an operation')).toBeHidden()
+  await page.getByRole('button', { name: 'Add operation', exact: true }).click()
+  await field('Tool name').fill('getBalance')
+  await field('Operation path').fill('/balance')
+  await page.getByRole('button', { name: 'Apply operation to upstream draft' }).click()
+  await tab('Metadata')
+  await page.getByRole('button', { name: 'Add virtual server metadata' }).click()
+  await expect(field('Metadata namespace')).toHaveValue('vmcp/internal')
+  await tab('General')
+  await field('Upstream type').selectOption('mock')
+  await expect(field('URL')).toHaveValue('http://wiremock:8080')
+  await tab('Operations (0)')
+  await expect(page.getByRole('button', { name: 'Quick mock operation' })).toBeVisible()
+  await tab('General')
+  await field('Upstream type').selectOption('rest')
+  await expect(field('URL')).toHaveValue('https://retail.example/api')
+  await tab('Operations (1)')
+  await expect(page.getByRole('button', { name: 'Edit operation getBalance' })).toBeVisible()
+  await tab('Metadata')
+  await expect(field('Metadata namespace')).toHaveValue('vmcp/internal')
 })

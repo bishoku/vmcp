@@ -1,3 +1,4 @@
+import { FormContext, useFormValidation } from '../form-validation'
 import { encodeOperations, readOperations } from './rest-definition-file'
 import { api, type RESTConfig } from '../api'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -160,6 +161,7 @@ test('import opens a modal, shows blocked reasons and appends selected tools wit
   })
   const save = vi.spyOn(api, 'patchUpstream')
   render(<Draft />)
+  fireEvent.click(screen.getByRole('button', { name: 'Import / export' }))
   fireEvent.click(screen.getByRole('button', { name: 'Import OpenAPI / Swagger' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Import OpenAPI / Swagger' }))
   fireEvent.change(dialog.getByLabelText('OpenAPI / Swagger definition'), {
@@ -392,6 +394,7 @@ test('incomplete candidates can be repaired before selection', async () => {
     ],
   })
   render(<Draft />)
+  fireEvent.click(screen.getByRole('button', { name: 'Import / export' }))
   fireEvent.click(screen.getByRole('button', { name: 'Import OpenAPI / Swagger' }))
   fireEvent.change(screen.getByLabelText('OpenAPI / Swagger definition'), {
     target: { value: 'definition' },
@@ -716,4 +719,62 @@ test('operation files apply only selected changes and clear removed portable set
   expect(ops[0].responseFields).toBeUndefined()
   expect(ops[0].responseSchema).toBeUndefined()
   expect(ops[1]).toBe(untouched)
+})
+
+test('duplicate starts disabled without the original operation headers and bulk actions respect filters', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<Draft saved />)
+  const operations = () => JSON.parse(screen.getByTestId('rest-draft').textContent!).operations
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('More actions for lookup')
+  click('Duplicate operation lookup')
+  expect(within(operation()).getByLabelText('Tool name')).toHaveProperty('value', 'lookup_copy')
+  await apply()
+  expect(operations()[1]).toMatchObject({ name: 'lookup_copy', enabled: false, path: '/orders' })
+  expect(operations()[1].headerNames).toBeUndefined()
+  expect(operations()[1].headers).toBeUndefined()
+  fireEvent.click(screen.getByLabelText('Select matching operations (2)'))
+  click('Enable selected')
+  await waitFor(() => expect(operations()[1].enabled).toBe(true))
+  fireEvent.click(screen.getByLabelText('Select matching operations (2)'))
+  fireEvent.change(screen.getByLabelText('Find an operation'), { target: { value: '_copy' } })
+  click('Disable selected')
+  await waitFor(() => expect(operations()[1].enabled).toBe(false))
+  expect(operations()[0].enabled).toBe(true)
+  fireEvent.click(screen.getByLabelText('Select operation lookup_copy'))
+  confirm.mockReturnValueOnce(false)
+  click('Remove selected')
+  expect(operations()).toHaveLength(2)
+  click('Remove selected')
+  await waitFor(() => expect(operations()).toHaveLength(1))
+  expect(operations()[0].name).toBe('lookup')
+})
+
+test('validation keeps a nonmatching row visible without including it in a bulk change', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const update = vi.fn()
+  function Editor() {
+    const validation = useFormValidation()
+    const value = {
+      ...config,
+      operations: [...config.operations, { ...config.operations[0], name: 'other' }],
+    }
+    return (
+      <FormContext.Provider
+        value={{
+          ...validation,
+          issues: [{ field: 'rest.operations.1', message: 'Invalid operation' }],
+        }}
+      >
+        <RESTUpstreamEditor upstream={null} value={value} onChange={update} />
+      </FormContext.Provider>
+    )
+  }
+  render(<Editor />)
+  fireEvent.change(screen.getByLabelText('Find an operation'), { target: { value: 'lookup' } })
+  expect(screen.getByLabelText('Select operation other')).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByLabelText('Select matching operations (1)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove selected' }))
+  await waitFor(() => expect(update).toHaveBeenCalled())
+  expect(update.mock.calls[0][0].operations).toEqual([expect.objectContaining({ name: 'other' })])
 })

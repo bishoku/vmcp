@@ -7,16 +7,16 @@ import (
 	"github.com/bishoku/vmcp/core/internal/store"
 )
 
-func assignBuiltin(t *testing.T, a *api, token, slug, kind string, id any) {
+func assignDefaultRole(t *testing.T, a *api, token, slug, kind string, id any) {
 	t.Helper()
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) SELECT ARRAY[id],'control_token',$1,$2,$3 FROM authorization_roles WHERE slug=$4 AND builtin`, token, kind, id, slug); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO authorization_assignments(role_ids,principal_kind,principal_id,scope_kind,scope_id) SELECT ARRAY[id],'control_token',$1,$2,$3 FROM authorization_roles WHERE slug=$4 AND NOT builtin`, token, kind, id, slug); err != nil {
 		t.Fatal(err)
 	}
 }
 func TestBuiltinCredentialManagerScopedWorkflow(t *testing.T) {
 	a, team, _ := controlAuditFixture(t)
 	token, id := payloadReader(t, a)
-	assignBuiltin(t, a, id, "credential-manager", "team", team)
+	assignDefaultRole(t, a, id, "credential-manager", "team", team)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	a.expect(200, "POST", "/api/v1/projects", map[string]any{"slug": "other", "name": "Other", "ownerTeam": "after"})
 	a.expect(201, "POST", "/api/v1/virtual-servers", map[string]any{"slug": "outside", "name": "Outside", "project": "other"})
@@ -44,7 +44,7 @@ func TestBuiltinCredentialManagerScopedWorkflow(t *testing.T) {
 func TestBuiltinVirtualServerEditorScopedWorkflow(t *testing.T) {
 	a, team, _ := controlAuditFixture(t)
 	token, id := payloadReader(t, a)
-	assignBuiltin(t, a, id, "virtual-server-editor", "team", team)
+	assignDefaultRole(t, a, id, "virtual-server-editor", "team", team)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	code, _, out := a.do("GET", "/api/v1/projects", nil, headers)
 	if code != 200 || len(out["items"].([]any)) != 1 {
@@ -74,7 +74,7 @@ func TestBuiltinVirtualServerEditorScopedWorkflow(t *testing.T) {
 func TestBuiltinAutomationResourceDeploymentAndBoundaries(t *testing.T) {
 	a := setup(t)
 	token, id := payloadReader(t, a)
-	assignBuiltin(t, a, id, "automation-deployer", "tenant", nil)
+	assignDefaultRole(t, a, id, "automation-deployer", "tenant", nil)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	code, _, out := a.do("GET", "/api/v1/export", nil, headers)
 	if code != 200 {
@@ -111,7 +111,7 @@ func TestScopedCreationActivation(t *testing.T) {
 				body["ownerTeam"] = "before"
 				body["url"] = a.fixture.URL
 			} else {
-				assignBuiltin(t, a, id, "virtual-server-editor", "team", team)
+				assignDefaultRole(t, a, id, "virtual-server-editor", "team", team)
 				body["project"] = "product"
 				body["tools"] = []any{}
 			}
@@ -259,7 +259,7 @@ func TestSameTeamRequestCannotRestoreDeniedGrant(t *testing.T) {
 func TestUpstreamConnectionBoundary(t *testing.T) {
 	a, team, _ := controlAuditFixture(t)
 	token, id := payloadReader(t, a)
-	assignBuiltin(t, a, id, "upstream-maintainer", "team", team)
+	assignDefaultRole(t, a, id, "upstream-maintainer", "team", team)
 	headers := map[string]string{"Authorization": "Bearer " + token}
 	path := "/api/v1/upstreams/crm"
 	h, _ := a.expect(200, "GET", path, nil)

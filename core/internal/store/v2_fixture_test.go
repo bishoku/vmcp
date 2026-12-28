@@ -87,7 +87,7 @@ func TestV3InitialAuthorization(t *testing.T) {
 	operator := false
 	for _, role := range p.Roles {
 		if role.Slug == "platform-operator" {
-			operator = role.Builtin
+			operator = !role.Builtin
 			for _, permission := range role.Permissions {
 				if strings.HasPrefix(permission, "access.") {
 					t.Fatal("operator granted access management", permission)
@@ -95,7 +95,7 @@ func TestV3InitialAuthorization(t *testing.T) {
 			}
 		}
 		if permission, ok := required[role.Slug]; ok {
-			if !role.Builtin || !slices.Contains(role.Permissions, permission) {
+			if role.Builtin || !slices.Contains(role.Permissions, permission) {
 				t.Fatal("missing workflow permission", role.Slug, permission)
 			}
 			for _, denied := range []string{"audit.payloads.request.read", "audit.payloads.response.read", "ownership.transfer", "config.prune", "access.roles.manage"} {
@@ -107,7 +107,7 @@ func TestV3InitialAuthorization(t *testing.T) {
 		}
 	}
 	if !operator || len(required) != 0 {
-		t.Fatal("missing built-in roles", required)
+		t.Fatal("missing default roles", required)
 	}
 	var identities int
 	if err := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM authorization_mappings)+(SELECT count(*) FROM admin_tokens)").Scan(&identities); err != nil || identities != 0 {

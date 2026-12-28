@@ -1,3 +1,4 @@
+import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test } from '@playwright/test'
@@ -56,7 +57,7 @@ for (const width of [1440, 390])
     await page.goto(`/virtual-servers/${server.slug}/edit`)
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    await page.locator('summary').filter({ hasText: 'Agent guidance' }).click()
+    await virtualSection(page, 'guidance')
     await expect(page.getByText('Start here', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Edit instructions' }).click()
     const instructions = page.getByRole('dialog', { name: 'Server instructions' })

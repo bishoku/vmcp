@@ -111,3 +111,16 @@ test('groups survive the global switch and can be removed independently', async 
     { metaKey: 'com.acme/user', fields: [] },
   ])
 })
+
+test('adds one virtual server namespace and preserves client mappings', () => {
+  render(<Draft />)
+  fireEvent.click(screen.getByText('Add virtual server metadata'))
+  expect(JSON.parse(screen.getByTestId('config').textContent!)).toEqual({
+    enabled: true,
+    namespaces: [
+      { metaKey: 'bank/context', fields: [] },
+      { metaKey: 'vmcp/internal', fields: [] },
+    ],
+  })
+  expect(screen.queryByText('Add virtual server metadata')).toBeNull()
+})

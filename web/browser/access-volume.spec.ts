@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { virtualSection } from './editor-section'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 const lists: Record<string, object> = {
   '/upstreams': upstream,
@@ -20,6 +21,7 @@ for (const screen of [
     let summaries = 0,
       resolutions = 0,
       posts = 0,
+      metadataLookups = 0,
       tools = 0,
       catalogs = 0
     const errors: string[] = []
@@ -95,6 +97,7 @@ for (const screen of [
         return r.fulfill({
           json: { resources: [], resourceTemplates: [], prompts: [], capabilities: {} },
         })
+      if (path === '/tool-catalog/metadata-requirements') metadataLookups++
       if (path.endsWith('/tools')) tools++
       if (path === '/virtual-servers/demo') return r.fulfill({ json: server })
       const item = lists[path]
@@ -108,6 +111,18 @@ for (const screen of [
     })
     await page.goto('/' + screen)
     await page.waitForLoadState('networkidle')
+    expect(tools).toBe(0)
+    if (screen.endsWith('/edit')) {
+      await virtualSection(page, 'capabilities')
+      const configure = page.getByRole('button', { name: 'Configure alpha/lookup', exact: true })
+      expect(tools).toBe(0)
+      await configure.click()
+      await expect.poll(() => tools).toBe(1)
+      await configure.click()
+      await configure.click()
+      await page.waitForLoadState('networkidle')
+    }
+    expect(metadataLookups).toBe(screen.endsWith('/edit') ? 1 : 0)
     console.log({ screen, summaries, resolutions, posts, tools, catalogs })
     await expect(page.getByText('Unexpected Application Error!')).toHaveCount(0)
     expect(errors).toEqual([])

@@ -121,6 +121,7 @@ func TestSQLBudget(t *testing.T) {
 		{"GET", "audit-events?page=1&limit=50&groupBy=operation", nil, limits{11, 11, 11}},
 		{"GET", "audit-events?page=1&limit=50&groupBy=conversation", nil, limits{11, 11, 11}},
 		{"GET", "audit-events?groupBy=conversation&limit=10", nil, limits{8, 8, 8}},
+		{"POST", "tool-catalog/metadata-requirements", map[string]any{"tools": []map[string]string{{"upstream": "crm", "tool": "echo"}}}, limits{9, 9, 9}},
 		{"GET", "virtual-servers/chat", nil, limits{10, 10, 10}},
 		{"GET", "upstreams/crm", nil, limits{17, 19, 17}},
 		{"GET", "me/permissions", nil, limits{5, 5, 5}},

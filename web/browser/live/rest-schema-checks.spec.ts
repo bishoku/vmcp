@@ -1,3 +1,4 @@
+import { upstreamSection } from '../editor-section'
 import { expect, test } from '@playwright/test'
 
 test('production CSP permits draft schema checks before explicit Save', async ({
@@ -15,6 +16,7 @@ test('production CSP permits draft schema checks before explicit Save', async ({
   await page.getByLabel('Upstream type', { exact: true }).selectOption('rest')
   await page.getByLabel('Slug', { exact: true }).fill(slug)
   await page.getByLabel('URL', { exact: true }).fill('https://example.com')
+  await upstreamSection(page, 'tools')
   await page.getByRole('button', { name: 'Import OpenAPI / Swagger' }).click()
   await page.getByLabel('OpenAPI / Swagger definition').fill(
     JSON.stringify({

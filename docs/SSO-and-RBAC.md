@@ -61,7 +61,7 @@ allowed post-logout redirect URI.
 | **viewer / editor / team / custom** | Only current role assignments and verified claim mappings grant permissions |
 
 Authorization is always enforced. There are no legacy/shadow modes or activation settings.
-Non-admin labels do not imply configuration reads, writes or audit access. Assign a built-in or custom role
+Non-admin labels do not imply configuration reads, writes or audit access. Assign a default or custom role
 to the issuer+subject, trusted OIDC mapping or named token ID through Access Management.
 
 Admin API tokens retain the wire scope labels `read` and `admin`. A `read` token is an assignment-based
@@ -98,10 +98,15 @@ neither endpoint can disable checks or create an authenticated session.
 ## Access management interface
 
 Global administrators can open **Access → Access management** (`/access`) to manage roles, scoped assignments and typed
-OIDC claim mappings. Builtin roles are readonly and can be copied into an independent explicit permission list. Updates
-and deletes use the loaded version; conflicts require an explicit refresh rather than overwriting another administrator.
+OIDC claim mappings. Starting with v3.4.0, all ten default roles are editable on fresh installs and upgrades.
+The migration clears the builtin flag and increments each affected role version. IDs, permissions and
+assignments stay intact. Existing custom roles are unchanged. Editing a role affects every assignment
+using it. Copy it first for a separate permission set. **Unassigned roles** counts roles with no linked
+assignments. Even a disabled assignment keeps a role in use. Remove the role from all assignments
+before deleting it. Updates and deletes use the loaded version. Refresh after a conflict to review
+changes saved by another administrator.
 
-Use **Add role** to combine builtin and custom roles in a new or existing assignment.
+Use **Add role** to combine default and custom roles in a new or existing assignment.
 Every selected role must have at least one permission applicable to the shared scope.
 A single save updates the assignment version and records the change. Removing a
 role leaves other grants intact. A custom role referenced by any assignment,
@@ -224,7 +229,7 @@ REST preview and live testing both use `upstreams.rest.execute`. Connection
 management alone grants neither. Activation, invocation security, discovery
 and mock synchronization retain independent checks.
 
-### Builtin workflow dependencies
+### Default workflow dependencies
 
 Virtual Server Editor includes scoped project reads for its project selector;
 Credential Manager includes scoped virtual server reads for target selection.
@@ -233,7 +238,7 @@ or permission to change publication, ownership or target configuration.
 Automation Deployer supports tenant-wide export and resource-document deployment.
 A full exported document may require additional governance, binding and audit
 settings write roles to restore; prune and ownership transfer remain separate.
-Review custom role copies separately when builtin permissions change.
+These descriptions refer to the initial permission sets. Review local changes before assigning a role.
 
 A valid OIDC session labelled `team` can use independent subject assignments after
 team membership changes. Expired group/claim data grants nothing; direct grants
@@ -254,13 +259,13 @@ groups. These administrators manage roles, assignments and mappings, and have
 full configuration and audit request/response access. Admin group changes require
 session revocation and a new sign-in to affect existing administrator sessions.
 
-The builtin **Platform Operator** (`platform-operator`) is a broad permission
+The default **Platform Operator** (`platform-operator`) is a broad permission
 bundle, not an administrator identity. It includes sensitive configuration and
 audit payload permissions subject to its assignment scope and explicit capture
 allowlist. Assign it deliberately. It cannot manage Access Management or issue or
 rotate administrator credentials. Its tenant team management permission includes issuer and group changes.
 
-Use the builtin slug `platform-operator` in automation. Custom names and copied permissions cannot establish administrator identity.
+Check the current permissions of `platform-operator` before using it in automation. Custom names and copied permissions cannot establish administrator identity.
 
 Operator assignments and mappings may all be disabled or removed. Their count
 cannot prove that a working administrator login exists. Referenced roles/mappings,

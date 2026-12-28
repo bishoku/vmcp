@@ -4,13 +4,18 @@ import { renderGuidance, toolName, guidanceError } from './guidance'
 import { Modal } from './ui'
 import { btn } from './styles'
 
+export type PreviewIssue = { message: string; label: string; resolve: () => void }
 export default function GuidancePreview({
+  status,
+  issues = [],
   g,
   tools,
   catalog,
   draft,
   onClose,
 }: {
+  status?: React.ReactNode
+  issues?: PreviewIssue[]
   g: Guidance
   tools: ToolSelection[]
   catalog: CatalogSelection[]
@@ -59,6 +64,30 @@ export default function GuidancePreview({
       }
     >
       <div className="space-y-5">
+        {draft && status}
+        {draft && issues.length > 0 && (
+          <section
+            role="alert"
+            className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+          >
+            <h3 className="font-semibold">Resolve these issues before saving</h3>
+            {issues.map((issue) => (
+              <div key={issue.label} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 flex-1 basis-56 break-words">{issue.message}</span>
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() => {
+                    onClose()
+                    issue.resolve()
+                  }}
+                >
+                  {issue.label}
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {error && (
           <p role="alert" className="text-red-700 break-words">
             {error}

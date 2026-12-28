@@ -838,15 +838,19 @@ async function request<T>(
     !/^\/(change-requests|me|configuration-access|regex-preview|rest-schema-checks|rest-imports|audit-events|permissions|roles|role-assignments|identity-mappings|access)(?:[/?]|$)/.test(
       path,
     )
-  const family = collection(path)
+  // Metadata discovery uses POST for the selection list but shares catalog read access.
+  const metadataLookup = method === 'POST' && path === '/tool-catalog/metadata-requirements'
+  const read = method === 'GET' || metadataLookup
+  const readPath = metadataLookup ? '/tool-catalog' : path
+  const family = collection(readPath)
   // Older gateways still require the original discovery protocol. For related
   // inventories keep exact read checks until the UI can establish visibility.
-  if (protectedConfiguration && (!session || method === 'GET')) {
+  if (protectedConfiguration && (!session || read)) {
     const access =
       session && family
         ? (await session.summary()).readable[family] === true
-        : method === 'GET' && body === undefined
-          ? await checkRead(path, signal)
+        : metadataLookup || (method === 'GET' && body === undefined)
+          ? await checkRead(readPath, signal)
           : (
               await request<ConfigurationAccess>(
                 'POST',
@@ -898,7 +902,7 @@ async function request<T>(
     session &&
     (protectedConfiguration ||
       /^\/(roles|role-assignments|identity-mappings)(?:[/?]|$)/.test(path)) &&
-    (res.status === 403 || (res.ok && method !== 'GET' && method !== 'HEAD'))
+    (res.status === 403 || (res.ok && !read && method !== 'HEAD'))
   )
     session = newSession()
   if (
@@ -1012,6 +1016,10 @@ export interface ToolGrant {
   reason: string
   actor?: string
   version: number
+}
+export interface MetadataRequirement {
+  target: string
+  fields: { name: string; required: boolean }[]
 }
 export interface ToolCatalogEntry {
   upstream: string
@@ -1303,6 +1311,14 @@ export const api = {
   bulkToolGrants: (items: ToolGrant[]) =>
     request<BulkToolGrantResult>('POST', '/tool-grants/bulk', { items }),
   saveToolGrant: (grant: ToolGrant) => request('POST', '/tool-grants', grant),
+  metadataRequirements: (tools: Pick<ToolSelection, 'upstream' | 'tool'>[], signal?: AbortSignal) =>
+    request<{ items: MetadataRequirement[] }>(
+      'POST',
+      '/tool-catalog/metadata-requirements',
+      { tools },
+      undefined,
+      signal,
+    ),
   toolCatalog: (signal?: AbortSignal) => listAll<ToolCatalogEntry>('/tool-catalog', signal),
   admissionSettings: (signal?: AbortSignal) =>
     request<AdmissionSettings>('GET', '/admission-settings', undefined, undefined, signal),

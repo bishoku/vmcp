@@ -1,18 +1,21 @@
+import Select from '../Select'
 import { fieldRules } from './rest-operation-summary'
 import { useId, useState, type ReactNode } from 'react'
-import { btn } from '../styles'
+import { btn, input } from '../styles'
 import { schemaObject } from './rest-tool-preview'
 import { Check, CircleAlert, Copy, ChevronLeft, ChevronRight } from 'lucide-react'
 
 export function ToolTabs({
+  responsive,
   label,
   tabs,
   active,
   select,
   children,
 }: {
+  responsive?: boolean
   label: string
-  tabs: { id: string; label: string; error?: boolean; complete?: boolean }[]
+  tabs: { id: string; label: string; error?: boolean; modified?: boolean; complete?: boolean }[]
   active: string
   select: (id: string) => void
   children: ReactNode
@@ -20,18 +23,38 @@ export function ToolTabs({
   const prefix = useId()
   return (
     <>
+      {responsive && (
+        <Select
+          className={input + ' lg:hidden'}
+          aria-label={label + ' section'}
+          value={active}
+          onChange={(e) => select(e.target.value)}
+        >
+          {tabs.map((t) => (
+            <option value={t.id} key={t.id}>
+              {t.label}
+              {t.error ? ' · Needs attention' : t.modified ? ' · Modified' : ''}
+            </option>
+          ))}
+        </Select>
+      )}
       <div
         role="tablist"
         aria-label={label}
-        className="flex min-w-0 gap-5 overflow-x-auto border-b border-line px-1"
+        className={
+          (responsive ? 'hidden lg:flex lg:flex-wrap lg:gap-x-4 ' : 'flex gap-5 overflow-x-auto ') +
+          'min-w-0 border-b border-line px-1'
+        }
       >
-        {tabs.map(({ id, label, error, complete }, i) => (
+        {tabs.map(({ id, label, error, modified, complete }, i) => (
           <button
             type="button"
             key={id}
             role="tab"
             aria-label={label}
-            aria-description={error ? 'Needs attention' : complete ? 'Complete' : undefined}
+            aria-description={
+              error ? 'Needs attention' : modified ? 'Modified' : complete ? 'Complete' : undefined
+            }
             id={prefix + id}
             aria-controls={prefix}
             aria-selected={active === id}
@@ -61,6 +84,8 @@ export function ToolTabs({
             {label}
             {error ? (
               <CircleAlert aria-hidden className="size-4 text-red-700" />
+            ) : modified ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-amber-600" />
             ) : complete ? (
               <Check aria-hidden className="size-4 text-emerald-700" />
             ) : null}

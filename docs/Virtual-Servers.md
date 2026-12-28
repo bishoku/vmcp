@@ -21,9 +21,18 @@ connect to it like to any MCP server.
 ## Upstream metadata
 
 Two virtual servers can call one REST operation with different headers. In the
-server editor, select the tools, open **Upstream metadata** and enter a REST
-upstream slug, field name and value. A composite tool uses the slug of its REST
-dependency. You can enter values before the upstream mapping exists.
+server editor, select the tools and open **Upstream metadata**. Required fields appear
+automatically. Use **Add** for optional fields. Shared tools work with catalog access alone.
+REST and mock REST tools use their upstream slug. Composite tools use the REST dependencies
+of the selected operation. Tools sharing a target use the same values.
+You can enter fields manually before a mapping exists or when discovery fails.
+**Upstream metadata** and **Agent preview** show pending or failed lookups. Use **Retry**
+to check the same selection again without losing manual entries. When a selected composite
+may still use an unmapped target, the editor keeps its manual values. If metadata is unchanged, the server
+removes values for unused targets when saving. If you edited metadata, remove any unused
+targets before saving.
+Untouched placeholders are omitted from disabled drafts. The editor asks for confirmation
+before removing values when the last tool using a discovered target is removed.
 
 **Anyone who can read the virtual server or its configuration export can read
 these values.** They are stored as plain configuration. Only enter tokens if
@@ -84,8 +93,15 @@ can be described differently elsewhere, which helps agents choose between look-a
 
 ## Ordering and the UI
 
-In **Capability composition**, use the picker to add candidates. In **Exposed tools**,
-open a selection to change its alias, description or policy. Use the handle or
+In **Capability composition**, the tool picker searches managed and shared upstreams together.
+Filter by source, team or upstream, then check or uncheck a tool to change the draft.
+The counts show selected tools out of the matching tools in each group. Bulk additions include
+matches beyond the visible page. **Naming options** controls prefixes for new selections.
+
+In **Exposed tools**, use **Configure metadata** to jump to missing fields. Policy and upstream
+approval appear separately. Save new tools to check their approval status. To remove a set,
+filter the exposed tools and review the count before confirming removal across all matching pages.
+Open a selection to change its alias, description or policy. Use the handle or
 keyboard to reorder. In saved details, inspect the published selection without
 entering edit mode.
 

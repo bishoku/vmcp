@@ -257,3 +257,40 @@ test('filter 120 operations, inspect and select saved tests without executing', 
   expect(state.executions).toHaveLength(0)
   expect(state.writes()).toBe(0)
 })
+
+test('operation actions close on Escape and change only the current draft', async ({ page }) => {
+  const state = await setup(page, 'administrator')
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByRole('tab', { name: 'Operations (2)' }).click()
+  const trigger = page.getByRole('button', { name: 'More actions for browse' })
+  await trigger.click()
+  await trigger.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await trigger.click()
+  await page.getByRole('button', { name: 'Disable', exact: true }).click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await trigger.click()
+  await expect(page.getByRole('button', { name: 'Enable', exact: true })).toBeVisible()
+  expect(state.writes()).toBe(0)
+})
+
+test('REST preview and confirmation show the saved destination for a URL-only edit', async ({
+  page,
+}) => {
+  const state = await setup(page, 'administrator')
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByLabel('URL', { exact: true }).fill('https://draft.example/api')
+  await page.getByRole('tab', { name: 'Operations (2)' }).click()
+  await page.getByRole('button', { name: 'Preview and test browse', exact: true }).click()
+  const notice = 'Saved base URL: ' + upstream.url
+  await expect(page.getByRole('dialog')).toContainText(notice)
+  await page.getByLabel('repo', { exact: true }).fill('sample')
+  await page.getByRole('button', { name: 'Preview request' }).click()
+  await page.getByRole('button', { name: 'Execute test request' }).click()
+  await expect(page.getByText(/This sends a real request with saved credentials/)).toContainText(
+    notice,
+  )
+  expect(state.executions).toHaveLength(0)
+  expect(state.writes()).toBe(0)
+})

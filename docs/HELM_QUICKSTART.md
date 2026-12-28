@@ -219,7 +219,10 @@ Credential Manager and Access Approver. Auditor access does not include request 
 response payloads, identity details or historical legacy audit. Viewer/editor group
 labels grant no implicit permissions; no viewer compatibility mapping is installed.
 `demo-admins` remains an additional configured real administrator group.
-Platform administrator identity is separate from the builtin Platform Operator
+When seeding demo access, quickstart skips new grants for missing roles or roles whose
+permissions differ from the defaults. Review existing assignments after editing a role.
+
+Platform administrator identity is separate from the default Platform Operator
 permission bundle; see [administrator recovery](SECURITY_OPERATIONS.md#administrator-recovery).
 
 A `groups` claim mapper is configured on the confidential `vmcp-console` client

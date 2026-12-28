@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
-import type { Upstream, ToolSelection } from '../api'
+import type { CallerNamespace, Upstream, ToolSelection, MetadataRequirement } from '../api'
 import Button from '../Button'
 import Select from '../Select'
 import { useConfirm } from '../confirmation'
@@ -8,17 +8,26 @@ import { input } from '../styles'
 import { CopyButton } from '../ui'
 import { metadataError, type MetadataRow } from './metadata-values'
 
-function MetadataValue({ value, onChange }: { value: string; onChange?: (value: string) => void }) {
+function MetadataValue({
+  value,
+  missing,
+  onChange,
+}: {
+  missing?: boolean
+  value: string
+  onChange?: (value: string) => void
+}) {
   const [visible, setVisible] = useState(false)
   const label = visible ? 'Hide metadata value' : 'Show metadata value'
   return (
     <div className="flex min-w-0 items-center gap-1">
       <input
         type={visible ? 'text' : 'password'}
+        data-missing={missing || undefined}
         aria-label="Metadata value"
         autoComplete="new-password"
         spellCheck={false}
-        className={`${input} min-w-0 flex-1`}
+        className={`${input} min-w-0 flex-1 data-[missing]:focus:ring-2 data-[missing]:focus:ring-amber-500`}
         value={value}
         readOnly={!onChange}
         onChange={(e) => onChange?.(e.target.value)}
@@ -45,11 +54,13 @@ const manual = ':manual'
 export default function MetadataEditor({
   rows,
   tools = [],
+  requirements = [],
   upstreams,
   onChange,
 }: {
   rows: MetadataRow[]
   tools?: ToolSelection[]
+  requirements?: MetadataRequirement[]
   upstreams: Upstream[]
   onChange?: (rows: MetadataRow[]) => void
 }) {
@@ -61,6 +72,17 @@ export default function MetadataEditor({
     const group = groups.get(row.target) ?? []
     group.push(row)
     groups.set(row.target, group)
+  }
+  // Show suggestions without dirtying the draft or submitting untouched empty fields.
+  for (const { target, fields } of requirements) {
+    const group = groups.get(target) ?? []
+    const required: MetadataRow[] = []
+    for (const field of fields) {
+      if (!field.required) continue
+      const existing = group.find((row) => row.name === field.name)
+      required.push(existing ?? { target, name: field.name, value: '' })
+    }
+    groups.set(target, [...required, ...group.filter((row) => !required.includes(row))])
   }
   const targets = [...new Set(tools.map((t) => t.upstream))].filter((target) => {
     const upstream = upstreams.find((u) => u.slug === target)
@@ -77,11 +99,13 @@ export default function MetadataEditor({
         ? targets[0]
         : ''
   const target = selected === manual ? slug.trim() : selected
-  const fields = (target: string) => {
+  const fields = (target: string): CallerNamespace['fields'] => {
     const c = upstreams.find((u) => u.slug === target)?.callerContext
-    return c?.enabled
+    const discovered = requirements.find((item) => item.target === target)
+    const owned = c?.enabled
       ? (c.namespaces?.find((g) => g.metaKey === 'vmcp/internal')?.fields ?? [])
       : []
+    return owned.length ? owned : (discovered?.fields ?? [])
   }
   const add = (target: string, name = '') => {
     const blank = name && rows.find((row) => row.target === target && !row.name && !row.value)
@@ -92,10 +116,11 @@ export default function MetadataEditor({
   return (
     <div className={onChange ? 'space-y-4' : 'panel-body space-y-4'}>
       <p className="text-xs text-ink-muted">
-        Only fields mapped under <code>vmcp/internal</code> are sent. Masking is visual only. Anyone
-        with access to this virtual server or its configuration export can read the values.
+        Only fields mapped in Virtual server metadata on the upstream are sent. Masking is visual
+        only. Anyone with access to this virtual server or its configuration export can read the
+        values.
       </p>
-      {onChange && !targets.length && !hasDependencies && !rows.length && (
+      {onChange && !targets.length && !hasDependencies && !groups.size && (
         <p className="text-sm text-ink-muted">Select a REST or composite tool to add metadata.</p>
       )}
       {onChange && (targets.length > 0 || hasDependencies) && (
@@ -162,7 +187,11 @@ export default function MetadataEditor({
             <div className="space-y-2 p-3">
               {group.map((row, i) => {
                 const update = (patch: Partial<MetadataRow>) =>
-                  onChange?.(rows.map((item) => (item === row ? { ...item, ...patch } : item)))
+                  onChange?.(
+                    rows.includes(row)
+                      ? rows.map((item) => (item === row ? { ...item, ...patch } : item))
+                      : [...rows, { ...row, ...patch }],
+                  )
                 const field = mappings.find((f) => f.name === row.name)
                 const heading = i === 0 ? 'mb-1 block' : 'mb-1 block @min-[32rem]:sr-only'
                 return (
@@ -175,7 +204,7 @@ export default function MetadataEditor({
                       <input
                         className={input}
                         placeholder="channelCode"
-                        readOnly={!onChange}
+                        readOnly={!onChange || field?.required === true}
                         value={row.name}
                         onChange={(e) => update({ name: e.target.value })}
                       />
@@ -185,11 +214,12 @@ export default function MetadataEditor({
                       <div className="flex items-center gap-1">
                         <div className="min-w-0 flex-1">
                           <MetadataValue
+                            missing={!!field?.required && !row.value}
                             value={row.value}
                             onChange={onChange ? (value) => update({ value }) : undefined}
                           />
                         </div>
-                        {onChange && (
+                        {onChange && rows.includes(row) && (
                           <Button
                             iconOnly
                             variant="ghost"
@@ -215,7 +245,7 @@ export default function MetadataEditor({
                     {mappings.length > 0 && (
                       <p className="col-span-full break-all text-ink-muted">
                         {field
-                          ? `${field.header}${field.bearer ? ' · Bearer prefix added' : ''} · ${field.required ? 'Required' : 'Optional'}`
+                          ? `${field.header ? field.header + ' · ' : ''}${field.bearer ? 'Bearer prefix added · ' : ''}${field.required ? 'Required' : 'Optional'}`
                           : 'No visible active mapping.'}
                       </p>
                     )}

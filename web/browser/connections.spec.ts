@@ -1,3 +1,4 @@
+import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { answerConfirmation } from './confirmation'
@@ -77,7 +78,7 @@ test('saved views deep-link without losing draft protection and activity filters
   await expect(
     page.locator('details[open] > summary').filter({ hasText: 'Capability composition' }),
   ).toHaveCount(1)
-  await page.locator('summary').filter({ hasText: 'Server identity' }).click()
+  await virtualSection(page, 'identity')
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Demo')
   await page.getByLabel('Name', { exact: true }).fill('Draft name')
   await expect(page.getByText(/Unsaved changes/)).toBeVisible()
