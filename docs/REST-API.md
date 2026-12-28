@@ -18,6 +18,24 @@ Match requests to the operations and schemas served by your deployment.
 - Secrets are write-only and appear once at creation: upstream headers and client keys never, agent/admin keys only in the
   creation or rotation response.
 
+## Discover upstream metadata requirements
+
+With `tool_catalog.read`, send 1–500 selections to the read-only
+`POST /api/v1/tool-catalog/metadata-requirements` endpoint.
+
+```json
+{"tools":[{"upstream":"summary","tool":"account"}]}
+```
+
+The response groups active `vmcp/internal` fields by REST target, including mock REST
+and pinned dependencies of the selected composite operations. Repeated targets appear once.
+Disabled or unknown selections are omitted. The response excludes configured values,
+headers, bearer settings and connection details.
+
+```json
+{"items":[{"target":"ledger","fields":[{"name":"channel","required":true}]}]}
+```
+
 ## Composite plugin catalog
 
 For the console workflow and a working example, see [Composite REST](Composite-REST.md).

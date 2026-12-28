@@ -1162,6 +1162,108 @@
         }
       }
     },
+    "/tool-catalog/metadata-requirements": {
+      "post": {
+        "operationId": "toolMetadataRequirements",
+        "summary": "Discover internal metadata fields for selected shared tools",
+        "description": "Read-only lookup with tool_catalog.read. Returns each enabled REST target once,\nincluding dependencies of selected composite tools. Unknown or unavailable pairs\nand targets without active internal fields contribute no items.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "tools"
+                ],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "upstream",
+                        "tool"
+                      ],
+                      "properties": {
+                        "upstream": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "tool": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Field names and requirements grouped by REST target slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "target",
+                          "fields"
+                        ],
+                        "properties": {
+                          "target": {
+                            "type": "string"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "name",
+                                "required"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tool catalog access required"
+          },
+          "422": {
+            "description": "Invalid or oversized selection"
+          }
+        }
+      }
+    },
     "/tool-catalog": {
       "get": {
         "operationId": "listSharedToolMetadata",
@@ -6628,7 +6730,7 @@
     "/api/v1/roles": {
       "get": {
         "operationId": "listAuthorizationRoles",
-        "summary": "List builtin and custom roles (platform admin)",
+        "summary": "List roles including editable defaults (platform admin)",
         "responses": {
           "200": {
             "description": "Roles from a coherent policy snapshot; no-store",
@@ -6735,7 +6837,7 @@
       },
       "put": {
         "operationId": "updateAuthorizationRole",
-        "summary": "Replace a custom role; builtin roles are immutable",
+        "summary": "Replace an editable role (platform admin)",
         "parameters": [
           {
             "$ref": "#/components/parameters/Slug"
@@ -6796,7 +6898,7 @@
       },
       "delete": {
         "operationId": "deleteAuthorizationRole",
-        "summary": "Delete an unassigned custom role; builtin roles are protected",
+        "summary": "Delete an unassigned editable role (platform admin)",
         "parameters": [
           {
             "$ref": "#/components/parameters/Slug"

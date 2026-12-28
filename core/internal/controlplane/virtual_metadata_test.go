@@ -90,3 +90,37 @@ func TestVirtualMetadataCompositeActivation(t *testing.T) {
 	a.want("PATCH", "/api/v1/virtual-servers/vs", map[string]any{"upstreamMetadata": map[string]any{"source": map[string]string{"channelCode": "APP"}}}, 200)
 	a.want("PATCH", path, map[string]bool{"enabled": true}, 200)
 }
+
+func TestSharedMetadataRequirements(t *testing.T) {
+	a, team, _ := controlAuditFixture(t)
+	compositeREST(a, "")
+	a.want("PATCH", "/api/v1/upstreams/source", map[string]any{"callerContext": internalMapping("channel", "X-Private")}, 200)
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
+	a.want("POST", composites, draft(v.ID), 201)
+	const path = "/api/v1/tool-catalog/metadata-requirements"
+	reader, id := payloadReader(t, a)
+	headers := map[string]string{"Authorization": "Bearer " + reader}
+	composite := map[string]string{"upstream": "summary", "tool": "account"}
+	direct := map[string]string{"upstream": "source", "tool": "first"}
+	check := func(code int, want string, pairs ...map[string]string) {
+		t.Helper()
+		status, _, out := a.do("POST", path, map[string]any{"tools": pairs}, headers)
+		b, _ := json.Marshal(out["items"])
+		if status != code || (code == 200 && string(b) != want) {
+			t.Fatalf("status %d, response %v", status, out)
+		}
+	}
+	check(403, "", direct)
+	assignDefaultRole(t, a, id, "virtual-server-manager", "team", team)
+	if status, _, _ := a.do("GET", "/api/v1/upstreams/source", nil, headers); status != 403 {
+		t.Fatal(status)
+	}
+	check(200, "[]", composite)
+	a.want("PATCH", "/api/v1/upstreams/summary", map[string]any{"enabled": true}, 200)
+	const expected = `[{"fields":[{"name":"channel","required":true}],"target":"source"}]`
+	check(200, expected, composite)
+	check(200, expected, direct, composite, direct)
+	check(200, "[]", map[string]string{"upstream": "summary", "tool": "unknown"}, map[string]string{"upstream": "source", "tool": "missing"})
+	check(422, "")
+	check(422, "", make([]map[string]string, 501)...)
+}

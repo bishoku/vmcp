@@ -156,7 +156,7 @@ func configurationOperation(r *http.Request) (store.ConfigurationOperation, bool
 	case "tool-catalog":
 		op.Family = "tool_catalog"
 		op.Verb = "read"
-		return op, method == "GET"
+		return op, r.Pattern == "GET /api/v1/tool-catalog" || r.Pattern == metadataRequirementsRoute
 	case "connection-tests":
 		op.Family = "connections"
 		op.Action = "test_unsaved"
