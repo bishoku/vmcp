@@ -21,9 +21,13 @@ connect to it like to any MCP server.
 ## Upstream metadata
 
 Two virtual servers can call one REST operation with different headers. In the
-server editor, select the tools, open **Upstream metadata** and enter a REST
-upstream slug, field name and value. A composite tool uses the slug of its REST
-dependency. You can enter values before the upstream mapping exists.
+server editor, select the tools and open **Upstream metadata**. Required fields appear
+automatically. Use **Add** for optional fields. Shared tools work with catalog access alone.
+REST and mock REST tools use their upstream slug. Composite tools use the REST dependencies
+of the selected operation. Tools sharing a target use the same values.
+You can enter fields manually before a mapping exists or when discovery fails.
+Untouched placeholders are omitted from disabled drafts. The editor asks for confirmation
+before removing values when the last tool using a discovered target is removed.
 
 **Anyone who can read the virtual server or its configuration export can read
 these values.** They are stored as plain configuration. Only enter tokens if

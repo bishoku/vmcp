@@ -1,5 +1,6 @@
 import { ReviewClosed } from '../changes'
 import { useConfirm } from '../confirmation'
+import { lookupRequirements, useMetadataRequirements } from '../connections/useMetadataRequirements'
 import MetadataEditor from '../connections/UpstreamMetadata'
 import {
   metadataRows,
@@ -260,6 +261,17 @@ export default function VirtualServerEditor({
     initialSelection ? null : blank,
     (d) => (d ? (d.isNew ? 'new' : d.slug) : null),
   )
+  const discovery = useMetadataRequirements(draft?.tools ?? [])
+  const requirements = discovery?.items ?? []
+  const missing = requirements.flatMap(({ target, fields }) =>
+    fields
+      .filter(
+        (f) =>
+          f.required &&
+          !draft?.metadata.some((row) => row.target === target && row.name === f.name && row.value),
+      )
+      .map((f) => target + '/' + f.name),
+  )
   const creationAccess = useConfigurationPermissions('virtual_servers', '', ['create'])
   const access = useConfigurationPermissions(
     'virtual_servers',
@@ -461,6 +473,7 @@ export default function VirtualServerEditor({
   const confirmRemoval = useConfirm()
   const removeTool = async (k: string) => {
     if (!draft) return
+    const remaining = draft.tools.filter((t) => key(t) !== k)
     const refs = draft.guidance.toolReferences.filter((r) => key(r) === k)
     if (refs.length) {
       const affected = refs.flatMap((r) => usages(draft.guidance, r.key))
@@ -476,16 +489,63 @@ export default function VirtualServerEditor({
         return
     }
 
-    setDraft(
-      resolveNames({
-        ...draft,
-        shortNames: draft.shortNames?.filter((id) => id !== k),
-        tools: draft.tools.filter((t) => key(t) !== k),
-        policy: {
-          ...draft.policy,
-          tools: Object.fromEntries(Object.entries(draft.policy.tools).filter(([id]) => id !== k)),
-        },
-      }),
+    let metadata = draft.metadata
+    if (metadata.length) {
+      const candidates = new Set(requirements.map((item) => item.target))
+      const removed = draft.tools.find((t) => key(t) === k)
+      if (removed) candidates.add(removed.upstream)
+      const retained = new Set(remaining.map((t) => t.upstream))
+      const mayHaveDependencies = (tool: ToolSelection) =>
+        !upstreams.some((u) => u.slug === tool.upstream && u.kind !== 'composite_rest')
+      if (remaining.length) {
+        try {
+          if (removed && (!discovery || discovery.failed) && mayHaveDependencies(removed)) {
+            for (const item of await lookupRequirements([removed])) candidates.add(item.target)
+          }
+          if (remaining.some(mayHaveDependencies)) {
+            for (const item of await lookupRequirements(remaining)) retained.add(item.target)
+          }
+        } catch {
+          // Keep manual values when the remaining dependency set cannot be verified.
+          candidates.clear()
+        }
+      }
+      const lost = new Set(
+        metadata
+          .filter(
+            (row) => !remaining.length || (candidates.has(row.target) && !retained.has(row.target)),
+          )
+          .map((row) => row.target),
+      )
+      if (lost.size) {
+        if (
+          !(await confirmRemoval({
+            title: 'Remove tool and metadata?',
+            description:
+              'These targets are no longer selected. Their metadata will be removed from this draft: ' +
+              [...lost].join(', '),
+            confirmLabel: 'Remove tool and metadata',
+          }))
+        )
+          return
+        metadata = metadata.filter((row) => !lost.has(row.target))
+      }
+    }
+    setDraft((current) =>
+      current !== draft
+        ? current
+        : resolveNames({
+            ...draft,
+            shortNames: draft.shortNames?.filter((id) => id !== k),
+            tools: remaining,
+            metadata,
+            policy: {
+              ...draft.policy,
+              tools: Object.fromEntries(
+                Object.entries(draft.policy.tools).filter(([id]) => id !== k),
+              ),
+            },
+          }),
     )
   }
   const [saved, setSaved] = useState('')
@@ -497,7 +557,11 @@ export default function VirtualServerEditor({
       if (
         !validation.check({
           guidance: guidanceError(draft.guidance, draft.tools),
-          upstreamMetadata: metadataError(draft.metadata),
+          upstreamMetadata:
+            metadataError(draft.metadata) ??
+            (draft.enabled && (!draft.isNew || access.can('publication.update')) && missing.length
+              ? 'Enter required metadata for ' + missing.join(', ')
+              : undefined),
           name: requiredText(draft.name, 'Name', 120),
           slug: slugError(draft.slug),
           description:
@@ -1217,10 +1281,16 @@ export default function VirtualServerEditor({
                   </ConfigurationGroup>
                   <ConfigurationGroup
                     title="Upstream metadata"
-                    description={`${draft.metadata.length} values · REST tool calls`}
+                    description={`${draft.metadata.length} values · ${missing.length ? missing.length + ' required fields missing' : 'REST tool calls'}`}
                     modified={changed('metadata')}
                   >
+                    {discovery?.failed && (
+                      <p role="alert">
+                        Could not load metadata requirements. You can enter fields manually.
+                      </p>
+                    )}
                     <MetadataEditor
+                      requirements={requirements}
                       rows={draft.metadata}
                       tools={draft.tools}
                       upstreams={upstreams}

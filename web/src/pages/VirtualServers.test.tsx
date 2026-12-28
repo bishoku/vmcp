@@ -41,6 +41,7 @@ beforeEach(() => {
     'matchMedia',
     vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
   )
+  vi.spyOn(api, 'metadataRequirements').mockResolvedValue({ items: [] })
   vi.spyOn(api, 'listVirtualServers').mockResolvedValue([server])
   vi.spyOn(api, 'getVirtualServer').mockResolvedValue(server)
   vi.spyOn(api, 'listUpstreams').mockResolvedValue([{ slug: 'alpha', name: 'Alpha' }] as Upstream[])
@@ -405,4 +406,59 @@ test('keeps matching field names on separate targets and uses mapped field sugge
     alpha: { channelCode: 'WEB' },
     beta: { channelCode: 'APP' },
   })
+})
+
+function sharedRequirements() {
+  vi.mocked(api.listUpstreams).mockResolvedValue([])
+  vi.mocked(api.metadataRequirements).mockResolvedValue({
+    items: [
+      {
+        target: 'ledger',
+        fields: [
+          { name: 'channel', required: true },
+          { name: 'memo', required: false },
+        ],
+      },
+    ],
+  })
+}
+test('shared tools discover required and optional dependency fields without provider access', async () => {
+  sharedRequirements()
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  await screen.findByDisplayValue('channel')
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Metadata value'), { target: { value: 'APP' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add memo' }))
+  fireEvent.change(screen.getAllByLabelText('Metadata value')[1], { target: { value: 'demo' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata).toEqual({ ledger: { channel: 'APP', memo: 'demo' } })
+})
+test('untouched required placeholders do not become metadata on disabled drafts', async () => {
+  sharedRequirements()
+  vi.mocked(api.getVirtualServer).mockResolvedValue({ ...server, enabled: false })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  await screen.findByDisplayValue('channel')
+  fireEvent.change(screen.getByLabelText('Alias for alpha/one'), { target: { value: 'renamed' } })
+  const [, body] = await save()
+  expect(body.upstreamMetadata ?? {}).toEqual({})
+})
+test('only removing the last reference prompts to drop shared dependency values', async () => {
+  sharedRequirements()
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    upstreamMetadata: { ledger: { channel: 'APP' } },
+  })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  await screen.findByRole('button', { name: 'Add memo' })
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+  await waitFor(() => expect(screen.queryByLabelText('Alias for alpha/one')).toBeNull())
+  expect(screen.getByDisplayValue('APP')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('ledger'))
+  expect(screen.getByDisplayValue('APP')).toBeTruthy()
 })

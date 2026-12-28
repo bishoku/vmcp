@@ -12,6 +12,8 @@ export function configurationFixture(
   // Settings presentation fixtures need a valid singleton response, not the
   // generic collection fallback. Explicit write and denial fixtures stay in each test.
   const path = new URL(route.request().url()).pathname
+  if (path === '/api/v1/tool-catalog/metadata-requirements')
+    return route.fulfill({ json: { items: [] } })
   if (path === '/api/v1/rest-schema-checks')
     return route.fulfill({ json: schemaCheckFixture(route.request().postDataJSON().checks) })
   if (path === '/api/v1/admission-settings' && route.request().method() === 'GET')

@@ -3,12 +3,27 @@ import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
 import { server, upstream } from '../src/connections/fixtures'
 
-async function login(page: Page, path: string, many = false, rest = false) {
+async function login(page: Page, path: string, many = false, rest = false, shared = false) {
   const upstreams = [rest ? { ...upstream, kind: 'rest' as const } : { ...upstream }]
   const servers = [{ ...server }]
   const writes: { path: string; body: Record<string, unknown>; version?: string }[] = []
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {
+    if (shared && route.request().url().endsWith('/tool-catalog/metadata-requirements')) {
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              target: 'ledger',
+              fields: [
+                { name: 'channel', required: true },
+                { name: 'memo', required: false },
+              ],
+            },
+          ],
+        },
+      })
+    }
     const capability = configurationFixture(route, 'administrator')
     if (capability) return capability
 
@@ -448,3 +463,18 @@ for (const width of [390, 1440])
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0].body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
   })
+
+test('selected tools show metadata requirements on their REST dependency', async ({ page }) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
+  await page.locator('summary').filter({ hasText: 'Upstream metadata' }).click()
+  const group = page.getByRole('region', { name: 'Metadata for ledger' })
+  await expect(group.getByLabel('Field name')).toHaveValue('channel')
+  await group.getByLabel('Metadata value', { exact: true }).fill('MOBILE')
+  await group.getByRole('button', { name: 'Add memo' }).click()
+  await group.getByLabel('Metadata value', { exact: true }).last().fill('welcome')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].body.upstreamMetadata).toEqual({
+    ledger: { channel: 'MOBILE', memo: 'welcome' },
+  })
+})
