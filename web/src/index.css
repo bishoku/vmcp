@@ -1068,7 +1068,7 @@ body:has(dialog[open]) #main-content {
 }
 @media (min-width: 1024px) {
   :root {
-    --page-gutter: 2rem;
+    --page-gutter: clamp(2rem, 2vw, 3.5rem);
     --page-block: 2rem;
     --panel-pad: 1.5rem;
     --panel-header-block: 1.25rem;
@@ -1077,7 +1077,6 @@ body:has(dialog[open]) #main-content {
 }
 .page-layout {
   width: 100%;
-  max-width: 80rem;
   min-width: 0;
   margin-inline: auto;
   padding: var(--page-block) var(--page-gutter);

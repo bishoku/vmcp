@@ -38,6 +38,7 @@ test('page gutters and section rhythm stay consistent across desktop, tablet and
 }) => {
   await setup(page)
   for (const [width, gutter, block, gap] of [
+    [1920, 38.4, 32, 24],
     [1280, 32, 32, 24],
     [768, 24, 24, 24],
     [390, 16, 20, 20],
@@ -59,6 +60,11 @@ test('page gutters and section rhythm stay consistent across desktop, tablet and
       await page.goto(path)
       const shell = page.locator('.page-layout')
       await expect(shell).toHaveCount(1)
+      expect(
+        await shell.evaluate((el) =>
+          Math.abs(el.getBoundingClientRect().width - document.querySelector('main')!.clientWidth),
+        ),
+      ).toBeLessThan(1)
       await expect(shell).toHaveCSS('padding-left', `${gutter}px`)
       await expect(shell).toHaveCSS('padding-right', `${gutter}px`)
       await expect(shell).toHaveCSS('padding-top', `${block}px`)
