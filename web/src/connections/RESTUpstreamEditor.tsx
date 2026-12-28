@@ -26,7 +26,8 @@ import { type RESTAuth, type RESTConfig, type RESTOperation, type Upstream } fro
 import { ServerPanel } from './ServerPanels'
 import { FormField } from '../FormField'
 import Select from '../Select'
-import { Switch } from '../SelectionControls'
+import { isFallback } from './mock-visual'
+import { Checkbox, Switch } from '../SelectionControls'
 import { ErrorBox, Modal } from '../ui'
 import { btn, input, primary } from '../styles'
 import { useConfirm } from '../confirmation'
@@ -55,6 +56,8 @@ export default function RESTUpstreamEditor({
   upstream: Upstream | null
   onInvalidChange?: (invalid: boolean) => void
 }) {
+  const [selection, setSelection] = useState(new Set<string>())
+  const [copying, setCopying] = useState(false)
   const [quick, setQuick] = useState(false)
   const [detached, setDetached] = useState(new Set<string>())
   const [preview, setPreview] = useState<RESTOperation | null>(null),
@@ -73,6 +76,7 @@ export default function RESTUpstreamEditor({
     setPreview(op)
   }
   const resetFilters = () => {
+    setSelection(new Set())
     setQuery('')
     setMethod('')
     setStatus('')
@@ -104,6 +108,8 @@ export default function RESTUpstreamEditor({
     return names
   }, [value.operations, upstream?.rest?.operations])
   const openOperation = (index: number | null, operation: RESTOperation) => {
+    setCopying(false)
+    setSelection(new Set())
     setDraftIndex(index)
     setDraft(structuredClone(operation))
     setInitial(JSON.stringify(operation))
@@ -252,10 +258,10 @@ export default function RESTUpstreamEditor({
     }),
   )
   const terms = query.toLowerCase().trim().split(/\s+/)
+  const pinned = new Set<number>()
   const shown = value.operations
     .map((op, i) => ({ op, i }))
     .filter(({ op, i }) => {
-      if (invalidRows.has(i)) return true
       const text = [
         op.name,
         op.method,
@@ -265,7 +271,7 @@ export default function RESTUpstreamEditor({
       ]
         .join(' ')
         .toLowerCase()
-      return (
+      const matches =
         (!method || op.method === method) &&
         (!status ||
           (status === 'changed'
@@ -273,8 +279,61 @@ export default function RESTUpstreamEditor({
             : op.enabled === (status === 'enabled'))) &&
         (!classification || !!op.readOnly === (classification === 'read')) &&
         terms.every((term) => text.includes(term))
-      )
+      if (!matches && invalidRows.has(i)) pinned.add(i)
+      return matches || invalidRows.has(i)
     })
+  // Filters scope bulk actions, including matches beyond the visible page.
+  const matching = pinned.size ? shown.filter(({ i }) => !pinned.has(i)) : shown
+  const selected = new Set(
+    matching.filter(({ op }) => selection.has(op.name)).map(({ op }) => op.name),
+  )
+  const allSelected = matching.length > 0 && selected.size === matching.length
+  const bulk = async (action: 'enable' | 'disable' | 'remove') => {
+    if (!onChange || !selected.size) return
+    const verb = { enable: 'Enable', disable: 'Disable', remove: 'Remove' }[action]
+    const label = verb + ' ' + selected.size + ' operation' + (selected.size === 1 ? '' : 's')
+    if (
+      !(await confirm({
+        title: label + '?',
+        description:
+          (action === 'enable'
+            ? 'These tools will be included in the catalog after Save.'
+            : 'Virtual servers using these tools may lose access after Save.') +
+          ' Selected across matching pages: ' +
+          [...selected].slice(0, 4).join(', ') +
+          (selected.size > 4 ? ' …' : ''),
+        confirmLabel: label,
+        tone: action === 'remove' ? 'danger' : 'warning',
+      }))
+    )
+      return
+    if (action === 'remove') setDetached((prev) => new Set([...prev, ...selected]))
+    const operations =
+      action === 'remove'
+        ? value.operations.filter((op) => !selected.has(op.name))
+        : value.operations.map((op) =>
+            selected.has(op.name) ? { ...op, enabled: action === 'enable' } : op,
+          )
+    setSelection(new Set())
+    onChange({ ...value, operations })
+  }
+  function duplicate(op: RESTOperation) {
+    const copy = structuredClone(op)
+    delete copy.headers
+    delete copy.headerNames
+    copy.enabled = false
+    const used = new Set(
+      [...value.operations, ...(upstream?.rest?.operations ?? [])].map((o) => o.name),
+    )
+    let n = 1
+    do {
+      const suffix = n === 1 ? '_copy' : '_copy_' + n
+      copy.name = op.name.slice(0, 128 - suffix.length) + suffix
+      n++
+    } while (used.has(copy.name))
+    openOperation(null, copy)
+    setCopying(true)
+  }
   const start = pageStart(page, shown.length)
   const displayed = shown.filter(
     ({ i }, index) => invalidRows.has(i) || (index >= start && index < start + pageSize),
@@ -293,6 +352,22 @@ export default function RESTUpstreamEditor({
   const filtered = !!(query || method || status || classification)
   return (
     <section aria-label="REST to MCP workspace" className="layout-stack min-w-0">
+      {upstream?.rest?.mock && <MockUpstreamStatus upstream={upstream} />}
+      {!value.operations.length && onChange && (
+        <div className="surface-inset p-5">
+          <h3 className="text-base font-semibold">
+            {value.mock ? 'Create your first mock response' : 'Create your first REST tool'}
+          </h3>
+          <p className="mt-1 text-sm text-ink-muted">
+            {value.mock
+              ? 'Quick mock creates a request and response together. Use Add operation for advanced rules.'
+              : 'Start with OpenAPI, import a vMCP operations file or define a single request manually.'}
+          </p>
+          <p className="mt-2 text-xs text-ink-muted">
+            Apply each operation to this draft, then save the upstream.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {refresh}
         {!value.mock && (
@@ -369,105 +444,175 @@ export default function RESTUpstreamEditor({
               </button>
             </p>
           )}
-          <p className="text-sm text-ink-muted">
-            {value.operations.filter((op) => op.enabled).length} enabled ·{' '}
-            {value.operations.filter((op) => !op.enabled).length} disabled
-            {onChange
-              ? ' · Apply each operation to the draft, then save the upstream.'
-              : ' · Open an operation to inspect its inputs and result.'}
-          </p>
-          <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
-            <SearchField
-              label="Find an operation"
-              visibleLabel
-              placeholder="Tool, path, description or parameter"
-              value={query}
-              onChange={(v) => {
-                setQuery(v)
-                setPage(0)
-              }}
-            />
-            <label className="text-xs font-medium">
-              HTTP method filter
-              <Select
-                className={input + ' mt-2'}
-                value={method}
-                onChange={(e) => {
-                  setMethod(e.target.value)
-                  setPage(0)
-                }}
-              >
-                <option value="">All methods</option>
-                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </Select>
-            </label>
-            <label className="text-xs font-medium">
-              Operation status
-              <Select
-                className={input + ' mt-2'}
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value)
-                  setPage(0)
-                }}
-              >
-                <option value="">All operations</option>
-                <option value="enabled">Enabled</option>
-                <option value="disabled">Disabled</option>
-                {(onChange || status === 'changed') && (
-                  <option value="changed">New or modified</option>
-                )}
-              </Select>
-            </label>
-            <label className="text-xs font-medium">
-              REST classification
-              <Select
-                className={input + ' mt-2'}
-                value={classification}
-                onChange={(e) => {
-                  setClassification(e.target.value)
-                  setPage(0)
-                }}
-              >
-                <option value="">All</option>
-                <option value="read">Read-only</option>
-                <option value="other">Unmarked</option>
-              </Select>
-            </label>
-          </div>
-          {filtered && (
-            <button className={btn} onClick={resetFilters}>
-              Clear operation filters
-            </button>
+          {value.operations.length > 0 && (
+            <>
+              <p className="text-sm text-ink-muted">
+                {value.operations.filter((op) => op.enabled).length} enabled ·{' '}
+                {value.operations.filter((op) => !op.enabled).length} disabled
+                {onChange
+                  ? ' · Apply each operation to the draft, then save the upstream.'
+                  : ' · Open an operation to inspect its inputs and result.'}
+              </p>
+              <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
+                <SearchField
+                  label="Find an operation"
+                  visibleLabel
+                  placeholder="Tool, path, description or parameter"
+                  value={query}
+                  onChange={(v) => {
+                    setQuery(v)
+                    setPage(0)
+                  }}
+                />
+                <label className="text-xs font-medium">
+                  HTTP method filter
+                  <Select
+                    className={input + ' mt-2'}
+                    value={method}
+                    onChange={(e) => {
+                      setMethod(e.target.value)
+                      setPage(0)
+                    }}
+                  >
+                    <option value="">All methods</option>
+                    {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </Select>
+                </label>
+                <label className="text-xs font-medium">
+                  Operation status
+                  <Select
+                    className={input + ' mt-2'}
+                    value={status}
+                    onChange={(e) => {
+                      setStatus(e.target.value)
+                      setPage(0)
+                    }}
+                  >
+                    <option value="">All operations</option>
+                    <option value="enabled">Enabled</option>
+                    <option value="disabled">Disabled</option>
+                    {(onChange || status === 'changed') && (
+                      <option value="changed">New or modified</option>
+                    )}
+                  </Select>
+                </label>
+                <label className="text-xs font-medium">
+                  REST classification
+                  <Select
+                    className={input + ' mt-2'}
+                    value={classification}
+                    onChange={(e) => {
+                      setClassification(e.target.value)
+                      setPage(0)
+                    }}
+                  >
+                    <option value="">All</option>
+                    <option value="read">Read-only</option>
+                    <option value="other">Unmarked</option>
+                  </Select>
+                </label>
+              </div>
+              {filtered && (
+                <button className={btn} onClick={resetFilters}>
+                  Clear operation filters
+                </button>
+              )}
+              <ListPage
+                label="operations"
+                start={start}
+                total={value.operations.length}
+                matched={shown.length}
+                onPage={setPage}
+              />
+              {onChange && matching.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-canvas px-3">
+                  <Checkbox
+                    variant="plain"
+                    label={'Select matching operations (' + matching.length + ')'}
+                    checked={allSelected}
+                    indeterminate={!allSelected && selected.size > 0}
+                    onChange={() =>
+                      setSelection(
+                        allSelected ? new Set() : new Set(matching.map(({ op }) => op.name)),
+                      )
+                    }
+                  />
+                  {!!selected.size && (
+                    <>
+                      <span className="text-xs font-medium">{selected.size} selected</span>
+                      <button
+                        className={btn}
+                        onClick={() => bulk('enable')}
+                        disabled={!shown.some(({ op }) => selected.has(op.name) && !op.enabled)}
+                      >
+                        Enable selected
+                      </button>
+                      <button
+                        className={btn}
+                        onClick={() => bulk('disable')}
+                        disabled={!shown.some(({ op }) => selected.has(op.name) && op.enabled)}
+                      >
+                        Disable selected
+                      </button>
+                      <button className={btn + ' text-red-700'} onClick={() => bulk('remove')}>
+                        Remove selected
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
           )}
-          <ListPage
-            label="operations"
-            start={start}
-            total={value.operations.length}
-            matched={shown.length}
-            onPage={setPage}
-          />
           <div key={start} className="max-h-[36rem] overflow-auto divide-y divide-line">
             {displayed.map(({ op, i }) => (
               <article
                 key={i}
                 data-validation-field={`rest.operations.${i}`}
                 tabIndex={-1}
-                className="min-w-0 py-3 space-y-2"
+                className="min-w-0 py-3 space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
+                  {onChange && (
+                    <input
+                      disabled={pinned.has(i)}
+                      type="checkbox"
+                      className="choice-input choice-checkbox"
+                      aria-label={'Select operation ' + op.name}
+                      checked={selected.has(op.name)}
+                      onChange={(e) => {
+                        const next = new Set(selected)
+                        if (e.target.checked) next.add(op.name)
+                        else next.delete(op.name)
+                        setSelection(next)
+                      }}
+                    />
+                  )}
                   <button
                     aria-label={`${op.name || 'Untitled tool'} ${op.method} ${op.path}`}
                     className="min-w-0 flex-1 basis-64 text-left"
                     onClick={() => inspect(op)}
                   >
-                    <span className="block break-all text-sm font-semibold text-accent-700">
+                    <span className="mr-3 inline-block break-all text-sm font-semibold text-accent-700">
                       {op.name || 'Untitled tool'}
                     </span>
-                    <span className="mt-1 block break-all font-mono text-xs">
-                      <strong>{op.method}</strong> {op.path}
+                    <span className="mt-1 inline-block break-all font-mono text-xs">
+                      <strong
+                        className={
+                          'rounded px-2 py-1 ' +
+                          {
+                            GET: 'bg-emerald-50 text-emerald-800',
+                            POST: 'bg-accent-50 text-accent-700',
+                            PUT: 'bg-amber-50 text-amber-900',
+                            PATCH: 'bg-purple-50 text-purple-800',
+                            DELETE: 'bg-red-50 text-red-700',
+                          }[op.method]
+                        }
+                      >
+                        {op.method}
+                      </strong>{' '}
+                      {op.path}
                     </span>
                     {op.description && (
                       <span className="mt-1 line-clamp-1 break-all text-xs text-ink-muted">
@@ -484,6 +629,23 @@ export default function RESTUpstreamEditor({
                       Details
                     </button>
 
+                    <button
+                      className={btn}
+                      aria-label={'Preview and test ' + op.name}
+                      onClick={() => inspect(op, 'test')}
+                    >
+                      Preview &amp; test
+                    </button>
+                    {onChange && (
+                      <button
+                        className={btn}
+                        disabled={value.operations.length >= 200}
+                        aria-label={'Duplicate operation ' + op.name}
+                        onClick={() => duplicate(op)}
+                      >
+                        Duplicate
+                      </button>
+                    )}
                     {onChange && (
                       <button
                         className={btn}
@@ -507,6 +669,7 @@ export default function RESTUpstreamEditor({
                               tone: 'danger',
                             })
                           ) {
+                            setSelection(new Set())
                             setDetached((prev) => new Set([...prev, op.name]))
                             onChange({
                               ...value,
@@ -535,12 +698,18 @@ export default function RESTUpstreamEditor({
                     {formatLabel(op)}
                     {op.bodySchema !== undefined ? ' · JSON body' : ''}
                   </span>
-                  {value.mock && <span>{op.mockRules?.length ?? 0} responses</span>}
+                  {value.mock && (
+                    <span>
+                      {op.mockRules?.length ?? 0} responses · HTTP{' '}
+                      {[...new Set(op.mockRules?.map((r) => r.response.status))].join(', ') || '—'}{' '}
+                      · {op.mockRules?.some(isFallback) ? 'Fallback configured' : 'No fallback'}
+                    </span>
+                  )}
                   <ToolInvocationPolicy name={op.name} compact />
                 </div>
               </article>
             ))}
-            {!shown.length && (
+            {!shown.length && (value.operations.length > 0 || !onChange) && (
               <p className="text-sm text-ink-muted">
                 {value.operations.length
                   ? 'No operations match these filters.'
@@ -675,7 +844,11 @@ export default function RESTUpstreamEditor({
           busy={checking}
           hasUnsavedChanges={operationDirty}
           onClose={() => void closeOperation()}
-          description="Apply changes to the upstream draft. Save the upstream afterward to publish them."
+          description={
+            copying
+              ? 'The copy starts disabled. Operation headers are omitted. Review the path, mappings and credentials before enabling.'
+              : 'Apply changes to the upstream draft. Save the upstream afterward to publish them.'
+          }
           footer={
             <div className="flex flex-wrap justify-end gap-3">
               <button className={btn} onClick={() => void closeOperation()}>
@@ -721,7 +894,6 @@ export default function RESTUpstreamEditor({
           </div>
         </Modal>
       )}
-      {upstream?.rest?.mock && <MockUpstreamStatus upstream={upstream} />}
     </section>
   )
 }

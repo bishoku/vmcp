@@ -151,24 +151,25 @@ export default function RESTDefinitionTransfer({
   const hidden = selected.length - visible.filter(({ op }) => selected.includes(op.name)).length
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button
-        className={btn}
-        disabled={!operations.length}
-        onClick={() => {
-          const url = URL.createObjectURL(
-            new Blob([encodeOperations(operations)], {
-              type: 'application/json',
-            }),
-          )
-          const link = document.createElement('a')
-          link.href = url
-          link.download = 'rest-operations.json'
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }}
-      >
-        Export operations
-      </button>
+      {operations.length > 0 && (
+        <button
+          className={btn}
+          onClick={() => {
+            const url = URL.createObjectURL(
+              new Blob([encodeOperations(operations)], {
+                type: 'application/json',
+              }),
+            )
+            const link = document.createElement('a')
+            link.href = url
+            link.download = 'rest-operations.json'
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(url), 1000)
+          }}
+        >
+          Export operations
+        </button>
+      )}
       {apply && (
         <label className={btn}>
           Import operations file

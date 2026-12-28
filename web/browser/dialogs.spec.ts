@@ -32,7 +32,8 @@ test.beforeEach(async ({ page }) => {
 test('new upstream opens a full page and Cancel returns to the list', async ({ page }) => {
   await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
   await page.getByRole('button', { name: 'Add upstream', exact: true }).click()
-  await expect(page).toHaveURL(/upstreams\/new$/)
+  await page.getByRole('link', { name: 'MCP server', exact: true }).click()
+  await expect(page).toHaveURL(/upstreams\/new\?kind=mcp$/)
   await expect(page.getByRole('heading', { name: 'New upstream', exact: true })).toBeVisible()
   await expect(page.getByLabel('Name', { exact: true })).toBeEnabled()
   await expect(page.getByRole('dialog')).toHaveCount(0)

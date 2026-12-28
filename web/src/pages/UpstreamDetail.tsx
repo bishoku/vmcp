@@ -1,3 +1,4 @@
+import UpstreamTypePicker from './UpstreamTypePicker'
 import { UpstreamViews } from './UpstreamViews'
 
 import { EmptyState, LoadingState } from '../Feedback'
@@ -22,10 +23,15 @@ export default function UpstreamDetail({
 }) {
   const { slug = '' } = useParams()
   const [params] = useSearchParams()
+  if (create && params.has('choose')) return <UpstreamTypePicker />
   if (create && params.get('kind') === 'composite_rest') return <CompositeEditor />
   return (
     <UpstreamViews slug={slug} history={showHistory} create={create}>
-      <UpstreamPage key={create ? 'create:' : slug} slug={slug} create={create} />
+      <UpstreamPage
+        key={create ? 'create:' + params.get('kind') : slug}
+        slug={slug}
+        create={create}
+      />
     </UpstreamViews>
   )
 }

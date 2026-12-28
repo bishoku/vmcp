@@ -160,7 +160,7 @@ test('upstream detail panels remain responsive and discovery reads never trigger
     animations: 'disabled',
   })
   await page.getByRole('button', { name: 'Test stored credentials' }).click()
-  await expect(page.getByText('Connected · 1 tools', { exact: true })).toBeVisible()
+  await expect(page.getByText(/Saved settings · Connected · 1 tool$/)).toBeVisible()
   expect(storedTests).toBe(1)
   await page
     .getByRole('navigation', { name: 'Upstream views' })

@@ -174,7 +174,7 @@ test('stored credential testing remains explicit and separate from edited testin
   expect(edited).not.toHaveBeenCalled()
   expect(refresh).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Test stored credentials' }))
-  await screen.findByText('Connected · 1 tools')
+  await screen.findByText(/Connected · 1 tool/)
   expect(stored).toHaveBeenCalledWith('alpha')
   expect(edited).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Edit upstream' }))
@@ -184,6 +184,10 @@ test('stored credential testing remains explicit and separate from edited testin
       expect.objectContaining({ url: upstream.url, transport: upstream.transport, headers: {} }),
     ),
   )
+  await screen.findByText('Draft settings ·')
+  fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://next.example/mcp' } })
+  expect(screen.getByText(/Configuration changed. Test the edited connection/)).toBeTruthy()
+  expect(screen.queryByText(/^Connected/)).toBeNull()
 })
 
 test('discovery filtering and partial reloads retain successful snapshots without changing drafts', async () => {

@@ -318,11 +318,6 @@ export default function Upstreams() {
               Manage plugins
             </Link>
           )}
-          {canEdit && (
-            <Link className={btn} to="/upstreams/new?kind=composite_rest">
-              Add composite REST
-            </Link>
-          )}
           <Button
             loading={loading}
             className={btn}
@@ -340,7 +335,7 @@ export default function Upstreams() {
           <button
             className={primary}
             disabled={!canEdit}
-            onClick={() => navigate('/upstreams/new')}
+            onClick={() => navigate('/upstreams/new?choose=1')}
           >
             <Plus aria-hidden="true" className="icon-control" />
             Add upstream
@@ -518,7 +513,7 @@ export default function Upstreams() {
         onClear={reset}
         emptyAction={
           canEdit ? (
-            <button className={btn} onClick={() => navigate('/upstreams/new')}>
+            <button className={btn} onClick={() => navigate('/upstreams/new?choose=1')}>
               Create an upstream
             </button>
           ) : undefined
