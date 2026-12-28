@@ -26,6 +26,11 @@ automatically. Use **Add** for optional fields. Shared tools work with catalog a
 REST and mock REST tools use their upstream slug. Composite tools use the REST dependencies
 of the selected operation. Tools sharing a target use the same values.
 You can enter fields manually before a mapping exists or when discovery fails.
+**Upstream metadata** and **Agent preview** show pending or failed lookups. Use **Retry**
+to check the same selection again without losing manual entries. When a selected composite
+may still use an unmapped target, the editor keeps its manual values. If metadata is unchanged, the server
+removes values for unused targets when saving. If you edited metadata, remove any unused
+targets before saving.
 Untouched placeholders are omitted from disabled drafts. The editor asks for confirmation
 before removing values when the last tool using a discovered target is removed.
 

@@ -146,6 +146,7 @@ function Workspace({ onDenied }: { onDenied: () => void }) {
     })
   }
   const busy = loading || action.busy || action.stale || !!error
+  const assignedRoles = new Set(data?.assignments.flatMap((a) => a.roleIds))
   return (
     <div className="page-layout space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -222,13 +223,13 @@ function Workspace({ onDenied }: { onDenied: () => void }) {
           <SummaryTile
             label="Roles"
             value={data.roles.length}
-            detail="Builtin and explicit custom permission sets"
+            detail="Permission sets available for assignment"
             icon={ShieldCheck}
           />
           <SummaryTile
-            label="Custom roles"
-            value={data.roles.filter((r) => !r.builtin).length}
-            detail="Independent lists with no implicit additions"
+            label="Unassigned roles"
+            value={data.roles.filter((r) => !assignedRoles.has(r.id)).length}
+            detail="No linked assignments, including disabled ones"
             icon={Users}
           />
           <SummaryTile

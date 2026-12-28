@@ -262,7 +262,22 @@ export default function VirtualServerEditor({
     initialSelection ? null : blank,
     (d) => (d ? (d.isNew ? 'new' : d.slug) : null),
   )
-  const discovery = useMetadataRequirements(draft?.tools ?? [])
+  const { discovery, retry } = useMetadataRequirements(draft?.tools ?? [])
+  const metadataStatus = !draft?.tools.length ? null : !discovery ? (
+    <p role="status" className="text-sm text-ink-muted">
+      Checking metadata requirements…
+    </p>
+  ) : discovery.failed ? (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+    >
+      <span>Could not load metadata requirements. You can enter fields manually.</span>
+      <button type="button" className={btn} onClick={retry}>
+        Retry
+      </button>
+    </div>
+  ) : null
   const requirements = discovery?.items ?? []
   const missing = requirements.flatMap(({ target, fields }) =>
     fields
@@ -563,16 +578,21 @@ export default function VirtualServerEditor({
     let metadata = draft.metadata
     if (metadata.length) {
       const candidates = new Set(requirements.map((item) => item.target))
-      for (const tool of removed) candidates.add(tool.upstream)
       const retained = new Set(remaining.map((t) => t.upstream))
       const mayHaveDependencies = (tool: ToolSelection) =>
         !upstreams.some((u) => u.slug === tool.upstream && u.kind !== 'composite_rest')
+      // Discovery omits unmapped targets. A remaining composite or shared tool
+      // may still use their manual values. Leave unchanged values to bindMetadata.
+      const checkRemaining = remaining.some(mayHaveDependencies)
+      if (!checkRemaining) {
+        for (const tool of removed) candidates.add(tool.upstream)
+      }
       if (remaining.length) {
         try {
           if ((!discovery || discovery.failed) && removed.some(mayHaveDependencies)) {
             for (const item of await lookupRequirements(removed)) candidates.add(item.target)
           }
-          if (remaining.some(mayHaveDependencies)) {
+          if (checkRemaining) {
             for (const item of await lookupRequirements(remaining)) retained.add(item.target)
           }
         } catch {
@@ -1453,11 +1473,7 @@ export default function VirtualServerEditor({
                         description={`${draft.metadata.length} values · ${missing.length ? missing.length + ' required fields missing' : 'REST tool calls'}`}
                         modified={changed('metadata')}
                       >
-                        {discovery?.failed && (
-                          <p role="alert">
-                            Could not load metadata requirements. You can enter fields manually.
-                          </p>
-                        )}
+                        {metadataStatus}
                         <MetadataEditor
                           requirements={requirements}
                           rows={draft.metadata}
@@ -1481,6 +1497,7 @@ export default function VirtualServerEditor({
                         }
                       >
                         <GuidanceEditor
+                          previewStatus={metadataStatus}
                           previewIssues={[
                             ...(dupes.size
                               ? [

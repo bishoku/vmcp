@@ -18,7 +18,7 @@ test('an old response cannot replace the current selection', async () => {
     .mockReturnValueOnce(pending)
     .mockResolvedValue({ items: [] })
   const { result, rerender, unmount } = renderHook(
-    (tool: string) => useMetadataRequirements([{ upstream: 'alpha', tool }]),
+    (tool: string) => useMetadataRequirements([{ upstream: 'alpha', tool }]).discovery,
     { initialProps: 'one' },
   )
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1))

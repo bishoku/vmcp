@@ -374,3 +374,22 @@ for (const width of [360, 1440]) {
     }
   })
 }
+
+test('editable roles count disabled assignments as linked and omit type filters', async ({
+  page,
+}) => {
+  const { state } = await accessRoutes(page)
+  for (const role of state.roles) role.builtin = false
+  state.assignments[0].enabled = false
+  await page.goto('/access?section=roles')
+  const tile = page.locator('.summary-tile').filter({ hasText: 'Unassigned roles' })
+  await expect(tile.locator('.summary-value')).toHaveText('2')
+  await expect(
+    page
+      .getByRole('article')
+      .filter({ hasText: 'Observer' })
+      .getByRole('button', { name: 'Edit', exact: true }),
+  ).toBeVisible()
+  await expect(page.getByLabel('Access type')).toHaveCount(0)
+  await expect(page.getByText('Custom', { exact: true })).toHaveCount(0)
+})

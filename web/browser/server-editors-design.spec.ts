@@ -4,13 +4,22 @@ import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
 import { server, upstream } from '../src/connections/fixtures'
 
-async function login(page: Page, path: string, many = false, rest = false, shared = false) {
+async function login(
+  page: Page,
+  path: string,
+  many = false,
+  rest = false,
+  shared: boolean | 'offline' = false,
+  initialServer = server,
+) {
   const upstreams = [rest ? { ...upstream, kind: 'rest' as const } : { ...upstream }]
-  const servers = [{ ...server }]
+  const servers = [{ ...initialServer }]
   const writes: { path: string; body: Record<string, unknown>; version?: string }[] = []
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {
     if (shared && route.request().url().endsWith('/tool-catalog/metadata-requirements')) {
+      if (shared === 'offline')
+        return route.fulfill({ status: 503, json: { detail: 'Unavailable' } })
       return route.fulfill({
         json: {
           items: [
@@ -544,4 +553,88 @@ test('validation summary opens the first missing metadata input after a failed s
   await expect(value).toBeFocused()
   await expect(value).toBeInViewport()
   expect(writes).toHaveLength(0)
+})
+
+test('removing direct REST access preserves unmapped metadata for a shared composite', async ({
+  page,
+}) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, true, false, {
+    ...server,
+    catalog: [],
+    tools: [
+      ...server.tools,
+      {
+        ...server.tools[0],
+        upstream: 'combo',
+        tool: 'aggregate',
+        alias: 'aggregate',
+        exposedName: 'aggregate',
+      },
+    ],
+    upstreamMetadata: { alpha: { channel: 'MOBILE' } },
+  })
+  await virtualSection(page, 'capabilities')
+  await page.getByRole('button', { name: 'Remove', exact: true }).first().click()
+  await expect(page.getByRole('button', { name: 'Configure alpha/lookup' })).toHaveCount(0)
+  await virtualSection(page, 'metadata')
+  await expect(page.getByLabel('Metadata value', { exact: true })).toHaveValue('MOBILE')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].body.tools).toMatchObject([{ upstream: 'combo', tool: 'aggregate' }])
+  expect(writes[0].body).not.toHaveProperty('upstreamMetadata')
+})
+
+test('preview and metadata retry the same selection without losing manual values', async ({
+  page,
+}) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, 'offline', {
+    ...server,
+    upstreamMetadata: { ledger: { memo: 'manual' } },
+  })
+  await virtualSection(page, 'metadata')
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText(/Could not load metadata requirements/)).toBeVisible()
+  await virtualSection(page, 'guidance')
+  await page.getByRole('button', { name: 'Agent preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agent preview' })
+  await expect(dialog).toContainText('Could not load metadata requirements')
+  const pending = page.waitForRequest('**/tool-catalog/metadata-requirements')
+  let release!: () => void
+  const gate = new Promise<void>((done) => {
+    release = done
+  })
+  await page.route('**/tool-catalog/metadata-requirements', async (route) => {
+    await gate
+    await route.fulfill({
+      json: { items: [{ target: 'ledger', fields: [{ name: 'channel', required: true }] }] },
+    })
+  })
+  await dialog.getByRole('button', { name: 'Retry' }).click()
+  try {
+    expect((await pending).postDataJSON().tools).toEqual([{ upstream: 'alpha', tool: 'lookup' }])
+    await expect(dialog).toContainText('Checking metadata requirements')
+  } finally {
+    release()
+  }
+  await expect(dialog).toContainText('Missing required metadata: ledger/channel')
+  await dialog.getByRole('button', { name: 'Configure metadata' }).click()
+  await expect(page.getByLabel('Metadata value', { exact: true }).last()).toHaveValue('manual')
+  expect(writes).toHaveLength(0)
+})
+
+test('disabled draft saves without submitting untouched required placeholders', async ({
+  page,
+}) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, true, {
+    ...server,
+    enabled: false,
+  })
+  await virtualSection(page, 'metadata')
+  await expect(page.getByLabel('Metadata value', { exact: true })).toHaveValue('')
+  await virtualSection(page, 'identity')
+  await page.getByLabel('Name', { exact: true }).fill('Disabled draft')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].body.name).toBe('Disabled draft')
+  expect(writes[0].body).not.toHaveProperty('upstreamMetadata')
 })

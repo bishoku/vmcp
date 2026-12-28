@@ -124,3 +124,19 @@ func TestSharedMetadataRequirements(t *testing.T) {
 	check(422, "")
 	check(422, "", make([]map[string]string, 501)...)
 }
+
+func TestManualMetadataSurvivesCompositeSelection(t *testing.T) {
+	a := setup(t)
+	compositeREST(a, "")
+	v := upload(t, a, token, tenantUpload, testPackage(t), 201)
+	a.want("POST", composites, draft(v.ID), 201)
+	a.want("PATCH", "/api/v1/upstreams/summary", map[string]bool{"enabled": true}, 200)
+	tools := []map[string]string{{"upstream": "source", "tool": "first"}, {"upstream": "summary", "tool": "account"}}
+	const path = "/api/v1/virtual-servers"
+	a.expect(201, "POST", path, map[string]any{"name": "Demo", "slug": "demo", "tools": tools, "upstreamMetadata": map[string]map[string]string{"source": {"channel": "MOBILE"}}})
+	_, updated := a.expect(200, "PATCH", path+"/demo", map[string]any{"tools": tools[1:]})
+	got, err := json.Marshal(updated["upstreamMetadata"])
+	if err != nil || string(got) != `{"source":{"channel":"MOBILE"}}` {
+		t.Fatalf("manual metadata changed: %s, %v", got, err)
+	}
+}

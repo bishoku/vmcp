@@ -500,6 +500,11 @@ test('catalog searches shared descriptions without requesting private tool lists
 })
 
 test('bulk removal confirms once and only clears metadata and policy for filtered tools', async () => {
+  // Both targets are known REST upstreams, so beta cannot depend on alpha.
+  vi.mocked(api.listUpstreams).mockResolvedValue([
+    { slug: 'alpha', name: 'Alpha', kind: 'rest' },
+    { slug: 'beta', name: 'Beta', kind: 'rest' },
+  ] as Upstream[])
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
   vi.mocked(api.getVirtualServer).mockResolvedValue({
     ...server,
@@ -523,4 +528,27 @@ test('bulk removal confirms once and only clears metadata and policy for filtere
   expect(body.tools).toHaveLength(1)
   expect(body.upstreamMetadata).toEqual({ beta: { channel: 'APP' } })
   expect(body.policy).toEqual({ default: 'allow', tools: {} })
+})
+
+test('bulk removal keeps edited manual fields when the remaining shared dependency is unknown', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.mocked(api.getVirtualServer).mockResolvedValue({
+    ...server,
+    tools: [
+      ...server.tools,
+      { ...server.tools[0], upstream: 'beta', alias: 'other', exposedName: 'other' },
+    ],
+    upstreamMetadata: { alpha: { channel: 'WEB' } },
+  })
+  await open()
+  fireEvent.click(screen.getByText('Upstream metadata'))
+  fireEvent.change(screen.getByDisplayValue('WEB'), { target: { value: 'APP' } })
+  fireEvent.change(screen.getByLabelText('Exposed tool upstream'), { target: { value: 'alpha' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Remove matching tools (2)' }))
+  await waitFor(() => expect(screen.queryByLabelText('Configure alpha/one')).toBeNull())
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(confirm.mock.calls[0][0]).not.toContain('Remove metadata')
+  const [, body] = await save()
+  expect(body.tools).toHaveLength(1)
+  expect(body.upstreamMetadata).toEqual({ alpha: { channel: 'APP' } })
 })

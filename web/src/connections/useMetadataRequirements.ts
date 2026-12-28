@@ -20,6 +20,7 @@ export function useMetadataRequirements(tools: ToolSelection[]) {
       .map(({ upstream, tool }) => ({ upstream, tool }))
       .sort((a, b) => a.upstream.localeCompare(b.upstream) || a.tool.localeCompare(b.tool)),
   )
+  const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{
     key: string
     items: MetadataRequirement[]
@@ -39,6 +40,12 @@ export function useMetadataRequirements(tools: ToolSelection[]) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [key])
-  return result?.key === key ? result : undefined
+  }, [key, attempt])
+  return {
+    discovery: result?.key === key ? result : undefined,
+    retry: () => {
+      setResult(undefined)
+      setAttempt((n) => n + 1)
+    },
+  }
 }

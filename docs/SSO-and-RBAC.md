@@ -101,9 +101,10 @@ Global administrators can open **Access → Access management** (`/access`) to m
 OIDC claim mappings. Starting with v3.4.0, all ten default roles are editable on fresh installs and upgrades.
 The migration clears the builtin flag and increments each affected role version. IDs, permissions and
 assignments stay intact. Existing custom roles are unchanged. Editing a role affects every assignment
-using it. Copy it first for a separate permission set. Remove all assignments before deleting a role.
-Updates
-and deletes use the loaded version; conflicts require an explicit refresh rather than overwriting another administrator.
+using it. Copy it first for a separate permission set. **Unassigned roles** counts roles with no linked
+assignments. Even a disabled assignment keeps a role in use. Remove the role from all assignments
+before deleting it. Updates and deletes use the loaded version. Refresh after a conflict to review
+changes saved by another administrator.
 
 Use **Add role** to combine default and custom roles in a new or existing assignment.
 Every selected role must have at least one permission applicable to the shared scope.

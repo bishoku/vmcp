@@ -6,6 +6,7 @@ import { btn } from './styles'
 
 export type PreviewIssue = { message: string; label: string; resolve: () => void }
 export default function GuidancePreview({
+  status,
   issues = [],
   g,
   tools,
@@ -13,6 +14,7 @@ export default function GuidancePreview({
   draft,
   onClose,
 }: {
+  status?: React.ReactNode
   issues?: PreviewIssue[]
   g: Guidance
   tools: ToolSelection[]
@@ -62,6 +64,7 @@ export default function GuidancePreview({
       }
     >
       <div className="space-y-5">
+        {draft && status}
         {draft && issues.length > 0 && (
           <section
             role="alert"

@@ -193,3 +193,17 @@ func TestMockUpstreamsLifecycleAndOutageIsolation(t *testing.T) {
 	a.expect(200, "POST", "/api/v1/upstreams/real/refresh-tools", nil)
 	a.expect(200, "GET", "/api/v1/upstreams/real/tools", nil)
 }
+
+func TestMockRESTMetadataRequirements(t *testing.T) {
+	a := setup(t, func(s *controlplane.Server) { s.Store.WireMockURL = "http://127.0.0.1:8080" })
+	payload := mockPayload("mock-ledger")
+	payload["callerContext"] = internalMapping("channel", "X-Private")
+	a.expect(201, "POST", "/api/v1/upstreams", payload)
+	_, result := a.expect(200, "POST", "/api/v1/tool-catalog/metadata-requirements", map[string]any{
+		"tools": []map[string]string{{"upstream": "mock-ledger", "tool": "sample"}},
+	})
+	items, err := json.Marshal(result["items"])
+	if err != nil || string(items) != `[{"fields":[{"name":"channel","required":true}],"target":"mock-ledger"}]` {
+		t.Fatalf("unexpected mock requirements: %s, %v", items, err)
+	}
+}

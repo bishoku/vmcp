@@ -28,12 +28,14 @@ import {
   renameReference,
 } from './guidance'
 export default function GuidanceEditor({
+  previewStatus,
   previewIssues,
   value,
   onChange,
   tools,
   catalog = [],
 }: {
+  previewStatus?: React.ReactNode
   previewIssues?: PreviewIssue[]
   value?: Guidance
   onChange?: (g: Guidance) => void
@@ -126,6 +128,7 @@ export default function GuidanceEditor({
         </div>
         {preview && (
           <GuidancePreview
+            status={previewStatus}
             issues={previewIssues}
             g={g}
             tools={tools}
