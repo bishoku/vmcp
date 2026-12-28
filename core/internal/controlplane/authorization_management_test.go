@@ -21,15 +21,24 @@ func TestAuthorizationRoleManagement(t *testing.T) {
 		expect(403, "GET", path, nil, map[string]string{"Authorization": "Bearer " + read})
 	}
 	expect(200, "GET", "/api/v1/permissions", nil, nil)
-	_, _, builtin := a.do("GET", "/api/v1/roles/observer", nil, nil)
-	expect(403, "PUT", "/api/v1/roles/observer", map[string]any{"name": "Changed", "permissions": []string{}}, map[string]string{"If-Match": "\"1\""})
-	expect(403, "DELETE", "/api/v1/roles/platform-operator", nil, map[string]string{"If-Match": "\"1\""})
+	_, _, roles := a.do("GET", "/api/v1/roles", nil, nil)
+	for _, item := range roles["items"].([]any) {
+		if item.(map[string]any)["builtin"] != false {
+			t.Fatal("fresh install retained protected role", item)
+		}
+	}
+	_, headers, observer := a.do("GET", "/api/v1/roles/observer", nil, nil)
+	match := map[string]string{"If-Match": headers.Get("ETag")}
+	expect(200, "PUT", "/api/v1/roles/observer", map[string]any{"name": "Changed", "permissions": observer["permissions"]}, match)
+	expect(412, "DELETE", "/api/v1/roles/observer", nil, match)
+	_, operatorHeaders, _ := a.do("GET", "/api/v1/roles/platform-operator", nil, nil)
+	expect(204, "DELETE", "/api/v1/roles/platform-operator", nil, map[string]string{"If-Match": operatorHeaders.Get("ETag")})
 	in := map[string]any{"slug": "audit-custom", "name": "Custom auditor", "copyFrom": "observer"}
 	status, h, role := a.do("POST", "/api/v1/roles", in, nil)
 	if status != 201 || h.Get("ETag") != "\"1\"" || role["builtin"] != false {
 		t.Fatalf("create: %d %v %v", status, h, role)
 	}
-	if fmt.Sprint(role["permissions"]) != fmt.Sprint(builtin["permissions"]) {
+	if fmt.Sprint(role["permissions"]) != fmt.Sprint(observer["permissions"]) {
 		t.Fatal("copy must freeze source permissions")
 	}
 	expect(409, "POST", "/api/v1/roles", in, nil)

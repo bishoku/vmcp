@@ -246,7 +246,11 @@ func TestUpgradeUpstreamPermissions(t *testing.T) {
 	want := map[string]string{"preview-only": "", "old-only": "", "copy": "upstreams.connection.update", "execute": "upstreams.rest.execute", "upstream-maintainer": "upstreams.catalog.read,upstreams.catalog.refresh,upstreams.read,upstreams.test,upstreams.update"}
 	for _, r := range policy.Roles {
 		if expected, ok := want[r.Slug]; ok {
-			if strings.Join(r.Permissions, ",") != expected || r.Version != 2 {
+			version := int64(2)
+			if r.Slug == "upstream-maintainer" {
+				version++
+			}
+			if strings.Join(r.Permissions, ",") != expected || r.Version != version {
 				t.Fatalf("unexpected migrated role %+v", r)
 			}
 			delete(want, r.Slug)
@@ -416,5 +420,46 @@ func TestBackfillOperationEventBudgets(t *testing.T) {
  FROM mcp_operations`).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatalf("incorrect backfill: %v", err)
+	}
+}
+
+func TestEditableRolesUpgrade(t *testing.T) {
+	ctx := t.Context()
+	url, pool := database(t)
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files[:13] {
+		sql, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = pool.Exec(ctx, `UPDATE vmcp_schema SET version=13;
+ INSERT INTO authorization_roles(slug,name,version) VALUES ('custom','Custom',5);
+ INSERT INTO authorization_assignments(role_ids,principal_kind,issuer,principal_id,scope_kind,enabled)
+ SELECT array_agg(id),'oidc','https://idp','developer','tenant',false FROM authorization_roles WHERE slug IN ('observer','custom');
+ CREATE TABLE saved_roles AS SELECT * FROM authorization_roles;
+ CREATE TABLE saved_assignments AS SELECT * FROM authorization_assignments;
+ CREATE TABLE saved_permissions AS SELECT * FROM authorization_role_permissions;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrations.Apply(ctx, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ok bool
+	err = pool.QueryRow(ctx, `SELECT
+ (SELECT count(*)=11 AND bool_and(NOT r.builtin AND r.version=s.version+s.builtin::int) FROM authorization_roles r JOIN saved_roles s USING(id,slug))
+ AND (SELECT jsonb_agg(a ORDER BY id) FROM saved_assignments a)=(SELECT jsonb_agg(a ORDER BY id) FROM authorization_assignments a)
+ AND (SELECT jsonb_agg(p ORDER BY role_id,permission_id) FROM saved_permissions p)=(SELECT jsonb_agg(p ORDER BY role_id,permission_id) FROM authorization_role_permissions p)`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("roles or assignments changed unexpectedly: %v", err)
 	}
 }

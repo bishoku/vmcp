@@ -23,7 +23,7 @@ def args(*extra):
 class MemoryAPI:
     def __init__(self):
         self.data = {key: [] for key in ['teams', 'projects', 'upstreams', 'virtual-servers', 'tool-grants', 'agent-keys', 'identity-bindings', 'identity-mappings', 'role-assignments']}
-        self.data['roles'] = [dict(slug=s,id=s) for s in ['observer','upstream-maintainer','virtual-server-editor','credential-manager','access-approver','auditor']]
+        self.data['roles'] = [dict(slug=s, id=s, permissions=sorted(perms)) for s, perms in p.DEMO_ROLE_PERMISSIONS.items()]
         self.writes = []
 
     def items(self, path):
