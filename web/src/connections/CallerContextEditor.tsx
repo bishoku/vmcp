@@ -22,11 +22,11 @@ export default function CallerContextEditor({
   return (
     <section aria-label="Caller context" className="surface-card panel-body space-y-4">
       <div>
-        <h2 className="panel-title">Caller context</h2>
+        <h2 className="panel-title">Client metadata</h2>
         <p className="mt-1 text-xs text-ink-muted">
           Forward selected fields from each tool call’s _meta.{' '}
           {kind === 'rest'
-            ? 'Use vmcp/internal for values configured on each virtual server.'
+            ? 'Virtual server metadata is configured separately from client values.'
             : 'The vmcp/internal namespace is reserved.'}{' '}
           The upstream validates tokens.
         </p>
@@ -149,25 +149,27 @@ function NamespaceEditor({
   const rest = kind === 'rest'
   const namespace = value.metaKey || `Namespace ${position + 1}`
   const count = value.fields.length
+  const internal = rest && value.metaKey === 'vmcp/internal'
   return (
     <>
       <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-0 flex-[1_1_14rem] text-xs">
-          {rest && value.metaKey === 'vmcp/internal'
-            ? 'Virtual server fields'
-            : rest
-              ? 'Client metadata namespace'
-              : 'Metadata namespace'}
-          <input
-            aria-label={
-              position === 0 ? 'Metadata namespace' : `Metadata namespace ${position + 1}`
-            }
-            className={`${input} mt-1`}
-            value={value.metaKey}
-            placeholder="com.bank/caller-context"
-            onChange={(e) => update({ metaKey: e.target.value })}
-          />
-        </label>
+        <details className="min-w-0 flex-[1_1_14rem] text-xs" open={!internal || undefined}>
+          <summary className={internal ? 'cursor-pointer' : 'hidden'}>
+            Advanced settings · Virtual server fields
+          </summary>
+          <label>
+            {internal ? 'Namespace' : rest ? 'Client metadata namespace' : 'Metadata namespace'}
+            <input
+              aria-label={
+                position === 0 ? 'Metadata namespace' : 'Metadata namespace ' + (position + 1)
+              }
+              className={input + ' mt-1'}
+              value={value.metaKey}
+              placeholder="com.bank/caller-context"
+              onChange={(e) => update({ metaKey: e.target.value })}
+            />
+          </label>
+        </details>
         {editable && (
           <div className="ml-auto flex items-center gap-2">
             <Button onClick={() => setEditing(true)}>

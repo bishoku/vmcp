@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { expect, test } from '@playwright/test'
 import { auditSettings } from './audit-fixtures'
@@ -61,6 +62,7 @@ for (const width of [390, 1440])
     await page.getByLabel('Name', { exact: true }).fill('Orders mock')
     await expect(page.getByLabel('URL', { exact: true })).toHaveValue('http://wiremock:8080')
     await expect(page.getByLabel('URL', { exact: true })).toHaveAttribute('readonly', '')
+    await upstreamSection(page, 'tools')
     await page.getByRole('button', { name: 'Quick mock operation', exact: true }).click()
     const quick = page.getByRole('dialog', { name: 'Quick mock operation', exact: true })
     await quick.getByLabel('Quick mock tool name').fill('sample')
@@ -178,7 +180,7 @@ for (const width of [390, 1440])
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
-    await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+    await expect(page.getByRole('region', { name: 'REST operations', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Edit operation sample', exact: true }).click()
     await operation.getByRole('tab', { name: 'Mock responses', exact: true }).click()
     await operation.getByRole('button', { name: 'WireMock JSON', exact: true }).click()
@@ -206,6 +208,7 @@ test('mock integration stays optional and unavailable provider does not block RE
     page.getByLabel('Upstream type', { exact: true }).locator('option[value="mock"]'),
   ).toBeDisabled()
   await page.getByLabel('Upstream type', { exact: true }).selectOption('rest')
+  await upstreamSection(page, 'tools')
   await expect(page.getByRole('button', { name: 'Add operation', exact: true })).toBeEnabled()
 })
 

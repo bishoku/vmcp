@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test } from '@playwright/test'
@@ -47,10 +48,11 @@ for (const width of [1280, 390])
     await page.getByLabel('Slug', { exact: true }).fill('orders')
     await page.getByLabel('Name', { exact: true }).fill('Orders')
     await page.getByLabel('URL', { exact: true }).fill('https://api.example.com')
-    await page.locator('summary').filter({ hasText: 'Authentication, TLS & headers' }).click()
+    await upstreamSection(page, 'security')
     await page.getByLabel('Authentication', { exact: true }).selectOption('basic')
     await page.getByLabel('Username', { exact: true }).fill('service')
     await page.getByLabel('Password', { exact: true }).fill('secret')
+    await upstreamSection(page, 'tools')
     await page.getByRole('button', { name: 'Add operation', exact: true }).click()
     const operation = page.getByRole('dialog', { name: 'Create REST operation', exact: true })
     await operation.getByLabel('Tool name', { exact: true }).fill('list_orders')

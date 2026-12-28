@@ -23,7 +23,7 @@ import CallerContextEditor from '../connections/CallerContextEditor'
 import Button from '../Button'
 import RESTUpstreamEditor, { RESTConnectionSettings } from '../connections/RESTUpstreamEditor'
 import { emptyREST } from '../connections/rest-config'
-import UpstreamHeader from './UpstreamHeader'
+import ServerHeader from '../connections/ServerHeader'
 import { Switch } from '../SelectionControls'
 import Select from '../Select'
 import { FormField, FormScope, FormErrors } from '../FormField'
@@ -68,6 +68,7 @@ import {
   type UpstreamAuthInput,
 } from '../api'
 
+import { focusEditorField } from '../connections/editor-focus'
 import EditorSaveBar from '../connections/EditorSaveBar'
 import UpstreamDiscovery from '../connections/UpstreamDiscovery'
 import { DetailRow, ServerPanel, SummaryTile } from '../connections/ServerPanels'
@@ -109,7 +110,7 @@ function Editor({
   onSaved,
   onReload,
 }: EditorProps & { initialType: string | null; mockProvider: { enabled: boolean; url: string } }) {
-  const [section, setSection] = useState(initialType ? 'general' : 'all')
+  const [section, setSection] = useState(upstream ? 'all' : 'general')
   const sections = useRef<HTMLDivElement>(null)
   function showSection(id: string) {
     setSection(id)
@@ -375,11 +376,10 @@ function Editor({
       type="button"
       className="text-accent-700 underline"
       onClick={() => {
-        if (!editing && id === 'tools') {
+        if (id === 'tools') {
           go('tools')
           return
         }
-        if (editing && section !== 'all') showSection(id)
         requestAnimationFrame(() => {
           const target = {
             general: identityHeading,
@@ -452,18 +452,58 @@ function Editor({
 
   const { notify } = useNotifications()
   const validation = useFormValidation()
+  function address(id: string) {
+    showSection(id)
+    requestAnimationFrame(() => {
+      const panel = sections.current?.querySelector<HTMLElement>('[data-section="' + id + '"]')
+      const field =
+        id === 'general'
+          ? !upstream && !slug
+            ? 'slug'
+            : 'url'
+          : id === 'security'
+            ? !newName
+              ? 'headers'
+              : 'headerValue'
+            : null
+      const target =
+        (field
+          ? panel?.querySelector<HTMLElement>('[data-validation-field="' + field + '"]')
+          : null) ?? panel?.querySelector('summary')
+      if (target) focusEditorField(target)
+    })
+  }
+  const issue = (pattern: RegExp) =>
+    validation.issues.some((item) => pattern.test(item.field ?? ''))
   const activeSection = editing ? section : 'all'
   const visible = (id: string) => activeSection === 'all' || activeSection === id
   const tabs = [
-    { id: 'general', label: 'General' },
+    {
+      id: 'general',
+      label: 'General',
+      modified: modified('identity'),
+      error: issue(/^(name|slug|url|fallbackUrls)/),
+    },
     ...(kind === 'local'
       ? []
       : [
-          { id: 'security', label: 'Authentication & TLS' },
-          { id: 'context', label: 'Metadata' },
+          {
+            id: 'security',
+            label: 'Authentication & TLS',
+            modified: modified('security'),
+            error: !!(newName || newValue) || issue(/^(auth|headers|tls|rest.auth)/),
+          },
+          {
+            id: 'context',
+            label: 'Metadata',
+            modified: modified('context'),
+            error: issue(/^(callerContext|requestHeaderMappings)/),
+          },
         ]),
     {
       id: 'tools',
+      modified: kind === 'local' ? modified('local') : kind === 'rest' && modified('operations'),
+      error: (kind === 'rest' && restBlocked) || issue(/^(rest.operations|local)/),
       label:
         kind === 'rest'
           ? 'Operations (' + operations.length + ')'
@@ -673,7 +713,7 @@ function Editor({
     <ConfigurationFields.Provider value={fieldAllowed}>
       <FormScope validation={validation}>
         <div className={session ? 'contents layout-stack' : 'page-layout'}>
-          <UpstreamHeader
+          <ServerHeader
             slug={upstream?.slug}
             title={upstream?.name ?? 'New upstream'}
             description={upstream?.description || 'An upstream service for your virtual endpoints.'}
@@ -681,7 +721,10 @@ function Editor({
             enabled={!!(upstream || access.can('activation.update')) && enabled}
             editing={editing}
             canEdit={!!canEdit}
-            onEdit={() => setEditing(true)}
+            onEdit={() => {
+              setEditing(true)
+              setSection(active === 'tools' ? 'tools' : 'all')
+            }}
             close={close}
             actions={<InvocationSecurityLink />}
           />
@@ -696,20 +739,40 @@ function Editor({
                   ? `Editing draft of saved version ${upstream.version}${dirty ? '' : ' · No unsaved changes'}`
                   : 'New upstream draft'
               }
-              detail={
+              attention={
                 kind === 'rest' && restBlocked
-                  ? 'Finish or cancel the import, and resolve editor errors before saving.'
+                  ? {
+                      message: 'Finish editing the operation or import',
+                      go: () => address('tools'),
+                    }
                   : newName || newValue
-                    ? 'Add or clear the pending header before saving.'
+                    ? {
+                        message: 'Add or clear the pending header before saving.',
+                        go: () => address('security'),
+                      }
                     : (!url && kind !== 'local') || (!upstream && !slug)
-                      ? 'Enter an identifier and connection URL before saving.'
-                      : session?.blocked
-                        ? 'Check invocation security, audit masking and REST target quota settings for errors before saving.'
-                        : summary
-                          ? 'Pending · ' + summary
-                          : session
-                            ? 'Save applies all pending changes. Cancel discards unsaved changes.'
-                            : 'Changes apply only after Save. Stored secrets are kept unless explicitly replaced.'
+                      ? {
+                          message:
+                            !upstream && !slug
+                              ? kind === 'local' || url
+                                ? 'Enter an identifier'
+                                : 'Enter an identifier and connection URL'
+                              : 'Enter a connection URL',
+                          go: () => address('general'),
+                        }
+                      : undefined
+              }
+              detail={
+                session?.blocked
+                  ? 'Check invocation security, audit masking and REST target quota settings for errors.'
+                  : summary
+                    ? 'Pending · ' + summary
+                    : kind === 'rest'
+                      ? operations.length +
+                        ' operations · ' +
+                        operations.filter((o) => o.enabled).length +
+                        ' enabled'
+                      : 'Stored secrets are kept unless explicitly replaced.'
               }
               busy={busy}
               busyLabel="Working…"
@@ -762,6 +825,7 @@ function Editor({
           )}
           <Sections
             editing={editing}
+            responsive
             label="Upstream editor"
             tabs={tabs}
             active={activeSection}
@@ -773,7 +837,7 @@ function Editor({
                   data-section="general"
                   className={visible('general') ? 'layout-stack' : 'hidden'}
                 >
-                  {kind !== 'local' && (
+                  {!editing && kind !== 'local' && (
                     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                       <SummaryTile
                         label="Transport"
@@ -786,10 +850,7 @@ function Editor({
                                 ? 'Legacy SSE'
                                 : 'Streamable HTTP'
                         }
-                        detail={jump(
-                          'general',
-                          editing ? 'Current draft transport' : 'Saved endpoint transport',
-                        )}
+                        detail={jump('general', 'Saved endpoint transport')}
                         icon={Cable}
                       />
                       <SummaryTile
@@ -831,8 +892,7 @@ function Editor({
                               type="button"
                               className="text-accent-700 underline"
                               onClick={() => {
-                                if (!editing) go('tools')
-                                else showSection('tools')
+                                go('tools')
                                 requestAnimationFrame(() => {
                                   const heading = operationsHeading.current
                                   if (!heading) return
@@ -1504,7 +1564,7 @@ function Editor({
                             title="Request headers"
                             description="Stored values remain masked; only explicit changes are sent"
                             icon={Code2}
-                            footer="Header values are write-only. Replacing or removing a header takes effect after Save."
+                            footer="Header values are write-only. Changes take effect when the configuration is applied."
                           >
                             {editing ? (
                               <fieldset
@@ -1617,8 +1677,8 @@ function Editor({
                       className={visible('context') ? 'layout-stack' : 'hidden'}
                     >
                       <ConfigurationGroup
-                        title="Per-call context"
-                        description={`${requestHeaderMappings.length} HTTP header mappings · Caller metadata ${callerContext.enabled ? 'enabled' : 'disabled'}`}
+                        title="Metadata & header mappings"
+                        description={`${requestHeaderMappings.length} HTTP header mappings · Metadata forwarding ${callerContext.enabled ? 'enabled' : 'disabled'}`}
                         key={'ctx' + String(editing)}
                         modified={modified('context')}
                         defaultOpen={
@@ -1673,7 +1733,7 @@ function Editor({
                     key={String(editing)}
                     modified={modified('operations')}
                     description={`${operations.length} operations · ${operations.filter((o) => o.enabled).length} enabled · ${operations.filter((o) => !o.enabled).length} disabled`}
-                    defaultOpen={!editing || !upstream}
+                    defaultOpen={!editing || !upstream || section === 'tools'}
                   >
                     <RESTUpstreamEditor
                       key={rest.mock ? 'mock' : 'rest'}
@@ -1715,7 +1775,7 @@ function Editor({
                 {headerToReplace && (
                   <Modal
                     title={`Replace ${headerToReplace}`}
-                    description="The new header value stays in this draft until you save the upstream."
+                    description="The new header value stays in this draft until the configuration is applied."
                     onClose={() => {
                       setHeaderToReplace(null)
                       setHeaderReplacement('')
@@ -1767,8 +1827,10 @@ function Editor({
                   >
                     <div className="space-y-2 panel-body text-xs leading-relaxed text-ink-muted">
                       <p>
-                        Save the connection settings, test stored credentials, then discover
-                        capabilities on the saved upstream.
+                        {mode
+                          ? 'Get the connection settings approved'
+                          : 'Save the connection settings'}
+                        , test stored credentials, then discover capabilities on the saved upstream.
                       </p>
                       <p>
                         Capability selections and aliases are configured separately in a virtual

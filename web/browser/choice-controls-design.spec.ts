@@ -1,3 +1,4 @@
+import { virtualSection, upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -57,7 +58,7 @@ test('switches and checkboxes edit only the draft, work with Space, and save exp
   await enabled.focus()
   await page.keyboard.press('Space')
   await expect(enabled).not.toBeChecked()
-  await page.locator('summary').filter({ hasText: 'Access & protection' }).click()
+  await virtualSection(page, 'protection')
   const roots = page.getByRole('checkbox', { name: 'roots', exact: true })
   await roots.locator('..').click()
   await expect(roots).toBeChecked()
@@ -108,6 +109,11 @@ test('read-only switches stay disabled, capability radios support arrows, and ed
   await page.keyboard.press('ArrowRight')
   await expect(group.getByRole('radio', { name: /Resources/ })).toBeChecked()
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Discovery' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await upstreamSection(page, 'general')
   await expect(enabled).toBeEnabled()
   await enabled.focus()
   await page.keyboard.press('Space')

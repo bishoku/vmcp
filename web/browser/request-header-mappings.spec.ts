@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test } from '@playwright/test'
@@ -46,11 +47,12 @@ for (const kind of ['rest', 'mcp'] as const)
         return r.fulfill({ json: { items: [] } })
       })
       await page.goto('/upstreams/context')
-      await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
-      await page.locator('summary').filter({ hasText: 'Per-call context' }).click()
       await expect(
         page.locator('.summary-tile').getByText('Transport', { exact: true }),
       ).toBeVisible()
+      await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+      await upstreamSection(page, 'context')
+      await expect(page.locator('.summary-tile')).toHaveCount(0)
       await page.getByRole('button', { name: 'Configure mappings', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'Configure request header mappings' })
       await dialog.getByRole('button', { name: 'Add header mapping', exact: true }).click()

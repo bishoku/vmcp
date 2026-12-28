@@ -19,7 +19,7 @@ import Select from '../Select'
 import { Checkbox, Switch } from '../SelectionControls'
 import { FormField } from '../FormField'
 import { ServerPanel, SummaryTile, DetailRow } from '../connections/ServerPanels'
-import UpstreamHeader from './UpstreamHeader'
+import ServerHeader from '../connections/ServerHeader'
 import EditorSaveBar from '../connections/EditorSaveBar'
 import ConfigurationGroup from '../connections/ConfigurationGroup'
 import { DataTable } from '../DataTable'
@@ -291,7 +291,7 @@ export function CompositeEditor({
         void save()
       }}
     >
-      <UpstreamHeader
+      <ServerHeader
         slug={saved?.definition.slug}
         title={saved?.definition.name ?? 'Add composite REST'}
         description={
@@ -614,7 +614,7 @@ export function CompositeDetails({ upstream }: { upstream: Upstream }) {
     : definition?.pluginId
   return (
     <div className="page-layout">
-      <UpstreamHeader
+      <ServerHeader
         title={definition?.name ?? upstream.name}
         slug={upstream.slug}
         description={

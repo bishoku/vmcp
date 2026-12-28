@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
@@ -189,8 +190,10 @@ test('upstream detail panels remain responsive and discovery reads never trigger
     animations: 'disabled',
   })
   await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await expect(page.getByLabel('Upstream editor section')).toHaveValue('tools')
+  await upstreamSection(page, 'general')
   await page.getByLabel('Name', { exact: true }).fill('Draft upstream')
-  await page.locator('summary').filter({ hasText: 'Authentication, TLS & headers' }).click()
+  await upstreamSection(page, 'security')
   await page.getByText('TLS (custom CA, server name, mTLS)', { exact: true }).click()
   await expect(page.getByLabel('Upload CA PEM')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(

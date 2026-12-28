@@ -1,3 +1,4 @@
+import { virtualSection, upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -212,7 +213,7 @@ test('new upstream protects pending headers and saves connection settings withou
     path: test.info().outputPath('upstream-create.png'),
     animations: 'disabled',
   })
-  await page.locator('summary').filter({ hasText: 'Authentication, TLS & headers' }).click()
+  await upstreamSection(page, 'security')
   await page.getByLabel('New header name', { exact: true }).fill('X-Workspace')
   await page.getByLabel('New header value', { exact: true }).fill('support')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -244,6 +245,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const writes = await login(page, '/virtual-servers/new')
     await page.getByLabel('Name', { exact: true }).fill('Description workspace')
+    await virtualSection(page, 'capabilities')
     if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
     await page.getByLabel('Tool upstream').selectOption('alpha')
     await page.getByRole('checkbox', { name: 'lookup', exact: true }).check()
@@ -306,6 +308,7 @@ for (const width of [1280, 390]) {
     await dialog.getByRole('button', { name: 'Apply to draft' }).click()
     await expect(dialog).not.toBeVisible()
     await expect(trigger).toBeFocused()
+    await virtualSection(page, 'catalog')
     for (const [kind, name] of [
       ['resource', 'doc://guide'],
       ['prompt', 'review'],
@@ -342,6 +345,7 @@ for (const width of [390, 1440])
   }) => {
     await page.setViewportSize({ width, height: 1000 })
     await login(page, '/virtual-servers/new', true)
+    await virtualSection(page, 'capabilities')
     if (width < 1280) {
       await expect(page.getByRole('region', { name: 'Tool picker', exact: true })).toBeHidden()
       await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
@@ -378,8 +382,8 @@ for (const width of [390, 1440])
   test('compose and find tools across an 80-tool selection at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 960 })
     const writes = await login(page, '/virtual-servers/new', true)
-    await page.getByRole('button', { name: 'Go to capability composition' }).click()
-    await expect(page.getByRole('heading', { name: 'Capability composition' })).toBeFocused()
+    await virtualSection(page, 'capabilities')
+    await expect(page.getByRole('heading', { name: 'Capability composition' })).toBeVisible()
     if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
     await page.getByLabel('Tool upstream').selectOption('alpha')
     await page.getByRole('button', { name: 'Add all 80 remaining tools' }).click()
@@ -418,7 +422,7 @@ for (const width of [390, 1440])
     })
     const writes = await login(page, '/virtual-servers/demo/edit', false, true)
     const summary = page.locator('summary').filter({ hasText: 'Upstream metadata' })
-    await summary.click()
+    await virtualSection(page, 'metadata')
     const picker = page.getByLabel('REST upstream', { exact: true })
     await expect(picker).toHaveClass(/vmcp-select/)
     await picker.selectOption('alpha')
@@ -457,10 +461,12 @@ for (const width of [390, 1440])
 
 test('selected tools show metadata requirements on their REST dependency', async ({ page }) => {
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
-  await page.getByRole('button', { name: 'Go to capability composition' }).click()
+  await virtualSection(page, 'capabilities')
   await page.getByRole('button', { name: 'Configure metadata' }).click()
   const group = page.getByRole('region', { name: 'Metadata for ledger' })
   await expect(group.getByLabel('Metadata value', { exact: true })).toBeFocused()
+  await expect(group.getByLabel('Metadata value', { exact: true })).toBeInViewport()
+  await expect(page.getByRole('tab', { name: 'Metadata' })).toHaveAttribute('aria-selected', 'true')
   await expect(group.getByLabel('Field name')).toHaveValue('channel')
   await group.getByLabel('Metadata value', { exact: true }).fill('MOBILE')
   await group.getByRole('button', { name: 'Add memo' }).click()
@@ -470,4 +476,23 @@ test('selected tools show metadata requirements on their REST dependency', async
   expect(writes[0].body.upstreamMetadata).toEqual({
     ledger: { channel: 'MOBILE', memo: 'welcome' },
   })
+})
+
+test('mobile save warning reveals required metadata and preserves edits across sections', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
+  const warning = page.getByRole('button', { name: '1 required metadata field missing' })
+  await warning.click()
+  const input = page.getByLabel('Metadata value', { exact: true })
+  await expect(input).toBeFocused()
+  await expect(input).toBeInViewport()
+  await expect(page.getByLabel('Virtual server editor section')).toHaveValue('metadata')
+  await input.fill('MOBILE')
+  await expect(warning).toHaveCount(0)
+  await virtualSection(page, 'identity')
+  await virtualSection(page, 'metadata')
+  await expect(input).toHaveValue('MOBILE')
+  expect(writes).toEqual([])
 })

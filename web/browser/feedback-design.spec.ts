@@ -1,3 +1,4 @@
+import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect, test, type Page } from '@playwright/test'
@@ -175,7 +176,7 @@ test('retrying failed editor catalog reads preserves an unsaved draft', async ({
   await page.getByRole('alert').getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Retained draft')
-  await page.getByRole('button', { name: 'Go to capability composition' }).click()
+  await virtualSection(page, 'capabilities')
   await page.getByLabel('Configure alpha/lookup').click()
   await expect(page.getByLabel('Alias for alpha/lookup', { exact: true })).toHaveValue('lookup')
   expect(writes).toEqual([])

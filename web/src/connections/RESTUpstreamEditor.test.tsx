@@ -161,6 +161,7 @@ test('import opens a modal, shows blocked reasons and appends selected tools wit
   })
   const save = vi.spyOn(api, 'patchUpstream')
   render(<Draft />)
+  fireEvent.click(screen.getByRole('button', { name: 'Import / export' }))
   fireEvent.click(screen.getByRole('button', { name: 'Import OpenAPI / Swagger' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Import OpenAPI / Swagger' }))
   fireEvent.change(dialog.getByLabelText('OpenAPI / Swagger definition'), {
@@ -393,6 +394,7 @@ test('incomplete candidates can be repaired before selection', async () => {
     ],
   })
   render(<Draft />)
+  fireEvent.click(screen.getByRole('button', { name: 'Import / export' }))
   fireEvent.click(screen.getByRole('button', { name: 'Import OpenAPI / Swagger' }))
   fireEvent.change(screen.getByLabelText('OpenAPI / Swagger definition'), {
     target: { value: 'definition' },
@@ -724,6 +726,7 @@ test('duplicate starts disabled without the original operation headers and bulk 
   render(<Draft saved />)
   const operations = () => JSON.parse(screen.getByTestId('rest-draft').textContent!).operations
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('More actions for lookup')
   click('Duplicate operation lookup')
   expect(within(operation()).getByLabelText('Tool name')).toHaveProperty('value', 'lookup_copy')
   await apply()

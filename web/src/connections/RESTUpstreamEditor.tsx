@@ -1,3 +1,5 @@
+import OperationActions from './OperationActions'
+import { useChangeMode } from '../changes'
 import { useContext } from 'react'
 import { FormContext } from '../form-validation'
 import ListPage from '../ListPage'
@@ -56,6 +58,7 @@ export default function RESTUpstreamEditor({
   upstream: Upstream | null
   onInvalidChange?: (invalid: boolean) => void
 }) {
+  const review = useChangeMode()
   const [selection, setSelection] = useState(new Set<string>())
   const [copying, setCopying] = useState(false)
   const [quick, setQuick] = useState(false)
@@ -297,8 +300,8 @@ export default function RESTUpstreamEditor({
         title: label + '?',
         description:
           (action === 'enable'
-            ? 'These tools will be included in the catalog after Save.'
-            : 'Virtual servers using these tools may lose access after Save.') +
+            ? 'These tools will be included in the catalog when the configuration takes effect.'
+            : 'Virtual servers using these tools may lose access when the configuration takes effect.') +
           ' Selected across matching pages: ' +
           [...selected].slice(0, 4).join(', ') +
           (selected.size > 4 ? ' …' : ''),
@@ -349,9 +352,18 @@ export default function RESTUpstreamEditor({
   const position = shown.findIndex(({ op }) => op === preview)
   const saved = upstream?.rest?.operations.find((op) => associated(op) && op.name === preview?.name)
   const inputKey = JSON.stringify([upstream?.slug, upstream?.version, saved?.name])
+  const openApi = onChange && (
+    <button
+      className={btn}
+      disabled={value.operations.length >= 200}
+      onClick={() => setImporting(true)}
+    >
+      Import OpenAPI / Swagger
+    </button>
+  )
   const filtered = !!(query || method || status || classification)
   return (
-    <section aria-label="REST to MCP workspace" className="layout-stack min-w-0">
+    <section aria-label="REST to MCP workspace" className="space-y-3 min-w-0">
       {upstream?.rest?.mock && <MockUpstreamStatus upstream={upstream} />}
       {!value.operations.length && onChange && (
         <div className="surface-inset p-5">
@@ -364,7 +376,8 @@ export default function RESTUpstreamEditor({
               : 'Start with OpenAPI, import a vMCP operations file or define a single request manually.'}
           </p>
           <p className="mt-2 text-xs text-ink-muted">
-            Apply each operation to this draft, then save the upstream.
+            Apply each operation to this draft, then{' '}
+            {review ? 'submit it for configuration approval' : 'save the upstream'}.
           </p>
         </div>
       )}
@@ -372,6 +385,7 @@ export default function RESTUpstreamEditor({
         {refresh}
         {!value.mock && (
           <RESTDefinitionTransfer
+            openApi={openApi}
             operations={value.operations}
             changedNames={changedNames}
             apply={
@@ -396,13 +410,7 @@ export default function RESTUpstreamEditor({
                 Quick mock operation
               </button>
             )}
-            <button
-              className={btn}
-              disabled={value.operations.length >= 200}
-              onClick={() => setImporting(true)}
-            >
-              Import OpenAPI / Swagger
-            </button>
+            {value.mock && openApi}{' '}
             <button
               className={primary}
               disabled={value.operations.length >= 200}
@@ -429,10 +437,13 @@ export default function RESTUpstreamEditor({
         )}
       </div>
       <div className="min-w-0">
-        <section aria-label="REST operations" className="layout-stack min-w-0">
+        <section aria-label="REST operations" className="space-y-3 min-w-0">
           {summary && onChange && changedNames.size > 0 && (
             <p role="status" className="text-sm">
-              {summary} · Save the upstream to publish changes.{' '}
+              {summary} ·{' '}
+              {review
+                ? 'Submit the upstream for configuration approval.'
+                : 'Save the upstream to publish changes.'}{' '}
               <button
                 className={btn}
                 onClick={() => {
@@ -446,13 +457,6 @@ export default function RESTUpstreamEditor({
           )}
           {value.operations.length > 0 && (
             <>
-              <p className="text-sm text-ink-muted">
-                {value.operations.filter((op) => op.enabled).length} enabled ·{' '}
-                {value.operations.filter((op) => !op.enabled).length} disabled
-                {onChange
-                  ? ' · Apply each operation to the draft, then save the upstream.'
-                  : ' · Open an operation to inspect its inputs and result.'}
-              </p>
               <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
                 <SearchField
                   label="Find an operation"
@@ -590,7 +594,8 @@ export default function RESTUpstreamEditor({
                     />
                   )}
                   <button
-                    aria-label={`${op.name || 'Untitled tool'} ${op.method} ${op.path}`}
+                    aria-label={'Details ' + op.name}
+                    title={op.method + ' ' + op.path}
                     className="min-w-0 flex-1 basis-64 text-left"
                     onClick={() => inspect(op)}
                   >
@@ -623,29 +628,11 @@ export default function RESTUpstreamEditor({
                   <div className="flex flex-wrap gap-2">
                     <button
                       className={btn}
-                      aria-label={'Details ' + op.name}
-                      onClick={() => inspect(op)}
-                    >
-                      Details
-                    </button>
-
-                    <button
-                      className={btn}
                       aria-label={'Preview and test ' + op.name}
                       onClick={() => inspect(op, 'test')}
                     >
                       Preview &amp; test
                     </button>
-                    {onChange && (
-                      <button
-                        className={btn}
-                        disabled={value.operations.length >= 200}
-                        aria-label={'Duplicate operation ' + op.name}
-                        onClick={() => duplicate(op)}
-                      >
-                        Duplicate
-                      </button>
-                    )}
                     {onChange && (
                       <button
                         className={btn}
@@ -656,31 +643,58 @@ export default function RESTUpstreamEditor({
                       </button>
                     )}
                     {onChange && (
-                      <button
-                        aria-label={'Remove ' + op.name}
-                        className={`${btn} action-danger-outline`}
-                        onClick={async () => {
-                          if (
-                            await confirm({
-                              title: 'Remove operation?',
-                              description:
-                                'After Save, virtual servers selecting this tool will no longer be able to call it.',
-                              confirmLabel: 'Remove operation',
-                              tone: 'danger',
-                            })
-                          ) {
+                      <OperationActions name={op.name}>
+                        <button className={btn} onClick={() => inspect(op)}>
+                          View details
+                        </button>
+                        <button
+                          className={btn}
+                          onClick={() => {
                             setSelection(new Set())
-                            setDetached((prev) => new Set([...prev, op.name]))
                             onChange({
                               ...value,
-                              operations: value.operations.filter((_, j) => j !== i),
+                              operations: value.operations.map((item, index) =>
+                                index === i ? { ...item, enabled: !item.enabled } : item,
+                              ),
                             })
-                          }
-                        }}
-                      >
-                        Remove
-                      </button>
-                    )}
+                          }}
+                        >
+                          {op.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          className={btn}
+                          disabled={value.operations.length >= 200}
+                          aria-label={'Duplicate operation ' + op.name}
+                          onClick={() => duplicate(op)}
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          aria-label={'Remove ' + op.name}
+                          className={`${btn} action-danger-outline`}
+                          onClick={async () => {
+                            if (
+                              await confirm({
+                                title: 'Remove operation?',
+                                description:
+                                  'Once applied, virtual servers selecting this tool will no longer be able to call it.',
+                                confirmLabel: 'Remove operation',
+                                tone: 'danger',
+                              })
+                            ) {
+                              setSelection(new Set())
+                              setDetached((prev) => new Set([...prev, op.name]))
+                              onChange({
+                                ...value,
+                                operations: value.operations.filter((_, j) => j !== i),
+                              })
+                            }
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </OperationActions>
+                    )}{' '}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
@@ -789,7 +803,7 @@ export default function RESTUpstreamEditor({
                 />
               ) : (
                 <p className="py-4 text-sm">
-                  Save and enable this operation before previewing a request.
+                  This operation must be saved and enabled before previewing a request.
                 </p>
               )}
             </ToolTabs>
@@ -847,7 +861,7 @@ export default function RESTUpstreamEditor({
           description={
             copying
               ? 'The copy starts disabled. Operation headers are omitted. Review the path, mappings and credentials before enabling.'
-              : 'Apply changes to the upstream draft. Save the upstream afterward to publish them.'
+              : 'Apply changes to the upstream draft. Changes take effect when the configuration is applied.'
           }
           footer={
             <div className="flex flex-wrap justify-end gap-3">

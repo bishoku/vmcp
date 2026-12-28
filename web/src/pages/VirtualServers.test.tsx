@@ -67,6 +67,7 @@ async function open() {
       <VirtualServerEditor initialSelection="demo" />
     </MemoryRouter>,
   )
+  fireEvent.click(await screen.findByRole('tab', { name: 'All sections' }))
   fireEvent.click(await screen.findByLabelText('Configure alpha/one'))
   const second = screen.queryByLabelText('Configure alpha/two')
   if (second) fireEvent.click(second)
@@ -278,7 +279,7 @@ test('a filtered edit and a cross-page move preserve the entire selection and it
   })
   render(
     <MemoryRouter>
-      <VirtualServerEditor initialSelection="demo" />
+      <VirtualServerEditor sourceView="capabilities" initialSelection="demo" />
     </MemoryRouter>,
   )
   const search = await screen.findByLabelText('Search exposed tools')
@@ -482,7 +483,7 @@ test('catalog searches shared descriptions without requesting private tool lists
   ])
   render(
     <MemoryRouter>
-      <VirtualServerEditor initialSelection="demo" />
+      <VirtualServerEditor sourceView="capabilities" initialSelection="demo" />
     </MemoryRouter>,
   )
   await screen.findByLabelText('Configure alpha/one')

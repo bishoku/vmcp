@@ -1,9 +1,11 @@
+import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { ChevronRight, Layers3, Pencil } from 'lucide-react'
 import { TagBadge } from '../Badge'
 import { CopyButton, Pill } from '../ui'
 import { primary } from '../styles'
-export default function UpstreamHeader({
+export default function ServerHeader({
+  back,
   slug,
   title,
   description,
@@ -16,6 +18,7 @@ export default function UpstreamHeader({
   actions,
   busy,
 }: {
+  back?: { to: string; label: string }
   slug?: string
   title: string
   description: string
@@ -24,19 +27,30 @@ export default function UpstreamHeader({
   editing: boolean
   canEdit: boolean
   onEdit?: () => void
-  close: () => void
+  close?: () => void
   actions?: ReactNode
   busy?: boolean
 }) {
   return (
-    <header className="layout-stack">
+    <header className={editing ? 'space-y-2' : 'layout-stack'}>
       <div className="flex items-center gap-2 text-xs text-ink-muted">
-        <button className="hover:text-accent-700" type="button" disabled={busy} onClick={close}>
-          Back to upstreams
-        </button>
+        {back ? (
+          <Link className="hover:text-accent-700" to={back.to}>
+            {back.label}
+          </Link>
+        ) : (
+          <button className="hover:text-accent-700" type="button" disabled={busy} onClick={close}>
+            Back to upstreams
+          </button>
+        )}
         <ChevronRight aria-hidden="true" className="icon-inline" />
         <span className="break-all font-mono">{slug || 'new'}</span>
-        {slug && <CopyButton value={slug} label="Copy upstream slug" />}
+        {slug && (
+          <CopyButton
+            value={slug}
+            label={back ? 'Copy virtual server slug' : 'Copy upstream slug'}
+          />
+        )}
       </div>
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div className="flex min-w-0 flex-[1_1_280px] items-start gap-4">
@@ -64,13 +78,13 @@ export default function UpstreamHeader({
           )}
         </div>
       </div>
-      <p role="status" className="text-xs text-ink-muted">
-        {editing
-          ? 'Editing configuration. Changes apply only after Save.'
-          : canEdit
+      {!editing && (
+        <p role="status" className="text-xs text-ink-muted">
+          {canEdit
             ? 'Read-only configuration. Choose Edit to make changes.'
             : 'Read-only configuration. Editor access is required to make changes.'}
-      </p>
+        </p>
+      )}
     </header>
   )
 }

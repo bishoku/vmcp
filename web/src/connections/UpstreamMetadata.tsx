@@ -27,7 +27,7 @@ function MetadataValue({
         aria-label="Metadata value"
         autoComplete="new-password"
         spellCheck={false}
-        className={`${input} min-w-0 flex-1`}
+        className={`${input} min-w-0 flex-1 data-[missing]:focus:ring-2 data-[missing]:focus:ring-amber-500`}
         value={value}
         readOnly={!onChange}
         onChange={(e) => onChange?.(e.target.value)}
@@ -116,8 +116,9 @@ export default function MetadataEditor({
   return (
     <div className={onChange ? 'space-y-4' : 'panel-body space-y-4'}>
       <p className="text-xs text-ink-muted">
-        Only fields mapped under <code>vmcp/internal</code> are sent. Masking is visual only. Anyone
-        with access to this virtual server or its configuration export can read the values.
+        Only fields mapped in Virtual server metadata on the upstream are sent. Masking is visual
+        only. Anyone with access to this virtual server or its configuration export can read the
+        values.
       </p>
       {onChange && !targets.length && !hasDependencies && !groups.size && (
         <p className="text-sm text-ink-muted">Select a REST or composite tool to add metadata.</p>

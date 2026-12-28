@@ -6,6 +6,7 @@ export default function EditorSaveBar({
   dirty = false,
   status,
   detail,
+  attention,
   busy,
   disabled,
   onSave,
@@ -16,6 +17,7 @@ export default function EditorSaveBar({
   dirty?: boolean
   status: string
   detail: string
+  attention?: { message: string; go: () => void }
   busy: boolean
   disabled: boolean
   onSave: () => void
@@ -25,14 +27,30 @@ export default function EditorSaveBar({
 }) {
   const enabled = useChangeMode()
   return (
-    <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 surface-card panel-inset py-4 shadow-floating">
-      <div className="min-w-0">
-        <p role="status" className="text-xs font-medium">
+    <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 surface-card px-3 py-2 sm:px-5 sm:py-3 shadow-floating">
+      <div className="min-w-0 flex-1 basis-32">
+        <p role="status" className={(attention ? 'hidden sm:block ' : '') + 'text-xs font-medium'}>
           {status} {dirty && <span className="text-amber-800"> · Unsaved changes</span>}
         </p>
-        <p className="mt-1 text-xs text-ink-muted">{detail}</p>
+        {attention ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={attention.go}
+            className="text-left text-xs font-medium text-amber-800 underline underline-offset-2"
+          >
+            {attention.message}
+          </button>
+        ) : (
+          <p className="mt-1 hidden sm:block text-xs text-ink-muted">{detail}</p>
+        )}
+        {enabled && (
+          <p className="text-xs text-ink-muted">
+            Configuration changes require approval before they take effect.
+          </p>
+        )}
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex shrink-0 gap-1 sm:gap-2">
         <Button disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
