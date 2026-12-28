@@ -19,7 +19,7 @@ For release bundles supporting kubectl or GitOps, see [Kustomize and Argo CD ins
 
 For outbound HTTPS to services using a corporate CA, follow the [managed certificate setup](Managed-Certificates.md#helm).
 
-## Docker platform for v3.3.0
+## Docker platform for v3.4.0
 
 All ten vMCP images require Linux AMD64. On mixed Kubernetes clusters, set
 `kubernetes.io/arch: amd64` in both `workloadDefaults.nodeSelector` and
@@ -81,10 +81,11 @@ configured agent connection.
 
 ## Upgrade and recover
 
-> **v3.3.0 requires schema revision 13**, even when management MCP is disabled.
-> The migration adds an empty role matrix. Older binaries expect the previous
-> schema. Plan a coordinated upgrade and review the
-> [v3.3.0 upgrade steps](../release-notes/v3.3.0.md) before running the Helm hook.
+> **v3.4.0 requires schema revision 14.** The migration makes all ten default
+> roles editable and increments their versions. Permissions and assignments stay
+> intact. Review the [v3.4.0 upgrade steps](../release-notes/v3.4.0.md) before
+> running the Helm hook. If upgrading from v3.2.1 or earlier, first review the
+> [v3.3.0 publication changes](../release-notes/v3.3.0.md).
 >
 > If upgrading from v3.2.0 or earlier v3 releases, also follow the
 > [revision 12 maintenance procedure](../release-notes/v3.2.1.md).
@@ -110,7 +111,7 @@ running Helm. From the downloaded release directory, with `jq` available:
 ```bash
 set -euo pipefail
 # Set this independently to the release you intend to install.
-version=v3.3.0
+version=v3.4.0
 identity="https://github.com/bishoku/vmcp/.github/workflows/docker-publish.yml@refs/tags/$version"
 cosign verify-blob --bundle images.sigstore.json --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com images.json
