@@ -76,3 +76,27 @@ same token through `VMCP_ADMIN_TOKEN`.
 Calling virtual MCP tools requires a runtime credential: use the generated
 runtime keys saved under `keys` in the state file. The management admin token
 is not a runtime key.
+
+## Turkish banking playground
+
+With the same prerequisites and environment variables, choose this profile on
+the first import into a stack. Use a separate private state file for each stack.
+
+```bash
+python3 deploy/helm/vmcp/quickstart/import_playground.py --turkish-bank --omni
+```
+
+This imports 30 teams, 41 projects, 20 mock upstreams and 41 authenticated
+servers. Only `meridian-tr-omni` publishes to Omni. Its 69 tools cover all
+20 domains. The other 40 servers retain their scoped selections. No agent
+keys or identity bindings are created. Grant a runtime key access to
+`meridian-tr-omni` manually when ready. The importer refuses collisions with
+existing resources outside its ledger and leaves existing grants alone.
+
+Start with `list_customer_ids` (no arguments). Its `customerIds` array spans
+`CUST-100101` through `CUST-100120`. Try `get_customer_profile` with
+`CUST-100108` for an overdue loan, frozen card and dispute, or `CUST-100118`
+for trade finance. Search by full name, e.g. `Ece Yıldırım`. Tool inputs
+differ from the default profile. Domestic payments use a Turkish IBAN and
+`HAVALE`, `EFT` or `FAST`. Rates, balances, identities and bank codes are
+synthetic. Write operations simulate responses without changing the snapshot.

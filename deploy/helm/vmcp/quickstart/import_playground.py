@@ -19,6 +19,8 @@ def parser():
     p.add_argument('--state-file', type=Path, default=Path('.playground-import-state.json'),
                    help='Private runtime keys and resume ledger; use one file per stack')
     p.add_argument('--omni', action='store_true', help='Publish newly created servers to Omni and request reindex')
+    p.add_argument('--turkish-bank', action='store_true',
+                   help='Use 20 Turkish customers, no keys and one aggregate server for --omni')
     p.add_argument('--issuer', default='http://localhost:8803/realms/vmcp-demo',
                    help='Team issuer URL; does not install Keycloak or create SSO bindings')
     return p
@@ -55,6 +57,9 @@ def main(argv=None):
         raise ValueError('State file belongs to a different API URL; use a separate --state-file per stack')
     if not isinstance(state.get('keys'), dict) or not isinstance(state.get('ledger'), dict):
         raise ValueError('Invalid import state: keys and ledger must be objects')
+    if state.get('turkish_bank', False) != a.turkish_bank and (state['ledger'] or state['keys']):
+        raise ValueError('Use a separate state file for the Turkish banking playground')
+    state['turkish_bank'] = a.turkish_bank
     api = playground.API(base, token)
     provider = api.request('GET', '/api/v1/mock-provider')
     if not provider.get('enabled') or not provider.get('url'):
@@ -70,13 +75,13 @@ def main(argv=None):
         state['ledger'] = ledger
         persist(path, state)
 
-    args = SimpleNamespace(release='existing', wiremock_url=provider['url'], omni=a.omni,
+    args = SimpleNamespace(release='existing', turkish_bank=a.turkish_bank, wiremock_url=provider['url'], omni=a.omni,
                            keycloak=False, keycloak_host=None, keycloak_port=8803,
                            tls_secret=None, team_issuer=a.issuer)
     playground.seed(api, args, save_key, state['ledger'], save_ledger)
     if a.omni:
         api.request('POST', '/api/v1/omni/reindex', {})
-    print(f'Runtime keys and resume ledger saved to {path}; keep this file private.')
+    print(f'Playground state saved to {path}; keep this file private.')
     return 0
 
 

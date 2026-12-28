@@ -103,6 +103,9 @@ def fixtures(a):
                     authRequired=True, omniEnabled=a.omni, guidance={'instructions': s['instructions']},
                     tools=[dict(upstream=demo_upstreams.TOOL_UPSTREAM[t], tool=t) for t in s['tools']])
                for s in catalog.SERVERS]
+    if getattr(a, 'turkish_bank', False):
+        import turkish_bank
+        turkish_bank.configure(projects, upstreams, servers, a.omni)
     return teams, projects, upstreams, servers
 
 
@@ -122,8 +125,18 @@ def seed(api, a, save_key, ledger=None, save_ledger=lambda _state: None):
     teams, projects, upstreams, servers = fixtures(a)
     created = 0
     ledger = {} if ledger is None else ledger
+    turkish = getattr(a, 'turkish_bank', False)
+    resources = [('teams', teams), ('projects', projects), ('upstreams', upstreams), ('virtual-servers', servers)]
+    if turkish:
+        # Never mix another installation's data or permissions into the aggregate.
+        for path, desired in resources:
+            existing = {r['slug'] for r in api.items('/api/v1/' + path)}
+            for row in desired:
+                key = path + '/' + row['slug']
+                if row['slug'] in existing and key not in ledger:
+                    raise ValueError('Conflicting resource outside this import: ' + key)
     # Lists are read fully, including pagination. Only POST missing identifiers.
-    for path, desired in [('teams', teams), ('projects', projects), ('upstreams', upstreams), ('virtual-servers', servers)]:
+    for path, desired in resources:
         records = api.items('/api/v1/' + path)
         existing = {r['slug'] for r in records}
         if path == 'teams' and a.keycloak:
@@ -162,13 +175,23 @@ def seed(api, a, save_key, ledger=None, save_ledger=lambda _state: None):
                 # Most cross-team tools are approved; the catalog deliberately leaves a
                 # pending request and a rejection so the approval workflow can be explored.
                 status, reason = grant_decision(key[0], key[2])
-                api.request('POST', '/api/v1/tool-grants', dict(virtualServer=key[0], upstream=key[1], tool=key[2], status=status, reason=reason))
+                grant = dict(virtualServer=key[0], upstream=key[1], tool=key[2], status=status, reason=reason)
+                if status == 'rejected':
+                    # A denial is a versioned transition from a pending request.
+                    api.request('POST', '/api/v1/tool-grants', dict(grant, status='pending', reason='Playground access request'))
+                    pending = next(r for r in api.items('/api/v1/tool-grants')
+                                   if (r['virtualServer'], r['upstream'], r['tool']) == key)
+                    if pending['status'] != 'pending' or pending['version'] != 1:
+                        continue
+                    grant['version'] = pending['version']
+                api.request('POST', '/api/v1/tool-grants', grant)
     # Runtime keys are one-time API responses. Persist immediately; never rotate on rerun.
-    keys = {r['slug'] for r in api.items('/api/v1/agent-keys')}
-    for slug, description, selected in catalog.AGENT_KEYS:
-        if slug not in keys:
-            result = api.request('POST', '/api/v1/agent-keys', dict(slug=slug, description=description, virtualServers=selected))
-            save_key(slug, result['key'])
+    if not turkish:
+        keys = {r['slug'] for r in api.items('/api/v1/agent-keys')}
+        for slug, description, selected in catalog.AGENT_KEYS:
+            if slug not in keys:
+                result = api.request('POST', '/api/v1/agent-keys', dict(slug=slug, description=description, virtualServers=selected))
+                save_key(slug, result['key'])
     if a.keycloak:
         # One binding per team: members of the team's Keycloak group may call the
         # team's virtual servers with their own SSO token.

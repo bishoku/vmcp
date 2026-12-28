@@ -565,7 +565,7 @@ def infer(samples, name=None, docs=None):
         kinds.remove('integer')
     schema = {'type': kinds[0] if len(kinds) == 1 else kinds}
     if name is not None:
-        description = docs.get(name) or FIELD_DOCS.get(name)
+        description = docs.get(name, FIELD_DOCS.get(name))
         if description:
             schema['description'] = description
     objects = [s for s in samples if isinstance(s, dict)]

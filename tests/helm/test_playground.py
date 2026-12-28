@@ -40,6 +40,11 @@ class MemoryAPI:
         if kind == 'virtual-servers':
             project = next(v for v in self.data['projects'] if v['slug'] == row['project'])
             row['ownerTeam'] = project['ownerTeam']
+        if kind == 'tool-grants' and row['status'] == 'rejected':
+            previous = next(g for g in self.data[kind] if all(g[k] == row[k] for k in ('virtualServer', 'upstream', 'tool')))
+            assert previous['status'] == 'pending' and body['version'] == previous['version']
+            row['version'] = previous['version'] + 1
+            self.data[kind].remove(previous)
         self.data[kind].append(row)
         self.writes.append((kind, copy.deepcopy(body)))
         return dict(row, key='opaque-runtime-key') if kind == 'agent-keys' else row
