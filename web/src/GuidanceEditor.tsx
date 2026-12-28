@@ -10,7 +10,7 @@ import {
   type ToolSelection,
   type CatalogSelection,
 } from './api'
-import GuidancePreview from './GuidancePreview'
+import GuidancePreview, { type PreviewIssue } from './GuidancePreview'
 import { FormField, FormGroup } from './FormField'
 import Select from './Select'
 import { Modal } from './ui'
@@ -28,11 +28,13 @@ import {
   renameReference,
 } from './guidance'
 export default function GuidanceEditor({
+  previewIssues,
   value,
   onChange,
   tools,
   catalog = [],
 }: {
+  previewIssues?: PreviewIssue[]
   value?: Guidance
   onChange?: (g: Guidance) => void
   tools: ToolSelection[]
@@ -124,6 +126,7 @@ export default function GuidanceEditor({
         </div>
         {preview && (
           <GuidancePreview
+            issues={previewIssues}
             g={g}
             tools={tools}
             catalog={catalog}

@@ -496,3 +496,52 @@ test('mobile save warning reveals required metadata and preserves edits across s
   await expect(input).toHaveValue('MOBILE')
   expect(writes).toEqual([])
 })
+
+test('agent preview and save warnings reveal conflicts and missing metadata across tabs', async ({
+  page,
+}) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
+  await virtualSection(page, 'capabilities')
+  await page.getByLabel('Tool upstream', { exact: true }).selectOption('alpha')
+  await page.getByRole('checkbox', { name: 'search', exact: true }).check()
+  await page.getByLabel('Configure alpha/search').click()
+  await page.getByLabel('Alias for alpha/search').fill('lookup')
+  const search = page.getByLabel('Search exposed tools')
+  await search.fill('impossible')
+  await virtualSection(page, 'guidance')
+  await page.getByRole('button', { name: 'Agent preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agent preview' })
+  await expect(dialog).toContainText('Duplicate tool names: lookup')
+  await expect(dialog).toContainText('Missing required metadata: ledger/channel')
+  await dialog.getByRole('button', { name: 'Resolve tool conflicts' }).click()
+  await expect(search).toHaveValue('')
+  await expect(page.getByLabel('Exposed tool filter')).toHaveValue('duplicates')
+  await expect(page.getByRole('button', { name: /^Configure alpha\// })).toHaveCount(2)
+  await search.fill('impossible')
+  await page.getByRole('button', { name: /Resolve duplicate exposed tool names/ }).click()
+  await expect(search).toHaveValue('')
+  await virtualSection(page, 'guidance')
+  await page.getByRole('button', { name: 'Agent preview' }).click()
+  await dialog.getByRole('button', { name: 'Configure metadata' }).click()
+  const value = page.getByLabel('Metadata value', { exact: true })
+  await expect(value).toBeFocused()
+  await expect(value).toBeInViewport()
+  expect(writes).toHaveLength(0)
+})
+
+test('validation summary opens the first missing metadata input after a failed save', async ({
+  page,
+}) => {
+  const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
+  await page.getByLabel('Name', { exact: true }).fill('Updated')
+  await page.getByRole('button', { name: '1 required metadata field missing' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page
+    .getByRole('alert')
+    .getByRole('button', { name: /Enter required metadata/ })
+    .click()
+  const value = page.getByLabel('Metadata value', { exact: true })
+  await expect(value).toBeFocused()
+  await expect(value).toBeInViewport()
+  expect(writes).toHaveLength(0)
+})

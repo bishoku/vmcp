@@ -11,7 +11,7 @@ const fieldPath = (field = '') =>
     .replace(/^\//, '')
     .replace(/\//g, '.')
     .replace(/\[(\d+)\]/g, '.$1')
-function findField(root: HTMLElement | null, field?: string) {
+export function findField(root: HTMLElement | null, field?: string) {
   if (!field) return null
   const controls = Array.from(root?.querySelectorAll<HTMLElement>('[data-validation-field]') ?? [])
   // Indexed server errors can belong to a single multiline input, such as the IP allowlist.
@@ -140,6 +140,7 @@ export function fieldLabel(path: string) {
     token: 'Admin token',
     virtualServers: 'Virtual server grants',
     tools: 'Tools',
+    upstreamMetadata: 'Upstream metadata',
     catalog: 'Catalog objects',
     pii: 'Data masking',
     customRules: 'Custom rules',

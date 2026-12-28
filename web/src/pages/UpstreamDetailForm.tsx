@@ -68,7 +68,7 @@ import {
   type UpstreamAuthInput,
 } from '../api'
 
-import { focusEditorField } from '../connections/editor-focus'
+import { focusEditorField, revealEditorError } from '../connections/editor-focus'
 import EditorSaveBar from '../connections/EditorSaveBar'
 import UpstreamDiscovery from '../connections/UpstreamDiscovery'
 import { DetailRow, ServerPanel, SummaryTile } from '../connections/ServerPanels'
@@ -697,13 +697,9 @@ function Editor({
     run(async () => {
       try {
         // Stored secrets are never readable, so the test uses only headers typed in this session.
+        setVerification(undefined)
         const result = await api.testConnection(testDraft.input)
         setVerification({ result, revision: testDraft.revision })
-        if (result.ok)
-          notify({
-            title: 'Connection test passed',
-            description: 'The supplied upstream settings were verified.',
-          })
       } catch (e) {
         setVerification({ result: { ok: false, error: errMsg(e) }, revision: testDraft.revision })
       }
@@ -797,7 +793,10 @@ function Editor({
             />
           )}
           {err && <ErrorBox>{err}</ErrorBox>}
-          <FormErrors validation={validation} />
+          <FormErrors
+            validation={validation}
+            onNavigate={(field) => revealEditorError(validation.root.current, field, showSection)}
+          />
           <StaleRecovery
             message={[err, ...validation.issues.map((issue) => issue.message)].join('; ')}
             reload={async () => {
@@ -1124,16 +1123,11 @@ function Editor({
                                         run(async () => {
                                           setErr('')
                                           try {
+                                            setVerification(undefined)
                                             const result = await api.testStoredConnection(
                                               upstream.slug,
                                             )
                                             setVerification({ result })
-                                            if (result.ok)
-                                              notify({
-                                                title: 'Connection test passed',
-                                                description:
-                                                  'The saved upstream settings were verified.',
-                                              })
                                           } catch (e) {
                                             setVerification({
                                               result: { ok: false, error: errMsg(e) },
@@ -1736,6 +1730,11 @@ function Editor({
                     defaultOpen={!editing || !upstream || section === 'tools'}
                   >
                     <RESTUpstreamEditor
+                      connectionChanged={
+                        !!upstream &&
+                        editing &&
+                        (url !== upstream.url || modified('security') || modified('context'))
+                      }
                       key={rest.mock ? 'mock' : 'rest'}
                       refresh={
                         upstream &&

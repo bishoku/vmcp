@@ -47,12 +47,14 @@ const newOperation = (): RESTOperation => ({
 
 export default function RESTUpstreamEditor({
   refresh,
+  connectionChanged = false,
   value,
   onChange,
   upstream,
   onInvalidChange,
 }: {
   refresh?: ReactNode
+  connectionChanged?: boolean
   value: RESTConfig
   onChange?: (v: RESTConfig) => void
   upstream: Upstream | null
@@ -782,6 +784,7 @@ export default function RESTUpstreamEditor({
                   upstream={upstream}
                   operation={saved}
                   changed={changedNames.has(preview.name)}
+                  connectionChanged={connectionChanged}
                   value={inputs.has(inputKey) ? inputs.get(inputKey) : {}}
                   change={(v) => setInputs((prev) => new Map(prev).set(inputKey, v))}
                   onUseResponse={

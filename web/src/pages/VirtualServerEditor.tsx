@@ -96,7 +96,7 @@ import {
 import { btn, input } from '../styles'
 
 import { ServerPanel } from '../connections/ServerPanels'
-import { focusEditorField } from '../connections/editor-focus'
+import { focusEditorField, revealEditorError } from '../connections/editor-focus'
 import EditorSaveBar from '../connections/EditorSaveBar'
 
 const key = (s: ToolSelection) => `${s.upstream}\u0000${s.tool}`
@@ -309,6 +309,7 @@ export default function VirtualServerEditor({
     )
   const validation = useFormValidation()
   const problems = validation.issues.map((issue) => issue.message)
+  const filterRef = useRef<HTMLSelectElement>(null)
   const compositionHeading = useRef<HTMLHeadingElement>(null)
   const metadataHeading = useRef<HTMLElement>(null)
   const review = useChangeMode()
@@ -342,7 +343,8 @@ export default function VirtualServerEditor({
               draft?.name ? '[data-validation-field="slug"]' : '[data-validation-field="name"]',
             )
           : null
-      const destination = field ?? identity ?? target
+      const destination =
+        field ?? identity ?? (id === 'capabilities' ? filterRef.current : null) ?? target
       focusEditorField(destination)
     })
   }
@@ -364,6 +366,11 @@ export default function VirtualServerEditor({
     setToolQuery('')
     setSourceFilter('')
     setToolFilter('')
+  }
+  function resolveDuplicates() {
+    clearFilters()
+    setToolFilter('duplicates')
+    navigateTo('capabilities')
   }
   const { busy, run } = useOperation()
 
@@ -894,7 +901,7 @@ export default function VirtualServerEditor({
                 dupes.size
                   ? {
                       message: 'Resolve duplicate exposed tool names (' + dupes.size + ')',
-                      go: () => navigateTo('capabilities'),
+                      go: resolveDuplicates,
                     }
                   : needsMetadata
                     ? {
@@ -932,7 +939,14 @@ export default function VirtualServerEditor({
               }}
             />
           )}
-          <FormErrors validation={validation} />
+          <FormErrors
+            validation={validation}
+            onNavigate={(field) => {
+              if (/^upstreamMetadata(\.|$)/.test(field)) return configureMetadata()
+              if (field === 'tools' && dupes.size) return resolveDuplicates()
+              revealEditorError(validation.root.current, field, setSection)
+            }}
+          />
           {draft && (
             <StaleRecovery
               message={problems.join('; ')}
@@ -970,7 +984,7 @@ export default function VirtualServerEditor({
                     disabled={!canEdit || busy}
                     className="min-w-0 space-y-6 border-0 p-0 m-0"
                   >
-                    <div hidden={!sectionVisible('identity')}>
+                    <div data-section="identity" hidden={!sectionVisible('identity')}>
                       <ConfigurationGroup
                         title="Server identity"
                         region
@@ -1119,7 +1133,11 @@ export default function VirtualServerEditor({
                         </div>
                       </ConfigurationGroup>
                     </div>
-                    <div hidden={!sectionVisible('capabilities')} className="layout-stack">
+                    <div
+                      data-section="capabilities"
+                      hidden={!sectionVisible('capabilities')}
+                      className="layout-stack"
+                    >
                       <ConfigurationGroup
                         plain={draft.isNew}
                         title="Capability composition"
@@ -1232,6 +1250,7 @@ export default function VirtualServerEditor({
                                         ))}
                                     </Select>
                                     <Select
+                                      ref={filterRef}
                                       aria-label="Exposed tool filter"
                                       value={toolFilter}
                                       onChange={(e) => {
@@ -1418,7 +1437,7 @@ export default function VirtualServerEditor({
                         </div>
                       </ConfigurationGroup>
                     </div>
-                    <div hidden={!sectionVisible('catalog')}>
+                    <div data-section="catalog" hidden={!sectionVisible('catalog')}>
                       <CatalogPicker
                         upstreams={upstreams}
                         value={draft.catalog}
@@ -1426,7 +1445,7 @@ export default function VirtualServerEditor({
                         onChange={(catalog) => setDraft({ ...draft, catalog })}
                       />
                     </div>
-                    <div hidden={!sectionVisible('metadata')}>
+                    <div data-section="metadata" hidden={!sectionVisible('metadata')}>
                       <ConfigurationGroup
                         defaultOpen={section === 'metadata'}
                         summaryRef={metadataHeading}
@@ -1451,7 +1470,7 @@ export default function VirtualServerEditor({
                         />
                       </ConfigurationGroup>
                     </div>
-                    <div hidden={!sectionVisible('guidance')}>
+                    <div data-section="guidance" hidden={!sectionVisible('guidance')}>
                       <ConfigurationGroup
                         title="Agent guidance"
                         defaultOpen={section === 'guidance'}
@@ -1462,6 +1481,26 @@ export default function VirtualServerEditor({
                         }
                       >
                         <GuidanceEditor
+                          previewIssues={[
+                            ...(dupes.size
+                              ? [
+                                  {
+                                    message: 'Duplicate tool names: ' + [...dupes].join(', '),
+                                    label: 'Resolve tool conflicts',
+                                    resolve: resolveDuplicates,
+                                  },
+                                ]
+                              : []),
+                            ...(needsMetadata
+                              ? [
+                                  {
+                                    message: 'Missing required metadata: ' + missing.join(', '),
+                                    label: 'Configure metadata',
+                                    resolve: configureMetadata,
+                                  },
+                                ]
+                              : []),
+                          ]}
                           value={draft.guidance}
                           tools={draft.tools}
                           catalog={draft.catalog}
@@ -1469,7 +1508,7 @@ export default function VirtualServerEditor({
                         />
                       </ConfigurationGroup>
                     </div>
-                    <div hidden={!sectionVisible('protection')}>
+                    <div data-section="protection" hidden={!sectionVisible('protection')}>
                       {' '}
                       <ConfigurationGroup
                         title="Access & protection"

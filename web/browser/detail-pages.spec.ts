@@ -163,6 +163,7 @@ test('upstream detail panels remain responsive and discovery reads never trigger
   await page.getByRole('button', { name: 'Test stored credentials' }).click()
   await expect(page.getByText(/Saved settings · Connected · 1 tool$/)).toBeVisible()
   expect(storedTests).toBe(1)
+  await expect(page.getByText('Connection test passed')).toHaveCount(0)
   await page
     .getByRole('navigation', { name: 'Upstream views' })
     .getByRole('link', { name: 'Tools', exact: true })

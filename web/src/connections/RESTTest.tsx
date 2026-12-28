@@ -15,6 +15,7 @@ export default function RESTTest({
   upstream,
   operation,
   changed,
+  connectionChanged,
   value,
   change,
   onUseResponse,
@@ -23,6 +24,7 @@ export default function RESTTest({
   upstream: Upstream
   operation: RESTOperation
   changed: boolean
+  connectionChanged?: boolean
   value: unknown
   change: (v: unknown) => void
   onUseResponse?: (v: unknown) => void
@@ -81,6 +83,9 @@ export default function RESTTest({
           ? 'Required identity or caller information must be supplied through an authenticated MCP client.'
           : ''
   const ready = !!preview && !reason && !invalid && preview.arguments === JSON.stringify(args)
+  const savedTarget = connectionChanged
+    ? 'Unsaved connection changes do not apply. Saved base URL: ' + upstream.url
+    : ''
   const perform = (action: 'preview' | 'test') =>
     run(async () => {
       if (!allowed || invalid || (action === 'test' && !ready)) return
@@ -88,7 +93,9 @@ export default function RESTTest({
         action === 'test' &&
         !(await confirm({
           title: 'Execute REST operation?',
-          description: `${upstream.name} · ${operation.name} · ${operation.method} ${operation.path}. This sends a real request with saved credentials and may change data. It will not be retried.`,
+          description:
+            (savedTarget ? savedTarget + ' — ' : '') +
+            `${upstream.name} · ${operation.name} · ${operation.method} ${operation.path}. This sends a real request with saved credentials and may change data. It will not be retried.`,
           confirmLabel: 'Execute request',
           tone: 'warning',
         }))
@@ -146,6 +153,14 @@ export default function RESTTest({
           {text ? 'Plain text' : 'JSON'} operation.
         </p>
       </div>
+      {savedTarget && (
+        <p
+          role="status"
+          className="break-all rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          {savedTarget}
+        </p>
+      )}
       <fieldset disabled={busy} className="surface-card panel-body layout-stack min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <button

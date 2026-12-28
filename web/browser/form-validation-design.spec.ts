@@ -111,6 +111,8 @@ test('upstream local and server validation focus fields, keep drafts and never c
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Research workspace')
   await expect(page.getByTestId('toast')).toHaveCount(0)
   expect(writes).toHaveLength(1)
+  await page.getByRole('tab', { name: 'Metadata' }).click()
+  await expect(page.getByLabel('URL', { exact: true })).toBeHidden()
   await page
     .getByRole('button', { name: 'URL: This endpoint is not permitted by network policy.' })
     .click()

@@ -119,9 +119,11 @@ export function FormField({
 }
 export function FormErrors({
   validation,
+  onNavigate,
   title = 'The changes could not be saved',
 }: {
   validation: Validation
+  onNavigate?: (field: string) => void
   title?: string
 }) {
   if (!validation.issues.length) return null
@@ -140,7 +142,11 @@ export function FormErrors({
                 <button
                   type="button"
                   className="inline-flex items-start gap-1 text-left underline decoration-red-300 underline-offset-2 hover:decoration-red-700"
-                  onClick={() => focusField(validation.root.current, issue.field)}
+                  onClick={() =>
+                    issue.field && onNavigate
+                      ? onNavigate(issue.field)
+                      : focusField(validation.root.current, issue.field)
+                  }
                 >
                   {fieldLabel(issue.field)}: {issue.message}
                   <ArrowUpRight aria-hidden="true" className="mt-0.5 icon-inline shrink-0" />
