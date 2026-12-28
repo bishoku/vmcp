@@ -135,7 +135,8 @@ test('virtual server creation exposes composed panels and saves explicit selecti
   })
   await page.getByLabel('Tool upstream').selectOption('alpha')
   await page.getByLabel('Filter tools').fill('customer')
-  await page.getByRole('button', { name: 'lookup Find a customer record', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'lookup', exact: true }).check()
+  await page.getByLabel('Configure alpha/lookup').click()
   await page.getByLabel('Alias for alpha/lookup').fill('customer_lookup')
   await page.getByLabel('Policy', { exact: true }).selectOption('read_only')
   await page.getByLabel('Catalog kind').selectOption('resource')
@@ -245,7 +246,8 @@ for (const width of [1280, 390]) {
     await page.getByLabel('Name', { exact: true }).fill('Description workspace')
     if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
     await page.getByLabel('Tool upstream').selectOption('alpha')
-    await page.getByRole('button', { name: 'lookup Find a customer record', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'lookup', exact: true }).check()
+    await page.getByLabel('Configure alpha/lookup').click()
     const trigger = page.getByRole('button', { name: 'Edit description for alpha/lookup' })
     await trigger.click()
     let dialog = page.getByRole('dialog', { name: 'Capability description' })
@@ -345,27 +347,16 @@ for (const width of [390, 1440])
       await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
     }
     const picker = page.getByRole('region', { name: 'Tool picker', exact: true })
-    await expect(picker.getByText(/Select an upstream to browse/)).toBeVisible()
-    await picker.getByLabel('Tool upstream').selectOption('all')
-    await expect(
-      picker.getByRole('button', { name: 'operation-0 Customer lookup', exact: true }),
-    ).toBeHidden()
-    await picker.locator('summary').filter({ hasText: 'Alpha · 80 tools' }).click()
-    await expect(
-      picker.getByRole('button', { name: 'operation-24 Stored operation', exact: true }),
-    ).toBeVisible()
-    await expect(
-      picker.getByRole('button', { name: 'operation-25 Stored operation', exact: true }),
-    ).toHaveCount(0)
+    await picker.locator('summary').filter({ hasText: 'Alpha' }).click()
+    await expect(picker.getByRole('checkbox', { name: 'operation-24', exact: true })).toBeVisible()
+    await expect(picker.getByRole('checkbox', { name: 'operation-25', exact: true })).toHaveCount(0)
     await picker.getByRole('button', { name: 'Show 25 more tools' }).click()
-    await expect(
-      picker.getByRole('button', { name: 'operation-25 Stored operation', exact: true }),
-    ).toBeVisible()
+    await expect(picker.getByRole('checkbox', { name: 'operation-25', exact: true })).toBeVisible()
     await picker.getByLabel('Filter tools').fill('Customer')
     await picker.getByRole('button', { name: 'Add 3 matching tools' }).click()
     const exposed = page.getByRole('region', { name: 'Exposed tools (3)', exact: true })
     await expect(exposed).toBeVisible()
-    await expect(picker.getByRole('button', { name: 'Add 0 matching tools' })).toBeDisabled()
+    await expect(picker.getByText('All matching tools are already selected.')).toBeVisible()
     if (width >= 1280) {
       const left = await picker.boundingBox(),
         right = await exposed.boundingBox()
@@ -466,8 +457,10 @@ for (const width of [390, 1440])
 
 test('selected tools show metadata requirements on their REST dependency', async ({ page }) => {
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
-  await page.locator('summary').filter({ hasText: 'Upstream metadata' }).click()
+  await page.getByRole('button', { name: 'Go to capability composition' }).click()
+  await page.getByRole('button', { name: 'Configure metadata' }).click()
   const group = page.getByRole('region', { name: 'Metadata for ledger' })
+  await expect(group.getByLabel('Metadata value', { exact: true })).toBeFocused()
   await expect(group.getByLabel('Field name')).toHaveValue('channel')
   await group.getByLabel('Metadata value', { exact: true }).fill('MOBILE')
   await group.getByRole('button', { name: 'Add memo' }).click()

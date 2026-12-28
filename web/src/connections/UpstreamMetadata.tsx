@@ -8,13 +8,22 @@ import { input } from '../styles'
 import { CopyButton } from '../ui'
 import { metadataError, type MetadataRow } from './metadata-values'
 
-function MetadataValue({ value, onChange }: { value: string; onChange?: (value: string) => void }) {
+function MetadataValue({
+  value,
+  missing,
+  onChange,
+}: {
+  missing?: boolean
+  value: string
+  onChange?: (value: string) => void
+}) {
   const [visible, setVisible] = useState(false)
   const label = visible ? 'Hide metadata value' : 'Show metadata value'
   return (
     <div className="flex min-w-0 items-center gap-1">
       <input
         type={visible ? 'text' : 'password'}
+        data-missing={missing || undefined}
         aria-label="Metadata value"
         autoComplete="new-password"
         spellCheck={false}
@@ -204,6 +213,7 @@ export default function MetadataEditor({
                       <div className="flex items-center gap-1">
                         <div className="min-w-0 flex-1">
                           <MetadataValue
+                            missing={!!field?.required && !row.value}
                             value={row.value}
                             onChange={onChange ? (value) => update({ value }) : undefined}
                           />

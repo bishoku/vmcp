@@ -16,7 +16,7 @@ import {
   configurationPatch,
   configurationCreate,
 } from '../configuration-access'
-import ToolPicker from './ToolPicker'
+import ToolPicker, { type ToolGroup } from './ToolPicker'
 import ServerToolAccess from '../ownership/ServerToolAccess'
 import { approvalLabel } from '../ownership/grants'
 import { ProjectSelect } from '../OwnershipSelect'
@@ -255,7 +255,7 @@ export default function VirtualServerEditor({
   const [servers, setServers] = useState<VirtualServer[]>([])
   const [upstreams, setUpstreams] = useState<Upstream[]>([])
   const [sharedTools, setSharedTools] = useState<import('../api').ToolCatalogEntry[]>([])
-  const [catalog, setCatalog] = useState<Record<string, Tool[]>>({})
+  const [catalog, setCatalog] = useState(new Map<string, Tool[]>())
   const [customSlug, setCustomSlug] = useState(false)
   const [draft, setDraft, resetDraft, openDraft, dirty] = useDraft<Draft | null>(
     initialSelection ? null : blank,
@@ -309,6 +309,7 @@ export default function VirtualServerEditor({
   const validation = useFormValidation()
   const problems = validation.issues.map((issue) => issue.message)
   const compositionHeading = useRef<HTMLHeadingElement>(null)
+  const metadataHeading = useRef<HTMLElement>(null)
   const catalogHeading = useRef<HTMLDivElement>(null)
   const identityHeading = useRef<HTMLElement>(null)
   const jump = (target: HTMLElement | null) => {
@@ -317,6 +318,22 @@ export default function VirtualServerEditor({
     if (group) group.open = true
     target.focus({ preventScroll: true })
     target.scrollIntoView?.({ block: 'start' })
+  }
+  function configureMetadata() {
+    const section = metadataHeading.current?.closest('details')
+    if (!section) return
+    section.open = true
+    const active = document.activeElement
+    // Allow the native disclosure to render before focusing a previously hidden input.
+    requestAnimationFrame(() => {
+      const field = section.querySelector<HTMLInputElement>('input[data-missing]')
+      if (!field) return jump(metadataHeading.current)
+      field.scrollIntoView({ block: 'center' })
+      requestAnimationFrame(() => {
+        if (section.open && field.isConnected && active === document.activeElement)
+          field.focus({ preventScroll: true })
+      })
+    })
   }
   const [toolPage, setToolPage] = useState(0)
   const [toolQuery, setToolQuery] = useState('')
@@ -336,47 +353,76 @@ export default function VirtualServerEditor({
   }
   const { busy, run } = useOperation()
 
-  const [scope, setScope] = useState('')
-  const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState('')
-  const selectedSources = useMemo(
-    () => new Set(draft?.tools.map((t) => t.upstream)),
-    [draft?.tools],
-  )
-  const wanted = JSON.stringify(
-    upstreams
-      .filter((u) => scope === 'all' || scope === u.slug || selectedSources.has(u.slug))
-      .map((u) => u.slug),
-  )
+  const [pending, setPending] = useState(0)
+  const requests = useRef(new Map<string, AbortController>())
   useEffect(() => {
-    const controller = new AbortController()
-    const missing = JSON.parse(wanted) as string[]
-    const timer = setTimeout(() => {
-      setCatalog({})
-      setCatalogLoading(missing.length > 0)
-      setCatalogError('')
-    }, 0)
-    void Promise.allSettled(
-      missing.map(async (slug) => {
-        const tools = await api.listTools(slug, controller.signal)
-        return [slug, tools] as const
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return
-      clearTimeout(timer)
-      setCatalog(
-        Object.fromEntries(results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))),
-      )
-      setCatalogError('')
-      setCatalogLoading(false)
-      if (results.some((r) => r.status === 'rejected'))
-        setCatalogError('Some tool catalogs could not be loaded.')
-    })
+    const active = requests.current
     return () => {
-      clearTimeout(timer)
-      controller.abort()
+      for (const request of active.values()) request.abort()
+      active.clear()
     }
-  }, [wanted, upstreams])
+  }, [])
+  // The tenant catalog contains public descriptions for both managed and shared tools.
+  // Only load private details on demand, for example to inspect a read-only hint.
+  const groups = useMemo(() => {
+    const bySlug = new Map<string, ToolGroup>()
+    for (const u of upstreams)
+      bySlug.set(u.slug, {
+        slug: u.slug,
+        name: u.name,
+        team: u.ownerTeam,
+        shared: false,
+        count: u.toolCount,
+        tools: [],
+      })
+    for (const t of sharedTools) {
+      const g = bySlug.get(t.upstream) ?? {
+        slug: t.upstream,
+        name: t.upstream,
+        shared: true,
+        tools: [],
+        team: t.ownerTeam,
+      }
+      g.tools.push(t)
+      g.team ||= t.ownerTeam
+      g.count = g.tools.length
+      bySlug.set(t.upstream, g)
+    }
+    for (const [slug, tools] of catalog) {
+      const g = bySlug.get(slug)
+      if (g && !g.shared) {
+        g.tools = tools
+        g.count = tools.length
+      }
+    }
+    return [...bySlug.values()]
+  }, [catalog, sharedTools, upstreams])
+  const browse = async (slug: string, details = false) => {
+    const group = groups.find((g) => g.slug === slug)
+    if (
+      !group ||
+      group.shared ||
+      (!details && group.tools.length) ||
+      catalog.has(slug) ||
+      requests.current.has(slug)
+    )
+      return
+    const controller = new AbortController()
+    requests.current.set(slug, controller)
+    setPending(requests.current.size)
+    try {
+      const tools = await api.listTools(slug, controller.signal)
+      if (!controller.signal.aborted) setCatalog((prev) => new Map(prev).set(slug, tools))
+    } catch {
+      if (!controller.signal.aborted) setCatalogError(slug)
+    } finally {
+      if (!controller.signal.aborted) {
+        requests.current.delete(slug)
+        setPending(requests.current.size)
+      }
+    }
+  }
   const { load, loading, readError } = useSources(() => [
     source(
       'Virtual servers',
@@ -388,7 +434,7 @@ export default function VirtualServerEditor({
       },
       setServers,
     ),
-    source('Shared tools', (signal) => api.toolCatalog(signal), setSharedTools),
+    optionalSource('Tool catalog', (signal) => api.toolCatalog(signal), setSharedTools, []),
     {
       name: 'Upstreams',
       load: async (signal) => {
@@ -403,7 +449,11 @@ export default function VirtualServerEditor({
         ).load(signal)
         if (signal.aborted) return
         setUpstreams(us)
-        setCatalog({})
+        for (const request of requests.current.values()) request.abort()
+        requests.current.clear()
+        setPending(0)
+        setCatalogError('')
+        setCatalog(new Map())
       },
     },
   ])
@@ -471,36 +521,35 @@ export default function VirtualServerEditor({
       }),
     )
   const confirmRemoval = useConfirm()
-  const removeTool = async (k: string) => {
-    if (!draft) return
-    const remaining = draft.tools.filter((t) => key(t) !== k)
-    const refs = draft.guidance.toolReferences.filter((r) => key(r) === k)
+  const removeTools = async (removed: ToolSelection[]) => {
+    if (!draft || !removed.length) return
+    const ids = new Set(removed.map(key))
+    const remaining = draft.tools.filter((t) => !ids.has(key(t)))
+    const refs = draft.guidance.toolReferences.filter((r) => ids.has(key(r)))
+    const warnings: string[] = []
+    if (removed.length > 1)
+      warnings.push(
+        'This removes the matching tools across all pages, including their aliases and policy overrides.',
+      )
     if (refs.length) {
       const affected = refs.flatMap((r) => usages(draft.guidance, r.key))
-      if (
-        !(await confirmRemoval({
-          title: 'Remove referenced tool?',
-          description: affected.length
-            ? 'Review these uses in Agent guidance before saving: ' + affected.join(', ')
-            : 'Remove the unused reference in Advanced before saving.',
-          confirmLabel: 'Remove tool',
-        }))
+      warnings.push(
+        affected.length
+          ? 'Review these uses in Agent guidance before saving: ' + affected.join(', ')
+          : 'Remove unused references in Advanced before saving.',
       )
-        return
     }
-
     let metadata = draft.metadata
     if (metadata.length) {
       const candidates = new Set(requirements.map((item) => item.target))
-      const removed = draft.tools.find((t) => key(t) === k)
-      if (removed) candidates.add(removed.upstream)
+      for (const tool of removed) candidates.add(tool.upstream)
       const retained = new Set(remaining.map((t) => t.upstream))
       const mayHaveDependencies = (tool: ToolSelection) =>
         !upstreams.some((u) => u.slug === tool.upstream && u.kind !== 'composite_rest')
       if (remaining.length) {
         try {
-          if (removed && (!discovery || discovery.failed) && mayHaveDependencies(removed)) {
-            for (const item of await lookupRequirements([removed])) candidates.add(item.target)
+          if ((!discovery || discovery.failed) && removed.some(mayHaveDependencies)) {
+            for (const item of await lookupRequirements(removed)) candidates.add(item.target)
           }
           if (remaining.some(mayHaveDependencies)) {
             for (const item of await lookupRequirements(remaining)) retained.add(item.target)
@@ -518,31 +567,37 @@ export default function VirtualServerEditor({
           .map((row) => row.target),
       )
       if (lost.size) {
-        if (
-          !(await confirmRemoval({
-            title: 'Remove tool and metadata?',
-            description:
-              'These targets are no longer selected. Their metadata will be removed from this draft: ' +
-              [...lost].join(', '),
-            confirmLabel: 'Remove tool and metadata',
-          }))
-        )
-          return
+        warnings.push('Remove metadata for targets no longer selected: ' + [...lost].join(', '))
         metadata = metadata.filter((row) => !lost.has(row.target))
       }
     }
+    const label =
+      removed.length > 1
+        ? 'Remove ' + removed.length + ' tools'
+        : metadata !== draft.metadata
+          ? 'Remove tool and metadata'
+          : 'Remove tool'
+    if (
+      warnings.length &&
+      !(await confirmRemoval({
+        title: refs.length && removed.length === 1 ? 'Remove referenced tool?' : label + '?',
+        description: warnings.join(' '),
+        confirmLabel: label,
+      }))
+    )
+      return
     setDraft((current) =>
       current !== draft
         ? current
         : resolveNames({
             ...draft,
-            shortNames: draft.shortNames?.filter((id) => id !== k),
+            shortNames: draft.shortNames?.filter((id) => !ids.has(id)),
             tools: remaining,
             metadata,
             policy: {
               ...draft.policy,
               tools: Object.fromEntries(
-                Object.entries(draft.policy.tools).filter(([id]) => id !== k),
+                Object.entries(draft.policy.tools).filter(([id]) => !ids.has(id)),
               ),
             },
           }),
@@ -658,11 +713,11 @@ export default function VirtualServerEditor({
   const discovered = useMemo(
     () =>
       new Map(
-        Object.entries(catalog).flatMap(([upstream, tools]) =>
+        groups.flatMap(({ slug: upstream, tools }) =>
           tools.map((tool) => [key({ upstream, tool: tool.name }), tool] as const),
         ),
       ),
-    [catalog],
+    [groups],
   )
   const toolErrors = validation.issues.some((issue) => issue.field?.startsWith('tools.'))
   const filtering = !!(toolQuery.trim() || sourceFilter || toolFilter)
@@ -696,8 +751,7 @@ export default function VirtualServerEditor({
         invalid,
       }
     }) ?? []
-  const matches = rows.filter(({ t, id, mode, attention, upstreamDesc }) => {
-    if (toolErrors || id === editingTool) return true
+  const filteredRows = rows.filter(({ t, mode, attention, upstreamDesc }) => {
     if (sourceFilter && sourceFilter !== t.upstream) return false
     if (
       toolFilter === 'attention'
@@ -713,6 +767,10 @@ export default function VirtualServerEditor({
       .toLowerCase()
     return terms.every((term) => text.includes(term))
   })
+  const matches = toolErrors ? rows : [...filteredRows]
+  const editing = editingTool && filtering && rows.find((r) => r.id === editingTool)
+  if (!toolErrors && editing && !matches.includes(editing))
+    matches.splice(matches.filter((r) => r.index < editing.index).length, 0, editing)
   const start = toolErrors ? 0 : pageStart(toolPage, matches.length)
   const visible = toolErrors ? matches : matches.slice(start, start + pageSize)
   const originalServer = servers.find((v) => v.slug === draft?.slug)
@@ -1038,20 +1096,28 @@ export default function VirtualServerEditor({
                         discovery.
                       </p>
                     </div>
-                    <div className="grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
+                    <div className="relative grid grid-cols-1 items-start xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] layout-grid">
                       {catalogError && (
-                        <ErrorBox title="Tool discovery" onRetry={load} busy={loading}>
-                          {catalogError}
-                        </ErrorBox>
+                        <div className="col-span-full">
+                          <ErrorBox
+                            title="Tool discovery"
+                            onRetry={() => {
+                              setCatalogError('')
+                              void browse(catalogError, true)
+                            }}
+                            busy={pending > 0}
+                          >
+                            Could not load tool details for {catalogError}.
+                          </ErrorBox>
+                        </div>
                       )}
                       <ToolPicker
-                        onScope={setScope}
-                        upstreams={upstreams}
-                        catalog={catalog}
-                        shared={sharedTools}
+                        groups={groups}
+                        onBrowse={browse}
+                        onRemove={removeTools}
                         selected={draft.tools}
                         disabled={!canEdit || busy}
-                        loading={loading || catalogLoading}
+                        loading={loading || pending > 0}
                         onAdd={(tools, prefix) => {
                           clearFilters()
                           setToolPage(Math.floor(draft.tools.length / pageSize))
@@ -1064,6 +1130,20 @@ export default function VirtualServerEditor({
                         description="Open a tool to edit its alias, description or policy. Drag the handle or use the keyboard to reorder."
                         icon={ListChecks}
                       >
+                        {missing.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-amber-50 panel-inset py-3 text-sm text-amber-900">
+                            <div className="min-w-0 flex-1 basis-48 break-words" role="status">
+                              <strong>Required metadata missing ({missing.length})</strong>
+                              <p className="text-xs">
+                                {missing.slice(0, 3).join(' · ')}
+                                {missing.length > 3 ? ' …' : ''}
+                              </p>
+                            </div>
+                            <button type="button" className={btn} onClick={configureMetadata}>
+                              Configure metadata
+                            </button>
+                          </div>
+                        )}
                         {!draft.isNew && selectedServer && (
                           <ServerToolAccess
                             key={draft.slug}
@@ -1134,6 +1214,19 @@ export default function VirtualServerEditor({
                                   Clear filters to reorder tools.
                                 </div>
                               )}
+                              {canEdit && !toolErrors && filteredRows.length > 1 && (
+                                <div className="flex justify-end">
+                                  <button
+                                    type="button"
+                                    className="text-xs font-medium text-red-700 hover:underline"
+                                    disabled={busy}
+                                    onClick={() => removeTools(filteredRows.map((r) => r.t))}
+                                  >
+                                    Remove {filtering ? 'matching' : 'all'} tools (
+                                    {filteredRows.length})
+                                  </button>
+                                </div>
+                              )}
                               {dupes.size > 0 && (
                                 <p role="alert" className="text-sm text-amber-700">
                                   Resolve duplicate exposed names before saving. Choose Duplicate
@@ -1191,9 +1284,7 @@ export default function VirtualServerEditor({
                                     upstreamDesc,
                                     invalid,
                                   }) => {
-                                    const open =
-                                      invalid ||
-                                      (expanded[id] ?? (rows.length <= 3 || editingTool === id))
+                                    const open = invalid || (expanded[id] ?? editingTool === id)
                                     return (
                                       <div key={id} className="min-w-0">
                                         {blocked && (
@@ -1218,10 +1309,17 @@ export default function VirtualServerEditor({
                                           index={index}
                                           id={id}
                                           t={t}
+                                          accessLabel={
+                                            savedTool
+                                              ? approvalLabel(approval)
+                                              : 'Save to check approval'
+                                          }
+                                          blocked={blocked}
                                           mode={mode}
                                           inherited={!(id in draft.policy.tools)}
                                           open={open}
                                           toggle={() => {
+                                            if (!open) void browse(t.upstream, true)
                                             if (open && editingTool === id) setEditingTool('')
                                             setExpanded((prev) => ({ ...prev, [id]: !open }))
                                           }}
@@ -1250,7 +1348,7 @@ export default function VirtualServerEditor({
                                             setEditingTool(id)
                                             patchTool(id, { alias: a })
                                           }}
-                                          onRemove={() => removeTool(id)}
+                                          onRemove={() => removeTools([t])}
                                         />
                                       </div>
                                     )
@@ -1280,6 +1378,7 @@ export default function VirtualServerEditor({
                     </div>
                   </ConfigurationGroup>
                   <ConfigurationGroup
+                    summaryRef={metadataHeading}
                     title="Upstream metadata"
                     description={`${draft.metadata.length} values · ${missing.length ? missing.length + ' required fields missing' : 'REST tool calls'}`}
                     modified={changed('metadata')}
@@ -1603,6 +1702,8 @@ export default function VirtualServerEditor({
 }
 
 function Row({
+  accessLabel,
+  blocked,
   open,
   toggle,
   filtered,
@@ -1622,6 +1723,8 @@ function Row({
   onAlias,
   onRemove,
 }: {
+  accessLabel: string
+  blocked: boolean
   open: boolean
   toggle: () => void
   filtered: boolean
@@ -1650,7 +1753,7 @@ function Row({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={clsx('surface-inset p-4', dup ? 'border-red-300' : 'border-line')}
+      className={clsx('surface-inset p-3', dup ? 'border-red-300' : 'border-line')}
     >
       <div className="flex items-start gap-2">
         <button
@@ -1669,12 +1772,25 @@ function Row({
           onClick={toggle}
           className="flex flex-1 min-w-0 items-center gap-2 text-left"
         >
-          <span className="min-w-0 flex-1 break-all text-sm font-semibold">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-sm font-semibold">
             {index + 1}. {t.alias || t.upstream + '__' + t.tool}
             <span className="block text-xs font-normal text-ink-muted">
-              {t.upstream} / {t.tool} · {MODES.find(([v]) => v === mode)?.[1]}
-              {inherited ? ' (default)' : ' (override)'}
-              {t.description ? ' · Custom description' : ''}
+              {t.upstream} / {t.tool}
+            </span>
+            <span className="mt-1.5 flex flex-wrap gap-1.5 text-xs font-medium">
+              <span className="rounded-md bg-accent-50 px-2 py-0.5 text-accent-700">
+                Policy · {MODES.find(([v]) => v === mode)?.[1]}
+                {inherited ? ' (default)' : ' (override)'}
+              </span>
+              <span
+                className={clsx(
+                  'rounded-md px-2 py-0.5',
+                  blocked ? 'bg-amber-50 text-amber-900' : 'bg-canvas text-ink-muted',
+                )}
+              >
+                {accessLabel}
+              </span>
+              {t.description ? 'Custom description' : ''}
             </span>
             {dup && <span className="text-xs text-red-700">Duplicate exposed name</span>}
             {drift && <span className="text-xs text-amber-700">Upstream description changed</span>}

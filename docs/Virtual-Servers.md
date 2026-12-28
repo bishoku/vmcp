@@ -88,8 +88,15 @@ can be described differently elsewhere, which helps agents choose between look-a
 
 ## Ordering and the UI
 
-In **Capability composition**, use the picker to add candidates. In **Exposed tools**,
-open a selection to change its alias, description or policy. Use the handle or
+In **Capability composition**, the tool picker searches managed and shared upstreams together.
+Filter by source, team or upstream, then check or uncheck a tool to change the draft.
+The counts show selected tools out of the matching tools in each group. Bulk additions include
+matches beyond the visible page. **Naming options** controls prefixes for new selections.
+
+In **Exposed tools**, use **Configure metadata** to jump to missing fields. Policy and upstream
+approval appear separately. Save new tools to check their approval status. To remove a set,
+filter the exposed tools and review the count before confirming removal across all matching pages.
+Open a selection to change its alias, description or policy. Use the handle or
 keyboard to reorder. In saved details, inspect the published selection without
 entering edit mode.
 

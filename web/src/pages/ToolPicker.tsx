@@ -1,42 +1,46 @@
 import { Checkbox, Switch } from '../SelectionControls'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Wrench } from 'lucide-react'
-import type { Tool, ToolCatalogEntry, ToolSelection, Upstream } from '../api'
+import type { Tool, ToolSelection } from '../api'
 import { ServerPanel } from '../connections/ServerPanels'
 import { SearchField } from '../SearchControls'
 import Select from '../Select'
 import Button from '../Button'
 import { LoadMore } from '../DataTable'
-import { input, btn } from '../styles'
+import { input } from '../styles'
 
-const identity = (tool: ToolSelection) => JSON.stringify([tool.upstream, tool.tool])
+export type ToolGroup = {
+  slug: string
+  name: string
+  team?: string
+  shared: boolean
+  count?: number
+  tools: Tool[]
+}
 export default function ToolPicker({
-  upstreams,
-  catalog,
-  shared,
+  groups,
   selected,
   disabled,
   loading,
-  onScope,
-  onAdd: add,
+  onBrowse,
+  onRemove,
+  onAdd,
 }: {
-  upstreams: Upstream[]
-  catalog: Record<string, Tool[]>
-  shared: ToolCatalogEntry[]
+  groups: ToolGroup[]
   selected: ToolSelection[]
   disabled: boolean
   loading: boolean
-  onScope?: (scope: string) => void
+  onBrowse: (slug: string) => void
+  onRemove: (tools: ToolSelection[]) => void
   onAdd: (tools: ToolSelection[], prefix: boolean) => void
 }) {
   const [prefix, setPrefix] = useState(false)
-  const onAdd = (tools: ToolSelection[]) => add(tools, prefix)
-  const uid = useId()
-  const [tab, setTab] = useState<'available' | 'shared'>('available')
-  const [scope, setScope] = useState(''),
-    [query, setQuery] = useState('')
-  const [opened, setOpened] = useState<Record<string, boolean>>({}),
-    [limits, setLimits] = useState<Record<string, number>>({})
+  const [source, setSource] = useState('')
+  const [team, setTeam] = useState('')
+  const [scope, setScope] = useState('')
+  const [query, setQuery] = useState('')
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
+  const [limits, setLimits] = useState<Record<string, number>>({})
   const [hideSelected, setHideSelected] = useState(false)
   const [groupLimit, setGroupLimit] = useState(10)
   const [expanded, setExpanded] = useState(() => window.matchMedia('(min-width: 1280px)').matches)
@@ -47,56 +51,43 @@ export default function ToolPicker({
     return () => media.removeEventListener('change', change)
   }, [])
   const reset = () => {
-    setOpened({})
     setLimits({})
     setGroupLimit(10)
-  }
-  const owned = new Set(upstreams.map((up) => up.slug)),
-    used = new Set(selected.map(identity))
-  const groups = new Map<
-    string,
-    { name: string; owner?: string; tools: { name: string; description?: string }[] }
-  >()
-  if (tab === 'available')
-    for (const up of upstreams)
-      groups.set(up.slug, { name: up.name, tools: catalog[up.slug] ?? [] })
-  else
-    for (const tool of shared) {
-      if (owned.has(tool.upstream)) continue
-      const group = groups.get(tool.upstream) ?? {
-        name: tool.upstream,
-        owner: tool.ownerTeam,
-        tools: [],
-      }
-      group.tools.push(tool)
-      groups.set(tool.upstream, group)
-    }
-  const search = query.trim().toLowerCase()
-  const requested = tab === 'available' ? scope || (search ? 'all' : '') : ''
-  useEffect(() => onScope?.(requested), [requested, onScope])
-  const shown = [...groups]
-    .filter(([slug]) => scope === 'all' || scope === slug || (!scope && !!search))
-    .map(([slug, group]) => ({
-      slug,
-      ...group,
-      tools: search
-        ? group.tools.filter((tool) =>
-            `${slug} ${group.name} ${tool.name} ${tool.description ?? ''}`
-              .toLowerCase()
-              .includes(search),
-          )
-        : group.tools,
-    }))
-    .filter((group) => !search || group.tools.length > 0)
-  const switchTab = (next: 'available' | 'shared') => {
-    setTab(next)
+    setOpened({})
     setScope('')
-    reset()
   }
+  const used = useMemo(() => {
+    const bySlug = new Map<string, Set<string>>()
+    for (const t of selected) {
+      const names = bySlug.get(t.upstream) ?? new Set<string>()
+      names.add(t.tool)
+      bySlug.set(t.upstream, names)
+    }
+    return bySlug
+  }, [selected])
+  const teams = [...new Set(groups.flatMap((g) => (g.team ? [g.team] : [])))].sort()
+  const sources = groups.filter(
+    (g) => (!source || g.shared === (source === 'shared')) && (!team || team === g.team),
+  )
+  const search = query.trim().toLowerCase()
+  const terms = search.split(/\s+/)
+  const shown = sources
+    .filter((g) => !scope || scope === g.slug)
+    .map((g) => {
+      const text = [g.name, g.slug, g.team].join(' ').toLowerCase()
+      const tools = search
+        ? g.tools.filter((t) => {
+            const haystack = [text, t.name, t.description].join(' ').toLowerCase()
+            return terms.every((word) => haystack.includes(word))
+          })
+        : g.tools
+      return { ...g, tools }
+    })
+    .filter((g) => !search || g.tools.length)
   return (
     <details
       open={expanded}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
+      onToggle={(e) => setExpanded(e.currentTarget.open)}
       className="min-w-0 self-start"
     >
       <summary className="surface-card cursor-pointer p-4 font-medium xl:hidden">
@@ -104,203 +95,215 @@ export default function ToolPicker({
       </summary>
       <ServerPanel
         title="Tool picker"
-        description="Browse stored discovery and add tools to the draft. Saving and requesting approval are separate actions."
+        description="Select tools from your upstreams and shared catalogs."
         icon={Wrench}
       >
         <div className="panel-body space-y-3 border-b border-line">
-          <div role="tablist" aria-label="Tool sources" className="flex gap-2">
-            {(['available', 'shared'] as const).map((value, index) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                id={`${uid}-${value}`}
-                aria-controls={`${uid}-panel`}
-                aria-selected={tab === value}
-                tabIndex={tab === value ? 0 : -1}
-                className={`${btn} aria-selected:border-accent-100 aria-selected:bg-accent-50 aria-selected:text-accent-700`}
-                onClick={() => switchTab(value)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-                  event.preventDefault()
-                  const next =
-                    event.key === 'Home'
-                      ? 'available'
-                      : event.key === 'End'
-                        ? 'shared'
-                        : index === 0
-                          ? 'shared'
-                          : 'available'
-                  switchTab(next)
-                  document.getElementById(`${uid}-${next}`)?.focus()
-                }}
-              >
-                {value === 'available' ? 'Available' : 'Shared'}
-              </button>
-            ))}
-          </div>
-          <p className="supporting-copy text-ink-muted">
-            {tab === 'available'
-              ? 'Tools from upstreams you can manage.'
-              : 'Tool metadata from other teams; upstream connections remain private.'}
-          </p>
           <SearchField
-            visibleLabel
             label="Filter tools"
             value={query}
             onChange={(value) => {
+              setOpened({})
               setQuery(value)
-              reset()
+              setGroupLimit(10)
+              setLimits({})
             }}
-            placeholder="Search upstreams, tools or descriptions"
+            placeholder="Search tools, upstreams or teams"
           />
-          <label className="block text-xs font-medium">
-            Tool upstream
+          <div className="grid grid-cols-2 gap-2">
             <Select
-              className={`${input} mt-2`}
-              value={scope}
-              onChange={(event) => {
-                setScope(event.target.value)
+              aria-label="Tool source"
+              className={input}
+              value={source}
+              onChange={(e) => {
+                setSource(e.target.value)
                 reset()
               }}
             >
-              <option value="">Select an upstream</option>
-              <option value="all">All upstreams</option>
-              {[...groups].map(([slug, group]) => (
-                <option key={slug} value={slug}>
-                  {group.name} · {group.tools.length} tools
+              <option value="">All sources</option>
+              <option value="managed">Managed</option>
+              <option value="shared">Shared</option>
+            </Select>
+            <Select
+              aria-label="Tool team"
+              className={input}
+              value={team}
+              onChange={(e) => {
+                setTeam(e.target.value)
+                reset()
+              }}
+            >
+              <option value="">All teams</option>
+              {teams.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </Select>
-          </label>
-          <Switch
-            label="Add upstream prefix to new tools"
-            checked={prefix}
-            disabled={disabled}
-            onChange={(e) => setPrefix(e.target.checked)}
-          />
-          <p className="text-xs text-ink-muted">
-            Matching names get a prefix automatically. Saved names and manual aliases stay
-            unchanged.
-          </p>
-          <Checkbox
-            variant="plain"
-            label="Hide selected tools"
-            checked={hideSelected}
-            onChange={(e) => {
-              setHideSelected(e.target.checked)
-              setLimits({})
-            }}
-          />
-          {(scope || query || hideSelected) && (
-            <Button
-              onClick={() => {
-                setScope('')
-                setHideSelected(false)
-                setQuery('')
+            <Select
+              aria-label="Tool upstream"
+              className={input + ' col-span-full'}
+              value={scope}
+              onChange={(e) => {
                 reset()
+                setScope(e.target.value)
+                if (e.target.value) onBrowse(e.target.value)
               }}
             >
-              Clear picker filters
-            </Button>
-          )}
+              <option value="">All upstreams</option>
+              {sources.map((g) => (
+                <option key={g.slug} value={g.slug}>
+                  {g.name}
+                  {g.count !== undefined
+                    ? ' · ' + g.count + (g.count === 1 ? ' tool' : ' tools')
+                    : ''}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <Checkbox
+              variant="plain"
+              label="Hide selected tools"
+              checked={hideSelected}
+              onChange={(e) => {
+                setHideSelected(e.target.checked)
+                setLimits({})
+              }}
+            />
+            {(scope || source || query || team || hideSelected) && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  reset()
+                  setTeam('')
+                  setSource('')
+                  setHideSelected(false)
+                  setQuery('')
+                }}
+              >
+                Clear picker filters
+              </Button>
+            )}
+          </div>
+          <details className="text-xs text-ink-muted">
+            <summary className="cursor-pointer">
+              Naming options · {prefix ? 'Always prefix' : 'Automatic'}
+            </summary>
+            <Switch
+              label="Add upstream prefix to new tools"
+              checked={prefix}
+              disabled={disabled}
+              onChange={(e) => setPrefix(e.target.checked)}
+            />
+            Matching names get a prefix automatically. Saved names and manual aliases stay
+            unchanged.
+          </details>
         </div>
         <div
-          id={`${uid}-panel`}
-          role="tabpanel"
-          aria-labelledby={`${uid}-${tab}`}
-          tabIndex={0}
-          className="max-h-[28rem] overflow-y-auto overscroll-contain panel-body space-y-3"
+          role="region"
+          aria-label="Catalog results"
+          className="max-h-[32rem] overflow-y-auto overscroll-contain panel-body space-y-3"
         >
           {loading && (
             <p role="status" className="text-sm">
               Loading stored tools…
             </p>
           )}
-          {!scope && !search && (
-            <p className="supporting-copy text-ink-muted">
-              Select an upstream to browse tools, or search across this tab’s catalog. All upstreams
-              shows collapsed groups.
-            </p>
-          )}
-          {shown.slice(0, groupLimit).map((group) => {
-            const remaining = group.tools.filter(
-              (tool) => !used.has(identity({ upstream: group.slug, tool: tool.name })),
-            )
-            const listed = hideSelected ? remaining : group.tools
-            const limit = limits[group.slug] ?? 25
+          {shown.slice(0, groupLimit).map((g) => {
+            const names = used.get(g.slug)
+            const remaining = g.tools.filter((t) => !names?.has(t.name))
+            const checked = g.tools.length - remaining.length
+            const listed = hideSelected ? remaining : g.tools
+            const limit = limits[g.slug] ?? 25
+            const open = opened[g.slug] ?? (!!search || scope === g.slug)
+            const selection = (t: Tool) => ({ upstream: g.slug, tool: t.name })
             return (
               <details
-                key={`${tab}:${scope}:${search}:${group.slug}`}
-                open={opened[group.slug] ?? (scope === group.slug || !!search)}
-                onToggle={(event) => {
-                  const open = event.currentTarget.open
-                  setOpened((previous) =>
-                    previous[group.slug] === open ? previous : { ...previous, [group.slug]: open },
-                  )
+                key={JSON.stringify([g.slug, scope, search, source, team])}
+                open={open}
+                onToggle={(e) => {
+                  const next = e.currentTarget.open
+                  if (next !== open) setOpened((prev) => ({ ...prev, [g.slug]: next }))
+                  if (next && !g.tools.length) onBrowse(g.slug)
                 }}
-                className="surface-inset rounded-xl"
+                className="rounded-xl border border-line bg-surface"
               >
-                <summary className="cursor-pointer p-3 text-sm font-medium break-words">
-                  {group.name} · {group.tools.length} tools ·{' '}
-                  {group.tools.length - remaining.length} selected
+                <summary className="cursor-pointer rounded-xl bg-canvas p-3 text-sm font-semibold break-words">
+                  <span className="float-right ml-2 text-xs font-medium text-accent-700">
+                    {checked} / {search ? g.tools.length : (g.count ?? '–')}
+                  </span>
+                  {g.name}
+                  <span className="mt-1 block pl-4 text-xs font-normal text-ink-muted">
+                    {g.shared ? 'Shared' : 'Managed'}
+                    {g.team ? ' · ' + g.team : ''}
+                    {g.name !== g.slug ? ' · ' + g.slug : ''}
+                  </span>
                 </summary>
-                <div className="p-3 pt-0 space-y-2">
-                  {group.owner && (
-                    <p className="text-xs text-ink-muted break-all">Owner: {group.owner}</p>
-                  )}
-                  <Button
-                    disabled={disabled || !remaining.length}
-                    onClick={() =>
-                      onAdd(remaining.map((tool) => ({ upstream: group.slug, tool: tool.name })))
-                    }
-                  >
-                    {search
-                      ? `Add ${remaining.length} matching tools`
-                      : `Add all ${remaining.length} remaining tools`}
-                  </Button>
-                  {hideSelected && group.tools.length > 0 && !remaining.length && (
-                    <p className="text-sm text-ink-muted">
-                      All matching tools are already selected.
-                    </p>
-                  )}
-                  {listed.slice(0, limit).map((tool) => {
-                    const added = used.has(identity({ upstream: group.slug, tool: tool.name }))
-                    return (
-                      <button
-                        key={tool.name}
-                        type="button"
-                        disabled={disabled || added}
-                        onClick={() => onAdd([{ upstream: group.slug, tool: tool.name }])}
-                        className="block w-full rounded-lg p-2 text-left hover:bg-canvas disabled:opacity-50"
+                {open && (
+                  <div className="p-2">
+                    {!!remaining.length && (
+                      <Button
+                        variant="ghost"
+                        disabled={disabled}
+                        onClick={() => onAdd(remaining.map(selection), prefix)}
                       >
-                        <span className="block text-sm font-medium break-all">
-                          {tool.name}
-                          {added ? ' · Selected' : ''}
-                        </span>{' '}
-                        <span className="block text-xs text-ink-muted break-words">
-                          {tool.description}
-                        </span>
-                      </button>
-                    )
-                  })}
-                  {listed.length > limit && (
-                    <LoadMore
-                      shown={Math.min(limit, group.tools.length)}
-                      total={listed.length}
-                      noun="tools"
-                      label="Show 25 more tools"
-                      onLoad={() =>
-                        setLimits((previous) => ({ ...previous, [group.slug]: limit + 25 }))
-                      }
-                    />
-                  )}
-                  {!group.tools.length && !loading && (
-                    <p className="text-sm text-ink-muted">
-                      No stored tools. Refresh this upstream’s discovery first.
-                    </p>
-                  )}
-                </div>
+                        {search
+                          ? 'Add ' +
+                            remaining.length +
+                            (remaining.length === 1 ? ' matching tool' : ' matching tools')
+                          : 'Add all ' +
+                            remaining.length +
+                            (remaining.length === 1 ? ' remaining tool' : ' remaining tools')}
+                      </Button>
+                    )}
+                    {g.tools.length > 0 && !remaining.length && (
+                      <p className="p-2 text-xs text-ink-muted">
+                        All matching tools are already selected.
+                      </p>
+                    )}
+                    {listed.slice(0, limit).map((t) => {
+                      const added = names?.has(t.name) ?? false
+                      return (
+                        <Checkbox
+                          key={t.name}
+                          className={
+                            '[overflow-wrap:anywhere] rounded-lg px-2 ' +
+                            (added ? 'bg-accent-50' : '')
+                          }
+                          variant="plain"
+                          checked={added}
+                          label={t.name}
+                          description={
+                            t.description && (
+                              <span className="line-clamp-2" title={t.description}>
+                                {t.description}
+                              </span>
+                            )
+                          }
+                          disabled={disabled}
+                          onChange={() =>
+                            added ? onRemove([selection(t)]) : onAdd([selection(t)], prefix)
+                          }
+                        />
+                      )
+                    })}
+                    {listed.length > limit && (
+                      <LoadMore
+                        shown={limit}
+                        total={listed.length}
+                        noun="tools"
+                        label="Show 25 more tools"
+                        onLoad={() => setLimits((prev) => ({ ...prev, [g.slug]: limit + 25 }))}
+                      />
+                    )}
+                    {!loading && !g.tools.length && (
+                      <p className="text-xs text-ink-muted">
+                        No stored tools available. Check upstream discovery.
+                      </p>
+                    )}
+                  </div>
+                )}
               </details>
             )
           })}
@@ -313,9 +316,9 @@ export default function ToolPicker({
               onLoad={() => setGroupLimit((n) => n + 10)}
             />
           )}
-          {!loading && (scope || search) && !shown.length && (
+          {!loading && !shown.length && (
             <p className="text-sm text-ink-muted">
-              No matching tools. Try another upstream, tab or search.
+              No matching tools. Try another upstream, team or search.
             </p>
           )}
         </div>
