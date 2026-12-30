@@ -1,0 +1,47 @@
+{
+  "image": "barishoku/vmcp-builder",
+  "npm": "12.2.3",
+  "start": "2026-12-30",
+  "expires": "2027-01-29",
+  "exceptions": [
+    {
+      "package": "tar",
+      "version": "7.5.22",
+      "path": "usr/local/lib/node_modules/npm/node_modules/tar/package.json",
+      "reason": "npm ci extracts locked archives. Residual archive processing risk accepted for trusted builds while npm requires tar 7.x.",
+      "cves": [
+        "CVE-2026-140118",
+        "CVE-2026-140119",
+        "CVE-2026-140229",
+        "CVE-2026-140230",
+        "CVE-2026-140231",
+        "CVE-2026-140234",
+        "CVE-2026-140235",
+        "CVE-2026-140236",
+        "CVE-2026-140238",
+        "CVE-2026-140239",
+        "CVE-2026-140240",
+        "CVE-2026-140241",
+        "CVE-2026-140242",
+        "CVE-2026-140244",
+        "CVE-2026-140245",
+        "CVE-2026-140246",
+        "CVE-2026-140247",
+        "CVE-2026-140248",
+        "CVE-2026-140249",
+        "CVE-2026-140250",
+        "CVE-2026-140251",
+        "CVE-2026-140252"
+      ]
+    },
+    {
+      "package": "promzard",
+      "version": "4.0.0",
+      "path": "usr/local/lib/node_modules/npm/node_modules/promzard/package.json",
+      "reason": "The supported build does not call npm init. No fixed promzard release is available.",
+      "cves": [
+        "CVE-2026-127109"
+      ]
+    }
+  ]
+}
