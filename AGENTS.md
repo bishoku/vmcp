@@ -1,9 +1,19 @@
 # Contribution workflow
 
-- Open a GitHub issue before starting a fix, feature, or maintenance change. Reuse an existing issue when it already covers the requested work.
-- Work on an issue-linked branch (for example `feat/37-invocation-security` or `fix/42-session-expiry`), never directly on `main`.
-- Open a pull request targeting `main` and reference the issue. Use `Closes #N` only when the PR completes that issue; otherwise use `Refs #N` and leave remaining work visible.
-- Run relevant local checks and wait for all required GitHub checks on the current PR head. Fix failures on the branch; do not bypass or weaken branch protection.
+## User approval for GitHub issues and pull requests
+
+These rules apply to every workflow, including planned v3 work and releases.
+
+- Agents may recommend opening an issue or pull request (PR) and explain why it would help.
+- Obtain explicit user approval before opening each issue and each PR, including draft PRs. Approval for an issue does not authorize a PR. A request to implement a change alone authorizes neither.
+- Without approval, continue the requested work locally. Respect requests to keep work local.
+
+## Per-change workflow
+
+- Reuse an existing issue when it covers the requested work. If a new issue would help, propose it to the user.
+- Never work directly on `main`. Use an issue-linked branch when an issue exists (for example `feat/37-invocation-security`), or a descriptive local branch otherwise.
+- When authorized, open a PR targeting `main` and reference the issue if one exists. Use `Closes #N` only when the PR completes that issue. Otherwise use `Refs #N` and leave remaining work visible.
+- Run relevant local checks. For an open PR, wait for all required GitHub checks on its current head. Fix failures on the branch without bypassing or weakening branch protection.
 - Merge through GitHub only when the user has authorized merging and required checks pass. Never push implementation commits directly to `main`.
 - Prepare version metadata and release notes in a PR. Publish an authorized release only from the verified merged commit; do not move existing release tags.
 - Exclude generated credentials, certificates, local deployment state, and unrelated user files from commits.
@@ -14,8 +24,8 @@ The invocation-security release target tracked by #37 is v2.0.1. Document the le
 
 These rules take precedence over the per-change workflow above for planned v3 work.
 
-- Reuse #182 across phases. Track progress, remaining work and decisions in `maintainer/V3_PRE_RELEASE.md` and the issue checklist. Open separate issues only for independent work that needs its own tracking.
-- Continue on the active #182 branch across steps. Make focused local commits. Push and open or update a PR at meaningful review points. Several phases may share a PR. Use `Refs #182` while release work remains.
+- Reuse #182 across phases. Track progress, remaining work and decisions in `maintainer/V3_PRE_RELEASE.md` and the issue checklist. Propose separate issues only for independent work that needs its own tracking.
+- Continue on the active #182 branch across steps. Make focused local commits. At meaningful review points, update an existing PR or obtain user approval before opening a new one. Several phases may share a PR. Use `Refs #182` while release work remains.
 - Run relevant local checks at each step and continue once they pass. Include integration, security and SQL budget tests for affected paths. Record skipped checks or missing dependencies. Investigate failures and keep unresolved failures visible.
 - Do not wait for GitHub CI between development steps. Before an authorized merge, verify all required checks on the exact PR head and resolve failures. Keep branch protection, web checks and release authorization unchanged.
 - Until the first v3 release, edit `core/migrations/v3/00001_v3.sql` directly. Reject incompatible development databases without modifying them. Keep v2 history isolated from production binaries.
