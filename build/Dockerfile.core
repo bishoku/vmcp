@@ -1,0 +1,26 @@
+ARG BASE_IMAGE_VERSION=v0.0.1
+ARG HUB_PREFIX=
+ARG BUILDER_IMAGE=barishoku/vmcp-builder:${BASE_IMAGE_VERSION}
+ARG CORE_RUNTIME_IMAGE=barishoku/vmcp-runtime-core:${BASE_IMAGE_VERSION}
+FROM --platform=$BUILDPLATFORM ${HUB_PREFIX}${BUILDER_IMAGE} AS build
+WORKDIR /src
+ARG GOPROXY=https://proxy.golang.org,direct
+COPY go.mod go.sum* ./
+RUN --mount=type=secret,id=netrc,target=/root/.netrc --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+ARG SERVICE
+ARG GATEWAY_VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
+RUN --mount=type=secret,id=netrc,target=/root/.netrc --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.gatewayVersion=${GATEWAY_VERSION}" -o /out/app ./cmd/${SERVICE}
+
+RUN --mount=type=secret,id=netrc,target=/root/.netrc --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    case "$SERVICE" in control-plane|data-plane|omni-mcp) CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/prepare-certs ./cmd/prepare-certs ;; esac
+
+FROM ${HUB_PREFIX}${CORE_RUNTIME_IMAGE}
+COPY --from=build /out/ /
+USER nonroot:nonroot
+ENTRYPOINT ["/app"]

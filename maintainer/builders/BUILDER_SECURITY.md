@@ -1,65 +1,65 @@
-# vmcp-builder için geçici yayın istisnaları
+# Temporary release exceptions for vmcp-builder
 
-29 Aralık 2026 tarihli yerel Trivy taramasında 23 HIGH ve 0 CRITICAL bulundu.
-Tamamı Node 26.15.1 üzerindeki npm CLI 12.2.3 ile gelen
-`/usr/local/lib/node_modules/npm/node_modules` altında. Uygulamanın
-`web/package-lock.json` dosyasını değiştirmek bu bağımlılıkları güncellemez.
+The local Trivy scan on 29 December 2026 reported 23 HIGH and zero CRITICAL
+findings. All were under `/usr/local/lib/node_modules/npm/node_modules` in
+npm CLI 12.2.3 bundled with Node 26.15.1. Changing the application's
+`web/package-lock.json` does not update those dependencies.
 
-## Bağımlılık yolları
+## Dependency paths
 
-- `npm ci → @npmcli/arborist → pacote → tar@7.5.22` yolunda paket arşivleri
-  açılır. 22 bulgu arasında kaynak tüketimi, arşiv metadata işleme ve sembolik
-  bağlantı denetimi sorunları var. Bu yolun çalışması 22 açığın tamamının
-  mevcut ayarlarla tetiklenebildiğini göstermez.
-  [Örnek upstream duyurusu](https://github.com/isaacs/node-tar/security/advisories/GHSA-7c32-79xj-j3jp)
-- `npm init → init-package-json@9.0.0 → promzard@4.0.0` yolunda
-  [CVE-2026-127109](https://www.kb.cert.org/vuls/id/685399) var.
-  Risk, şablonun context alan adlarının dışarıdan kontrol edilmesine bağlı.
-  Mevcut init-package-json çağrısı sabit alan adları kullanıyor. Test ve
-  build adımlarımız doğrudan npm init çağırmıyor. Trivy düzeltme sürümü
-  bildirmediği için bulgu açık kalıyor.
+- `npm ci → @npmcli/arborist → pacote → tar@7.5.22` extracts package archives.
+  The 22 findings include resource consumption, archive metadata handling
+  and symbolic link checks. This path is used during installation. Whether
+  all 22 issues are reachable under the current settings is unknown.
+  See the [example upstream advisory](https://github.com/isaacs/node-tar/security/advisories/GHSA-7c32-79xj-j3jp).
+- `npm init → init-package-json@9.0.0 → promzard@4.0.0` is associated with
+  [CVE-2026-127109](https://www.kb.cert.org/vuls/id/685399). Exposure depends
+  on external control of template context field names. The current
+  init-package-json call uses fixed names. Our build and test steps do not
+  invoke npm init directly. Trivy reported no fixed version at review time.
 
-## Ayrı paket denemeleri
+## Isolated package comparisons
 
-Aynı Trivy veritabanı ve HIGH/CRITICAL filtresiyle iki geçici npm kilit dosyası
-tarandı. Bu deneyler npm CLI uyumluluk testi değildir.
+Two temporary npm lockfiles were scanned with the same Trivy database and
+HIGH/CRITICAL filter. These comparisons did not test npm CLI compatibility.
 
-| tar sürümü | tar HIGH | promzard 4.0.0 HIGH |
+| tar version | tar HIGH | promzard 4.0.0 HIGH |
 | --- | ---: | ---: |
-| 7.5.22 (mevcut imaj) | 22 | 1 |
+| 7.5.22 (builder image) | 22 | 1 |
 | 7.5.24 | 21 | 1 |
 | 8.2.3 | 0 | 1 |
 
-7.5.24 yalnızca CVE-2026-140242 bulgusunu giderdi. npm, pacote, libnpmdiff
-ve node-gyp tar 7.x istiyor. 8.x'i zorla yerleştirmek bu sürüm aralıklarını
-ihlal eder. Ayrı bir global tar kurulumu npm'in kendi kopyasını değiştirmez.
+Version 7.5.24 resolved only CVE-2026-140242. npm, pacote, libnpmdiff and
+node-gyp require tar 7.x. Forcing 8.x would violate those version ranges.
+Installing tar globally leaves npm's bundled copy unchanged.
 
-## Yayın kuralları
+## Release policy
 
-[İstisna listesi](builder-exceptions.json) yalnızca `barishoku/vmcp-builder`
-için 30 Aralık 2026 00.00 UTC dahil, 29 Ocak 2027 00.00 UTC hariç geçerli.
-Bu süre 30 günü aşamaz. Süre bitince yayın otomatik olarak durur. Daha önce
-yayımlanmış imajlar geri çekilmez. Açıklar giderilmedi. Bu imajı yalnızca
-güvenilen kaynaklar, gözden geçirilmiş bağımlılıklar, izole agent'lar ve
-kısa ömürlü, salt okunur paket erişimiyle kullanın.
+The [exception list](builder-exceptions.json) applies only to
+`barishoku/vmcp-builder` from 00:00 UTC on 30 December 2026 inclusive until
+00:00 UTC on 29 January 2027 exclusive. The window cannot exceed 30 days.
+Expiry blocks new releases automatically. Previously published images remain
+available. The issues remain unresolved. Use trusted sources, reviewed
+dependencies, isolated agents and short-lived read-only package credentials.
 
-- Trivy'nin HIGH ve CRITICAL raporu değişmeden saklanır. Her istisna için
-  npm sürümü, CVE, HIGH seviyesi, paket adı, sürümü ve dosya yolu eşleşmelidir.
-  Beklenmeyen bulgu, eksik envanter, hatalı rapor veya tarama hatası yayını
-  engeller. Runtime ve ürün imajlarına bu liste uygulanmaz.
-- GitHub Actions yerel imajı registry oturumundan önce tarar. Ardından
-  etiketsiz adayı digest üzerinden tekrar tarar. Sürüm etiketi eklenmeden
-  önce karar, rapor özeti, digest ve geçerlilik süresi tekrar doğrulanır.
-  `linux-amd64.json` tam taramayı, `builder-decision.json` kabul edilen ve
-  engellenen CVE'leri içerir. Raporları Actions artifact'larından alın.
-- İstisnalar yalnızca maintainer yayın kontrolüne aittir. Kurumsal tarama
-  politikalarını değiştirmez.
+- Keep the original HIGH and CRITICAL report intact. Each exception must
+  match the npm version, CVE, HIGH severity, package name, package version
+  and file path. Unexpected findings, incomplete inventories, malformed
+  reports and scanner errors block publication. Runtime and product images
+  receive no exceptions.
+- GitHub Actions scans the local image before registry login and scans the
+  untagged candidate again by digest. Before tagging, it rechecks the decision,
+  report hash, digest and expiry. Download `linux-amd64.json` for the full scan
+  and `builder-decision.json` for accepted and blocked CVEs from Actions artifacts.
+- The exceptions apply only to maintainer releases. Corporate scanning policies
+  remain independent.
 
-## Yerel doğrulama ve süre sonu
+## Local verification and expiry
 
-Docker, Python 3 ve Trivy 0.76.1 bulunan makinede depo kökünden çalıştırın.
+Run from the repository root with Docker, Python 3 and Trivy 0.76.1 installed.
 
 ```bash
+set -euo pipefail
 ./maintainer/builders/build.sh builder
 ./maintainer/builders/check.sh builder
 TRIVY_IMAGE_SRC=docker ./maintainer/builders/scan.sh builder \
@@ -67,10 +67,9 @@ TRIVY_IMAGE_SRC=docker ./maintainer/builders/scan.sh builder \
 python3 -m unittest discover -s maintainer/builders -p 'test_*.py'
 ```
 
-Yeni [npm sürümü](https://registry.npmjs.org/npm/latest) çıktığında veya süre
-dolmadan önce raporu yeniden inceleyin. Düzeltme varsa Dockerfile.builder
-sürümünü güncelleyin ve çözülen CVE'leri listeden çıkarın. Kalan risklerin
-yeniden kabulü açık bir inceleme gerektirir. Tüm bulgular giderildiğinde
-geçici politikayı kaldırıp builder için standart katı taramayı kullanın.
-Güncellemeden sonra [yerel kontrolleri](README.md) tekrarlayın ve
-Maintainer images iş akışını elle çalıştırın.
+Review the report when a [new npm version](https://registry.npmjs.org/npm/latest)
+appears and before expiry. If a fix is available, update the version in
+`Dockerfile.builder`, remove resolved CVEs and update the tests. Any renewed
+acceptance of remaining risk requires explicit review. Once all findings are
+resolved, remove the temporary policy and restore the standard strict scan.
+Repeat the [local checks](README.md) and run Maintainer images manually.
