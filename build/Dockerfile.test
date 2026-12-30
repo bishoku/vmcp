@@ -1,0 +1,24 @@
+ARG BASE_IMAGE_VERSION=v0.0.1
+ARG HUB_PREFIX=
+ARG BUILDER_IMAGE=barishoku/vmcp-builder:${BASE_IMAGE_VERSION}
+FROM ${HUB_PREFIX}${BUILDER_IMAGE} AS tools
+WORKDIR /repo
+
+FROM tools AS web
+WORKDIR /repo/web
+COPY web/package.json web/package-lock.json ./
+COPY web/scripts/install-hooks.mjs ./scripts/
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc --mount=type=cache,target=/root/.npm \
+    npm ci --registry="$NPM_REGISTRY" --no-audit
+
+COPY . /repo/
+CMD ["bash", "../build/scripts/web.sh"]
+
+FROM tools AS core
+ARG GOPROXY=https://proxy.golang.org,direct
+COPY core/go.* core/
+RUN --mount=type=secret,id=netrc,target=/root/.netrc cd core && go mod download
+COPY . /repo/
+WORKDIR /repo/core
+CMD ["bash", "../build/scripts/core.sh"]

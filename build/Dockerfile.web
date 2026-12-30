@@ -1,0 +1,23 @@
+ARG BASE_IMAGE_VERSION=v0.0.1
+ARG HUB_PREFIX=
+ARG BUILDER_IMAGE=barishoku/vmcp-builder:${BASE_IMAGE_VERSION}
+ARG WEB_RUNTIME_IMAGE=barishoku/vmcp-runtime-web:${BASE_IMAGE_VERSION}
+FROM ${HUB_PREFIX}${BUILDER_IMAGE} AS tools
+WORKDIR /repo
+
+FROM tools AS web
+WORKDIR /repo/web
+COPY web/package.json web/package-lock.json ./
+COPY web/scripts/install-hooks.mjs ./scripts/
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc --mount=type=cache,target=/root/.npm \
+    npm ci --registry="$NPM_REGISTRY" --no-audit
+
+COPY web/ ./
+ARG VITE_PUBLIC_GATEWAY_URL
+ENV VITE_PUBLIC_GATEWAY_URL=$VITE_PUBLIC_GATEWAY_URL
+RUN npm run build
+
+FROM ${HUB_PREFIX}${WEB_RUNTIME_IMAGE}
+COPY web/nginx.conf /etc/nginx/templates/default.conf.template
+COPY --from=web /repo/web/dist /usr/share/nginx/html

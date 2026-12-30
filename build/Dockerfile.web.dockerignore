@@ -1,0 +1,22 @@
+# Same web dependency paths as the test runner, with a web-only context.
+**
+!web/**
+web/.vscode
+web/.idea
+web/.agents
+**/.env*
+**/.npmrc
+**/.netrc
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.log
+**/*.prof
+**/*.out
+**/coverage*
+**/node_modules
+**/dist
+**/playwright-report
+**/test-results
+**/artifacts

@@ -1,0 +1,73 @@
+x-core: &core
+  context: ./core
+  dockerfile: ../build/Dockerfile.core
+  secrets: [netrc]
+
+secrets:
+  npmrc:
+    file: ${NPMRC_FILE:-./build/empty.conf}
+  netrc:
+    file: ${NETRC_FILE:-./build/empty.conf}
+
+services:
+  web:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-web:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: build/Dockerfile.web
+      secrets: [npmrc]
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, WEB_RUNTIME_IMAGE, NPM_REGISTRY, VITE_PUBLIC_GATEWAY_URL]
+
+  control-plane:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-control-plane:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=control-plane, GATEWAY_VERSION]
+
+  data-plane:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-data-plane:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=data-plane, GATEWAY_VERSION]
+
+  omni-mcp:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-omni-mcp:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=omni-mcp, GATEWAY_VERSION]
+
+  migrate:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-migrate:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=migrate]
+
+  audit-exporter:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-audit-exporter:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=audit-exporter]
+
+  audit-exporter-kafka:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-audit-exporter-kafka:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=audit-exporter-kafka]
+
+  audit-exporter-rabbitmq:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-audit-exporter-rabbitmq:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=audit-exporter-rabbitmq]
+
+  tenant-router:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-tenant-router:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=tenant-router]
+
+  rotate-secrets:
+    image: ${IMAGE_PREFIX:-vmcp}/vmcp-rotate-secrets:${IMAGE_TAG:-local}
+    build:
+      <<: *core
+      args: [BASE_IMAGE_VERSION, HUB_PREFIX, BUILDER_IMAGE, CORE_RUNTIME_IMAGE, GOPROXY, SERVICE=rotate-secrets]

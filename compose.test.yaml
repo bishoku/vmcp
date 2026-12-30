@@ -1,0 +1,41 @@
+x-build: &build
+  context: .
+  dockerfile: build/Dockerfile.test
+  args:
+    - BASE_IMAGE_VERSION
+    - HUB_PREFIX
+    - BUILDER_IMAGE
+    - NPM_REGISTRY
+    - GOPROXY
+
+secrets:
+  npmrc:
+    file: ${NPMRC_FILE:-./build/empty.conf}
+  netrc:
+    file: ${NETRC_FILE:-./build/empty.conf}
+
+services:
+  web-test:
+    build: {<<: *build, target: web, secrets: [npmrc]}
+    environment: {CI: "true"}
+    volumes: ["${REPORT_DIR:-./artifacts/portable}/web-test:/reports"]
+
+  core-test:
+    build: {<<: *build, target: core, secrets: [netrc]}
+    volumes: ["${REPORT_DIR:-./artifacts/portable}/core-test:/reports"]
+
+  integration:
+    build: {<<: *build, target: core, secrets: [netrc]}
+    volumes: ["${REPORT_DIR:-./artifacts/portable}/integration:/reports"]
+    environment:
+      VMCP_REQUIRE_INTEGRATION: "1"
+      VMCP_TEST_DATABASE_URL: postgres://vmcp:test@postgres:5432/vmcp_test?sslmode=disable
+
+  postgres:
+    image: ${HUB_PREFIX:-}postgres:17
+    environment: {POSTGRES_USER: vmcp, POSTGRES_PASSWORD: test, POSTGRES_DB: vmcp_test}
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, vmcp, -d, vmcp_test]
+      interval: 3s
+      retries: 30

@@ -1,96 +1,99 @@
-# Temel imajları hazırlama
+# Preparing and releasing base images
 
-Docker Buildx, Python 3 ve Trivy 0.76.1 bulunan, internete bağlı bir
-makinede depo kökünden çalıştırın.
+Run these commands from the repository root on an internet-connected machine
+with Docker Buildx, Python 3 and Trivy 0.76.1.
 
 ```bash
+set -euo pipefail
 ./maintainer/builders/build.sh
 for name in builder runtime-core runtime-web; do
-  ./maintainer/builders/check.sh "$name" || exit 1
+  ./maintainer/builders/check.sh "$name"
   TRIVY_IMAGE_SRC=docker ./maintainer/builders/scan.sh "$name" \
-    "barishoku/vmcp-${name}:local" "artifacts/base-check/$name" || exit 1
+    "barishoku/vmcp-${name}:local" "artifacts/base-check/$name"
 done
 ```
 
-Build betiği boş context ile üç Linux amd64 imajını yerel Docker'a yükler.
-Tek imaj için örneğin `./maintainer/builders/build.sh runtime-core` çalıştırın.
-Bu komutlar Docker Hub'a imaj göndermez. Tarama, builder için
-[geçici güvenlik istisnalarını](BUILDER_SECURITY.md) uygular.
+The script builds three Linux amd64 images from empty build contexts and loads
+them into local Docker. To build one image, run for example
+`./maintainer/builders/build.sh runtime-core`. These commands do not push
+images. The builder scan applies the [temporary security exceptions](BUILDER_SECURITY.md).
 
-- `barishoku/vmcp-builder:local` Alpine, Go, Node.js, npm, Bash, Python, Git,
-  GCC ve musl geliştirme dosyalarını içerir.
-- `barishoku/vmcp-runtime-core:local` dokuz Go servisi için Distroless tabanını
-  ek dosya katmanı olmadan sağlar. On-prem build için GCR mirror gerekmez.
-  Kontrol betiği upstream digest'in `core/Dockerfile` ile aynı olmasını bekler.
-- `barishoku/vmcp-runtime-web:local` güncellenmiş Alpine paketlerini ve non-root
-  Nginx ayarlarını içerir. Ürün build'i şablonu ve derlenmiş uygulamayı ekler.
-  Nginx ve paket güncellemelerini `web/Dockerfile` ile birlikte gözden geçirin.
+- `barishoku/vmcp-builder:local` includes Alpine, Go, Node.js, npm, Bash,
+  Python, Git, GCC and musl development files.
+- `barishoku/vmcp-runtime-core:local` supplies the Distroless base for nine
+  Go services without an extra filesystem layer. On-prem builds do not need
+  a GCR mirror. The check script compares the upstream digest with
+  `core/Dockerfile`.
+- `barishoku/vmcp-runtime-web:local` includes upgraded Alpine packages and
+  a non-root Nginx configuration. The product build adds the template and
+  compiled application. Review Nginx and package updates alongside `web/Dockerfile`.
 
-## Docker Hub yayın hazırlığı
+## Shared Docker Hub releases
 
-[Maintainer images](../../.github/workflows/maintainer-images.yml) üç imajı
-birlikte sürümler. İlk Git etiketi `base-v0.0.1` olacak. Bu etiket
-`barishoku/vmcp-builder:v0.0.1`, `barishoku/vmcp-runtime-core:v0.0.1` ve
-`barishoku/vmcp-runtime-web:v0.0.1` sürümlerini hedefler. Yalnızca bir imaj
-değişse bile üçü için yeni bir ortak sürüm seçin. Ürünlerin `v*` yayın
-akışı ayrı kalır. Bu iş akışı Git etiketi veya `latest` oluşturmaz.
+[Maintainer images](../../.github/workflows/maintainer-images.yml) releases
+all three images together. The first Git tag, `base-v0.0.1`, produced
+`barishoku/vmcp-builder:v0.0.1`, `barishoku/vmcp-runtime-core:v0.0.1` and
+`barishoku/vmcp-runtime-web:v0.0.1`. Choose a new shared version even when
+only one image changes. Product releases use their own `v*` tags. The workflow
+creates neither Git tags nor a `latest` image tag.
 
-Builder için yalnızca npm 12.2.3 ile gelen 23 HIGH bulgusuna 29 Ocak 2027
-00.00 UTC'ye kadar geçici izin verilir. Docker Hub açıklamasında imajın
-yalnızca güvenilen build ve test işleri için olduğunu belirtin. Bilinen
-bulguları, kapsamı ve bitiş tarihini aşağıdaki belgeye bağlantıyla paylaşın.
-[Bağımlılık incelemesi ve yeniden değerlendirme adımları](BUILDER_SECURITY.md)
+The builder policy temporarily accepts only the 23 listed HIGH findings in
+npm 12.2.3 until 00:00 UTC on 29 January 2027. State in the Docker Hub
+description that the builder is for trusted builds and tests only. Link to
+the [findings, scope, expiry and review procedure](BUILDER_SECURITY.md).
 
-1. Docker Hub'da `barishoku` hesabının [varsayılan depo görünürlüğünü](https://docs.docker.com/docker-hub/settings/)
-   kontrol edin. İlk push sırasında Docker Hub eksik depoları bu ayarla
-   oluşturabilir. Hedef üç deponun herkese açık olmasıdır. Hesabın varsayılanı
-   farklıysa depoları önceden herkese açık oluşturabilirsiniz. Token'ın yeni
-   depolara yazabilmesi gerekir.
-2. GitHub'da `base-v*` Git etiketlerinin oluşturulmasını yetkili yayıncılara
-   sınırlayın, güncelleme ve silmeyi engelleyin. `maintainer-images` ortamında
-   yalnızca `base-v*` **etiketlerine** izin verin ve onay kuralını tanımlayın.
-   Mevcut repository secret'ı `DOCKERHUB_TOKEN` üç depoda okuma ve yazma
-   yetkisine sahip olmalı. Silme gerekmez. Ortam onayı bu workflow'un iki
-   yayın işini kapsar. Repository secret'ının diğer workflow'lardaki kullanımını
-   sınırlamaz.
-3. Workflow varsayılan dala girdikten sonra Actions üzerinden elle çalıştırın.
-   Manuel çalıştırma üç imajı yerel olarak üretir, test eder ve tarar.
-   Registry'ye yazmaz. Her CRITICAL ve istisna dışı her HIGH yayını engeller.
-4. Yayın onayından sonra başarılı `main` CI çalışması bulunan birleşmiş commit
-   için yeni bir `base-vMAJOR.MINOR.PATCH` etiketi gönderin. Bu işlem yayını
-   başlatır. Var olan Git etiketini taşımayın.
+1. Check the [default repository visibility](https://docs.docker.com/docker-hub/settings/)
+   for `barishoku`. Docker Hub can create missing repositories on first push.
+   All three repositories should be public. If the default differs, provision
+   them in advance. The token needs write access to the new repositories.
+2. Restrict creation of `base-v*` Git tags to authorized publishers and
+   prevent updates and deletions. Allow only `base-v*` tags in the
+   `maintainer-images` environment and configure an approval rule.
+   The repository secret `DOCKERHUB_TOKEN` needs read and write access to
+   all three repositories. Delete access is unnecessary. Environment approval
+   covers both publication jobs in this workflow. Other workflows can still
+   access the repository secret according to their own permissions.
+3. Run the workflow manually from Actions on the default branch. This builds,
+   tests and scans all three images without writing to the registry. Every
+   CRITICAL finding and every HIGH finding outside the exceptions blocks release.
+4. After release approval, push a new `base-vMAJOR.MINOR.PATCH` tag on a
+   merged commit with a successful `main` CI run. This starts publication.
+   Never move an existing tag.
 
-`candidates` işi üç sürüm etiketinin de boş olduğunu kontrol eder. SBOM ve
-provenance içeren adayları etiketsiz gönderir, digest üzerinden test eder,
-tarar ve Cosign ile imzalar. İlk aday gönderiminden sonra, `promote` işine
-onay vermeden önce üç deponun da herkese açık olduğunu doğrulayın.
-[Etiket korumasını](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/)
-sürüm etiketleri için etkinleştirin (örneğin `^v[0-9]+\.[0-9]+\.[0-9]+$`).
-Adaylar bu aşamada digest üzerinden erişilebilir.
+The `candidates` job checks that all three version tags are unused. It pushes
+untagged candidates with SBOMs and provenance, tests and scans each digest,
+and signs each with Cosign. Candidates are accessible by digest at this stage.
+Before approving `promote`, verify public visibility on all three repositories
+and check [immutable version tags](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/).
+An example version pattern is `^v[0-9]+\.[0-9]+\.[0-9]+$`.
 
-`promote` işi tüm adayların sürümünü, commit'ini,
-imzasını ve etiket çakışmalarını denetler. Builder kararını tekrar doğrular.
-Ardından her imaja ortak etiketi ekler ve digest'i kontrol eder.
+The `promote` job checks all candidate versions, commits, signatures and tag
+conflicts. It revalidates the builder decision, applies the shared tag to
+each image and verifies each digest.
 
-Üç depo aynı anda güncellenmez. `promote` yarıda kalırsa aynı çalıştırmada
-yalnızca başarısız işi yeniden deneyin. `base-candidates` artifact'ındaki
-aynı digest'ler kullanılır. Eşleşen etiketler korunur, çakışma yayını durdurur.
-Artifact kaybolduysa veya istisna süresi dolduysa durumu inceleyin. Üç imajın
-da doğrulaması bitmeden sürümü kullanmayın.
+Updates across the three repositories are not atomic. If promotion stops
+partway through, retry only the failed job in the same run. It reuses the
+digests in the `base-candidates` artifact, preserves matching tags and stops
+on conflicts. Investigate missing artifacts or expired exceptions before
+proceeding. Wait for all three verifications before consuming the release.
 
-İlk yayın sonrasında `base-candidates` arşivini açtığınız dizinde, depo
-kökündeki imza doğrulama betiğinin yolunu kullanarak her adayı doğrulayın.
+## Verify a published release
+
+Run this example for the first release from the extracted `base-candidates`
+directory with jq and Cosign installed. Point `repo` to the checkout and
+use the exact Git tag of the release you are verifying.
 
 ```bash
+set -euo pipefail
 repo=/path/to/vmcp
 for base in builder runtime-core runtime-web; do
-  image=$(jq -er '.image + "@" + .digest' "$base/candidate.json") || exit 1
+  image=$(jq -er '.image + "@" + .digest' "$base/candidate.json")
   "$repo/scripts/verify-image-signature.sh" "$image" \
-    'https://github.com/bishoku/vmcp/.github/workflows/maintainer-images.yml@refs/tags/base-v0.0.1' || exit 1
+    'https://github.com/bishoku/vmcp/.github/workflows/maintainer-images.yml@refs/tags/base-v0.0.1'
 done
 ```
 
-Doğrulanmış değeri ilgili `BUILDER_IMAGE`, `CORE_RUNTIME_IMAGE` veya
-`WEB_RUNTIME_IMAGE` değişkenine atayın. Kurumsal mirror öneki ayrıca
-`HUB_PREFIX` ile eklenir. Mirror aynı digest'i sunmalıdır.
-Temel imaj güncellendiğinde ürünleri yeniden üretip tarayın.
+Set `BUILDER_IMAGE`, `CORE_RUNTIME_IMAGE` and `WEB_RUNTIME_IMAGE` to their
+respective verified references. Supply the corporate mirror prefix separately
+through `HUB_PREFIX`. The mirror must serve the same digest. Rebuild and scan
+the product images whenever the base images change.
