@@ -52,8 +52,8 @@ kısa ömürlü, salt okunur paket erişimiyle kullanın.
   önce karar, rapor özeti, digest ve geçerlilik süresi tekrar doğrulanır.
   `linux-amd64.json` tam taramayı, `builder-decision.json` kabul edilen ve
   engellenen CVE'leri içerir. Raporları Actions artifact'larından alın.
-- `./build.sh scan bases` kurumun kendi risk kararını verebilmesi için katı
-  kalır. Bu istisnalar yalnızca maintainer yayın kontrolüne aittir.
+- İstisnalar yalnızca maintainer yayın kontrolüne aittir. Kurumsal tarama
+  politikalarını değiştirmez.
 
 ## Yerel doğrulama ve süre sonu
 
@@ -72,5 +72,5 @@ dolmadan önce raporu yeniden inceleyin. Düzeltme varsa Dockerfile.builder
 sürümünü güncelleyin ve çözülen CVE'leri listeden çıkarın. Kalan risklerin
 yeniden kabulü açık bir inceleme gerektirir. Tüm bulgular giderildiğinde
 geçici politikayı kaldırıp builder için standart katı taramayı kullanın.
-Güncellemeden sonra `./build.sh`, `./build.sh scan` ve yayın kapalıyken
-Maintainer images kontrolünü çalıştırın.
+Güncellemeden sonra [yerel kontrolleri](README.md) tekrarlayın ve
+Maintainer images iş akışını elle çalıştırın.
