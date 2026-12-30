@@ -1,0 +1,171 @@
+name: Maintainer images
+
+on:
+  push:
+    tags: ["base-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintainer-images-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test version and promotion rules
+        run: python3 -m unittest discover -s maintainer/builders -p 'test_*.py'
+      - name: Require a base tag on a successful main CI commit
+        id: release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/base-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 maintainer/builders/version.py validate)
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].conclusion')
+          test "$result" = success
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [builder, runtime-core, runtime-web]
+    env:
+      BASE: ${{ matrix.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build locally and check runtime
+        run: |
+          ./maintainer/builders/build.sh "$BASE"
+          ./maintainer/builders/check.sh "$BASE"
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.1
+          cache: true
+      - name: Scan before allowing registry access
+        env:
+          TRIVY_IMAGE_SRC: docker
+        run: maintainer/builders/scan.sh "$BASE" "barishoku/vmcp-$BASE:local" reports
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: local-${{ matrix.base }}
+          path: reports/*.json
+          if-no-files-found: warn
+          overwrite: true
+
+  candidates:
+    needs: [validate, check]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/base-v') && github.repository == 'bishoku/vmcp' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    environment: maintainer-images
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: barishoku
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Reject moved Git tags and existing image versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+          python3 maintainer/builders/version.py preflight
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.1
+          cache: true
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: Build, test, scan and sign all untagged candidates
+        shell: bash
+        env:
+          TRIVY_IMAGE_SRC: remote
+        run: |
+          for base in builder runtime-core runtime-web; do
+            image="barishoku/vmcp-$base"
+            dir="reports/$base"
+            mkdir -p "$dir"
+            docker buildx build --platform linux/amd64 --provenance=mode=max --sbom=true \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --metadata-file "$RUNNER_TEMP/$base.json" \
+              --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" \
+              - < "maintainer/builders/Dockerfile.$base"
+            digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/$base.json")
+            jq -n --arg image "$image" --arg version "$VERSION" --arg digest "$digest" --arg revision "$GITHUB_SHA" \
+              '{image:$image, version:$version, digest:$digest, revision:$revision}' > "$dir/candidate.json"
+            docker pull --platform linux/amd64 "$image@$digest"
+            ./maintainer/builders/check.sh "$base" "$image@$digest"
+            maintainer/builders/scan.sh "$base" "$image@$digest" "$dir"
+            cosign sign --yes --bundle "$dir/signature.sigstore.json" "$image@$digest"
+            test -s "$dir/signature.sigstore.json"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: base-candidates
+          path: reports/
+          if-no-files-found: error
+          overwrite: true
+
+  promote:
+    needs: candidates
+    runs-on: ubuntu-latest
+    environment: maintainer-images
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: base-candidates
+          path: reports
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: barishoku
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Verify the complete signed set before applying version tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+          python3 maintainer/builders/version.py promote | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
