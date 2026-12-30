@@ -3,7 +3,6 @@ name: Maintainer images
 on:
   push:
     tags: ["base-v*"]
-    branches: ["experiment/portable-compose-ci"]
   workflow_dispatch:
 
 permissions:
