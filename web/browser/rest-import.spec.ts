@@ -1,10 +1,14 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './guarded-test'
 import { upstream } from '../src/connections/fixtures'
 const definition = 'openapi: 3.1.0\ninfo: {title: Orders}\npaths: {}'
 for (const width of [1280, 390])
-  test(`REST imports stay in draft and preserve security at ${width}px`, async ({ page }) => {
+  test(`REST imports stay in draft and preserve security at ${width}px`, async ({
+    page,
+    guard,
+  }) => {
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
     let analyzed = 0
@@ -101,6 +105,7 @@ for (const width of [1280, 390])
         })
       return r.fulfill({ json: { items: [] } })
     })
+    guard.expectHttpError('/api/v1/me', 401)
     await page.goto(`/upstreams/${upstream.slug}`)
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
@@ -135,6 +140,7 @@ for (const width of [1280, 390])
       definition,
     )
     expect(analyzed).toBe(0)
+    guard.expectRequest('POST', '/api/v1/rest-imports')
     await dialog.getByRole('button', { name: 'Analyze definition', exact: true }).click()
     await expect(dialog.getByRole('checkbox', { name: 'POST /upload', exact: true })).toBeDisabled()
     await expect(
@@ -162,6 +168,7 @@ for (const width of [1280, 390])
       .click()
     await expect(editor).not.toBeVisible()
     expect(writes).toHaveLength(0)
+    guard.expectRequest('PATCH', '/api/v1/upstreams/' + upstream.slug)
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0]).toMatchObject({

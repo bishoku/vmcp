@@ -1,6 +1,7 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings, auditMetadataCapabilities } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './guarded-test'
 for (const width of [375, 768, 1440])
   test(`navigation and audit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -157,8 +158,15 @@ test('audit operation details are keyboard accessible and preserve both raw stag
   await page.getByRole('radio', { name: 'Raw events', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(2)
 })
-test('theme text and keyboard focus colors meet targeted contrast thresholds', async ({ page }) => {
+test('theme text and keyboard focus colors meet targeted contrast thresholds', async ({
+  page,
+  guard,
+}) => {
+  await page.route('**/auth/config', (route) => route.fulfill({ json: { oidc: false } }))
+  await page.route('**/api/v1/me', (route) => route.fulfill({ status: 401, json: {} }))
+  guard.expectHttpError('/api/v1/me', 401)
   await page.goto('/')
+  await expect(page.getByLabel('Admin token')).toBeVisible()
   const colors = await page.evaluate(() => {
     const css = getComputedStyle(document.documentElement)
     return Object.fromEntries(

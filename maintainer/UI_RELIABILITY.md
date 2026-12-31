@@ -100,3 +100,23 @@ All 447 Vitest and 273 standard Playwright cases passed locally. The live suite 
 listed only. The preview server logged a refused proxy connection to `/api/v1/me`
 during the green run. Isolate the originating test before enabling strict monitoring
 suite-wide. The contrast test in polish opens the app without API fixtures.
+
+## Phase 1 pilot
+
+Import `test` from [guarded-test](../web/browser/guarded-test.ts) in mocked browser
+specs. The pilot covers rest-import and polish. It watches the test page for uncaught
+exceptions, console errors, network failures, HTTP errors and unexpected API writes.
+It reports categories without copying URLs or console contents into assertion messages.
+Playwright traces still need to be treated as sensitive.
+
+- Register `guard.expectRequest('PATCH', path)` immediately before the user action.
+  Each call accounts for one request in order. Keep payload and visible result checks.
+  The query-only POST exceptions are listed in the fixture.
+- Register `guard.expectHttpError(path, status)` before an intentional error.
+  It requires one matching response and allows its Chromium resource error once.
+  Intentional network aborts need separate handling before broader adoption.
+- Wait for the resulting UI state. Events after test teardown cannot be observed.
+
+Waiting for the session request in the contrast test reproduced HTTP 502 responses
+from the preview proxy. The test now supplies its own signed-out session and auth
+configuration and waits for the sign-in control. Both pilot specs passed (10 cases).
