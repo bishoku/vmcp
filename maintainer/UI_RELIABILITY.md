@@ -104,7 +104,7 @@ suite-wide. The contrast test in polish opens the app without API fixtures.
 ## Phase 1 · Standard browser suite
 
 Import `test` from [guarded-test](../web/browser/guarded-test.ts) in every standard
-browser spec. The live Docker suite runs separately. It watches the test page for uncaught
+browser spec. The live Docker suite runs separately. The guard watches the test page for uncaught
 exceptions, console errors, network failures, HTTP errors and unexpected API writes.
 It reports categories without copying URLs or console contents into assertion messages.
 Playwright traces still need to be treated as sensitive.
@@ -127,3 +127,26 @@ Playwright traces still need to be treated as sensitive.
 Waiting for the session request in the contrast test reproduced HTTP 502 responses
 from the preview proxy. The test now supplies its own signed-out session and auth
 configuration and waits for the sign-in control. Both pilot specs passed (10 cases).
+
+## Phase 2 · File selection, downloads and clipboard
+
+The standard browser suite now drives all **7 of 7** pickers through a visible trigger.
+Use [file-actions](../web/browser/file-actions.ts) to arm the event listener before
+clicking. Never assign a file directly to verify that a picker opens.
+
+| Browser spec | User action and observed outcome |
+| --- | --- |
+| [rest-import](../web/browser/rest-import.spec.ts) | Export JSON with a synthetic private operation header in the source. Compare the entire parsed document with the public definition and import it again. Clear the selection, reject an invalid document, review the same update twice and dismiss it. Try a vMCP file in the OpenAPI picker and recover with YAML. Both 1280 and 390 px runs check draft isolation. |
+| [composite-management](../web/browser/composite-management.spec.ts) | Choose an empty CLI package, see the validation error, then choose a non-empty package and complete the mocked upload. |
+| [detail-pages](../web/browser/detail-pages.spec.ts) and [configuration-permissions](../web/browser/configuration-permissions.spec.ts) | Load independent CA and client certificate values. Repeat the CA selection after a manual change. Cancel and reopen the editor. Both fields are disabled for metadata-only access. |
+| [settings-design](../web/browser/settings-design.spec.ts) | Reject an oversized certificate locally and preview a synthetic certificate without registering it. Reject malformed configuration JSON before Apply. Decline a file replacement and keep the current preview, then accept the same file and require a new preview. Check viewer restrictions, clipboard denial and retry, exact exported clipboard text, and OpenAPI JSON name and content. |
+
+The replacement regression left a rejected filename visible next to the old document.
+The configuration importer now clears the file input after capturing the File object.
+The draft and its confirmation dialog determine which document is active.
+
+The tests use synthetic data and mocked responses. Clearing a selection through
+Playwright does not press the native OS Cancel button. For a manual check, cancel the
+platform picker with an existing draft, verify that the draft and preview remain
+unchanged, then reopen the picker and select the original file. Backend certificate
+validation and system clipboard permission dialogs are outside this browser suite.

@@ -1,3 +1,4 @@
+import { chooseFile } from './file-actions'
 import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
@@ -55,6 +56,8 @@ test('virtual server card opens read-only details; Save and Cancel return to det
   guard,
   page,
 }) => {
+  // Navigation unmounts permission checks that may still be in flight.
+  guard.allowAbort('/api/v1/configuration-access')
   guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   await expect(page).toHaveURL(/connections$/)
   await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
@@ -450,4 +453,47 @@ test('selected tool schemas are lazy, filtered and never mixed across aliases', 
   await page.keyboard.press('Escape')
   await expect(open).toBeFocused()
   expect(calls).toBe(2)
+})
+
+test('TLS file pickers update independent draft fields and Cancel discards both', async ({
+  page,
+}) => {
+  await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
+  await page.getByRole('link', { name: 'Alpha', exact: true }).click()
+  const open = async () => {
+    await page.getByRole('button', { name: 'Edit upstream' }).click()
+    await upstreamSection(page, 'security')
+    const summary = page.locator('summary').filter({ hasText: 'TLS (custom CA' })
+    if (!(await page.getByLabel('Upload CA PEM').isVisible())) await summary.click()
+  }
+  await open()
+  const ca = page.getByRole('textbox', { name: /CA certificate/ })
+  const client = page.getByRole('textbox', { name: 'Client certificate', exact: true })
+  const pem = {
+    name: 'ca.pem',
+    mimeType: 'application/x-pem-file',
+    buffer: Buffer.from('fixture CA'),
+  }
+  const picker = page.getByLabel('Upload CA PEM')
+  await chooseFile(picker, pem)
+  await expect(ca).toHaveValue('fixture CA')
+  await expect(client).toHaveValue('')
+  await ca.fill('manual')
+  await chooseFile(picker, null)
+  await expect(ca).toHaveValue('manual')
+  await chooseFile(picker, pem)
+  await expect(ca).toHaveValue('fixture CA')
+  await chooseFile(page.getByLabel('Upload client certificate'), {
+    ...pem,
+    name: 'client.pem',
+    buffer: Buffer.from('fixture client'),
+  })
+  await expect(client).toHaveValue('fixture client')
+  await expect(ca).toHaveValue('fixture CA')
+  await withConfirmation(page, true, () =>
+    page.getByRole('button', { name: 'Cancel', exact: true }).click(),
+  )
+  await open()
+  await expect(ca).toHaveValue('')
+  await expect(client).toHaveValue('')
 })

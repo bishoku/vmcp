@@ -1,3 +1,4 @@
+import { upstreamSection } from './editor-section'
 import { expect, test, type Page } from './guarded-test'
 import { upstream, server, key, binding } from '../src/connections/fixtures'
 
@@ -210,6 +211,10 @@ test('custom upstream editor sends metadata only and never downloads denied rela
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
   await expect(page.getByLabel('Name', { exact: true })).toBeEnabled()
   await expect(page.getByLabel('URL', { exact: true })).toBeDisabled()
+  await upstreamSection(page, 'security')
+  await expect(page.getByLabel('Upload CA PEM')).toBeDisabled()
+  await expect(page.getByLabel('Upload client certificate')).toBeDisabled()
+  await upstreamSection(page, 'general')
   await page.getByLabel('Name', { exact: true }).fill('Renamed')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => f.dataCalls.filter((c) => c.method === 'PATCH').length).toBe(1)

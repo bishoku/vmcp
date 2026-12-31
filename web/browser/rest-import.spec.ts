@@ -1,3 +1,4 @@
+import { chooseFile, downloadJson } from './file-actions'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { expect } from '@playwright/test'
@@ -41,7 +42,7 @@ for (const width of [1280, 390])
         requireIdentity: true,
         allowInsecureHttp: false,
         timeoutSeconds: 30,
-        operations: [existing],
+        operations: [{ ...existing, headers: { 'X-Local': 'synthetic-private-value' } }],
       },
     }
     await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
@@ -111,27 +112,55 @@ for (const width of [1280, 390])
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
     await page.locator('summary').filter({ hasText: 'REST operations' }).click()
-    await page.getByRole('button', { name: 'Import / export' }).click()
-    const [chooser] = await Promise.all([
-      page.waitForEvent('filechooser', { timeout: 5000 }),
-      page.getByText('Import operations file', { exact: true }).click(),
-    ])
-    await chooser.setFiles({
+    const menu = page.getByRole('button', { name: 'Import / export' })
+    const trigger = page.getByRole('button', { name: 'Import operations file' })
+    const review = page.getByRole('dialog', { name: 'Review operation changes' })
+    await menu.click()
+    const exported = await downloadJson(
+      page.getByRole('button', { name: 'Export operations' }),
+      'rest-operations.json',
+    )
+    expect(exported).toEqual({ format: 'vmcp.rest-operations.v1', operations: [existing] })
+    const operationsFile = {
       name: 'operations.json',
       mimeType: 'application/json',
-      buffer: Buffer.from(
-        JSON.stringify({ format: 'vmcp.rest-operations.v1', operations: [imported] }),
-      ),
-    })
-    const review = page.getByRole('dialog', { name: 'Review operation changes' })
-    await expect(review.getByText('Update lookup')).toBeVisible()
-    await page.keyboard.press('Escape')
+      buffer: Buffer.from(JSON.stringify(exported)),
+    }
+    await menu.click()
+    await chooseFile(trigger, null)
     await expect(review).toBeHidden()
-    await page.getByRole('button', { name: 'Import / export' }).click()
+    await menu.click()
+    await chooseFile(trigger, { ...operationsFile, buffer: Buffer.from('{}') })
+    await expect(page.getByText(/Choose a v1 vMCP REST operations file/)).toBeVisible()
+    await menu.click()
+    await chooseFile(trigger, operationsFile)
+    await expect(review.getByText('No matching changes.')).toBeVisible()
+    await page.keyboard.press('Escape')
+    const update = {
+      ...operationsFile,
+      buffer: Buffer.from(JSON.stringify({ ...exported, operations: [imported] })),
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await menu.click()
+      await chooseFile(trigger, update)
+      await expect(review.getByText('Update lookup')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(review).toBeHidden()
+    }
+    await menu.click()
     await page.getByRole('button', { name: 'Import OpenAPI / Swagger', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Import OpenAPI / Swagger', exact: true })
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-    await dialog.getByLabel('Definition file', { exact: true }).setInputFiles({
+    const definitionFile = dialog.getByLabel('Definition file', { exact: true })
+    await chooseFile(definitionFile, operationsFile)
+    await expect(dialog.getByLabel('OpenAPI / Swagger definition', { exact: true })).toHaveValue(
+      operationsFile.buffer.toString(),
+    )
+    await dialog.getByRole('button', { name: 'Analyze definition', exact: true }).click()
+    await expect(
+      dialog.getByText('Choose Import operations file for a vMCP operations file.'),
+    ).toBeVisible()
+    await chooseFile(definitionFile, {
       name: 'orders.yaml',
       mimeType: 'application/yaml',
       buffer: Buffer.from(definition),
