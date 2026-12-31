@@ -186,19 +186,19 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
   }
 
   const { busy, run } = useOperation()
-  const save = () =>
-    run(async () => {
-      if (!draft || !canEdit || !editing) return
-      if (
-        !validation.check({
-          slug: slugError(draft.slug),
-          description:
-            draft.description.length > 1000 ? 'Use 1,000 characters or fewer.' : undefined,
-          rateLimitPerMinute: rateError(draft.rateLimit),
-          expiresAt: dateError(draft.expiresAt),
-        })
-      )
-        return
+  const save = () => {
+    // Validate before the busy fieldset disables the field that needs focus.
+    if (!draft || !canEdit || !editing || busy) return
+    if (
+      !validation.check({
+        slug: slugError(draft.slug),
+        description: draft.description.length > 1000 ? 'Use 1,000 characters or fewer.' : undefined,
+        rateLimitPerMinute: rateError(draft.rateLimit),
+        expiresAt: dateError(draft.expiresAt),
+      })
+    )
+      return
+    return run(async () => {
       const body = {
         auditCorrelation: draft.auditCorrelation,
         description: draft.description,
@@ -248,6 +248,7 @@ export default function AgentKeys({ initialSelection }: SelectionProps) {
         validation.fail(e)
       }
     })
+  }
 
   const toggle = (slug: string) =>
     draft &&
