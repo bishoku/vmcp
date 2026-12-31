@@ -2,7 +2,7 @@ import OperationActions from './OperationActions'
 import type { ReactNode } from 'react'
 import { canonical, responseProjection, effectivePaths } from './response-projection'
 import { returnedSummary } from './rest-operation-summary'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import type { RESTOperation } from '../api'
 import { btn, primary, input } from '../styles'
 import { Modal } from '../ui'
@@ -30,6 +30,7 @@ export default function RESTDefinitionTransfer({
   changedNames: Set<string>
   apply?: (ops: RESTOperation[], summary: string) => void
 }) {
+  const fileInput = useRef<HTMLInputElement>(null)
   const [filename, setFilename] = useState('')
   const [incoming, setIncoming] = useState<RESTOperation[] | null>(null)
   const [error, setError] = useState('')
@@ -176,43 +177,47 @@ export default function RESTDefinitionTransfer({
         </button>
       )}
       {apply && (
-        <label className={btn}>
+        <button type="button" className={btn} onClick={() => fileInput.current?.click()}>
           Import operations file
-          <input
-            type="file"
-            className="sr-only"
-            accept=".json,application/json"
-            onChange={async (e) => {
-              const file = e.target.files?.[0]
-              e.target.value = ''
-              if (!file) return
-              try {
-                setError('')
-                if (file.size > 32 * 1024 * 1024)
-                  throw Error('Choose a definition file up to 32 MiB.')
-                select([])
-                setOnly(false)
-                setSearch('')
-                const source = await file.text()
-                if (
-                  /^\s*(?:openapi|swagger)\s*:/m.test(source) ||
-                  /^\s*\{[^{}]*"(openapi|swagger)"\s*:/.test(source)
-                )
-                  throw Error('Choose Import OpenAPI / Swagger for an API definition.')
-                setIncoming(readOperations(source))
-                setFilename(file.name)
-              } catch (err) {
-                setError(String(err))
-              }
-            }}
-          />
-        </label>
+        </button>
       )}
     </>
   )
   return (
     <div className="flex flex-wrap items-center gap-2">
       {apply && operations.length ? <OperationActions>{actions}</OperationActions> : actions}
+      {apply && (
+        <input
+          type="file"
+          hidden
+          ref={fileInput}
+          aria-label="Import operations file"
+          accept=".json,application/json"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            try {
+              setError('')
+              if (file.size > 32 * 1024 * 1024)
+                throw Error('Choose a definition file up to 32 MiB.')
+              select([])
+              setOnly(false)
+              setSearch('')
+              const source = await file.text()
+              if (
+                /^\s*(?:openapi|swagger)\s*:/m.test(source) ||
+                /^\s*\{[^{}]*"(openapi|swagger)"\s*:/.test(source)
+              )
+                throw Error('Choose Import OpenAPI / Swagger for an API definition.')
+              setIncoming(readOperations(source))
+              setFilename(file.name)
+            } catch (err) {
+              setError(String(err))
+            }
+          }}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       {incoming && apply && (
         <Modal

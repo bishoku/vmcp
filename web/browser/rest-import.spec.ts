@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 import { upstream } from '../src/connections/fixtures'
 const definition = 'openapi: 3.1.0\ninfo: {title: Orders}\npaths: {}'
 for (const width of [1280, 390])
-  test(`OpenAPI import stays in draft and preserves security at ${width}px`, async ({ page }) => {
+  test(`REST imports stay in draft and preserve security at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
     let analyzed = 0
@@ -106,6 +106,22 @@ for (const width of [1280, 390])
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
     await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+    await page.getByRole('button', { name: 'Import / export' }).click()
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByText('Import operations file', { exact: true }).click(),
+    ])
+    await chooser.setFiles({
+      name: 'operations.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({ format: 'vmcp.rest-operations.v1', operations: [imported] }),
+      ),
+    })
+    const review = page.getByRole('dialog', { name: 'Review operation changes' })
+    await expect(review.getByText('Update lookup')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(review).toBeHidden()
     await page.getByRole('button', { name: 'Import / export' }).click()
     await page.getByRole('button', { name: 'Import OpenAPI / Swagger', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Import OpenAPI / Swagger', exact: true })
