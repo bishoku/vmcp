@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { upstream, server, key, binding } from '../src/connections/fixtures'
 
 async function routes(
@@ -201,8 +201,10 @@ async function routes(
   }
 }
 test('custom upstream editor sends metadata only and never downloads denied related data', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
   const f = await routes(page)
   await page.goto('/upstreams/alpha')
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
@@ -239,8 +241,10 @@ test('revocation after opening a draft blocks the mutation before PATCH', async 
   expect(f.dataCalls.filter((c) => c.method !== 'GET')).toEqual([])
 })
 test('virtual server metadata editing cannot change publication or policy and uses PATCH', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   const f = await routes(page)
   await page.goto('/virtual-servers/demo/edit')
   await expect(page.getByLabel('Name', { exact: true })).toBeEnabled()
@@ -257,7 +261,8 @@ test('virtual server metadata editing cannot change publication or policy and us
   )
 })
 
-test('credential metadata, rotate and target grants are independent', async ({ page }) => {
+test('credential metadata, rotate and target grants are independent', async ({ guard, page }) => {
+  guard.expectRequest('PATCH', '/api/v1/agent-keys/team-key')
   const f = await routes(page, 'credentials')
   await page.goto('/agent-keys')
   const own = page
@@ -281,8 +286,10 @@ test('credential metadata, rotate and target grants are independent', async ({ p
   })
 })
 test('scoped create selects an allowed owner and omits forbidden default fields', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/upstreams')
   const f = await routes(page, 'create')
   await page.goto('/upstreams/new')
   await page.getByRole('combobox', { name: 'Owner team', exact: true }).selectOption('payments')
@@ -333,8 +340,10 @@ test('claim expiry clears the draft and retains independent read access without 
 })
 
 test('identity binding metadata does not grant rule, constraint or target editing', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/identity-bindings/team-jwt')
   const f = await routes(page, 'bindings')
   await page.goto('/identities')
   await page.getByRole('button', { name: 'team-jwt', exact: true }).click()
@@ -355,7 +364,9 @@ test('identity binding metadata does not grant rule, constraint or target editin
   expect(f.dataCalls.some((call) => call.path === '/identity-bindings/evaluate')).toBe(false)
 })
 
-test('an admin label cannot bypass unavailable capability decisions', async ({ page }) => {
+test('an admin label cannot bypass unavailable capability decisions', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/configuration-access', 503)
+  guard.expectHttpError('/api/v1/configuration-access', 503)
   const f = await routes(page)
   await page.route('**/api/v1/me', (route) =>
     route.fulfill({ json: { name: 'Platform administrator', role: 'admin', via: 'oidc' } }),
@@ -379,8 +390,10 @@ test('virtual server creation without publication starts disabled', async ({ pag
   await expect(page.getByText(/This server will be created disabled/)).toBeVisible()
 })
 test('virtual server template edits without downloading upstream configuration', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   const f = await routes(page, 'vseditor')
   await page.goto('/virtual-servers/demo/edit')
   await expect(page.getByLabel('Name', { exact: true })).toBeEnabled()
@@ -395,7 +408,12 @@ test('virtual server template edits without downloading upstream configuration',
   expect(f.dataCalls.find((c) => c.method === 'PATCH')?.body).toEqual({ name: 'Template editor' })
 })
 
-test('session discovery rechecks a rejected edit and clears the stale draft', async ({ page }) => {
+test('session discovery rechecks a rejected edit and clears the stale draft', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
+  guard.expectHttpError('/api/v1/upstreams/alpha', 403)
   const f = await routes(page)
   let revoked = false,
     writes = 0,

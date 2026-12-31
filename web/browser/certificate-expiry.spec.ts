@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { configurationFixture } from './configuration-fixtures'
 
 test('OIDC admin sees the certificate expiry summary only on the login return', async ({

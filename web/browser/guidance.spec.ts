@@ -1,10 +1,12 @@
 import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 for (const width of [1440, 390])
-  test(`guidance draft, preview and save at ${width}px`, async ({ page }) => {
+  test(`guidance draft, preview and save at ${width}px`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
     const guidance = {

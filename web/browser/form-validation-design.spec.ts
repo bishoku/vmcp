@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 test.use({ viewport: { width: 1280, height: 1000 } })
@@ -89,8 +89,11 @@ async function expectPageScrollOnly(page: Page, allowPicker = false) {
 }
 
 test('upstream local and server validation focus fields, keep drafts and never claim success', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/upstreams')
+  guard.expectHttpError('/api/v1/upstreams', 422)
   const writes = await setup(page)
   await page.goto('/upstreams/new')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -167,8 +170,11 @@ for (const [path, button, example] of [
   })
 
 test('modal validation matches indexed server errors and has one content scroller', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/agent-keys')
+  guard.expectHttpError('/api/v1/agent-keys', 422)
   const writes = await setup(page)
   await page.goto('/agent-keys')
   await page.getByRole('button', { name: 'New key', exact: true }).click()

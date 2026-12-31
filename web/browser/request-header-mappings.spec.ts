@@ -1,11 +1,15 @@
 import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { upstream } from '../src/connections/fixtures'
 for (const kind of ['rest', 'mcp'] as const)
   for (const width of [390, 1440])
-    test(`request header mapping ${kind} save and reload at ${width}px`, async ({ page }) => {
+    test(`request header mapping ${kind} save and reload at ${width}px`, async ({
+      guard,
+      page,
+    }) => {
+      guard.expectRequest('PATCH', '/api/v1/upstreams/context')
       await page.setViewportSize({ width, height: 900 })
       let saved = {
         ...upstream,

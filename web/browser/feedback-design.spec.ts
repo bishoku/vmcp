@@ -1,7 +1,7 @@
 import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 test.use({ viewport: { width: 1280, height: 1000 } })
@@ -68,8 +68,10 @@ test('first load resolves to a useful empty state with consistent mobile present
 })
 
 test('failed refresh retains server cards and explicit retry recovers without mutations', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/upstreams', 503)
   const writes = await base(page)
   let fail = false
   await page.route(/\/api\/v1\/upstreams(?:\?.*)?$/, (route) =>
@@ -96,8 +98,11 @@ test('failed refresh retains server cards and explicit retry recovers without mu
 })
 
 test('unavailable saved details retry in place and missing identifiers have a distinct empty state', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/virtual-servers', 503)
+  guard.expectHttpError('/api/v1/virtual-servers', 503)
   const writes = await base(page)
   let fail = true
   await page.route(/\/api\/v1\/virtual-servers(?:\?.*)?$/, (route) =>
@@ -124,8 +129,10 @@ test('unavailable saved details retry in place and missing identifiers have a di
 })
 
 test('audit failure is not presented as no events and retry preserves query filters', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/audit-events', 503)
   const writes = await base(page)
   let fail = true
   const operations: string[] = []
@@ -148,7 +155,8 @@ test('audit failure is not presented as no events and retry preserves query filt
   expect(writes).toEqual([])
 })
 
-test('retrying failed editor catalog reads preserves an unsaved draft', async ({ page }) => {
+test('retrying failed editor catalog reads preserves an unsaved draft', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/upstreams', 503)
   const writes = await base(page)
   let fail = true
   await page.route(/\/api\/v1\/virtual-servers(?:\?.*)?$/, (route) =>

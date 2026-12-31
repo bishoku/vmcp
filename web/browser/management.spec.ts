@@ -1,7 +1,10 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
-test('login loads all management pages and rejects a concurrent edit', async ({ page }) => {
+import { expect, test } from './guarded-test'
+test('login loads all management pages and rejects a concurrent edit', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/upstreams/upstream-200')
+  guard.expectHttpError('/api/v1/upstreams/upstream-200', 412)
   let writes = 0
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', async (route) => {

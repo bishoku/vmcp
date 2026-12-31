@@ -1,11 +1,16 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 
 for (const sso of [false, true])
   test(`${sso ? 'SSO and token' : 'token-only'} sign-in handles errors keyboard submission and memory-only access`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectHttpError('/api/v1/me', 503)
+    guard.expectHttpError('/api/v1/me', 401)
     const attempts: string[] = []
     await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: sso } }))
     await page.route('**/api/v1/**', (route) => {
@@ -81,7 +86,12 @@ for (const sso of [false, true])
     await expect(token).toHaveValue('')
   })
 
-test('session recovery clears expired drafts and never replays a write', async ({ page }) => {
+test('session recovery clears expired drafts and never replays a write', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('POST', '/api/v1/agent-keys')
+  guard.expectHttpError('/api/v1/agent-keys', 401)
   let writes = 0
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: true } }))
   await page.route('**/api/v1/**', (route) => {

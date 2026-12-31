@@ -1,7 +1,7 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import type { AdminToken } from '../src/api'
 
 const token: AdminToken = {
@@ -109,8 +109,12 @@ async function login(page: Page, role: 'admin' | 'editor' | 'viewer' = 'admin') 
 }
 
 test('settings token filters details and creation share responsive management panels', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/admin-tokens')
+  guard.expectRequest('POST', '/api/v1/admin-tokens/release-agent/revoke')
   await login(page)
   await page.getByRole('link', { name: 'Gateway and API' }).click()
   await expect(
@@ -191,7 +195,12 @@ test('settings token filters details and creation share responsive management pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('rotation retains one-time acknowledgement and versioned token mutation', async ({ page }) => {
+test('rotation retains one-time acknowledgement and versioned token mutation', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/admin-tokens/deploy-bot/rotate')
   await login(page)
   await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
   const row = page
@@ -210,8 +219,10 @@ test('rotation retains one-time acknowledgement and versioned token mutation', a
 
 for (const role of ['viewer', 'editor'] as const)
   test(`${role} keeps token management restricted while configuration controls match its role`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await login(page, role)
     await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
     await expect(page.getByRole('button', { name: 'New token', exact: true })).toHaveCount(0)
@@ -245,8 +256,13 @@ for (const role of ['viewer', 'editor'] as const)
   })
 
 test('configuration preview preserves revision guards and invalidates on edits', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/apply')
+  guard.expectRequest('POST', '/api/v1/apply')
+  guard.expectRequest('POST', '/api/v1/apply')
   await login(page)
   await page.getByRole('link', { name: 'Configuration as code' }).click()
   const source = page.getByRole('textbox', { name: 'Configuration document', exact: true })
@@ -283,7 +299,9 @@ test('configuration preview preserves revision guards and invalidates on edits',
 })
 
 for (const width of [1280, 390])
-  test(`runtime protection settings save at ${width}px`, async ({ page }) => {
+  test(`runtime protection settings save at ${width}px`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('PUT', '/api/v1/admission-settings')
     await page.setViewportSize({ width, height: 900 })
     await login(page)
     await page.route('**/api/v1/admission-settings', async (route) => {
@@ -333,8 +351,10 @@ for (const width of [1280, 390])
   })
 
 test('settings loads only the selected editor and guards navigation away from a draft', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const reads: string[] = []
   page.on('request', (r) => {
     const path = new URL(r.url()).pathname

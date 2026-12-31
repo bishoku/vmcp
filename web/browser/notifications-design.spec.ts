@@ -1,7 +1,7 @@
 import { withConfirmation } from './confirmation'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { upstream } from '../src/connections/fixtures'
 
 test.use({ viewport: { width: 1280, height: 900 } })
@@ -43,8 +43,10 @@ async function setup(page: Page, fail = false) {
 }
 
 test('save notification survives remount and navigation without stealing focus', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
   await setup(page)
   await page.goto('/upstreams/alpha')
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
@@ -66,8 +68,10 @@ test('save notification survives remount and navigation without stealing focus',
 })
 
 test('copy toast remains interactive in native modal, keeps secrets private and fits mobile', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/admin-tokens')
   await setup(page)
   await page.addInitScript(() =>
     Object.defineProperty(navigator, 'clipboard', {
@@ -101,7 +105,12 @@ test('copy toast remains interactive in native modal, keeps secrets private and 
   })
 })
 
-test('failed save and failed copy never produce a success notification', async ({ page }) => {
+test('failed save and failed copy never produce a success notification', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
+  guard.expectHttpError('/api/v1/upstreams/alpha', 412)
   await setup(page, true)
   await page.addInitScript(() =>
     Object.defineProperty(navigator, 'clipboard', {

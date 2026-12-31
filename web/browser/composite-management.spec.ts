@@ -1,8 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { configurationFixture } from './configuration-fixtures'
 import { upstream } from '../src/connections/fixtures'
 
-test('upload a package, bind its tool, save and request publication', async ({ page }) => {
+test('upload a package, bind its tool, save and request publication', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/plugins')
+  guard.expectRequest('POST', '/api/v1/composite-upstreams')
+  guard.expectRequest('PATCH', '/api/v1/upstreams/summary')
   const settings = {
     memoryMiB: 64,
     calls: 4,

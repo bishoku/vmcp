@@ -1,7 +1,7 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 async function login(page: Page, role: 'viewer' | 'editor' | 'admin' = 'admin') {
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {
@@ -31,8 +31,10 @@ async function login(page: Page, role: 'viewer' | 'editor' | 'admin' = 'admin') 
   await expect(page.getByRole('link', { name: 'Agent Keys', exact: true })).toBeVisible()
 }
 test('dirty navigation can be cancelled, accepted and guarded on browser Back', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   await page.getByRole('link', { name: 'Agent Keys', exact: true }).click()
   await page.getByRole('button', { name: 'New key', exact: true }).click()
@@ -46,7 +48,8 @@ test('dirty navigation can be cancelled, accepted and guarded on browser Back', 
   await expect(page).toHaveURL(/connections/)
 })
 for (const role of ['viewer', 'editor', 'admin'] as const) {
-  test(`${role} controls reflect API permissions`, async ({ page }) => {
+  test(`${role} controls reflect API permissions`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await login(page, role)
     await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
     if (role === 'viewer') {
@@ -77,13 +80,18 @@ for (const role of ['viewer', 'editor', 'admin'] as const) {
     )
   })
 }
-test('token sign-in is memory-only', async ({ page }) => {
+test('token sign-in is memory-only', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   expect(await page.evaluate(() => localStorage.getItem('vmcp.adminToken'))).toBeNull()
   await page.reload()
   await expect(page.getByLabel('Admin token')).toBeVisible()
 })
-test('expired mutation clears the draft and never replays the write', async ({ page }) => {
+test('expired mutation clears the draft and never replays the write', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/agent-keys')
+  guard.expectHttpError('/api/v1/agent-keys', 401)
   await login(page)
   let writes = 0
   await page.route('**/api/v1/agent-keys', (route) => {
@@ -110,8 +118,12 @@ test('expired mutation clears the draft and never replays the write', async ({ p
 })
 
 test('reauthentication as another identity discards the previous draft without replay', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/agent-keys')
+  guard.expectHttpError('/api/v1/agent-keys', 401)
   await login(page)
   let writes = 0
   await page.route('**/api/v1/me', (route) =>

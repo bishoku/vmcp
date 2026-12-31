@@ -1,9 +1,13 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 
 for (const width of [390, 1440])
-  test(`audit activity filters retain virtual call chains at ${width}px`, async ({ page }) => {
+  test(`audit activity filters retain virtual call chains at ${width}px`, async ({
+    guard,
+    page,
+  }) => {
+    guard.allowAbort('/api/v1/audit-events')
     await page.setViewportSize({ width, height: 900 })
     const base = {
       time: '2026-10-15T10:00:00Z',

@@ -1,13 +1,19 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { upstream, server } from '../src/connections/fixtures'
 
 for (const family of ['upstreams', 'virtual-servers'])
   for (const writable of [true, false])
     test(`local ${family} writable=${writable} never downloads global or foreign settings`, async ({
+      guard,
       page,
     }) => {
       const slug = family === 'upstreams' ? 'alpha' : 'demo',
         localPath = `/${family}/${slug}/audit-settings`
+      if (writable) {
+        guard.expectRequest('PUT', '/api/v1' + localPath)
+        guard.expectRequest('POST', '/api/v1' + localPath + '/preview')
+        guard.expectRequest('POST', '/api/v1' + localPath + '/preview')
+      }
       const calls: { method: string; path: string; body: any }[] = []
       const off = { request: false, response: false }
       let capture: unknown = { server: off }

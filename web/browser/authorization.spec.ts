@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { accessFixture, ids } from '../src/authorization/fixtures'
 import { answerConfirmation } from './confirmation'
 
@@ -153,8 +153,15 @@ async function accessRoutes(page: Page, role = 'admin') {
 }
 for (const width of [390, 1440])
   test(`admin manages roles mappings assignments and simulation at ${width}px`, async ({
+    guard,
     page,
   }) => {
+    guard.expectRequest('POST', '/api/v1/roles')
+    guard.expectRequest('PUT', '/api/v1/roles/audit-copy')
+    guard.expectRequest('POST', '/api/v1/identity-mappings')
+    guard.expectRequest('POST', '/api/v1/role-assignments')
+    guard.expectRequest('POST', '/api/v1/access/evaluate')
+    guard.expectRequest('DELETE', '/api/v1/role-assignments/90000000-0000-0000-0000-000000000012')
     await page.setViewportSize({ width, height: 950 })
     const f = await accessRoutes(page)
     await page.goto('/access?section=roles')
@@ -306,8 +313,11 @@ for (const role of ['viewer', 'editor', 'team', 'custom'])
     await expect(page.getByRole('link', { name: 'Access management', exact: true })).toHaveCount(0)
   })
 test('server-side admin denial removes the open form and saved management metadata', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PUT', '/api/v1/identity-mappings/' + ids.mapping)
+  guard.expectHttpError('/api/v1/identity-mappings/' + ids.mapping, 403)
   const f = await accessRoutes(page)
   await page.goto('/access?section=mappings')
   await page.getByRole('button', { name: 'Edit', exact: true }).click()

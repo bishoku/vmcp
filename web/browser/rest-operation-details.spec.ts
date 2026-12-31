@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { configurationFixture } from './configuration-fixtures'
 import { upstream } from '../src/connections/fixtures'
 import type { RESTOperation, Upstream } from '../src/api'
@@ -125,7 +125,15 @@ test('reader can inspect inputs, request and projected result without editing or
   expect(state.writes()).toBe(0)
 })
 
-test('convert a saved JSON operation, inspect its draft, save and test text', async ({ page }) => {
+test('convert a saved JSON operation, inspect its draft, save and test text', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/rest/preview')
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/rest/test')
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/rest/preview')
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/rest/test')
   const state = await setup(page, 'administrator')
   await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
   await page.locator('summary').filter({ hasText: 'REST operations' }).click()
@@ -276,8 +284,10 @@ test('operation actions close on Escape and change only the current draft', asyn
 })
 
 test('REST preview and confirmation show the saved destination for a URL-only edit', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/rest/preview')
   const state = await setup(page, 'administrator')
   await page.getByRole('button', { name: 'Edit upstream' }).click()
   await page.getByLabel('URL', { exact: true }).fill('https://draft.example/api')

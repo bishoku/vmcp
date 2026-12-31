@@ -1,5 +1,5 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 for (const width of [390, 1440])
   test(`conversation audit aggregates and drills down at ${width}px`, async ({ page }) => {

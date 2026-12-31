@@ -1,10 +1,17 @@
 import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 import { upstream } from '../src/connections/fixtures'
 for (const width of [390, 1440])
-  test(`mock upstream creation, scoped publication and editing at ${width}px`, async ({ page }) => {
+  test(`mock upstream creation, scoped publication and editing at ${width}px`, async ({
+    guard,
+    page,
+  }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('POST', '/api/v1/upstreams')
+    guard.expectRequest('POST', '/api/v1/upstreams/orders-mock/mock/sync')
+    guard.expectHttpError('/api/v1/me', 401)
     await page.setViewportSize({ width, height: 900 })
     let saved: Record<string, unknown> | null = null,
       active = false
@@ -176,6 +183,7 @@ for (const width of [390, 1440])
     await status.getByRole('button', { name: 'Apply mock definitions now', exact: true }).click()
     await expect(status.getByRole('status')).toContainText('active')
     expect(syncs).toEqual(['"1"'])
+    guard.allowAbort('/api/v1/configuration-access')
     await page.reload()
     await page.getByLabel('Admin token').fill('test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()

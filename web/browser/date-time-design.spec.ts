@@ -1,7 +1,7 @@
 import { withConfirmation } from './confirmation'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, key } from '../src/connections/fixtures'
 test.use({ viewport: { width: 1280, height: 1000 }, timezoneId: 'Europe/Istanbul' })
 async function setup(page: Page) {
@@ -50,8 +50,10 @@ async function openKey(page: Page) {
 }
 
 test('calendar navigation, cancellation and Escape preserve exact saved expiry until an explicit edit', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/agent-keys/team-key')
   const { writes } = await setup(page)
   await openKey(page)
   const input = page.getByLabel('Expires', { exact: true }),
@@ -86,8 +88,10 @@ test('calendar navigation, cancellation and Escape preserve exact saved expiry u
 })
 
 test('mobile expiry picker stays inside the viewport, applies local time and saves only on request', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/agent-keys/team-key')
   await page.setViewportSize({ width: 390, height: 844 })
   const { writes } = await setup(page)
   await openKey(page)
@@ -112,8 +116,10 @@ test('mobile expiry picker stays inside the viewport, applies local time and sav
 })
 
 test('audit rejects reversed ranges before querying and clearing a bound recovers the filter', async ({
+  guard,
   page,
 }) => {
+  guard.allowAbort('/api/v1/audit-events')
   const { queries, writes } = await setup(page)
   await page.goto('/audit')
   await page.getByRole('button', { name: 'Show filters', exact: true }).click()
@@ -150,8 +156,13 @@ test('audit rejects reversed ranges before querying and clearing a bound recover
 })
 
 test('token expiry errors stay linked to the input and explicit clearing removes the expiry', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/admin-tokens')
+  guard.expectHttpError('/api/v1/admin-tokens', 422)
+  guard.expectRequest('POST', '/api/v1/admin-tokens')
+  guard.expectHttpError('/api/v1/admin-tokens', 422)
   await setup(page)
   let body: Record<string, unknown> | undefined
   await page.route('**/api/v1/admin-tokens', (route) => {

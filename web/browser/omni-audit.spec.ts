@@ -1,9 +1,13 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings, auditMetadataCapabilities } from './audit-fixtures'
 
 for (const width of [390, 1440])
-  test(`Omni discovery audit payload is loaded explicitly at ${width}px`, async ({ page }) => {
+  test(`Omni discovery audit payload is loaded explicitly at ${width}px`, async ({
+    guard,
+    page,
+  }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await page.setViewportSize({ width, height: 900 })
     let payloadRequests = 0
     const base = {

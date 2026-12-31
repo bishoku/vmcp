@@ -1,9 +1,10 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 import { upstream } from '../src/connections/fixtures'
 for (const width of [390, 1440])
-  test(`fixed and fallback query values persist at ${width}px`, async ({ page }) => {
+  test(`fixed and fallback query values persist at ${width}px`, async ({ guard, page }) => {
+    guard.expectRequest('PATCH', '/api/v1/upstreams/sample-rest')
     await page.setViewportSize({ width, height: 900 })
     let saved = {
       ...upstream,

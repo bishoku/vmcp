@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { upstream, server, key } from '../src/connections/fixtures'
 test.use({ viewport: { width: 1280, height: 1000 } })
 async function setup(page: Page) {

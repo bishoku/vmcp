@@ -1,6 +1,6 @@
 import { typeGrantReason } from './grant-reason'
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 
 async function fixture(page: Page, role = 'admin') {
   const teams: Record<string, unknown>[] = [
@@ -187,7 +187,12 @@ for (const kind of ['team', 'project']) {
 }
 
 for (const width of [390, 1440])
-  test(`ownership workflow and shared responsive components ${width}`, async ({ page }) => {
+  test(`ownership workflow and shared responsive components ${width}`, async ({ guard, page }) => {
+    guard.expectRequest('POST', '/api/v1/teams')
+    guard.expectRequest('POST', '/api/v1/projects')
+    guard.expectRequest('POST', '/api/v1/tool-grants')
+    guard.expectRequest('POST', '/api/v1/tool-grants')
+    guard.expectRequest('POST', '/api/v1/tool-grants')
     // This scenario covers team/project creation and the full grant approval/revocation
     // lifecycle with screenshots. Give the complete workflow a bounded CI budget;
     // individual Playwright assertions retain their normal timeouts.
@@ -308,7 +313,12 @@ for (const width of [390, 1440])
     })
   })
 
-test('validation, failed saves and dirty dismissal retain entered values', async ({ page }) => {
+test('validation, failed saves and dirty dismissal retain entered values', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('POST', '/api/v1/teams')
+  guard.expectHttpError('/api/v1/teams', 500)
   const state = await fixture(page)
   await page.goto('/ownership')
   await page.getByRole('button', { name: 'New team', exact: true }).click()
@@ -349,8 +359,10 @@ test('validation, failed saves and dirty dismissal retain entered values', async
 })
 
 test('project owner changes need confirmation and Default ownership stays locked', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/projects')
   const state = await fixture(page)
   state.projects.push({ slug: 'chat', name: 'Chat', ownerTeam: 'crm', version: 4 })
   await page.goto('/ownership?section=projects')
@@ -403,7 +415,8 @@ for (const role of ['viewer', 'editor'])
     )
   })
 
-test('partial read failure preserves other panels and retry recovers', async ({ page }) => {
+test('partial read failure preserves other panels and retry recovers', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/teams', 503)
   const state = await fixture(page)
   state.failTeams = true
   await page.goto('/ownership?section=projects')
@@ -419,8 +432,12 @@ test('partial read failure preserves other panels and retry recovers', async ({ 
 })
 
 test('stale project reload uses the latest ownership and version for subsequent confirmation', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/projects')
+  guard.expectHttpError('/api/v1/projects', 412)
+  guard.expectRequest('POST', '/api/v1/projects')
   const state = await fixture(page)
   state.projects.push({ slug: 'chat', name: 'Chat', ownerTeam: 'crm', version: 4 })
   await page.goto('/ownership?section=projects')
@@ -451,7 +468,11 @@ test('stale project reload uses the latest ownership and version for subsequent 
 })
 
 for (const width of [390, 1440])
-  test(`bulk owner review preserves conflicts and fits viewport ${width}`, async ({ page }) => {
+  test(`bulk owner review preserves conflicts and fits viewport ${width}`, async ({
+    guard,
+    page,
+  }) => {
+    guard.expectRequest('POST', '/api/v1/tool-grants/bulk')
     await page.setViewportSize({ width, height: 1000 })
     const state = await fixture(page, 'team')
     state.grants.push(
@@ -553,12 +574,17 @@ test('an approver can review without downloading team, project, upstream or serv
 
 for (const kind of ['team', 'project'] as const) {
   test(`${kind} deletion requires confirmation and preserves the record on conflict`, async ({
+    guard,
     page,
   }) => {
     const state = await fixture(page)
     const rows = kind === 'team' ? state.teams : state.projects
     const name = kind === 'team' ? 'CRM owners' : 'Chat'
     const slug = kind === 'team' ? 'crm' : 'chat'
+    const endpoint = `/api/v1/${kind}s/${slug}`
+    guard.expectRequest('DELETE', endpoint)
+    guard.expectHttpError(endpoint, 409)
+    guard.expectRequest('DELETE', endpoint)
     if (kind === 'project') rows.push({ slug, name, ownerTeam: 'crm', version: 1 })
     rows.forEach((row) => (row.etag = 'example.1'))
     let requests = 0
@@ -611,7 +637,11 @@ for (const [action, label, status] of [
   ['Reject', 'Reject requests', 'rejected'],
   ['Revoke', 'Revoke access', 'revoked'],
 ]) {
-  test(`bulk ${action} preserves the reason without repeating grant checks`, async ({ page }) => {
+  test(`bulk ${action} preserves the reason without repeating grant checks`, async ({
+    guard,
+    page,
+  }) => {
+    guard.expectRequest('POST', '/api/v1/tool-grants/bulk')
     const state = await fixture(page, 'team')
     state.grants.push({
       virtualServer: 'chat',

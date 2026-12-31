@@ -1,6 +1,6 @@
 import { auditSettings } from './audit-fixtures'
 import { answerConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 
 async function login(
@@ -60,8 +60,10 @@ async function login(
 }
 
 test('desktop sidebar groups links and retains active section on deep routes and short screens', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   const navigation = page.getByRole('navigation', { name: 'Main navigation', exact: true })
   await expect(
@@ -94,8 +96,12 @@ test('desktop sidebar groups links and retains active section on deep routes and
 })
 
 test('mobile drawer supports keyboard closing focus restoration route changes and sign out', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/auth/logout')
+  guard.allowAbort('/api/v1/configuration-access')
   await page.setViewportSize({ width: 390, height: 844 })
   const logouts = await login(page)
   const menu = page.getByRole('button', { name: 'Open navigation', exact: true })
@@ -161,8 +167,10 @@ test('mobile drawer supports keyboard closing focus restoration route changes an
 })
 
 test('mobile navigation and sign out respect rejected draft discard confirmation', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await page.setViewportSize({ width: 390, height: 844 })
   const logouts = await login(page, '/virtual-servers/demo/edit')
   await page.getByLabel('Name', { exact: true }).fill('Unsaved workspace')
@@ -188,8 +196,10 @@ test('mobile navigation and sign out respect rejected draft discard confirmation
 })
 
 test('administrators can follow a recent change to its field differences and audit link', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const change = {
     id: '7',
     actorKey: 'bootstrap-token:bootstrap',

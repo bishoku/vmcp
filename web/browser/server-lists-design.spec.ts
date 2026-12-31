@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
@@ -125,7 +125,11 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
   return writes
 }
 
-test('server inventories share cards filters and responsive navigation', async ({ page }) => {
+test('server inventories share cards filters and responsive navigation', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page)
   await expect(page.getByRole('article')).toHaveCount(24)
   await page.screenshot({
@@ -211,7 +215,8 @@ test('server inventories share cards filters and responsive navigation', async (
   expect(writes).toEqual([])
 })
 
-test('viewer can open saved details while mutations stay unavailable', async ({ page }) => {
+test('viewer can open saved details while mutations stay unavailable', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page, 'viewer')
   await expect(page.getByRole('button', { name: 'Add upstream', exact: true })).toBeDisabled()
   await expect(

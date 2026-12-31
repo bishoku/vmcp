@@ -1,9 +1,15 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 
-test('setup context and explicit verification work across desktop and mobile', async ({ page }) => {
+test('setup context and explicit verification work across desktop and mobile', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectHttpError('/mcp/v1/virtual/demo', 405)
+  guard.allowAbort('/mcp/v1/virtual/demo')
   const methods: string[] = []
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {

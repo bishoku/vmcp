@@ -2,10 +2,11 @@ import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { server as originalServer, upstream as originalUpstream } from '../src/connections/fixtures'
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, guard }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   let server = { ...originalServer }
   let upstream = { ...originalUpstream }
   await page.route('**/auth/config', (route) => route.fulfill({ json: { oidc: false } }))
@@ -51,8 +52,10 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('virtual server card opens read-only details; Save and Cancel return to details', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   await expect(page).toHaveURL(/connections$/)
   await page.getByRole('link', { name: 'Virtual Servers', exact: true }).click()
   await expect(page.getByRole('article', { name: 'Demo', exact: true })).toBeVisible()
@@ -74,8 +77,10 @@ test('virtual server card opens read-only details; Save and Cancel return to det
 })
 
 test('upstream opens read-only; Cancel restores saved state and Save exits edit mode', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('PATCH', '/api/v1/upstreams/alpha')
   await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
   await page.getByRole('link', { name: 'Alpha', exact: true }).click()
   await expect(page).toHaveURL(/upstreams\/alpha$/)
@@ -95,7 +100,8 @@ test('upstream opens read-only; Cancel restores saved state and Save exits edit 
   await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()
 })
 
-test('legacy inspection URLs open dedicated read-only details', async ({ page }) => {
+test('legacy inspection URLs open dedicated read-only details', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await page.goto('/upstreams?inspect=alpha')
   await page.getByLabel('Admin token').fill('test-token')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
@@ -104,8 +110,10 @@ test('legacy inspection URLs open dedicated read-only details', async ({ page })
 })
 
 test('upstream detail panels remain responsive and discovery reads never trigger connection tests', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/upstreams/alpha/connection-test')
   let storedTests = 0
   await page.route('**/api/v1/upstreams/alpha/tools*', (route) =>
     route.fulfill({ json: { items: [{ name: 'lookup', description: 'Look up a record' }] } }),
@@ -212,8 +220,10 @@ test('upstream detail panels remain responsive and discovery reads never trigger
 })
 
 test('capability descriptions can be inspected without editing the virtual server', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const text = 'Original description\n  source detail\n' + 'Long source text\n'.repeat(120)
   const server = {
     ...originalServer,
@@ -248,7 +258,11 @@ test('capability descriptions can be inspected without editing the virtual serve
   await expect(dialog).not.toBeVisible()
 })
 
-test('saved capabilities search and filter the full catalog before paging', async ({ page }) => {
+test('saved capabilities search and filter the full catalog before paging', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const tools = Array.from({ length: 105 }, (_, i) => ({
     ...originalServer.tools[0],
     tool: 'lookup_' + i,

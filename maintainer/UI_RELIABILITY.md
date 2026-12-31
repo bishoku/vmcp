@@ -101,20 +101,27 @@ listed only. The preview server logged a refused proxy connection to `/api/v1/me
 during the green run. Isolate the originating test before enabling strict monitoring
 suite-wide. The contrast test in polish opens the app without API fixtures.
 
-## Phase 1 pilot
+## Phase 1 · Standard browser suite
 
-Import `test` from [guarded-test](../web/browser/guarded-test.ts) in mocked browser
-specs. The pilot covers rest-import and polish. It watches the test page for uncaught
+Import `test` from [guarded-test](../web/browser/guarded-test.ts) in every standard
+browser spec. The live Docker suite runs separately. It watches the test page for uncaught
 exceptions, console errors, network failures, HTTP errors and unexpected API writes.
 It reports categories without copying URLs or console contents into assertion messages.
 Playwright traces still need to be treated as sensitive.
 
-- Register `guard.expectRequest('PATCH', path)` immediately before the user action.
+- Register `guard.expectRequest('PATCH', path)` before the user action or declare the
+  expected sequence at the start of the scenario.
   Each call accounts for one request in order. Keep payload and visible result checks.
   The query-only POST exceptions are listed in the fixture.
 - Register `guard.expectHttpError(path, status)` before an intentional error.
   It requires one matching response and allows its Chromium resource error once.
-  Intentional network aborts need separate handling before broader adoption.
+  Register login failures before navigation, including in shared setup hooks.
+- Use `guard.allowAbort(path)` only where the scenario cancels a request, for example
+  during reload. It covers Chromium ERR_ABORTED on that path for the current test.
+  Other transport failures still fail. The request sequence covers /api/v1/ and
+  /auth/logout. MCP transport tests assert protocol methods separately.
+- [Guard regression tests](../web/browser/guarded-test.spec.ts) deliberately trigger
+  errors on an isolated page and check categories without reporting raw payloads.
 - Wait for the resulting UI state. Events after test teardown cannot be observed.
 
 Waiting for the session request in the contrast test reproduced HTTP 502 responses
