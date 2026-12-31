@@ -1,0 +1,102 @@
+# UI reliability and interaction coverage
+
+Tracking [#267](https://github.com/bishoku/vmcp/issues/267) · Phase 0 baseline at `b49c6ff` (includes #266).
+
+## What counts as evidence
+
+Start from a visible control, activate it like a user and assert an observable result.
+For edits, distinguish changing the draft, dispatching the intended request once and
+reading back the saved value. For Cancel, read-only roles and blocked operations, check
+that no unintended writes occur. A successful mocked PATCH only proves the client contract.
+Keep a regression test that fails on the broken version of each UI fix.
+
+Reproduce from the repo root after the checkout's `npm ci --prefix web`.
+
+```sh
+npm test --prefix web
+npm run test:browser --prefix web -- --list
+npm run test:browser --prefix web -- --config playwright.live.config.ts --list
+npm run format --prefix web
+npm run test:browser --prefix web
+```
+
+| Suite | Baseline | What it exercises |
+| --- | ---: | --- |
+| Vitest | 447 tests in 68 files | jsdom components and logic. Count executed cases, including generated cases. |
+| Playwright | 273 tests in 58 files | Chromium with API fixtures. Includes viewport variants. |
+| Live Playwright | 4 tests in 3 files | Separate disposable stack. See [live prerequisites](Development.md). Listing does not run it. |
+
+The PR web job runs Vitest and the standard browser suite. Its browser step has a
+10-minute timeout. Run new checks in a focused suite first and measure CI duration before
+expanding the matrix. Keep existing checks required.
+
+## Native file selection · P0
+
+A picker pass requires a real click and a Playwright `filechooser` event followed by
+a visible result. At baseline only **1 of 7** controls meets that standard.
+Direct file assignment exercises processing only. A gap means unverified behavior.
+
+| Control | Source under web/src | Baseline evidence | Next assertion |
+| --- | --- | --- | --- |
+| Import operations file | connections/RESTDefinitionTransfer.tsx | rest-import opens picker and reviews a match at 1280 and 390 px | Cancel, reopen and select the same file without an implicit write |
+| Definition file | connections/RESTImportDialog.tsx | rest-import assigns a file directly and checks text before Analyze | Click picker, reject a vMCP file, retry YAML |
+| CLI package | pages/Plugins.tsx | composite-management assigns a file directly and publishes | Click picker, reject empty input and retry a valid package |
+| Certificate file | pages/Certificates.tsx | certificate-expiry covers the login notice | Choose a PEM and check validation before upload |
+| Upload CA PEM | pages/UpstreamDetailForm.tsx | No picker assertion | Populate CA only, cancel and reopen |
+| Upload client certificate | pages/UpstreamDetailForm.tsx | No picker assertion | Populate client certificate only and respect field permissions |
+| Import configuration | pages/GitOps.tsx | settings-design checks preview state | Load JSON, invalidate previous preview and require explicit Apply |
+
+Use synthetic files. Check cancellation, same-file reselection, malformed and oversized
+input where limited, denied roles and no premature writes. Test the OS dialog's cancellation
+manually where automation only clears the input.
+
+## Critical action inventory
+
+Entries name representative files under [browser](../web/browser/) without `.spec.ts`.
+C denotes a component or logic test under [src](../web/src/), L a separate live spec.
+Every row pairs current evidence with the next test to add or verify. Group related
+routes from [App.tsx](../web/src/App.tsx) by workflow. This is a prioritised sample,
+not a count of all buttons or a percentage of actions covered.
+
+| Area and action | Current evidence | Next observable outcome | Priority |
+| --- | --- | --- | --- |
+| REST import, edit and save | rest-import, C RESTUpstreamEditor, L rest-schema-checks (draft only) | Apply selected operations, save once and read back the chosen definitions | P0 |
+| REST export | C RESTUpstreamEditor covers import of encoded data | Click Export operations, parse downloaded JSON, check redaction and re-import | P0 |
+| REST row menu and schema dialogs | rest-operation-details, rest-schema-workspace | Duplicate the intended row with keyboard, cancel removal, restore focus | P0 |
+| MCP upstream create, cancel and edit | server-editors-design, detail-pages, C UpstreamEdit, L connection | Failed Save retains headers and retry updates the intended version once | P0 |
+| Mock creation and rules | mock-upstream, C MockRulesEditor | Dismiss nested rule editor without losing the parent draft | P0 |
+| Virtual server edit and publish | server-editors-design, buttons-design (busy and failed save), configuration-permissions, C VirtualServerDetail, L connection | Double submit, reload and verify exactly one publication change | P0 |
+| Plugin upload and composite binding | composite-management, C CompositeManagement | Denied publication leaves saved binding intact and retryable | P0 |
+| Certificates and upstream TLS | certificate-expiry, invocation-security-design (authentication) | Check all three PEM flows above and isolation of draft values | P0 |
+| Configuration preview and apply | settings-design, C GitOps | Stale preview cannot apply after file replacement | P0 |
+| Sign-in, recovery and logout | sign-in-design, navigation-design | Dismiss a mobile menu during session expiry without replaying a write | P0 |
+| Roles, mappings and access | authorization, configuration-permissions, C Authorization | Revocation while a confirmation is open blocks the write | P0 |
+| Agent keys, identities and admin tokens | identity-management, dialogs, settings-design, C AgentKeys and Identities | Rotation submits once and never exposes the secret after acknowledgement | P0 |
+| Ownership and tool grants | ownership, bulk-access | Retry only failed items after a partial bulk conflict | P0 |
+| Change requests and approvals | change-requests, detail-pages | Reopen reviewed request and verify final status | P0 |
+| Invocation policy | invocation-security-design, C InvocationSecurity, L invocation-security | Failed save keeps selections and prevents misleading success | P0 |
+| Connections and setup | connections, setup-design, C Connections, L connection | Cancel verification and ignore late success from a previous target | P1 |
+| Settings and API downloads | settings-design, C Settings | Parse downloaded OpenAPI and check selected format and name | P1 |
+| Audit filters, copy and access | audit-design, audit-permissions, C Audit | Clipboard denial reports failure without leaking hidden payload | P1 |
+| Change history | navigation-design, C History | Follow scoped detail, go back and retain pagination in browser | P1 |
+| Omni discovery and preview | omni, omni-audit | Slow stale search cannot replace the latest result | P1 |
+
+## Cross-cutting follow-up
+
+- Start runtime monitoring in the REST tests. At baseline only access-volume listens for
+  `pageerror`. Include the action step and a sanitized failure category in diagnostics.
+- Use selection-design as the touch example. A 390 px viewport alone still uses mouse
+  input. Repeat high-risk menu and modal actions with touch and keyboard.
+- Use keyboard-design and dialogs for focus checks, audit-design for clipboard values,
+  settings-design for downloads and configuration-permissions for forbidden requests.
+- 49 standard spec files call `screenshot`, none use `toHaveScreenshot`. Stabilize data,
+  fonts and animations before comparing selected critical states.
+- Recheck this inventory when routes, file controls or actions change. For each closed
+  gap record the spec, activation method, outcome and whether persistence was exercised.
+
+## Baseline execution
+
+All 447 Vitest and 273 standard Playwright cases passed locally. The live suite was
+listed only. The preview server logged a refused proxy connection to `/api/v1/me`
+during the green run. Isolate the originating test before enabling strict monitoring
+suite-wide. The contrast test in polish opens the app without API fixtures.
