@@ -204,7 +204,12 @@ test('token expiry errors stay linked to the input and explicit clearing removes
   await withConfirmation(page, true, () =>
     dialog.getByRole('button', { name: 'Create', exact: true }).click(),
   )
-  await expect.poll(() => body?.expiresAt).toBeNull()
+  // Wait for the second rejection to reach the form before checking the submitted body.
+  await expect(dialog.getByLabel('Expires at', { exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  expect(body?.expiresAt).toBeNull()
 })
 
 test.describe('daylight saving time', () => {

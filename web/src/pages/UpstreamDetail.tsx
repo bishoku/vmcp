@@ -119,9 +119,14 @@ function UpstreamPage({ slug, create }: { slug: string; create: boolean }) {
           setRevision((v) => v + 1)
         }}
         onSaved={(saved) => {
+          // Navigation mounts the saved detail. Resetting the create form here would
+          // remount it and start fresh permission checks just before it disappears.
+          if (create) {
+            navigate(`/upstreams/${encodeURIComponent(saved.slug)}`)
+            return
+          }
           setReplacement(saved)
           setRevision((v) => v + 1)
-          if (create) navigate(`/upstreams/${encodeURIComponent(saved.slug)}`)
         }}
       />
     </>
