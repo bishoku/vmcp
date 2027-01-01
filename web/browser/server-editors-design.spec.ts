@@ -65,6 +65,11 @@ async function login(
       if (path.includes('/virtual-servers/')) {
         const slug = path.split('/').at(-1)!,
           saved = { ...server, ...body, slug, version: 1, endpoint: `/mcp/v1/virtual/${slug}` }
+        const index = servers.findIndex((item) => item.slug === slug)
+        if (index >= 0) {
+          servers[index] = { ...servers[index], ...body, version: servers[index].version + 1 }
+          return route.fulfill({ json: servers[index] })
+        }
         servers.push(saved)
         return route.fulfill({ json: saved })
       }
@@ -229,12 +234,15 @@ test('new upstream protects pending headers and saves connection settings withou
     animations: 'disabled',
   })
   await upstreamSection(page, 'security')
+  await addHeader(page, 'X-Draft', 'discarded')
+  await page.getByRole('button', { name: 'Remove header' }).click()
   await page.getByLabel('New header name', { exact: true }).fill('X-Workspace')
   await page.getByLabel('New header value', { exact: true }).fill('support')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Add or clear the pending header')
   expect(writes).toHaveLength(0)
   await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('alert')).not.toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page
     .getByRole('region', { name: 'Request headers', exact: true })
@@ -678,4 +686,102 @@ test('disabled draft saves without submitting untouched required placeholders', 
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body.name).toBe('Disabled draft')
   expect(writes[0].body).not.toHaveProperty('upstreamMetadata')
+})
+
+async function addHeader(page: Page, name: string, value: string) {
+  await page.getByLabel('New header name', { exact: true }).fill(name)
+  await page.getByLabel('New header value', { exact: true }).fill(value)
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+}
+
+test('upstream revert and Cancel discard pending headers and cross-tab edits', async ({
+  page,
+  guard,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  const writes = await login(page, '/upstreams/alpha')
+  const edit = page.getByRole('button', { name: 'Edit upstream' })
+  await edit.click()
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'security')
+  const value = page.getByLabel('New header value', { exact: true })
+  await value.fill('pending')
+  await save.click()
+  await expect(page.getByRole('alert')).toContainText('Add or clear the pending header')
+  await value.clear()
+  await expect(page.getByRole('alert')).not.toBeVisible()
+  await expect(save).toBeDisabled()
+  await addHeader(page, 'X-Temporary', 'draft')
+  await expect(save).toBeEnabled()
+  await page.getByRole('button', { name: 'Remove header' }).click()
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'general')
+  const url = page.getByLabel('URL', { exact: true })
+  await url.fill('bad-url')
+  await upstreamSection(page, 'security')
+  await addHeader(page, 'X-Other', 'draft')
+  await save.click()
+  await expect(url).toBeFocused()
+  await expect(url).toHaveAttribute('aria-invalid', 'true')
+  await cancel.click()
+  await page.getByTestId('cancel-action').click()
+  await expect(url).toHaveValue('bad-url')
+  await expect(page.getByRole('button', { name: 'Remove header' })).toBeVisible()
+  await cancel.click()
+  await page.getByTestId('confirm-action').click()
+  await edit.click()
+  await expect(url).toHaveValue(upstream.url)
+  await expect(url).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'security')
+  await expect(page.getByRole('button', { name: 'Remove header' })).toHaveCount(0)
+  await cancel.click()
+  await expect(edit).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('virtual publication saves exactly once and survives reload', async ({ page, guard }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  const writes = await login(page, '/virtual-servers/demo/edit')
+  const publish = page.getByRole('switch', { name: 'Publish through Omni MCP' })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(publish).not.toBeChecked()
+  await publish.check()
+  await expect(save).toBeEnabled()
+  await publish.uncheck()
+  await expect(save).toBeDisabled()
+  await publish.check()
+  await virtualSection(page, 'capabilities')
+  await virtualSection(page, 'identity')
+  await expect(publish).toBeChecked()
+  const path = '/api/v1/virtual-servers/demo'
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**' + path, async (route) => {
+    if (route.request().method() === 'PATCH') await pending
+    await route.fallback()
+  })
+  guard.expectRequest('PATCH', path)
+  try {
+    await save.dblclick()
+    await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+    await page.keyboard.press('Enter')
+  } finally {
+    release()
+  }
+  await expect(page).toHaveURL(/virtual-servers\/demo\/overview$/)
+  expect(writes).toEqual([{ path, body: { omniEnabled: true }, version: '"7"' }])
+  guard.expectHttpError('/api/v1/me', 401)
+  await page.reload()
+  await page.getByLabel('Admin token').fill('test-token')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('link', { name: 'Edit configuration' }).click()
+  await expect(publish).toBeChecked()
+  await expect(save).toBeDisabled()
+  expect(writes).toHaveLength(1)
 })

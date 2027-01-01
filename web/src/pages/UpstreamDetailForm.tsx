@@ -439,18 +439,33 @@ function Editor({
     return () => clearTimeout(timer)
   }, [loadDiscovery])
 
+  const validation = useFormValidation()
   const addHeader = () => {
-    if (!newName.trim()) return
-    setReplaced((r) => ({ ...r, [newName.trim()]: newValue }))
-    if (!existing.includes(newName.trim())) setExisting((e) => [...e, newName.trim()])
+    const inputName = newName.trim()
+    if (!inputName) return
+    const header = existing.find((h) => h.toLowerCase() === inputName.toLowerCase()) ?? inputName
+    setReplaced((r) => ({ ...r, [header]: newValue }))
+    if (!existing.includes(header)) setExisting((e) => [...e, header])
+    setRemoved((r) => r.filter((h) => h !== header))
+    validation.clear('headers')
     setNewName('')
     setNewValue('')
+  }
+
+  const removeHeader = (header: string) => {
+    setReplaced((previous) => {
+      const next = { ...previous }
+      delete next[header]
+      return next
+    })
+    // Only persisted headers need a null entry in the PATCH.
+    if (upstream?.headerNames?.includes(header)) setRemoved((r) => [...r, header])
+    else setExisting((names) => names.filter((name) => name !== header))
   }
 
   const [openedAt] = useState(() => Date.now())
 
   const { notify } = useNotifications()
-  const validation = useFormValidation()
   function address(id: string) {
     showSection(id)
     requestAnimationFrame(() => {
@@ -1588,7 +1603,7 @@ function Editor({
                                           <button
                                             className={`${btn} action-danger-outline action-icon`}
                                             aria-label="Remove header"
-                                            onClick={() => setRemoved((r) => [...r, h])}
+                                            onClick={() => removeHeader(h)}
                                           >
                                             <X aria-hidden="true" className="icon-inline" />
                                           </button>
@@ -1621,7 +1636,11 @@ function Editor({
                                           aria-label="New header value"
                                           placeholder="Value"
                                           value={newValue}
-                                          onChange={(e) => setNewValue(e.target.value)}
+                                          onChange={(e) => {
+                                            setNewValue(e.target.value)
+                                            if (!newName && !e.target.value)
+                                              validation.clear('headers')
+                                          }}
                                         />
                                       </FormField>
                                       <button

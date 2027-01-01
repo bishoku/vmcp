@@ -176,3 +176,23 @@ opens above the trigger when needed and closes when the trigger leaves view.
 These checks use Chromium with mocked API data. They detect visible movement,
 remounts of the tracked row and unexpected network activity. They do not count
 all React renders or measure GPU performance on physical devices.
+
+## Phase 4 · Forms and saved state
+
+| Flow | Regression checks |
+| --- | --- |
+| [MCP upstream](../web/browser/server-editors-design.spec.ts) | Add and remove a draft header, verify the create payload omits it, and check that undoing the last edit disables Save. Clear a pending value, navigate to an invalid URL from another section, decline discard, accept discard and reopen a clean draft. |
+| [Upstream validation](../web/browser/form-validation-design.spec.ts) | Remove two stored headers, re-add one with different capitalization, reject the first PATCH with 422 and correct the URL. Both requests must use the saved version, omit untouched secrets and send null only for the remaining deletion. |
+| [REST import](../web/browser/rest-import.spec.ts) | At 390 and 1280 pixels, save the selected and renamed operation once, reload, sign in again and verify the original and imported operations in a clean editor. |
+| [Virtual server publication](../web/browser/server-editors-design.spec.ts) | Revert the switch, reapply, change sections, double-click Save and press Enter while the reply is held. Check the version and exact single-field PATCH, reload and reopen the saved switch. |
+
+A removed draft header previously remained in the create payload. Removing a
+stored header and adding it again left the deletion pending. The editor now
+drops discarded draft values, reuses the saved header spelling and clears
+resolved pending-header errors. Test fixtures use synthetic values only.
+
+The standard reload checks read back the mock server's updated state after a
+new document load. The [live REST test](../web/browser/live/rest-schema-checks.spec.ts)
+also reads the saved upstream from the real API in a disposable Docker stack.
+It verifies that only the retained header name and the corrected operation
+parameter default are stored.

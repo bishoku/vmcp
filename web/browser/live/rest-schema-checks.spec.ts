@@ -16,6 +16,13 @@ test('production CSP permits draft schema checks before explicit Save', async ({
   await page.getByLabel('Upstream type', { exact: true }).selectOption('rest')
   await page.getByLabel('Slug', { exact: true }).fill(slug)
   await page.getByLabel('URL', { exact: true }).fill('https://example.com')
+  await upstreamSection(page, 'security')
+  for (const name of ['X-Discarded', 'X-Retained']) {
+    await page.getByLabel('New header name', { exact: true }).fill(name)
+    await page.getByLabel('New header value', { exact: true }).fill('synthetic-value')
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    if (name === 'X-Discarded') await page.getByRole('button', { name: 'Remove header' }).click()
+  }
   await upstreamSection(page, 'tools')
   await page.getByRole('button', { name: 'Import OpenAPI / Swagger' }).click()
   await page.getByLabel('OpenAPI / Swagger definition').fill(
@@ -67,5 +74,6 @@ test('production CSP permits draft schema checks before explicit Save', async ({
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(async () => (await request.get(url, { headers })).status()).toBe(200)
   const saved = await (await request.get(url, { headers })).json()
+  expect(saved.headerNames).toEqual(['X-Retained'])
   expect(saved.rest.operations[0].parameters[0].defaultValue).toBe(2)
 })

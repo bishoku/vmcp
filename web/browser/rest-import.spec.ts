@@ -94,6 +94,7 @@ for (const width of [1280, 390])
         })
       }
       if (request.method() === 'PATCH') {
+        expect(request.headers()['if-match']).toBe(JSON.stringify(String(saved.version)))
         writes.push(request.postDataJSON())
         saved = { ...saved, ...request.postDataJSON(), version: 3 }
         return r.fulfill({ json: saved })
@@ -211,4 +212,21 @@ for (const width of [1280, 390])
     })
     expect(writes[0]).not.toHaveProperty('headers')
     await expect(page.getByRole('button', { name: 'Edit upstream', exact: true })).toBeVisible()
+
+    guard.expectHttpError('/api/v1/me', 401)
+    await page.reload()
+    await page.getByLabel('Admin token').fill('test')
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await page.getByRole('button', { name: 'Edit upstream', exact: true }).click()
+    await page.locator('summary').filter({ hasText: 'REST operations' }).click()
+    await expect(page.getByRole('button', { name: /^Edit operation / })).toHaveCount(2)
+    await expect(
+      page.getByRole('button', { name: 'Edit operation lookup', exact: true }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Edit operation imported_orders', exact: true }).click()
+    await expect(editor.getByLabel('Tool name', { exact: true })).toHaveValue('imported_orders')
+    await expect(editor.getByLabel('MCP tool definition')).toContainText('Imported orders')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+    expect(writes).toHaveLength(1)
   })
