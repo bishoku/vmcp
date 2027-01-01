@@ -142,19 +142,24 @@ test('plugin uploads preserve binary multipart data, authentication and browser 
   expect(init.body.get('package')).toBe(file)
 })
 
-test('an interrupted successful PATCH body never announces a saved server', async () => {
-  const saved = vi.fn()
-  window.addEventListener('vmcp:server-saved', saved)
-  try {
-    const fetch = vi.fn().mockResolvedValue(new Response('{"slug":'))
-    stubConfigurationFetch(fetch)
-    await expect(api.patchUpstream('alpha', { name: 'Updated' }, 2)).rejects.toThrow(/confirm/i)
-    expect(saved).not.toHaveBeenCalled()
-    expect(fetch).toHaveBeenCalledTimes(1)
-  } finally {
-    window.removeEventListener('vmcp:server-saved', saved)
-  }
-})
+test.each(['{"slug":', '{}', 'null', '{"slug":"other","version":3}', '{"slug":"alpha"}', null])(
+  'a PATCH without the updated record never announces a saved server (%s)',
+  async (body) => {
+    const saved = vi.fn()
+    window.addEventListener('vmcp:server-saved', saved)
+    try {
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(new Response(body, { status: body === null ? 204 : 200 }))
+      stubConfigurationFetch(fetch)
+      await expect(api.patchUpstream('alpha', { name: 'Updated' }, 2)).rejects.toThrow(/confirm/i)
+      expect(saved).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('vmcp:server-saved', saved)
+    }
+  },
+)
 
 test('a delayed response body cannot complete a save in another session', async () => {
   const response = new Response('{}')

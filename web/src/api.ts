@@ -924,6 +924,18 @@ async function request<T>(
           })
   // Reading the body can outlive the original session. A 401 already cleared it above.
   if (res.status !== 401) ensureIdentity(identityRevision)
+  // Review requests return a change request. A direct edit must return the saved record.
+  if (
+    serverEdit &&
+    res.ok &&
+    !extraHeaders['X-VMCP-Change-Preview'] &&
+    !extraHeaders['X-VMCP-Apply-At'] &&
+    (res.status !== 200 ||
+      typeof data?.slug !== 'string' ||
+      encodeURIComponent(data.slug) !== path.split('/')[2] ||
+      !Number.isInteger(data.version))
+  )
+    throw new Error(uncertain)
   if (
     res.ok &&
     !extraHeaders['X-VMCP-Change-Preview'] &&
