@@ -49,3 +49,43 @@ test('new reads and unmount cancel obsolete requests even if a source ignores ca
   unmount()
   await waitFor(() => expect(read.mock.calls[1][0].aborted).toBe(true))
 })
+
+test('a hung read releases loading, preserves other panels and cannot overwrite a retry', async () => {
+  vi.useFakeTimers()
+  try {
+    let finish!: (value: string) => void
+    const read = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      .mockResolvedValue('fresh')
+    const accept = vi.fn(),
+      other = vi.fn()
+    const { result } = renderHook(() =>
+      useSources(() => [source('Slow', read, accept), source('Other', async () => 'ready', other)]),
+    )
+    let first!: Promise<void>
+    act(() => {
+      first = result.current.load()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(result.current.loading).toBe(false)
+    expect(result.current.readError).toMatch(/timed out/i)
+    expect(other).toHaveBeenCalledWith('ready')
+    expect(read.mock.calls[0][0].aborted).toBe(true)
+    await first
+    await act(() => result.current.load())
+    finish('obsolete')
+    await Promise.resolve()
+    expect(accept.mock.calls).toEqual([['fresh']])
+    expect(result.current.readError).toBe('')
+  } finally {
+    vi.useRealTimers()
+  }
+})

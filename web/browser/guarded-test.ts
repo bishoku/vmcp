@@ -10,7 +10,9 @@ const queries = new Set([
   '/api/v1/tool-catalog/metadata-requirements',
 ])
 
+type NetworkFailure = 'net::ERR_CONNECTION_RESET' | 'net::ERR_TIMED_OUT'
 type Guard = {
+  expectNetworkFailure: (method: string, path: string, code: NetworkFailure) => void
   allowAbort: (path: string) => void
   expectHttpError: (path: string, status: number) => void
   expectRequest: (method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string) => void
@@ -18,6 +20,13 @@ type Guard = {
 
 export function monitorPage(page: Page) {
   const aborts = new Set<string>()
+  const network: {
+    method: string
+    path: string
+    code: NetworkFailure
+    seen: boolean
+    logged: boolean
+  }[] = []
   const failures: string[] = []
   const expected: string[] = []
   const errors: { path: string; status: number; seen: boolean; logged: boolean }[] = []
@@ -26,6 +35,17 @@ export function monitorPage(page: Page) {
   page.on('console', (message) => {
     if (message.type() !== 'error') return
     const url = message.location().url
+    const failure = network.find(
+      (e) =>
+        !e.logged &&
+        URL.canParse(url) &&
+        new URL(url).pathname === e.path &&
+        message.text() === 'Failed to load resource: ' + e.code,
+    )
+    if (failure) {
+      failure.logged = true
+      return
+    }
     const error = errors.find(
       (e) =>
         !e.logged &&
@@ -46,7 +66,15 @@ export function monitorPage(page: Page) {
       aborts.has(new URL(request.url()).pathname)
     )
       return
-    failures.push('network failure: ' + request.resourceType())
+    const failure = network.find(
+      (e) =>
+        !e.seen &&
+        request.method() === e.method &&
+        new URL(request.url()).pathname === e.path &&
+        request.failure()?.errorText === e.code,
+    )
+    if (failure) failure.seen = true
+    else failures.push('network failure: ' + request.resourceType())
   })
   page.on('response', (response) => {
     if (response.status() < 400) return
@@ -70,12 +98,15 @@ export function monitorPage(page: Page) {
     else failures.push('unexpected API ' + method)
   })
   const guard: Guard = {
+    expectNetworkFailure: (method, path, code) =>
+      network.push({ method, path, code, seen: false, logged: false }),
     allowAbort: (path) => aborts.add(path),
     expectHttpError: (path, status) => errors.push({ path, status, seen: false, logged: false }),
     expectRequest: (method, path) => expected.push(method + ' ' + path),
   }
   function report() {
     const result = [...failures]
+    if (network.some((e) => !e.seen)) result.push('missing expected network failure')
     if (errors.some((e) => !e.seen)) result.push('missing expected HTTP error')
     if (expected.length) result.push('missing API requests: ' + expected.length)
     return result

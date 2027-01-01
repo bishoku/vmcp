@@ -196,3 +196,21 @@ new document load. The [live REST test](../web/browser/live/rest-schema-checks.s
 also reads the saved upstream from the real API in a disposable Docker stack.
 It verifies that only the retained header name and the corrected operation
 parameter default are stored.
+
+## Phase 5 · Failure recovery
+
+| Scenario | Observable behavior and evidence |
+| --- | --- |
+| Delayed reads | [Source tests](../web/src/requests.test.tsx) keep completed panels and reject late updates from an obsolete load, including a source that ignores cancellation. [Browser feedback](../web/browser/feedback-design.spec.ts) advances the clock through a stalled read and retries in place. |
+| Lost connection or timeout | A reset or timed-out upstream PATCH leaves the draft editable, releases Save and Cancel, and warns that the outcome is uncertain. No automatic write follows. |
+| Incomplete response | A truncated HTTP 200 JSON body cannot confirm a server edit. [API tests](../web/src/api.test.ts) check the saved event and a session change while the body is pending. |
+| 409 and 500 | [Browser feedback](../web/browser/feedback-design.spec.ts) checks the visible error and both versioned payloads before and after explicit retry. |
+| 422 | [Form validation](../web/browser/form-validation-design.spec.ts) keeps header edits and focuses the rejected URL before correction. |
+| 401 and 403 | [Session expiry](../web/browser/interaction.spec.ts) and [permission changes](../web/browser/configuration-permissions.spec.ts) clear unauthorized state without replaying a write. |
+
+The one-minute deadline covers a load through `useSources` and each upstream or
+virtual server detail PATCH, including its permission check. Review time is
+outside the request deadline. Cancelling a client request cannot establish
+whether the server committed it. Check the saved version before retrying.
+The transport guard matches each simulated network failure once by method,
+path and browser error code. An absent or unexpected failure fails the test.

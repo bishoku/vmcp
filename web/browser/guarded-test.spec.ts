@@ -19,6 +19,7 @@ test('guard detects runtime and request failures without echoing sensitive data'
   guard.expectRequest('PATCH', '/api/v1/record')
   guard.expectRequest('PUT', '/api/v1/missing')
   guard.expectHttpError('/expected', 409)
+  guard.expectNetworkFailure('GET', '/offline', 'net::ERR_CONNECTION_RESET')
   guard.allowAbort('/offline')
   await probe.getByRole('button').click()
   await probe.evaluate(async () => {
@@ -37,6 +38,7 @@ test('guard detects runtime and request failures without echoing sensitive data'
       'HTTP 503',
       'missing API requests: 1',
       'missing expected HTTP error',
+      'missing expected network failure',
     ]),
   )
   expect(failures.join(' ')).not.toContain('private')

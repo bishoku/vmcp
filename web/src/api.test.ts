@@ -141,3 +141,52 @@ test('plugin uploads preserve binary multipart data, authentication and browser 
   expect(init.body.get('metadata')).toBe(JSON.stringify(metadata))
   expect(init.body.get('package')).toBe(file)
 })
+
+test('an interrupted successful PATCH body never announces a saved server', async () => {
+  const saved = vi.fn()
+  window.addEventListener('vmcp:server-saved', saved)
+  try {
+    const fetch = vi.fn().mockResolvedValue(new Response('{"slug":'))
+    stubConfigurationFetch(fetch)
+    await expect(api.patchUpstream('alpha', { name: 'Updated' }, 2)).rejects.toThrow(/confirm/i)
+    expect(saved).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener('vmcp:server-saved', saved)
+  }
+})
+
+test('a delayed response body cannot complete a save in another session', async () => {
+  const response = new Response('{}')
+  const json = vi.spyOn(response, 'json').mockImplementation(async () => {
+    setToken('other')
+    return { slug: 'alpha', version: 3 }
+  })
+  stubConfigurationFetch(async () => response)
+  try {
+    await expect(api.patchUpstream('alpha', { name: 'Updated' }, 2)).rejects.toMatchObject({
+      code: 'configuration_identity_changed',
+    })
+    expect(json).toHaveBeenCalledOnce()
+  } finally {
+    setToken('')
+  }
+})
+
+test('virtual server PATCH has a deadline and does not replay an uncertain write', async () => {
+  const controller = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+    expect(options.signal).toBe(controller.signal)
+    controller.abort(new DOMException('Timed out', 'TimeoutError'))
+    throw controller.signal.reason
+  })
+  stubConfigurationFetch(fetch)
+  try {
+    await expect(api.patchVirtualServer('demo', { name: 'Updated' }, 7)).rejects.toThrow(/confirm/i)
+    expect(timeout).toHaveBeenCalledWith(60_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally {
+    timeout.mockRestore()
+  }
+})

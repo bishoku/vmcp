@@ -71,13 +71,29 @@ export function useSources(factory: () => Source[]) {
     const controller = new AbortController()
     control.current = controller
     setLoading(true)
+    const { signal } = controller
+    // A source may ignore cancellation. Release the caller independently of its promise.
+    const cancelled = new Promise<string>((resolve) => {
+      signal.addEventListener('abort', () => resolve('Loading timed out. Try again.'), {
+        once: true,
+      })
+    })
+    const timer = setTimeout(() => controller.abort(), 60_000)
     try {
-      const failures = await readSources(sources, controller.signal)
-      if (!controller.signal.aborted) setError(failures)
+      const failures = await Promise.race([readSources(sources, signal), cancelled])
+      // Replaced and unmounted loads no longer own the error or loading state.
+      if (control.current === controller) setError(failures)
     } finally {
-      if (!controller.signal.aborted) setLoading(false)
+      clearTimeout(timer)
+      if (control.current === controller) setLoading(false)
     }
   }, [sources, control])
-  useEffect(() => () => control.current?.abort(), [control])
+  useEffect(
+    () => () => {
+      control.current?.abort()
+      control.current = null
+    },
+    [control],
+  )
   return { load, loading, readError: error }
 }

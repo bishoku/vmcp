@@ -189,3 +189,98 @@ test('retrying failed editor catalog reads preserves an unsaved draft', async ({
   await expect(page.getByLabel('Alias for alpha/lookup', { exact: true })).toHaveValue('lookup')
   expect(writes).toEqual([])
 })
+
+test('a stalled upstream read times out and a manual retry loads the current record', async ({
+  page,
+  guard,
+}) => {
+  const writes = await base(page)
+  const path = '/api/v1/upstreams/alpha'
+  guard.allowAbort(path)
+  await page.clock.install()
+  let reads = 0
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**' + path, async (route) => {
+    const first = ++reads === 1
+    if (first) await delayed
+    await route.fulfill({ json: { ...upstream, name: first ? 'Old name' : 'Current name' } })
+  })
+  try {
+    await page.goto('/upstreams/alpha')
+    await expect.poll(() => reads).toBe(1)
+    await expect(page.getByTestId('loading-state')).toBeVisible()
+    await page.clock.fastForward(60_001)
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('Loading timed out')
+    await expect(page.getByTestId('loading-state')).toHaveCount(0)
+    await alert.getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByRole('button', { name: 'Edit upstream' })).toBeVisible()
+    await expect(alert).toHaveCount(0)
+  } finally {
+    release()
+  }
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Current name')
+  expect(reads).toBe(2)
+  expect(writes).toEqual([])
+})
+
+for (const failure of ['connectionreset', 'timedout', 'incomplete', 409, 500] as const)
+  test(
+    'upstream PATCH retains the draft and waits for explicit retry after ' + failure,
+    async ({ page, guard }) => {
+      const writes = await base(page)
+      const path = '/api/v1/upstreams/alpha'
+      const attempts: { body: unknown; version: string }[] = []
+      await page.route('**' + path, (route) => {
+        const req = route.request()
+        if (req.method() === 'GET') return route.fulfill({ json: upstream })
+        attempts.push({ body: req.postDataJSON(), version: req.headers()['if-match'] })
+        if (attempts.length === 1) {
+          if (typeof failure === 'number')
+            return route.fulfill({ status: failure, json: { detail: 'Unable to save changes' } })
+          if (failure === 'incomplete')
+            return route.fulfill({ contentType: 'application/json', body: '{"slug":' })
+          return route.abort(failure)
+        }
+        return route.fulfill({
+          json: { ...upstream, ...req.postDataJSON(), version: upstream.version + 1 },
+        })
+      })
+      await page.goto('/upstreams/alpha')
+      const edit = page.getByRole('button', { name: 'Edit upstream' })
+      await edit.click()
+      const name = page.getByLabel('Name', { exact: true })
+      await name.fill('Pending update')
+      const save = page.getByRole('button', { name: 'Save', exact: true })
+      guard.expectRequest('PATCH', path)
+      if (typeof failure === 'number') guard.expectHttpError(path, failure)
+      else if (failure !== 'incomplete')
+        guard.expectNetworkFailure(
+          'PATCH',
+          path,
+          failure === 'connectionreset' ? 'net::ERR_CONNECTION_RESET' : 'net::ERR_TIMED_OUT',
+        )
+      await save.click()
+      await expect(page.getByRole('alert')).toContainText(
+        typeof failure === 'number' ? 'Unable to save changes' : 'Could not confirm the save',
+      )
+      await expect(name).toHaveValue('Pending update')
+      await expect(save).toBeEnabled()
+      await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled()
+      await expect(page.getByTestId('toast')).toHaveCount(0)
+      expect(attempts).toHaveLength(1)
+      await name.fill('Final update')
+      guard.expectRequest('PATCH', path)
+      await save.click()
+      await expect(edit).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      expect(attempts).toEqual(
+        ['Pending update', 'Final update'].map((name) => ({ body: { name }, version: '"2"' })),
+      )
+      expect(writes).toHaveLength(2)
+    },
+  )
