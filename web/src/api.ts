@@ -831,6 +831,10 @@ async function request<T>(
       })
     })
   }
+  const serverEdit = method === 'PATCH' && /^\/(upstreams|virtual-servers)\/[^/?]+$/.test(path)
+  const uncertain = 'Could not confirm the save. Check the saved version before trying again.'
+  // Start a separate deadline for each request, excluding time spent reviewing a draft.
+  if (serverEdit && !signal) signal = AbortSignal.timeout(60_000)
   const protectedConfiguration =
     !/^\/upstreams\/[^/]+\/impact$/.test(path) &&
     !/^\/admin-tokens\/[^/]+\/assignments$/.test(path) &&
@@ -890,6 +894,10 @@ async function request<T>(
         }),
     },
     body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
+  }).catch((error) => {
+    if (serverEdit && (error instanceof TypeError || signal?.reason?.name === 'TimeoutError'))
+      throw new Error(uncertain)
+    throw error
   })
   ensureIdentity(identityRevision)
   if (res.status === 401) {
@@ -905,6 +913,29 @@ async function request<T>(
     (res.status === 403 || (res.ok && !read && method !== 'HEAD'))
   )
     session = newSession()
+  const data =
+    res.status === 204
+      ? undefined
+      : res.ok && responseType === 'blob'
+        ? await res.blob()
+        : await res.json().catch(() => {
+            if (serverEdit && res.ok) throw new Error(uncertain)
+            return {}
+          })
+  // Reading the body can outlive the original session. A 401 already cleared it above.
+  if (res.status !== 401) ensureIdentity(identityRevision)
+  // Review requests return a change request. A direct edit must return the saved record.
+  if (
+    serverEdit &&
+    res.ok &&
+    !extraHeaders['X-VMCP-Change-Preview'] &&
+    !extraHeaders['X-VMCP-Apply-At'] &&
+    (res.status !== 200 ||
+      typeof data?.slug !== 'string' ||
+      encodeURIComponent(data.slug) !== path.split('/')[2] ||
+      !Number.isInteger(data.version))
+  )
+    throw new Error(uncertain)
   if (
     res.ok &&
     !extraHeaders['X-VMCP-Change-Preview'] &&
@@ -913,9 +944,6 @@ async function request<T>(
     /^\/(upstreams|virtual-servers|composite-upstreams)(\/|$)/.test(path)
   )
     window.dispatchEvent(new Event('vmcp:server-saved'))
-  if (res.status === 204) return undefined as T
-  if (res.ok && responseType === 'blob') return (await res.blob()) as T
-  const data = await res.json().catch(() => ({}))
   // Omni's separately supplied runtime credential does not revoke console access.
   if (
     protectedConfiguration &&

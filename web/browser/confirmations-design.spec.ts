@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 async function login(page: Page, path: string, headers: string[] = []) {
@@ -58,8 +58,11 @@ async function login(page: Page, path: string, headers: string[] = []) {
 }
 
 test('delete confirmation cancels safely restores focus and preserves versioned deletion', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('DELETE', '/api/v1/virtual-servers/demo')
   const deletes = await login(page, '/virtual-servers')
   const remove = page.getByRole('button', { name: 'Delete Demo', exact: true })
   await remove.click()
@@ -90,7 +93,13 @@ test('delete confirmation cancels safely restores focus and preserves versioned 
   expect(deletes).toEqual([{ path: '/api/v1/virtual-servers/demo', version: '"7"' }])
 })
 
-test('in-use upstream requires a second explicit force confirmation', async ({ page }) => {
+test('in-use upstream requires a second explicit force confirmation', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('DELETE', '/api/v1/upstreams/alpha')
+  guard.expectHttpError('/api/v1/upstreams/alpha', 409)
+  guard.expectRequest('DELETE', '/api/v1/upstreams/alpha')
+  guard.expectHttpError('/api/v1/upstreams/alpha', 409)
+  guard.expectRequest('DELETE', '/api/v1/upstreams/alpha')
   const deletes = await login(page, '/upstreams')
   await page.getByRole('button', { name: 'Delete Alpha', exact: true }).click()
   await page.getByTestId('confirm-action').click()
@@ -120,7 +129,8 @@ for (const [path, button, title] of [
   ['/identities', 'New binding', 'New identity binding'],
   ['/settings/tokens', 'New token', 'New admin token'],
 ]) {
-  test(`${title} stays visible while dismissal asks for confirmation`, async ({ page }) => {
+  test(`${title} stays visible while dismissal asks for confirmation`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await login(page, path)
     await page.getByRole('button', { name: button, exact: true }).click()
@@ -153,8 +163,10 @@ for (const [path, button, title] of [
 }
 
 test('discard confirmation preserves modal draft on Escape and explicitly closes on acceptance', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, '/agent-keys')
   await page.getByRole('button', { name: 'New key', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'New agent key', exact: true })
@@ -183,8 +195,10 @@ test('discard confirmation preserves modal draft on Escape and explicitly closes
 })
 
 test('header replacement uses a masked draft modal and does not write before saving', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, '/upstreams/alpha', ['X-Workspace'])
   const writes: string[] = []
   page.on('request', (request) => {

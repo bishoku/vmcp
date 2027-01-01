@@ -1,5 +1,5 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 async function fixture(page: Page, role = 'admin', configured = true, rerank = false) {
   const state = { refresh: 0, preview: 0, token: '', fail: false, noMatch: false }
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
@@ -80,7 +80,10 @@ async function fixture(page: Page, role = 'admin', configured = true, rerank = f
   return state
 }
 for (const width of [390, 1440])
-  test(`Omni discovery and schema ${width}`, async ({ page }) => {
+  test(`Omni discovery and schema ${width}`, async ({ guard, page }) => {
+    guard.expectRequest('POST', '/api/v1/omni/preview')
+    guard.expectRequest('POST', '/api/v1/omni/preview')
+    guard.expectRequest('POST', '/api/v1/omni/reindex')
     await page.setViewportSize({ width, height: 1000 })
     const state = await fixture(page)
     await page.goto('/omni')
@@ -103,7 +106,12 @@ for (const width of [390, 1440])
     await page.getByRole('button', { name: 'Refresh index', exact: true }).click()
     await expect.poll(() => state.refresh).toBe(1)
   })
-test('Viewer preview requires runtime identity and cannot refresh index', async ({ page }) => {
+test('Viewer preview requires runtime identity and cannot refresh index', async ({
+  guard,
+  page,
+}) => {
+  guard.expectRequest('POST', '/api/v1/omni/preview')
+  guard.expectHttpError('/api/v1/omni/preview', 403)
   const state = await fixture(page, 'viewer')
   await page.goto('/omni')
   await expect(page.getByRole('button', { name: 'Refresh index', exact: true })).toHaveCount(0)
@@ -130,8 +138,10 @@ test('Configured reranker shows candidate and no-match settings', async ({ page 
 })
 
 test('Reranker no-match explains relevance rather than suggesting an access failure', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/omni/preview')
   const state = await fixture(page, 'admin', true, true)
   state.noMatch = true
   await page.goto('/omni')

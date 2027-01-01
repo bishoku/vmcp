@@ -1,5 +1,5 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 import { upstream } from '../src/connections/fixtures'
 import { readFileSync } from 'node:fs'
@@ -15,7 +15,8 @@ for (const fixture of [
   fixtures.find((f: { name: string }) => f.name === 'intersection'),
 ])
   for (const width of [390, 1440])
-    test(`${fixture.name} selection persists at ${width}px`, async ({ page }) => {
+    test(`${fixture.name} selection persists at ${width}px`, async ({ guard, page }) => {
+      guard.expectRequest('PATCH', '/api/v1/upstreams/nested-rest')
       await page.setViewportSize({ width, height: 900 })
       let saved = {
         ...upstream,

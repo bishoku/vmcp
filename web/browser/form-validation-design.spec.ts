@@ -1,10 +1,10 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 test.use({ viewport: { width: 1280, height: 1000 } })
-async function setup(page: Page) {
+async function setup(page: Page, initial = upstream) {
   const writes: string[] = []
   await page.route('**/api/v1/**', (route) => {
     const capability = configurationFixture(route, 'administrator')
@@ -31,8 +31,8 @@ async function setup(page: Page) {
     }
     if (path.endsWith('/info'))
       return route.fulfill({ json: { version: 'dev-test', configRevision: 1 } })
-    if (path === '/api/v1/upstreams/' + upstream.slug) return route.fulfill({ json: upstream })
-    if (path.endsWith('/upstreams')) return route.fulfill({ json: { items: [upstream] } })
+    if (path === '/api/v1/upstreams/' + initial.slug) return route.fulfill({ json: initial })
+    if (path.endsWith('/upstreams')) return route.fulfill({ json: { items: [initial] } })
     if (path.endsWith('/virtual-servers'))
       return route.fulfill({
         json: {
@@ -89,8 +89,11 @@ async function expectPageScrollOnly(page: Page, allowPicker = false) {
 }
 
 test('upstream local and server validation focus fields, keep drafts and never claim success', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/upstreams')
+  guard.expectHttpError('/api/v1/upstreams', 422)
   const writes = await setup(page)
   await page.goto('/upstreams/new')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -167,8 +170,11 @@ for (const [path, button, example] of [
   })
 
 test('modal validation matches indexed server errors and has one content scroller', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/agent-keys')
+  guard.expectHttpError('/api/v1/agent-keys', 422)
   const writes = await setup(page)
   await page.goto('/agent-keys')
   await page.getByRole('button', { name: 'New key', exact: true }).click()
@@ -299,4 +305,62 @@ test('configuration JSON errors stay beside the document and do not submit a req
     '{ invalid JSON',
   )
   expect(writes).toHaveLength(0)
+})
+
+test('re-adding a saved header survives a rejected save and retries the corrected version', async ({
+  page,
+  guard,
+}) => {
+  const initial = { ...upstream, headerNames: ['X-Workspace', 'X-Stored', 'X-Obsolete'] }
+  const writes = await setup(page, initial)
+  const path = '/api/v1/upstreams/alpha'
+  const requests: { body: unknown; version: string }[] = []
+  await page.route('**' + path, (route) => {
+    const req = route.request()
+    if (req.method() !== 'PATCH') return route.fallback()
+    requests.push({ body: req.postDataJSON(), version: req.headers()['if-match'] })
+    if (requests.length === 1) return route.fallback()
+    return route.fulfill({
+      json: {
+        ...initial,
+        headerNames: ['X-Workspace', 'X-Stored'],
+        url: req.postDataJSON().url,
+        version: initial.version + 1,
+      },
+    })
+  })
+  await page.goto('/upstreams/alpha')
+  const edit = page.getByRole('button', { name: 'Edit upstream' })
+  await edit.click()
+  const url = page.getByLabel('URL', { exact: true })
+  await url.fill('https://restricted.example/mcp')
+  await page.getByRole('tab', { name: 'Authentication & TLS' }).click()
+  const remove = page.getByRole('button', { name: 'Remove header' })
+  await remove.last().click()
+  await remove.first().click()
+  await page.getByLabel('New header name', { exact: true }).fill('x-workspace')
+  await page.getByLabel('New header value', { exact: true }).fill('replacement')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(remove).toHaveCount(2)
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  guard.expectRequest('PATCH', path)
+  guard.expectHttpError(path, 422)
+  await save.click()
+  await expect(url).toBeFocused()
+  await expect(page.getByRole('alert')).toContainText('network policy')
+  await expect(page.getByText(/X-Workspace.*new value/)).toBeVisible()
+  await url.fill('https://allowed.example/mcp')
+  guard.expectRequest('PATCH', path)
+  await save.click()
+  await expect(edit).toBeVisible()
+  expect(writes).toEqual([path])
+  expect(requests).toEqual(
+    ['restricted', 'allowed'].map((host) => ({
+      version: '"2"',
+      body: {
+        url: 'https://' + host + '.example/mcp',
+        headers: { 'X-Workspace': 'replacement', 'X-Obsolete': null },
+      },
+    })),
+  )
 })

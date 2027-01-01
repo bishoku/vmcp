@@ -1,9 +1,13 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 test('settings helper previews both payloads using unsaved global rules on mobile', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/audit-preview')
+  guard.expectRequest('POST', '/api/v1/audit-preview')
   const previews: unknown[] = []
   await page.setViewportSize({ width: 390, height: 844 })
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))

@@ -1,9 +1,10 @@
 import { server } from '../src/connections/fixtures'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, guard }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {
     const capability = configurationFixture(route, 'administrator')
@@ -58,8 +59,10 @@ test('agent form supports Escape, focus restoration and backdrop dismissal', asy
 })
 
 test('one-time secrets require explicit acknowledgement and cannot be lost to Escape/backdrop', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/agent-keys')
   await page.getByRole('link', { name: 'Agent Keys', exact: true }).click()
   await page.getByRole('button', { name: 'New key', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('test')

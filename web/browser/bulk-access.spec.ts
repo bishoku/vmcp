@@ -1,11 +1,12 @@
 import { virtualSection } from './editor-section'
 import { typeGrantReason } from './grant-reason'
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 for (const width of [390, 1440])
-  test(`saved server requests its missing approvals in bulk ${width}`, async ({ page }) => {
+  test(`saved server requests its missing approvals in bulk ${width}`, async ({ guard, page }) => {
+    guard.expectRequest('POST', '/api/v1/tool-grants/bulk')
     await page.setViewportSize({ width, height: 1000 })
     let requests = 0
     let granted = false

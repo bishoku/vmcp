@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { key, server, upstream } from '../src/connections/fixtures'
 import { answerConfirmation } from './confirmation'
 

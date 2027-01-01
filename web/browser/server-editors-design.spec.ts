@@ -1,7 +1,7 @@
 import { virtualSection, upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 async function login(
@@ -65,6 +65,11 @@ async function login(
       if (path.includes('/virtual-servers/')) {
         const slug = path.split('/').at(-1)!,
           saved = { ...server, ...body, slug, version: 1, endpoint: `/mcp/v1/virtual/${slug}` }
+        const index = servers.findIndex((item) => item.slug === slug)
+        if (index >= 0) {
+          servers[index] = { ...servers[index], ...body, version: servers[index].version + 1 }
+          return route.fulfill({ json: servers[index] })
+        }
         servers.push(saved)
         return route.fulfill({ json: saved })
       }
@@ -116,8 +121,11 @@ async function login(
 }
 
 test('virtual server creation exposes composed panels and saves explicit selections', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/virtual-servers')
   const writes = await login(page, '/virtual-servers/new')
   await expect(page.getByRole('heading', { name: 'New virtual server', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -197,8 +205,11 @@ test('virtual server creation exposes composed panels and saves explicit selecti
 })
 
 test('new upstream protects pending headers and saves connection settings without automatic testing', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/upstreams')
   const writes = await login(page, '/upstreams/new')
   await expect(page.getByRole('heading', { name: 'New upstream', exact: true })).toBeVisible()
   const name = page.getByLabel('Name', { exact: true })
@@ -223,12 +234,15 @@ test('new upstream protects pending headers and saves connection settings withou
     animations: 'disabled',
   })
   await upstreamSection(page, 'security')
+  await addHeader(page, 'X-Draft', 'discarded')
+  await page.getByRole('button', { name: 'Remove header' }).click()
   await page.getByLabel('New header name', { exact: true }).fill('X-Workspace')
   await page.getByLabel('New header value', { exact: true }).fill('support')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Add or clear the pending header')
   expect(writes).toHaveLength(0)
   await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('alert')).not.toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page
     .getByRole('region', { name: 'Request headers', exact: true })
@@ -249,8 +263,11 @@ test('new upstream protects pending headers and saves connection settings withou
 
 for (const width of [1280, 390]) {
   test(`long capability descriptions stay in the draft until Save at ${width}px`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('POST', '/api/v1/virtual-servers')
     await page.setViewportSize({ width, height: 900 })
     const writes = await login(page, '/virtual-servers/new')
     await page.getByLabel('Name', { exact: true }).fill('Description workspace')
@@ -350,8 +367,10 @@ for (const width of [1280, 390]) {
 
 for (const width of [390, 1440])
   test(`tool picker keeps exposed tools prominent with a large catalog ${width}`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await page.setViewportSize({ width, height: 1000 })
     await login(page, '/virtual-servers/new', true)
     await virtualSection(page, 'capabilities')
@@ -388,37 +407,45 @@ for (const width of [390, 1440])
   })
 
 for (const width of [390, 1440])
-  test('compose and find tools across an 80-tool selection at ' + width, async ({ page }) => {
-    await page.setViewportSize({ width, height: 960 })
-    const writes = await login(page, '/virtual-servers/new', true)
-    await virtualSection(page, 'capabilities')
-    await expect(page.getByRole('heading', { name: 'Capability composition' })).toBeVisible()
-    if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
-    await page.getByLabel('Tool upstream').selectOption('alpha')
-    await page.getByRole('button', { name: 'Add all 80 remaining tools' }).click()
-    await page.getByLabel('Hide selected tools').check()
-    await expect(page.getByText('All matching tools are already selected.')).toBeVisible()
-    if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
-    const panel = page.getByRole('region', { name: 'Exposed tools (80)' })
-    await expect(panel.getByRole('button', { name: /^Configure alpha/ })).toHaveCount(20)
-    await panel.getByLabel('Search exposed tools').fill('operation-79')
-    await panel.getByRole('button', { name: 'Configure alpha/operation-79' }).click()
-    await panel.getByLabel('Alias for alpha/operation-79').fill('customer_report')
-    await panel.getByRole('button', { name: 'Clear tool filters' }).click()
-    await panel.getByLabel('Search exposed tools').fill('customer_report')
-    await expect(panel.getByLabel('Alias for alpha/operation-79')).toHaveValue('customer_report')
-    await panel.getByRole('button', { name: 'Clear tool filters' }).click()
-    await panel.evaluate((el) => el.scrollIntoView({ block: 'start' }))
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({
-      path: test.info().outputPath('composition.png'),
-      animations: 'disabled',
-    })
-    expect(writes).toHaveLength(0)
-  })
+  test(
+    'compose and find tools across an 80-tool selection at ' + width,
+    async ({ guard, page }) => {
+      guard.expectHttpError('/api/v1/me', 401)
+      await page.setViewportSize({ width, height: 960 })
+      const writes = await login(page, '/virtual-servers/new', true)
+      await virtualSection(page, 'capabilities')
+      await expect(page.getByRole('heading', { name: 'Capability composition' })).toBeVisible()
+      if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
+      await page.getByLabel('Tool upstream').selectOption('alpha')
+      await page.getByRole('button', { name: 'Add all 80 remaining tools' }).click()
+      await page.getByLabel('Hide selected tools').check()
+      await expect(page.getByText('All matching tools are already selected.')).toBeVisible()
+      if (width < 1280) await page.locator('summary').filter({ hasText: 'Add tools ·' }).click()
+      const panel = page.getByRole('region', { name: 'Exposed tools (80)' })
+      await expect(panel.getByRole('button', { name: /^Configure alpha/ })).toHaveCount(20)
+      await panel.getByLabel('Search exposed tools').fill('operation-79')
+      await panel.getByRole('button', { name: 'Configure alpha/operation-79' }).click()
+      await panel.getByLabel('Alias for alpha/operation-79').fill('customer_report')
+      await panel.getByRole('button', { name: 'Clear tool filters' }).click()
+      await panel.getByLabel('Search exposed tools').fill('customer_report')
+      await expect(panel.getByLabel('Alias for alpha/operation-79')).toHaveValue('customer_report')
+      await panel.getByRole('button', { name: 'Clear tool filters' }).click()
+      await panel.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      )
+      await page.screenshot({
+        path: test.info().outputPath('composition.png'),
+        animations: 'disabled',
+      })
+      expect(writes).toHaveLength(0)
+    },
+  )
 
 for (const width of [390, 1440])
-  test(`group REST metadata and confirm removal at ${width}px`, async ({ page }) => {
+  test(`group REST metadata and confirm removal at ${width}px`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
     await page.setViewportSize({ width, height: 900 })
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -468,7 +495,12 @@ for (const width of [390, 1440])
     expect(writes[0].body.upstreamMetadata).toEqual({ alpha: { channelCode: 'MOBILE' } })
   })
 
-test('selected tools show metadata requirements on their REST dependency', async ({ page }) => {
+test('selected tools show metadata requirements on their REST dependency', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
   await virtualSection(page, 'capabilities')
   await page.getByRole('button', { name: 'Configure metadata' }).click()
@@ -488,8 +520,10 @@ test('selected tools show metadata requirements on their REST dependency', async
 })
 
 test('mobile save warning reveals required metadata and preserves edits across sections', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await page.setViewportSize({ width: 390, height: 844 })
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
   const warning = page.getByRole('button', { name: '1 required metadata field missing' })
@@ -507,8 +541,11 @@ test('mobile save warning reveals required metadata and preserves edits across s
 })
 
 test('agent preview and save warnings reveal conflicts and missing metadata across tabs', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.allowAbort('/api/v1/tool-catalog/metadata-requirements')
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
   await virtualSection(page, 'capabilities')
   await page.getByLabel('Tool upstream', { exact: true }).selectOption('alpha')
@@ -539,8 +576,10 @@ test('agent preview and save warnings reveal conflicts and missing metadata acro
 })
 
 test('validation summary opens the first missing metadata input after a failed save', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true)
   await page.getByLabel('Name', { exact: true }).fill('Updated')
   await page.getByRole('button', { name: '1 required metadata field missing' }).click()
@@ -556,8 +595,11 @@ test('validation summary opens the first missing metadata input after a failed s
 })
 
 test('removing direct REST access preserves unmapped metadata for a shared composite', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   const writes = await login(page, '/virtual-servers/demo/edit', false, true, false, {
     ...server,
     catalog: [],
@@ -585,8 +627,12 @@ test('removing direct REST access preserves unmapped metadata for a shared compo
 })
 
 test('preview and metadata retry the same selection without losing manual values', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectHttpError('/api/v1/tool-catalog/metadata-requirements', 503)
+  guard.expectHttpError('/api/v1/tool-catalog/metadata-requirements', 503)
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, 'offline', {
     ...server,
     upstreamMetadata: { ledger: { memo: 'manual' } },
@@ -623,8 +669,11 @@ test('preview and metadata retry the same selection without losing manual values
 })
 
 test('disabled draft saves without submitting untouched required placeholders', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/virtual-servers/demo')
   const writes = await login(page, '/virtual-servers/demo/edit', false, false, true, {
     ...server,
     enabled: false,
@@ -637,4 +686,102 @@ test('disabled draft saves without submitting untouched required placeholders', 
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body.name).toBe('Disabled draft')
   expect(writes[0].body).not.toHaveProperty('upstreamMetadata')
+})
+
+async function addHeader(page: Page, name: string, value: string) {
+  await page.getByLabel('New header name', { exact: true }).fill(name)
+  await page.getByLabel('New header value', { exact: true }).fill(value)
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+}
+
+test('upstream revert and Cancel discard pending headers and cross-tab edits', async ({
+  page,
+  guard,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  const writes = await login(page, '/upstreams/alpha')
+  const edit = page.getByRole('button', { name: 'Edit upstream' })
+  await edit.click()
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'security')
+  const value = page.getByLabel('New header value', { exact: true })
+  await value.fill('pending')
+  await save.click()
+  await expect(page.getByRole('alert')).toContainText('Add or clear the pending header')
+  await value.clear()
+  await expect(page.getByRole('alert')).not.toBeVisible()
+  await expect(save).toBeDisabled()
+  await addHeader(page, 'X-Temporary', 'draft')
+  await expect(save).toBeEnabled()
+  await page.getByRole('button', { name: 'Remove header' }).click()
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'general')
+  const url = page.getByLabel('URL', { exact: true })
+  await url.fill('bad-url')
+  await upstreamSection(page, 'security')
+  await addHeader(page, 'X-Other', 'draft')
+  await save.click()
+  await expect(url).toBeFocused()
+  await expect(url).toHaveAttribute('aria-invalid', 'true')
+  await cancel.click()
+  await page.getByTestId('cancel-action').click()
+  await expect(url).toHaveValue('bad-url')
+  await expect(page.getByRole('button', { name: 'Remove header' })).toBeVisible()
+  await cancel.click()
+  await page.getByTestId('confirm-action').click()
+  await edit.click()
+  await expect(url).toHaveValue(upstream.url)
+  await expect(url).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(save).toBeDisabled()
+  await upstreamSection(page, 'security')
+  await expect(page.getByRole('button', { name: 'Remove header' })).toHaveCount(0)
+  await cancel.click()
+  await expect(edit).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('virtual publication saves exactly once and survives reload', async ({ page, guard }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  const writes = await login(page, '/virtual-servers/demo/edit')
+  const publish = page.getByRole('switch', { name: 'Publish through Omni MCP' })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(publish).not.toBeChecked()
+  await publish.check()
+  await expect(save).toBeEnabled()
+  await publish.uncheck()
+  await expect(save).toBeDisabled()
+  await publish.check()
+  await virtualSection(page, 'capabilities')
+  await virtualSection(page, 'identity')
+  await expect(publish).toBeChecked()
+  const path = '/api/v1/virtual-servers/demo'
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**' + path, async (route) => {
+    if (route.request().method() === 'PATCH') await pending
+    await route.fallback()
+  })
+  guard.expectRequest('PATCH', path)
+  try {
+    await save.dblclick()
+    await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+    await page.keyboard.press('Enter')
+  } finally {
+    release()
+  }
+  await expect(page).toHaveURL(/virtual-servers\/demo\/overview$/)
+  expect(writes).toEqual([{ path, body: { omniEnabled: true }, version: '"7"' }])
+  guard.expectHttpError('/api/v1/me', 401)
+  await page.reload()
+  await page.getByLabel('Admin token').fill('test-token')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('link', { name: 'Edit configuration' }).click()
+  await expect(publish).toBeChecked()
+  await expect(save).toBeDisabled()
+  expect(writes).toHaveLength(1)
 })

@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream } from '../src/connections/fixtures'
 
 async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
@@ -125,8 +125,15 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
   return writes
 }
 
-test('server inventories share cards filters and responsive navigation', async ({ page }) => {
+test('server inventories share cards filters and responsive navigation', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page)
+  // Changing the visible rows cancels the previous page's permission check.
+  const rowReady = () =>
+    expect(page.getByRole('button', { name: /^Delete / }).first()).toBeEnabled()
   await expect(page.getByRole('article')).toHaveCount(24)
   await page.screenshot({
     path: test.info().outputPath('upstreams-list.png'),
@@ -142,14 +149,18 @@ test('server inventories share cards filters and responsive navigation', async (
   await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('platform')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(page.getByText('Team · platform', { exact: true })).toBeVisible()
+  await rowReady()
   await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('')
+  await rowReady()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByRole('article')).toHaveCount(2)
+  await rowReady()
   await page.getByLabel('Upstream transport').selectOption('sse')
   await expect(
     page.getByRole('article', { name: 'Legacy integrations', exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('article')).toHaveCount(1)
+  await rowReady()
   await page.getByLabel('Upstream discovery').selectOption('failed')
   await expect(page.getByText('Discovery endpoint is unavailable', { exact: true })).toBeVisible()
   await page.getByLabel('Search upstreams').fill('no match')
@@ -174,7 +185,9 @@ test('server inventories share cards filters and responsive navigation', async (
   await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('engineering')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(page.getByText('Project · engineering', { exact: true })).toBeVisible()
+  await rowReady()
   await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('')
+  await rowReady()
   await page.getByLabel('Virtual server authentication').selectOption('anonymous')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(
@@ -211,7 +224,8 @@ test('server inventories share cards filters and responsive navigation', async (
   expect(writes).toEqual([])
 })
 
-test('viewer can open saved details while mutations stay unavailable', async ({ page }) => {
+test('viewer can open saved details while mutations stay unavailable', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page, 'viewer')
   await expect(page.getByRole('button', { name: 'Add upstream', exact: true })).toBeDisabled()
   await expect(

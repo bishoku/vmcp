@@ -1,8 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 for (const width of [390, 1440]) {
-  test('Submit and review an upstream change at ' + width + 'px', async ({ page }) => {
+  test('Submit and review an upstream change at ' + width + 'px', async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('POST', '/api/v1/upstreams')
+    guard.expectRequest('POST', '/api/v1/upstreams')
+    guard.expectHttpError('/api/v1/me', 401)
     await page.setViewportSize({ width, height: 860 })
     const item = {
       id: 'c7934830-1d08-4965-ad55-f943c82a01dd',
@@ -105,6 +109,7 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'All', exact: true }).click()
     await page.locator('a[href="/change-requests/' + item.id + '"]').click()
     await page.getByRole('button', { name: 'Approve', exact: true }).click()
+    guard.expectRequest('POST', '/api/v1/change-requests/' + item.id + '/decision')
     await dialog.getByRole('button', { name: 'Approve and apply now' }).click()
     await expect(page.getByText('applied', { exact: true })).toBeVisible()
     expect(decision).toBe('approve')

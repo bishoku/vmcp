@@ -164,7 +164,9 @@ export default function GitOps() {
                     accept="application/json,.json"
                     className="block w-full min-w-0 text-xs text-ink-muted"
                     onChange={async (e) => {
-                      const file = e.target.files?.[0]
+                      const file = e.currentTarget.files?.[0]
+                      // A declined replacement must not leave the rejected file selected.
+                      e.currentTarget.value = ''
                       if (file) {
                         try {
                           const content = await file.text()

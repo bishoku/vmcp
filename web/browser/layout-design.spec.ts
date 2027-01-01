@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 test.use({ viewport: { width: 1280, height: 1000 } })
 async function setup(page: Page) {
@@ -60,11 +60,18 @@ test('page gutters and section rhythm stay consistent across desktop, tablet and
       await page.goto(path)
       const shell = page.locator('.page-layout')
       await expect(shell).toHaveCount(1)
-      expect(
-        await shell.evaluate((el) =>
-          Math.abs(el.getBoundingClientRect().width - document.querySelector('main')!.clientWidth),
-        ),
-      ).toBeLessThan(1)
+      await expect(shell).toBeVisible()
+      await expect
+        .poll(
+          () =>
+            shell.evaluate((el) =>
+              Math.abs(
+                el.getBoundingClientRect().width - document.querySelector('main')!.clientWidth,
+              ),
+            ),
+          { message: `${path} at ${width}px` },
+        )
+        .toBeLessThan(1)
       await expect(shell).toHaveCSS('padding-left', `${gutter}px`)
       await expect(shell).toHaveCSS('padding-right', `${gutter}px`)
       await expect(shell).toHaveCSS('padding-top', `${block}px`)

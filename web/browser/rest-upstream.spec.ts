@@ -1,10 +1,13 @@
 import { upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { upstream } from '../src/connections/fixtures'
 for (const width of [1280, 390])
-  test(`REST operation and schema modal drafts at ${width}px`, async ({ page }) => {
+  test(`REST operation and schema modal drafts at ${width}px`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('POST', '/api/v1/upstreams')
+    guard.expectRequest('POST', '/api/v1/upstreams/orders/rest/preview')
     await page.setViewportSize({ width, height: 900 })
     const writes: Record<string, unknown>[] = []
     const actions: string[] = []

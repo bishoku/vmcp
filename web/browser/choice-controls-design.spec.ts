@@ -1,7 +1,7 @@
 import { virtualSection, upstreamSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { server, upstream, key } from '../src/connections/fixtures'
 
 async function setup(page: Page) {
@@ -48,8 +48,10 @@ async function setup(page: Page) {
 }
 
 test('switches and checkboxes edit only the draft, work with Space, and save explicit values', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/virtual-servers')
   const writes = await setup(page)
   await page.goto('/virtual-servers/new')
   await page.getByLabel('Name', { exact: true }).fill('Support workspace')
@@ -170,8 +172,11 @@ test('audit view radios change with arrows and the incomplete checkbox remains a
 })
 
 test('server field errors focus switches and clear on draft change without replaying the save', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/virtual-servers')
+  guard.expectHttpError('/api/v1/virtual-servers', 422)
   await setup(page)
   let saves = 0
   await page.route('**/api/v1/virtual-servers', (route) => {

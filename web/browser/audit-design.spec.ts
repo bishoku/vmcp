@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings, auditMetadataCapabilities } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 
 const base = {
   capabilities: auditMetadataCapabilities,
@@ -173,8 +173,10 @@ async function login(page: Page) {
 }
 
 test('audit filters list and drawer share responsive panels and operation links preserve sign-in', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   await expect(page.getByText('outcome not loaded', { exact: true })).toBeVisible()
   await page.getByRole('heading', { name: 'Audit Log', exact: true }).scrollIntoViewIfNeeded()
@@ -229,7 +231,8 @@ test('audit filters list and drawer share responsive panels and operation links 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('pagination replaces records and raw mode preserves all stages', async ({ page }) => {
+test('pagination replaces records and raw mode preserves all stages', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Details', exact: true })).toHaveCount(2)
@@ -247,9 +250,11 @@ test('pagination replaces records and raw mode preserves all stages', async ({ p
 })
 
 test('correlation filters copy exact query state and clear without losing the view mode', async ({
+  guard,
   page,
   context,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await login(page)
   await page.getByRole('button', { name: 'Correlation filters', exact: true }).click()
@@ -398,9 +403,12 @@ for (const role of ['admin', 'viewer'])
   })
 
 test('shared operation links reopen authorized details and JSON contains only visible metadata', async ({
+  guard,
   page,
   context,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectHttpError('/api/v1/me', 401)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await login(page)
   await page.getByRole('button', { name: 'Details', exact: true }).first().click()
@@ -424,8 +432,10 @@ test('shared operation links reopen authorized details and JSON contains only vi
 })
 
 test('audit cursors keep the query fixed and navigation fits desktop and mobile', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   const nav = page.getByRole('navigation', { name: 'Audit pagination' })
   const previous = nav.getByRole('button', { name: 'Previous' })
@@ -467,8 +477,10 @@ test('audit cursors keep the query fixed and navigation fits desktop and mobile'
 })
 
 test('empty conversations explain the view and keep the search when opening operations', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   await page.route('**/api/v1/audit-events?*', (r) => r.fulfill({ json: { items: [], total: 0 } }))
   await page.getByRole('radio', { name: 'Conversations', exact: true }).click()

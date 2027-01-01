@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './guarded-test'
 import { virtualSection } from './editor-section'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 const lists: Record<string, object> = {

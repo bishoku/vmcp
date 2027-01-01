@@ -1,9 +1,13 @@
 import { configurationFixture } from './configuration-fixtures'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 import { upstream } from '../src/connections/fixtures'
 for (const width of [390, 1440])
-  test(`large response schema, mismatch and nested Escape at ${width}px`, async ({ page }) => {
+  test(`large response schema, mismatch and nested Escape at ${width}px`, async ({
+    guard,
+    page,
+  }) => {
+    guard.expectRequest('PATCH', '/api/v1/upstreams/large-rest')
     await page.setViewportSize({ width, height: 900 })
     const responseSchema = {
       type: 'object',

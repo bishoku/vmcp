@@ -119,7 +119,8 @@ export function Modal({
     return () => {
       dialog.close()
       const restore = () => {
-        if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
+        if (trigger?.isConnected && !trigger.matches(':disabled'))
+          trigger.focus({ preventScroll: true })
       }
       restore()
       if (trigger?.matches(':disabled')) requestAnimationFrame(restore)
@@ -131,7 +132,7 @@ export function Modal({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       aria-modal="true"
-      className="motion-modal fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-0 text-ink backdrop:bg-slate-950/40 backdrop:backdrop-blur-[2px]"
+      className="motion-modal fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-0 text-ink backdrop:bg-slate-950/40"
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()

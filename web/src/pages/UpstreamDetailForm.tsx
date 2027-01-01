@@ -342,7 +342,6 @@ function Editor({
     callerContext,
     kind,
     rest,
-    restBlocked,
     local,
     slug,
     name,
@@ -440,18 +439,33 @@ function Editor({
     return () => clearTimeout(timer)
   }, [loadDiscovery])
 
+  const validation = useFormValidation()
   const addHeader = () => {
-    if (!newName.trim()) return
-    setReplaced((r) => ({ ...r, [newName.trim()]: newValue }))
-    if (!existing.includes(newName.trim())) setExisting((e) => [...e, newName.trim()])
+    const inputName = newName.trim()
+    if (!inputName) return
+    const header = existing.find((h) => h.toLowerCase() === inputName.toLowerCase()) ?? inputName
+    setReplaced((r) => ({ ...r, [header]: newValue }))
+    if (!existing.includes(header)) setExisting((e) => [...e, header])
+    setRemoved((r) => r.filter((h) => h !== header))
+    validation.clear('headers')
     setNewName('')
     setNewValue('')
+  }
+
+  const removeHeader = (header: string) => {
+    setReplaced((previous) => {
+      const next = { ...previous }
+      delete next[header]
+      return next
+    })
+    // Only persisted headers need a null entry in the PATCH.
+    if (upstream?.headerNames?.includes(header)) setRemoved((r) => [...r, header])
+    else setExisting((names) => names.filter((name) => name !== header))
   }
 
   const [openedAt] = useState(() => Date.now())
 
   const { notify } = useNotifications()
-  const validation = useFormValidation()
   function address(id: string) {
     showSection(id)
     requestAnimationFrame(() => {
@@ -503,7 +517,7 @@ function Editor({
     {
       id: 'tools',
       modified: kind === 'local' ? modified('local') : kind === 'rest' && modified('operations'),
-      error: (kind === 'rest' && restBlocked) || issue(/^(rest.operations|local)/),
+      error: issue(/^(rest.operations|local)/),
       label:
         kind === 'rest'
           ? 'Operations (' + operations.length + ')'
@@ -736,27 +750,22 @@ function Editor({
                   : 'New upstream draft'
               }
               attention={
-                kind === 'rest' && restBlocked
+                newName || newValue
                   ? {
-                      message: 'Finish editing the operation or import',
-                      go: () => address('tools'),
+                      message: 'Add or clear the pending header before saving.',
+                      go: () => address('security'),
                     }
-                  : newName || newValue
+                  : (!url && kind !== 'local') || (!upstream && !slug)
                     ? {
-                        message: 'Add or clear the pending header before saving.',
-                        go: () => address('security'),
+                        message:
+                          !upstream && !slug
+                            ? kind === 'local' || url
+                              ? 'Enter an identifier'
+                              : 'Enter an identifier and connection URL'
+                            : 'Enter a connection URL',
+                        go: () => address('general'),
                       }
-                    : (!url && kind !== 'local') || (!upstream && !slug)
-                      ? {
-                          message:
-                            !upstream && !slug
-                              ? kind === 'local' || url
-                                ? 'Enter an identifier'
-                                : 'Enter an identifier and connection URL'
-                              : 'Enter a connection URL',
-                          go: () => address('general'),
-                        }
-                      : undefined
+                    : undefined
               }
               detail={
                 session?.blocked
@@ -1594,7 +1603,7 @@ function Editor({
                                           <button
                                             className={`${btn} action-danger-outline action-icon`}
                                             aria-label="Remove header"
-                                            onClick={() => setRemoved((r) => [...r, h])}
+                                            onClick={() => removeHeader(h)}
                                           >
                                             <X aria-hidden="true" className="icon-inline" />
                                           </button>
@@ -1627,7 +1636,11 @@ function Editor({
                                           aria-label="New header value"
                                           placeholder="Value"
                                           value={newValue}
-                                          onChange={(e) => setNewValue(e.target.value)}
+                                          onChange={(e) => {
+                                            setNewValue(e.target.value)
+                                            if (!newName && !e.target.value)
+                                              validation.clear('headers')
+                                          }}
                                         />
                                       </FormField>
                                       <button

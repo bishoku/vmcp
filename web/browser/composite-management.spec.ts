@@ -1,8 +1,13 @@
-import { expect, test } from '@playwright/test'
+import { chooseFile } from './file-actions'
+import { expect, test } from './guarded-test'
 import { configurationFixture } from './configuration-fixtures'
 import { upstream } from '../src/connections/fixtures'
 
-test('upload a package, bind its tool, save and request publication', async ({ page }) => {
+test('upload a package, bind its tool, save and request publication', async ({ guard, page }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/plugins')
+  guard.expectRequest('POST', '/api/v1/composite-upstreams')
+  guard.expectRequest('PATCH', '/api/v1/upstreams/summary')
   const settings = {
     memoryMiB: 64,
     calls: 4,
@@ -109,7 +114,15 @@ test('upload a package, bind its tool, save and request publication', async ({ p
   await page.getByLabel('Use the gateway minimum idle setting').uncheck()
   await page.getByLabel('Minimum idle instances').fill('2')
   await expect(page.getByText(/Warm target: 128 MiB/)).toBeVisible()
-  await page.getByLabel(/CLI package/).setInputFiles({
+  const picker = page.getByLabel(/CLI package/)
+  await chooseFile(picker, {
+    name: 'empty.vmcp',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(0),
+  })
+  await page.getByRole('button', { name: 'Upload package' }).click()
+  await expect(page.getByText('Select a non-empty CLI package up to 16 MiB.')).toBeVisible()
+  await chooseFile(picker, {
     name: 'example.vmcp',
     mimeType: 'application/octet-stream',
     buffer: Buffer.from('test fixture'),

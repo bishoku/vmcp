@@ -2,7 +2,7 @@ import { virtualSection } from './editor-section'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { answerConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import type { AgentKey, VirtualServer } from '../src/api'
 import { server, upstream, key, binding } from '../src/connections/fixtures'
 async function login(
@@ -47,8 +47,10 @@ async function login(
   await expect(page.getByRole('link', { name: 'Connections', exact: true }).first()).toBeVisible()
 }
 test('keyboard inspection opens relationship health and a deep-linked upstream editor', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page)
   await page.getByRole('link', { name: 'Connections', exact: true }).click()
   await expect(page.getByText('Configured relationships (3)')).toBeVisible()
@@ -66,8 +68,10 @@ test('keyboard inspection opens relationship health and a deep-linked upstream e
   await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()
 })
 test('saved views deep-link without losing draft protection and activity filters carry into audit', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, 'admin', '/virtual-servers/demo/capabilities')
   await expect(page.getByRole('heading', { name: 'Demo', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Capabilities', exact: true })).toHaveAttribute(
@@ -97,8 +101,12 @@ test('saved views deep-link without losing draft protection and activity filters
   await expect(page.getByPlaceholder('Virtual server', { exact: true })).toHaveValue('demo')
 })
 test('viewer explicitly verifies MCP discovery with a gateway key and no capability execution', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectHttpError('/mcp/v1/virtual/demo', 405)
+  guard.allowAbort('/mcp/v1/virtual/demo')
   await login(page, 'viewer', '/virtual-servers/demo/connect')
   const methods: string[] = []
   let deleted = false
@@ -149,8 +157,10 @@ test('viewer explicitly verifies MCP discovery with a gateway key and no capabil
 })
 
 test('overview traces tools with keyboard focus and expands large identity groups', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const other = {
     ...server,
     slug: 'second',
@@ -192,8 +202,10 @@ test('overview traces tools with keyboard focus and expands large identity group
 })
 
 test('server overview uses composition cards and tool drill-down stays inside the diagram', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, 'admin', '/virtual-servers/demo/overview')
   await expect(page.getByRole('region', { name: 'Upstream composition' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Access and protection' })).toBeVisible()
@@ -229,8 +241,10 @@ test('server overview uses composition cards and tool drill-down stays inside th
 })
 
 test('protection handles omitted PII lists and activity matches the protection surface', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, 'admin', '/virtual-servers/demo/protection', {
     servers: [{ ...server, pii: { enabled: true } }],
     keys: [key],
@@ -259,7 +273,11 @@ test('protection handles omitted PII lists and activity matches the protection s
   await page.screenshot({ path: test.info().outputPath('activity.png'), fullPage: true })
 })
 
-test('protection and populated activity use responsive overview-style panels', async ({ page }) => {
+test('protection and populated activity use responsive overview-style panels', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const configured = {
     ...server,
     pii: {
@@ -360,7 +378,11 @@ test('protection and populated activity use responsive overview-style panels', a
   })
 })
 
-test('capabilities access and connect share responsive detail-page panels', async ({ page }) => {
+test('capabilities access and connect share responsive detail-page panels', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, 'admin', '/virtual-servers/demo/capabilities')
   const capabilities = page.getByRole('region', { name: 'Selected capabilities' })
   await expect(capabilities.getByText('Missing object', { exact: true })).toBeVisible()
@@ -413,8 +435,10 @@ test('capabilities access and connect share responsive detail-page panels', asyn
 })
 
 test('selecting an original tool scopes the diagram, counts and direct paths without catalog reads', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const requests: string[] = []
   page.on('request', (r) => {
     if (/\/(tools|audit-events)(?:\?|$)/.test(r.url())) requests.push(r.url())

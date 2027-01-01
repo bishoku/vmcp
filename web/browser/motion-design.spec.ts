@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { upstream, server, key } from '../src/connections/fixtures'
 async function setup(page: Page) {
   const writes: string[] = []
@@ -44,8 +44,12 @@ test('shared motion animates overlays locally and dismissal restores focus witho
     content: '.motion-modal[open] .surface-dialog { animation-play-state: paused; }',
   })
   await open.click()
+  await expect(page.getByRole('dialog').getByText('No roles assigned')).toBeVisible()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true }),
     frame = dialog.locator('.surface-dialog')
+  expect(await dialog.evaluate((el) => getComputedStyle(el, '::backdrop').backdropFilter)).toBe(
+    'none',
+  )
   await expect(frame).toHaveCSS('animation-name', 'motion-dialog-enter')
   await expect(frame).toHaveCSS('animation-duration', '0.2s')
   const opacity = await frame.evaluate((element) => {
@@ -69,6 +73,7 @@ test('shared motion animates overlays locally and dismissal restores focus witho
   await expect(dialog).not.toBeVisible()
   await expect(open).toBeFocused()
   await open.click()
+  await expect(page.getByRole('dialog').getByText('No roles assigned')).toBeVisible()
   await page.getByRole('button', { name: 'Choose expires at date and time' }).click()
   const calendar = page.getByRole('dialog', { name: 'Expires at date and time', exact: true })
   await expect(calendar).toHaveCSS('animation-name', 'motion-popup-enter')
@@ -91,10 +96,13 @@ test('mobile reduced motion disables overlays, loading and flow transitions, inc
   const responseReady = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/api/v1/admin-tokens', async (route) => {
-    await responseReady
-    await route.fulfill({ json: { items: [] } })
-  })
+  await page.route(
+    (url) => url.pathname === '/api/v1/admin-tokens',
+    async (route) => {
+      await responseReady
+      await route.fulfill({ json: { items: [] } })
+    },
+  )
   await page.goto('/settings/tokens')
   const spinner = page.locator('.motion-spin:visible').first()
   await expect(spinner).toBeVisible()
@@ -102,6 +110,7 @@ test('mobile reduced motion disables overlays, loading and flow transitions, inc
   release()
   const open = page.getByRole('button', { name: 'New token', exact: true })
   await open.click()
+  await expect(page.getByRole('dialog').getByText('No roles assigned')).toBeVisible()
   const dialog = page.getByRole('dialog', { name: 'New admin token', exact: true })
   await expect(dialog.locator('.surface-dialog')).toHaveCSS('animation-name', 'none')
   await expect(open).toHaveCSS('transition-duration', '0s')
@@ -125,4 +134,31 @@ test('mobile reduced motion disables overlays, loading and flow transitions, inc
   await page.keyboard.press('Escape')
   await expect(nav).not.toBeVisible()
   expect(writes).toHaveLength(0)
+})
+
+test('exit frame never makes a dismissed dialog visible again', async ({ page }) => {
+  await setup(page)
+  await page.goto('/settings/tokens')
+  const open = page.getByRole('button', { name: 'New token', exact: true })
+  await open.click()
+  await expect(page.getByRole('dialog').getByText('No roles assigned')).toBeVisible()
+  const frame = page.locator('dialog .surface-dialog')
+  await frame.evaluate((el) =>
+    Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}),
+  )
+  const samples = await frame.evaluateHandle((el) => {
+    const values: number[] = []
+    function sample() {
+      if (!el.isConnected) return
+      values.push(Number(getComputedStyle(el).opacity))
+      requestAnimationFrame(sample)
+    }
+    sample()
+    return values
+  })
+  await page.keyboard.press('Escape')
+  await expect(frame).toHaveCount(0)
+  const values = await samples.jsonValue()
+  expect(values).toEqual([...values].sort((a, b) => b - a))
+  await expect(open).toBeFocused()
 })

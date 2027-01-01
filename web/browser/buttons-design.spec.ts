@@ -1,6 +1,6 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { upstream, server, key } from '../src/connections/fixtures'
 test.use({ viewport: { width: 1280, height: 1000 } })
 async function setup(page: Page, role = 'admin') {
@@ -34,8 +34,11 @@ async function setup(page: Page, role = 'admin') {
 }
 
 test('save exposes busy feedback, blocks duplicate writes and recovers after a failed request', async ({
+  guard,
   page,
 }) => {
+  guard.expectRequest('POST', '/api/v1/virtual-servers')
+  guard.expectHttpError('/api/v1/virtual-servers', 500)
   await setup(page)
   let writes = 0,
     release!: () => void
@@ -54,6 +57,7 @@ test('save exposes busy feedback, blocks duplicate writes and recovers after a f
   const saving = page.getByRole('button', { name: 'Saving…', exact: true })
   await expect(saving).toBeDisabled()
   await expect(saving).toHaveAttribute('aria-busy', 'true')
+  await expect.poll(() => writes).toBe(1)
   await page.keyboard.press('Enter')
   expect(writes).toBe(1)
   await page.screenshot({
@@ -62,6 +66,7 @@ test('save exposes busy feedback, blocks duplicate writes and recovers after a f
   })
   release()
   await expect(page.getByRole('alert')).toContainText('Temporary save failure')
+  expect(writes).toBe(1)
   await expect(save).toBeEnabled()
   await expect(save).not.toHaveAttribute('aria-busy', 'true')
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Support workspace')

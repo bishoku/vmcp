@@ -1,7 +1,8 @@
+import { chooseFile, downloadJson } from './file-actions'
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import type { AdminToken } from '../src/api'
 
 const token: AdminToken = {
@@ -109,8 +110,14 @@ async function login(page: Page, role: 'admin' | 'editor' | 'viewer' = 'admin') 
 }
 
 test('settings token filters details and creation share responsive management panels', async ({
+  guard,
   page,
 }) => {
+  // Navigation unmounts permission checks that may still be in flight.
+  guard.allowAbort('/api/v1/configuration-access')
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/admin-tokens')
+  guard.expectRequest('POST', '/api/v1/admin-tokens/release-agent/revoke')
   await login(page)
   await page.getByRole('link', { name: 'Gateway and API' }).click()
   await expect(
@@ -191,7 +198,12 @@ test('settings token filters details and creation share responsive management pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('rotation retains one-time acknowledgement and versioned token mutation', async ({ page }) => {
+test('rotation retains one-time acknowledgement and versioned token mutation', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/admin-tokens/deploy-bot/rotate')
   await login(page)
   await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
   const row = page
@@ -210,8 +222,10 @@ test('rotation retains one-time acknowledgement and versioned token mutation', a
 
 for (const role of ['viewer', 'editor'] as const)
   test(`${role} keeps token management restricted while configuration controls match its role`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
     await login(page, role)
     await page.getByRole('link', { name: 'Admin API tokens', exact: true }).click()
     await expect(page.getByRole('button', { name: 'New token', exact: true })).toHaveCount(0)
@@ -228,14 +242,34 @@ for (const role of ['viewer', 'editor'] as const)
         0,
       )
       await page.getByRole('button', { name: 'Export configuration', exact: true }).click()
+      await expect(page.getByLabel('Import configuration')).toHaveCount(0)
+      const copy = page.getByRole('button', { name: 'Copy exported configuration', exact: true })
+      await page.evaluate(() => {
+        const clipboard = navigator.clipboard
+        Object.defineProperty(clipboard, 'writeText', {
+          configurable: true,
+          value: async () => {
+            Reflect.deleteProperty(clipboard, 'writeText')
+            throw new DOMException('Denied', 'NotAllowedError')
+          },
+        })
+      })
+      await copy.click()
       await expect(
-        page.getByRole('button', { name: 'Copy exported configuration', exact: true }),
+        page.getByText('Copy failed. Select the text and copy it manually.'),
       ).toBeVisible()
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+      await copy.click()
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(JSON.stringify(document, null, 2))
       await page.goBack()
       await page.getByRole('link', { name: 'Gateway and API' }).click()
-      const download = page.waitForEvent('download')
-      await page.getByRole('button', { name: 'Download OpenAPI JSON', exact: true }).click()
-      expect((await download).suggestedFilename()).toBe('vmcp-openapi.json')
+      const schema = await downloadJson(
+        page.getByRole('button', { name: 'Download OpenAPI JSON', exact: true }),
+        'vmcp-openapi.json',
+      )
+      expect(schema).toEqual({ openapi: '3.1.0' })
     } else {
       await page.getByRole('button', { name: 'Preview changes', exact: true }).click()
       await expect(page.getByRole('alert')).toContainText('Configuration document is required.')
@@ -245,8 +279,13 @@ for (const role of ['viewer', 'editor'] as const)
   })
 
 test('configuration preview preserves revision guards and invalidates on edits', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/apply')
+  guard.expectRequest('POST', '/api/v1/apply')
+  guard.expectRequest('POST', '/api/v1/apply')
   await login(page)
   await page.getByRole('link', { name: 'Configuration as code' }).click()
   const source = page.getByRole('textbox', { name: 'Configuration document', exact: true })
@@ -265,7 +304,15 @@ test('configuration preview preserves revision guards and invalidates on edits',
     path: test.info().outputPath('settings-configuration-preview.png'),
     animations: 'disabled',
   })
-  await source.fill(JSON.stringify({ ...document, bindings: [] }))
+  const picker = page.getByLabel('Import configuration')
+  const updated = JSON.stringify({ ...document, bindings: [] })
+  const file = { name: 'config.json', mimeType: 'application/json', buffer: Buffer.from(updated) }
+  await withConfirmation(page, false, () => chooseFile(picker, file))
+  await expect(picker).toHaveValue('')
+  await expect(source).toHaveValue(JSON.stringify(document, null, 2))
+  await expect(page.getByRole('button', { name: 'Apply preview', exact: true })).toBeVisible()
+  await withConfirmation(page, true, () => chooseFile(picker, file))
+  await expect(source).toHaveValue(updated)
   await expect(page.getByRole('button', { name: 'Apply preview', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Preview changes', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Apply preview', exact: true })).toBeVisible()
@@ -283,7 +330,9 @@ test('configuration preview preserves revision guards and invalidates on edits',
 })
 
 for (const width of [1280, 390])
-  test(`runtime protection settings save at ${width}px`, async ({ page }) => {
+  test(`runtime protection settings save at ${width}px`, async ({ guard, page }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('PUT', '/api/v1/admission-settings')
     await page.setViewportSize({ width, height: 900 })
     await login(page)
     await page.route('**/api/v1/admission-settings', async (route) => {
@@ -333,8 +382,10 @@ for (const width of [1280, 390])
   })
 
 test('settings loads only the selected editor and guards navigation away from a draft', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   const reads: string[] = []
   page.on('request', (r) => {
     const path = new URL(r.url()).pathname
@@ -354,4 +405,65 @@ test('settings loads only the selected editor and guards navigation away from a 
   await expect(field).toHaveValue('21')
   await withConfirmation(page, true, () => back.click())
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
+})
+
+test('configuration import rejects invalid JSON before sending any requests to apply', async ({
+  page,
+  guard,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  await login(page)
+  await page.getByRole('link', { name: 'Configuration as code' }).click()
+  await chooseFile(page.getByLabel('Import configuration'), {
+    name: 'invalid.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{'),
+  })
+  await expect(
+    page.getByRole('textbox', { name: 'Configuration document', exact: true }),
+  ).toHaveValue('{')
+  await page.getByRole('button', { name: 'Preview changes', exact: true }).click()
+  await expect(page.getByText(/Configuration is not valid JSON/).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apply preview', exact: true })).toHaveCount(0)
+})
+
+test('certificate file selection checks size locally then previews without saving', async ({
+  page,
+  guard,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  await login(page)
+  const pem = '-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----'
+  await page.route('**/api/v1/certificates', (route) =>
+    route.fulfill({ json: { items: [], enabled: true } }),
+  )
+  await page.route('**/api/v1/certificates/preview-chain', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ pem })
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            pem,
+            subject: 'Fixture CA',
+            issuer: 'Fixture CA',
+            kind: 'CA',
+            fingerprint: 'abc',
+            notBefore: '2020-01-01T00:00:00Z',
+            notAfter: '2099-01-01T00:00:00Z',
+          },
+        ],
+      },
+    })
+  })
+  await page.getByRole('link', { name: 'Certificates', exact: true }).click()
+  await page.getByRole('button', { name: 'Add certificate' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add certificate' })
+  const trigger = dialog.getByText('Choose file', { exact: true })
+  const file = { name: 'example.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(pem) }
+  await chooseFile(trigger, { ...file, buffer: Buffer.alloc(512 * 1024 + 1) })
+  await expect(dialog.getByText(/The file limit is 512 KiB/)).toBeVisible()
+  guard.expectRequest('POST', '/api/v1/certificates/preview-chain')
+  await chooseFile(trigger, file)
+  await expect(dialog.getByLabel('Display name')).toHaveValue('Fixture CA')
+  await expect(dialog.getByRole('button', { name: 'Save certificate' })).toBeEnabled()
 })

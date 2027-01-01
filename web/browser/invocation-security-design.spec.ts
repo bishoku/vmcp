@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { withConfirmation } from './confirmation'
 import { configurationFixture } from './configuration-fixtures'
 import { emptyREST } from '../src/connections/rest-config'
@@ -7,8 +7,12 @@ import type { UpstreamInvocationSecurity } from '../src/api'
 
 for (const kind of ['mcp', 'rest'] as const)
   test(`${kind} upstream read-only summaries open central policies and share the page edit session on mobile`, async ({
+    guard,
     page,
   }) => {
+    guard.expectHttpError('/api/v1/me', 401)
+    guard.expectRequest('PUT', '/api/v1/upstreams/payments/invocation-security')
+    guard.expectRequest('PUT', '/api/v1/upstreams/payments/invocation-security')
     let saves = 0
     let doc: UpstreamInvocationSecurity = {
       upstreamId: 'payments-id',
@@ -152,8 +156,10 @@ for (const kind of ['mcp', 'rest'] as const)
   })
 
 test('shared service authentication editor supports OAuth, headers and none on mobile', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
   await page.route('**/api/v1/**', (route) => {
     const capability = configurationFixture(route, 'operator', true)

@@ -1,7 +1,7 @@
 import { configurationFixture } from './configuration-fixtures'
 import { auditSettings } from './audit-fixtures'
 import { withConfirmation } from './confirmation'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './guarded-test'
 import { key, binding, server } from '../src/connections/fixtures'
 
 async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
@@ -70,8 +70,11 @@ async function login(page: Page, role: 'admin' | 'viewer' = 'admin') {
 }
 
 test('agent key list inspection and edit are responsive and preserve exact expiry', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/agent-keys/team-key')
   await login(page)
   await page.screenshot({
     path: test.info().outputPath('agent-keys-list.png'),
@@ -114,8 +117,12 @@ test('agent key list inspection and edit are responsive and preserve exact expir
 })
 
 test('identity list inspection editing and claim evaluation preserve semantics', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('PATCH', '/api/v1/identity-bindings/team-jwt')
+  guard.expectRequest('POST', '/api/v1/identity-bindings/evaluate')
   await login(page)
   await page.getByRole('link', { name: 'Identities', exact: true }).click()
   await expect(page.getByRole('button', { name: 'team-jwt', exact: true })).toBeVisible()
@@ -170,7 +177,11 @@ test('identity list inspection editing and claim evaluation preserve semantics',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('viewer inspection is available without edit or mutation permissions', async ({ page }) => {
+test('viewer inspection is available without edit or mutation permissions', async ({
+  guard,
+  page,
+}) => {
+  guard.expectHttpError('/api/v1/me', 401)
   await login(page, 'viewer')
   await expect(page.getByRole('button', { name: 'New key', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'team-key', exact: true }).click()
@@ -186,8 +197,11 @@ test('viewer inspection is available without edit or mutation permissions', asyn
 })
 
 test('rotation still requires confirmation and acknowledgement of its one-time secret', async ({
+  guard,
   page,
 }) => {
+  guard.expectHttpError('/api/v1/me', 401)
+  guard.expectRequest('POST', '/api/v1/agent-keys/team-key/rotate')
   await login(page)
   await withConfirmation(page, true, () =>
     page

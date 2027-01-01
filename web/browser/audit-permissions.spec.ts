@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './guarded-test'
 import { auditSettings } from './audit-fixtures'
 
 for (const width of [390, 1440])
@@ -191,7 +191,7 @@ for (const width of [390, 1440])
     expect(forbidden).toHaveLength(0)
   })
 
-test('place a hold on the selected record without payload access', async ({ page }) => {
+test('place a hold on the selected record without payload access', async ({ guard, page }) => {
   const eventId = 'db750233-0d93-4420-a420-4de482048e80'
   const writes: unknown[] = []
   await page.route('**/auth/config', (r) => r.fulfill({ json: { oidc: false } }))
@@ -265,6 +265,7 @@ test('place a hold on the selected record without payload access', async ({ page
     await place.click()
     await expect(reason).toHaveValue('')
     await reason.fill(' case 42 ')
+    guard.expectRequest('POST', '/api/v1/audit-events/' + eventId + '/legal-hold')
     await submit.click()
     await expect(modal).toHaveCount(0)
     await expect(page.getByText(message, { exact: true })).toBeVisible()
