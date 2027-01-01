@@ -71,6 +71,26 @@ async function apply() {
     expect(screen.queryByRole('dialog', { name: /^(Edit|Create) REST operation$/ })).toBeNull(),
   )
 }
+test('typing in the operation dialog keeps the parent save block stable', async () => {
+  const blocked = vi.fn()
+  render(
+    <RESTUpstreamEditor
+      value={config}
+      upstream={null}
+      onChange={vi.fn()}
+      onInvalidChange={blocked}
+    />,
+  )
+  const editor = edit()
+  expect(blocked).toHaveBeenLastCalledWith(true)
+  blocked.mockClear()
+  const name = editor.getByLabelText('Tool name')
+  fireEvent.change(name, { target: { value: 'find' } })
+  fireEvent.change(name, { target: { value: 'find_order' } })
+  expect(blocked).not.toHaveBeenCalled()
+  await apply()
+  expect(blocked).toHaveBeenLastCalledWith(false)
+})
 test('operation edits are staged in modal; apply and cancel preserve credential handling', async () => {
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   const save = vi.spyOn(api, 'patchUpstream')

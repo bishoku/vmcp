@@ -131,6 +131,9 @@ test('server inventories share cards filters and responsive navigation', async (
 }) => {
   guard.expectHttpError('/api/v1/me', 401)
   const writes = await login(page)
+  // Changing the visible rows cancels the previous page's permission check.
+  const rowReady = () =>
+    expect(page.getByRole('button', { name: /^Delete / }).first()).toBeEnabled()
   await expect(page.getByRole('article')).toHaveCount(24)
   await page.screenshot({
     path: test.info().outputPath('upstreams-list.png'),
@@ -146,14 +149,18 @@ test('server inventories share cards filters and responsive navigation', async (
   await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('platform')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(page.getByText('Team · platform', { exact: true })).toBeVisible()
+  await rowReady()
   await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption('')
+  await rowReady()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByRole('article')).toHaveCount(2)
+  await rowReady()
   await page.getByLabel('Upstream transport').selectOption('sse')
   await expect(
     page.getByRole('article', { name: 'Legacy integrations', exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('article')).toHaveCount(1)
+  await rowReady()
   await page.getByLabel('Upstream discovery').selectOption('failed')
   await expect(page.getByText('Discovery endpoint is unavailable', { exact: true })).toBeVisible()
   await page.getByLabel('Search upstreams').fill('no match')
@@ -178,7 +185,9 @@ test('server inventories share cards filters and responsive navigation', async (
   await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('engineering')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(page.getByText('Project · engineering', { exact: true })).toBeVisible()
+  await rowReady()
   await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('')
+  await rowReady()
   await page.getByLabel('Virtual server authentication').selectOption('anonymous')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(

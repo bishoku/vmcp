@@ -89,16 +89,23 @@ test('inventory search clearing preserves status, filter removal resets paginati
 }) => {
   const { writes } = await setup(page)
   await page.goto('/virtual-servers')
+  // Let row permissions settle before replacing the current result set.
+  const rowReady = () =>
+    expect(page.getByRole('button', { name: /^Delete Workspace / }).first()).toBeEnabled()
+  await rowReady()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await rowReady()
   const search = page.getByRole('searchbox', { name: 'Search virtual servers', exact: true })
   await page
     .getByRole('combobox', { name: 'Virtual server status', exact: true })
     .selectOption('enabled')
+  await rowReady()
   await search.fill('Workspace 1')
   await expect(page.getByRole('status', { name: 'servers result count' })).toHaveText(
     '5 of 55 servers',
   )
   await expect(page.getByRole('article')).toHaveCount(5)
+  await rowReady()
   await page.getByRole('button', { name: 'Clear virtual servers search', exact: true }).click()
   await expect(search).toBeFocused()
   await expect(search).toHaveValue('')
@@ -108,12 +115,15 @@ test('inventory search clearing preserves status, filter removal resets paginati
   await expect(page.getByRole('status', { name: 'servers result count' })).toHaveText(
     '28 of 55 servers',
   )
+  await rowReady()
   await page.getByRole('button', { name: 'Remove Status filter', exact: true }).click()
   await expect(search).toBeFocused()
   await expect(page.getByRole('status', { name: 'servers result count' })).toHaveText(
     '55 of 55 servers',
   )
+  await rowReady()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await rowReady()
   await search.fill('Workspace 1')
   await expect(page.getByRole('article')).toHaveCount(11)
   await page

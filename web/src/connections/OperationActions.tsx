@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, Ellipsis } from 'lucide-react'
 import { btn } from '../styles'
 
@@ -11,6 +11,49 @@ export default function OperationActions({
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const panel = menu.current!
+    const button = trigger.current!
+    // The operations list scrolls independently. Keep the menu in the top layer.
+    if (panel.showPopover) panel.showPopover()
+    else panel.removeAttribute('popover')
+    const position = () => {
+      const rect = button.getBoundingClientRect()
+      const gap = 4
+      const inset = 8
+      const above = rect.top - inset - gap
+      const below = innerHeight - rect.bottom - inset - gap
+      panel.style.maxHeight = Math.max(0, above, below) + 'px'
+      const { width, height } = panel.getBoundingClientRect()
+      const left = name ? rect.right - width : rect.left
+      panel.style.left = Math.max(inset, Math.min(left, innerWidth - width - inset)) + 'px'
+      panel.style.top =
+        (height > below && above > below ? rect.top - gap - height : rect.bottom + gap) + 'px'
+    }
+    const outside = (e: PointerEvent) => {
+      if (!panel.contains(e.target as Node) && !button.contains(e.target as Node)) setOpen(false)
+    }
+    position()
+    const observer =
+      typeof IntersectionObserver === 'undefined'
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            if (!entry.isIntersecting) setOpen(false)
+          })
+    observer?.observe(button)
+    document.addEventListener('pointerdown', outside)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    return () => {
+      observer?.disconnect()
+      panel.hidePopover?.()
+      document.removeEventListener('pointerdown', outside)
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+    }
+  }, [open, name])
   return (
     <div
       className="relative"
@@ -19,9 +62,10 @@ export default function OperationActions({
       }}
       onKeyDown={(e) => {
         if (open && e.key === 'Escape') {
+          e.preventDefault()
           e.stopPropagation()
           setOpen(false)
-          trigger.current?.focus()
+          trigger.current?.focus({ preventScroll: true })
         }
       }}
     >
@@ -42,16 +86,15 @@ export default function OperationActions({
         )}
       </button>
       <div
+        ref={menu}
         hidden={!open}
-        className={
-          'absolute z-10 mt-1 w-max max-w-[80vw] surface-card p-2 shadow-floating ' +
-          (name ? 'right-0' : 'left-0')
-        }
-        onClick={(e) => {
-          if ((e.target as Element).closest('button,input')) {
-            setOpen(false)
-            trigger.current?.focus()
-          }
+        popover="manual"
+        className="fixed inset-auto m-0 z-10 w-max max-w-[80vw] overflow-auto surface-card p-2 shadow-floating"
+        onClickCapture={(e) => {
+          // Confirmation dialogs capture document.activeElement in the action handler.
+          if (!(e.target as Element).closest('button,input')) return
+          trigger.current?.focus({ preventScroll: true })
+          setOpen(false)
         }}
       >
         <div className="grid gap-1">{children}</div>

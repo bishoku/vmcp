@@ -97,10 +97,12 @@ export default function RESTUpstreamEditor({
   const operationDirty = !!draft && (invalid || JSON.stringify(draft) !== initial)
   useUnsaved(operationDirty ? { draft, invalid } : null)
   const confirm = useConfirm()
+  const editingOperation = !!draft || importing || quick
   useEffect(() => {
-    onInvalidChange?.(!!draft || importing || quick)
+    if (!editingOperation) return
+    onInvalidChange?.(true)
     return () => onInvalidChange?.(false)
-  }, [draft, importing, quick, onInvalidChange])
+  }, [editingOperation, onInvalidChange])
   const changedNames = useMemo(() => {
     const savedOperations = new Map(upstream?.rest?.operations.map((op) => [op.name, op]))
     const names = new Set<string>()

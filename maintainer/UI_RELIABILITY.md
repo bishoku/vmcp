@@ -150,3 +150,29 @@ Playwright does not press the native OS Cancel button. For a manual check, cance
 platform picker with an existing draft, verify that the draft and preview remain
 unchanged, then reopen the picker and select the original file. Backend certificate
 validation and system clipboard permission dialogs are outside this browser suite.
+
+## Phase 3 · Menus, dialogs and focus
+
+In the 120-operation REST editor, opening a dialog moved the main scroll offset
+from 806 to 804 pixels. The original row stayed mounted. Opening the dialog
+marked the parent draft dirty and changed the warning and tab indicators.
+The editor now blocks saving during a dialog without changing the parent draft
+status. The child protects its own edits until Apply. Typing no longer toggles
+the parent's save guard on every keystroke.
+
+The shared dialog keeps the animated dimmer and removes the abrupt full-page
+blur. Focus returns without scrolling. The REST actions menu uses the browser
+popover layer when available and fixed positioning as a fallback. The menu
+opens above the trigger when needed and closes when the trigger leaves view.
+
+- In `rest-operation-details.spec.ts`, check the same DOM node, both scroll
+  offsets, row position, draft status, navigation, upstream requests and writes
+  across edit, nested discard, Escape and focus restoration.
+- Check the final row's Remove action for full visibility. Exercise Tab,
+  Shift+Tab, Enter, outside taps and cancellation at a narrow touch viewport.
+- In `motion-design.spec.ts`, check the shared backdrop and sample dialog
+  opacity during dismissal to catch a flash before unmount.
+
+These checks use Chromium with mocked API data. They detect visible movement,
+remounts of the tracked row and unexpected network activity. They do not count
+all React renders or measure GPU performance on physical devices.

@@ -304,3 +304,118 @@ test('REST preview and confirmation show the saved destination for a URL-only ed
   expect(state.executions).toHaveLength(0)
   expect(state.writes()).toBe(0)
 })
+
+test('modal cycle keeps the scrolled REST list mounted and restores focus', async ({ page }) => {
+  const state = await setup(page, 'administrator', true)
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByRole('tab', { name: 'Operations (120)' }).click()
+  const trigger = page.getByRole('button', { name: 'Edit operation browse_18', exact: true })
+  await trigger.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await page.evaluate(() => document.fonts.ready.then(() => {}))
+  const anchor = await trigger.elementHandle()
+  const position = () =>
+    anchor.evaluate((el) => {
+      const list = el.closest('article')!.parentElement!
+      return {
+        connected: el.isConnected,
+        main: document.querySelector('main')!.scrollTop,
+        list: list.scrollTop,
+        top: el.getBoundingClientRect().top,
+      }
+    })
+  const before = await position()
+  const status = page.getByText(/Editing draft of saved version/)
+  await expect(status).toContainText('No unsaved changes')
+  expect(before.list).toBeGreaterThan(0)
+  const reloads: string[] = []
+  page.on('request', (request) => {
+    if (
+      request.isNavigationRequest() ||
+      new URL(request.url()).pathname === '/api/v1/upstreams/alpha'
+    )
+      reloads.push(request.resourceType())
+  })
+  await trigger.click()
+  const editor = page.getByRole('dialog', { name: 'Edit REST operation', exact: true })
+  await expect(editor).toBeVisible()
+  await expect(status).toContainText('No unsaved changes')
+  expect(await position()).toEqual(before)
+  await editor.getByLabel('Tool name', { exact: true }).fill('renamed')
+  await page.keyboard.press('Escape')
+  const confirm = page.getByRole('dialog', { name: 'Discard operation changes?' })
+  await expect(confirm).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toBeHidden()
+  await expect(editor.getByLabel('Tool name', { exact: true })).toHaveValue('renamed')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('confirm-action').click()
+  await expect(editor).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(status).toContainText('No unsaved changes')
+  expect(await position()).toEqual(before)
+  expect(reloads).toEqual([])
+  expect(state.writes()).toBe(0)
+})
+
+test('last row menu stays inside the viewport and outside the clipped list', async ({ page }) => {
+  await setup(page, 'administrator', true)
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByRole('tab', { name: 'Operations (120)' }).click()
+  const trigger = page.getByRole('button', { name: 'More actions for browse_19', exact: true })
+  await trigger.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  await trigger.click()
+  const remove = page.getByRole('button', { name: 'Remove browse_19', exact: true })
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await remove.click()
+  await page.getByTestId('cancel-action').click()
+  await expect(trigger).toBeFocused()
+})
+
+test('menu keyboard navigation duplicates only the chosen operation and returns to its trigger', async ({
+  page,
+}) => {
+  const state = await setup(page, 'administrator')
+  await page.getByRole('button', { name: 'Edit upstream' }).click()
+  await page.getByRole('tab', { name: 'Operations (2)' }).click()
+  const trigger = page.getByRole('button', { name: 'More actions for second' })
+  await trigger.press('Enter')
+  await page.keyboard.press('Shift+Tab')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('button', { name: 'Edit operation second' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'View details', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Duplicate operation second' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  const editor = page.getByRole('dialog', { name: 'Create REST operation', exact: true })
+  await expect(editor.getByLabel('Tool name', { exact: true })).toHaveValue('second_copy')
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(state.writes()).toBe(0)
+})
+
+test.describe('narrow REST editor', () => {
+  test.use({ viewport: { width: 390, height: 720 }, isMobile: true, hasTouch: true })
+  test('touch menu supports outside dismissal and restores focus after cancellation', async ({
+    page,
+  }) => {
+    await setup(page, 'administrator')
+    await page.getByRole('button', { name: 'Edit upstream' }).tap()
+    await page.getByLabel('Upstream editor section').selectOption('tools')
+    const trigger = page.getByRole('button', { name: 'More actions for second' })
+    await trigger.tap()
+    await expect(page.getByRole('button', { name: 'Remove second' })).toBeInViewport({ ratio: 1 })
+    await page.touchscreen.tap(3, 350)
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await trigger.tap()
+    await page.getByRole('button', { name: 'Remove second' }).tap()
+    await page.getByTestId('cancel-action').tap()
+    await expect(trigger).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Details second' })).toBeVisible()
+  })
+})

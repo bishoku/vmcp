@@ -342,7 +342,6 @@ function Editor({
     callerContext,
     kind,
     rest,
-    restBlocked,
     local,
     slug,
     name,
@@ -503,7 +502,7 @@ function Editor({
     {
       id: 'tools',
       modified: kind === 'local' ? modified('local') : kind === 'rest' && modified('operations'),
-      error: (kind === 'rest' && restBlocked) || issue(/^(rest.operations|local)/),
+      error: issue(/^(rest.operations|local)/),
       label:
         kind === 'rest'
           ? 'Operations (' + operations.length + ')'
@@ -736,27 +735,22 @@ function Editor({
                   : 'New upstream draft'
               }
               attention={
-                kind === 'rest' && restBlocked
+                newName || newValue
                   ? {
-                      message: 'Finish editing the operation or import',
-                      go: () => address('tools'),
+                      message: 'Add or clear the pending header before saving.',
+                      go: () => address('security'),
                     }
-                  : newName || newValue
+                  : (!url && kind !== 'local') || (!upstream && !slug)
                     ? {
-                        message: 'Add or clear the pending header before saving.',
-                        go: () => address('security'),
+                        message:
+                          !upstream && !slug
+                            ? kind === 'local' || url
+                              ? 'Enter an identifier'
+                              : 'Enter an identifier and connection URL'
+                            : 'Enter a connection URL',
+                        go: () => address('general'),
                       }
-                    : (!url && kind !== 'local') || (!upstream && !slug)
-                      ? {
-                          message:
-                            !upstream && !slug
-                              ? kind === 'local' || url
-                                ? 'Enter an identifier'
-                                : 'Enter an identifier and connection URL'
-                              : 'Enter a connection URL',
-                          go: () => address('general'),
-                        }
-                      : undefined
+                    : undefined
               }
               detail={
                 session?.blocked

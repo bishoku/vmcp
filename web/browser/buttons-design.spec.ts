@@ -57,6 +57,7 @@ test('save exposes busy feedback, blocks duplicate writes and recovers after a f
   const saving = page.getByRole('button', { name: 'Saving…', exact: true })
   await expect(saving).toBeDisabled()
   await expect(saving).toHaveAttribute('aria-busy', 'true')
+  await expect.poll(() => writes).toBe(1)
   await page.keyboard.press('Enter')
   expect(writes).toBe(1)
   await page.screenshot({
@@ -65,6 +66,7 @@ test('save exposes busy feedback, blocks duplicate writes and recovers after a f
   })
   release()
   await expect(page.getByRole('alert')).toContainText('Temporary save failure')
+  expect(writes).toBe(1)
   await expect(save).toBeEnabled()
   await expect(save).not.toHaveAttribute('aria-busy', 'true')
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Support workspace')
